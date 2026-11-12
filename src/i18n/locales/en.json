@@ -537,7 +537,16 @@
 			"client_id_mismatch": "The app named in the request does not match the website.",
 			"origin_mismatch": "The browser origin does not match the website.",
 			"unknown_pubky": "This pubky is not available in Pubky Ring.",
-			"invalid_link": "Pubky Ring could not read the sign-in request."
+			"invalid_link": "Pubky Ring could not read the sign-in request.",
+			"not_pubky_request": "This request is not a Pubky sign-in.",
+			"no_pubkys": "Open Pubky Ring and add a pubky first.",
+			"request_not_found": "Pubky Ring could not find the sign-in request. Go back to the website and try again.",
+			"ios_too_old": "This version of iOS did not pass the sign-in request to Pubky Ring. iOS 18 or later is needed.",
+			"secret_unavailable": "Pubky Ring could not read this pubky's key. Open Pubky Ring and try again."
+		},
+		"setup": {
+			"title": "Pubky Ring passkeys",
+			"message": "Pubky Ring can now sign you in to Pubky websites from the passkey sheet. Open Pubky Ring once so it can list your pubkys here."
 		},
 		"settings": {
 			"title": "PASSKEY SIGN-IN",

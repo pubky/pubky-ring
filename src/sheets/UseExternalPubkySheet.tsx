@@ -23,7 +23,8 @@ const UseExternalPubkySheet = ({
 	const { pubky, sourceApp } = route.params;
 	const allPubkys = useSelector(getAllPubkys);
 	const [loading, setLoading] = useState(false);
-	const pubkyName = nextExternalPubkyName(allPubkys);
+	// Once adopted, keep showing its stored name, so the label does not jump to the next number while closing.
+	const pubkyName = allPubkys[pubky]?.name?.trim() || nextExternalPubkyName(allPubkys);
 
 	const handleUse = useCallback(async (): Promise<void> => {
 		setLoading(true);

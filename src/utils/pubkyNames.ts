@@ -1,16 +1,23 @@
 import i18n from 'i18next';
 
-// Matches emptyState.placeholderName in every locale. Used if this runs before i18n is initialized.
-const FALLBACK_PLACEHOLDER_NAME = 'pubky';
+/**
+ * Fixed, untranslated prefix of stored default names ("pubky #3"). Stored names must not depend on the UI
+ * language, or names saved under one locale would stop matching under another.
+ */
+export const DEFAULT_PUBKY_NAME_PREFIX = 'pubky';
+
+// The exact form the allocator produces: the prefix and a number without leading zeros.
+// Compared after the same trimming and lowercasing as taken names.
+const DEFAULT_PUBKY_NAME_PATTERN = new RegExp(`^${DEFAULT_PUBKY_NAME_PREFIX} #[1-9]\\d*$`);
 
 type NamedPubkys = Record<string, unknown>;
 
-/** The label used for pubkys without a name, e.g. "pubky". */
+/** The translated label shown for a pubky without a name, e.g. "pubky". Never stored. */
 export const getPubkyPlaceholderName = (): string =>
-	(i18n.isInitialized && i18n.t('emptyState.placeholderName')) || FALLBACK_PLACEHOLDER_NAME;
+	(i18n.isInitialized && i18n.t('emptyState.placeholderName')) || DEFAULT_PUBKY_NAME_PREFIX;
 
-/** Formats a default pubky name, e.g. "pubky #3". */
-export const formatDefaultPubkyName = (number: number): string => `${getPubkyPlaceholderName()} #${number}`;
+/** Formats a stored default pubky name, e.g. "pubky #3". */
+export const formatDefaultPubkyName = (number: number): string => `${DEFAULT_PUBKY_NAME_PREFIX} #${number}`;
 
 const EXTERNAL_NAME_SUFFIX = /\s*\(bitkit\)$/i;
 
@@ -55,12 +62,15 @@ const firstFreeDefaultName = (taken: Set<string>): string => {
 export const nextDefaultPubkyName = (pubkys: NamedPubkys, exclude?: string): string =>
 	firstFreeDefaultName(getTakenNames(pubkys, exclude));
 
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** Whether `name` has the default form "pubky #N", ignoring case and surrounding spaces. */
-export const isDefaultPubkyName = (name: unknown): boolean =>
-	typeof name === 'string' &&
-	new RegExp(`^${escapeRegExp(getPubkyPlaceholderName())} #\\d+$`, 'i').test(name.trim());
+/**
+ * Whether `name` has the default form "pubky #N" (N without leading zeros), ignoring case and surrounding spaces.
+ * With `includeExternal`, an adopted "pubky #N (Bitkit)" counts too.
+ */
+export const isDefaultPubkyName = (name: unknown, includeExternal = false): boolean => {
+	if (typeof name !== 'string') return false;
+	const base = includeExternal ? name.trim().replace(EXTERNAL_NAME_SUFFIX, '') : name;
+	return DEFAULT_PUBKY_NAME_PATTERN.test(normalizeName(base));
+};
 
 /**
  * Returns a profile name fetched for `pubky` if it may replace the pubky's allocated default name:

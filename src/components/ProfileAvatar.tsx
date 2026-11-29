@@ -5,6 +5,7 @@ import { useSelector } from 'react-redux';
 import { getPubky, getPubkyImage } from '../store/selectors/pubkySelectors.ts';
 import { RootState } from '../types';
 import { accentColors } from '../theme';
+import { isDefaultPubkyName } from '../utils/pubkyNames.ts';
 
 /**
  * Shared palette used when generating Facehash avatars for profiles without an image.
@@ -30,7 +31,7 @@ const resolveFallbackSeed = (pubky: string): string => {
 
 const resolveFallbackInitial = (name: string | undefined, seed: string): string => {
 	const displayName = name?.trim();
-	const isDefaultName = /^pubky #\d+(?: \(Bitkit\))?$/i.test(displayName ?? '');
+	const isDefaultName = isDefaultPubkyName(displayName, true);
 	if (displayName && !isDefaultName) {
 		return displayName.charAt(0).toUpperCase();
 	}

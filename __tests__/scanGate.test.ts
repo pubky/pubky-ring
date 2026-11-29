@@ -144,16 +144,19 @@ describe('createScanGate', () => {
 		expect(handler).toHaveBeenCalledTimes(2);
 	});
 
-	it('does not handle a camera code again after a gallery pick of another migration export settles', async () => {
+	it('does not handle a held camera code again after a long gallery pick of another migration export', async () => {
 		const twoKeyFrame = 'pubkyring://migrate?index=0&total=2&key=a';
 		const threeKeyFrame = 'pubkyring://migrate?index=0&total=3&key=b';
 		const camera = jest.fn();
 		const pick = slowHandler(3000);
 
 		gate(twoKeyFrame, camera);
-		await wait(SCAN_THROTTLE_MS);
+		await flush();
+		// The picker stays open longer than the cooldown; no camera reads reach the gate meanwhile.
+		await wait(SCAN_COOLDOWN_MS * 2);
+		gate.refreshSeen();
 		expect(gate(threeKeyFrame, pick, { skipCooldown: true })).toBe(true);
-		// The two-key frame stays in view while the pick runs and after it settles.
+		// The two-key frame is still in view while the pick runs and after it settles.
 		await readEvery(gate, [twoKeyFrame], camera, 6000);
 
 		expect(handledValues(camera, pick)).toEqual([twoKeyFrame, threeKeyFrame]);

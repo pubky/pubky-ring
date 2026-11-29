@@ -33,7 +33,14 @@ export type ScanOptions = {
 	skipCooldown?: boolean;
 };
 
-export type ScanGate = (data: string, handler: ScanHandler, options?: ScanOptions) => boolean;
+export type ScanGate = ((data: string, handler: ScanHandler, options?: ScanOptions) => boolean) & {
+	/**
+	 * Counts every remembered code as seen just now. Call it when the camera's
+	 * reads were withheld from the gate (e.g. while the gallery picker was open),
+	 * so a code that stayed in view doesn't count as having left it.
+	 */
+	refreshSeen: () => void;
+};
 
 /**
  * Most handled values the gate remembers at once. Entries normally expire
@@ -109,7 +116,14 @@ export const createScanGate = ({
 		onBusyChange?.(false);
 	};
 
-	return (data, handler, options) => {
+	const refreshSeen = (): void => {
+		const now = Date.now();
+		for (const value of seen.keys()) {
+			seen.set(value, now);
+		}
+	};
+
+	const gate = (data: string, handler: ScanHandler, options?: ScanOptions): boolean => {
 		const now = Date.now();
 		pruneExpired(now);
 		const wasSeen = seen.has(data);
@@ -149,4 +163,6 @@ export const createScanGate = ({
 
 		return true;
 	};
+
+	return Object.assign(gate, { refreshSeen });
 };

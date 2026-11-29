@@ -1,5 +1,6 @@
+# Upstream: https://github.com/teslamotors/react-native-camera-kit/issues/824 (fix: https://github.com/teslamotors/react-native-camera-kit/pull/825). Drop this patch once a camera-kit release includes the fix.
 diff --git a/node_modules/react-native-camera-kit/ios/ReactNativeCameraKit/ScannerFrameView.swift b/node_modules/react-native-camera-kit/ios/ReactNativeCameraKit/ScannerFrameView.swift
-index 161f061..21d1c74 100644
+index 161f061..828adc7 100644
 --- a/node_modules/react-native-camera-kit/ios/ReactNativeCameraKit/ScannerFrameView.swift
 +++ b/node_modules/react-native-camera-kit/ios/ReactNativeCameraKit/ScannerFrameView.swift
 @@ -10,6 +10,9 @@ import UIKit
@@ -12,7 +13,7 @@ index 161f061..21d1c74 100644
      private let frameViews: [UIView] = (0..<8).map { _ in UIView() }
  
      // MARK: - Lifecycle
-@@ -37,20 +40,46 @@ class ScannerFrameView: UIView {
+@@ -37,20 +40,47 @@ class ScannerFrameView: UIView {
          frameViews.enumerated().forEach { (index, view) in
              view.frame = sizeForFramePart(at: index)
          }
@@ -49,6 +50,7 @@ index 161f061..21d1c74 100644
 +        animation.fromValue = laserView.layer.position.y
 +        animation.toValue = frame.size.height - 3
 +        animation.duration = 3
++        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut) // UIView.animate's default curve
 +        animation.autoreverses = true
 +        animation.repeatCount = .infinity
 +        animation.isRemovedOnCompletion = false

@@ -1,4 +1,4 @@
-import React, { ReactElement, useCallback, useState } from 'react';
+import React, { ReactElement, useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import RNQRGenerator from 'rn-qr-generator';
@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { showToast } from '@synonymdev/react-native-toast';
 import Button from './Button.tsx';
 import Camera from './Camera/Camera.tsx';
+import { createScanGate, ScanGate } from './Camera/scanGate.ts';
 import IconButton from './IconButton.tsx';
 import MigrationProgressOverlay from './MigrationProgressOverlay.tsx';
 import { Flashlight, Image as ImageIcon, Qrcode } from '../icons/index.ts';
@@ -19,13 +20,49 @@ const QRScannerContent = ({ onScan, onCopyClipboard }: QRScannerContentProps): R
 	const { t } = useTranslation();
 	const [torchMode, setTorchMode] = useState(false);
 	const [isProcessingImage, setIsProcessingImage] = useState(false);
+	// Shared by camera reads and gallery picks so they never run concurrently.
+	const [isScanning, setIsScanning] = useState(false);
+	const [scanGate] = useState<ScanGate>(() => createScanGate({ onBusyChange: setIsScanning }));
+	// True from the gallery tap until the picked image has been handed to the gate.
+	const isPickingRef = useRef(false);
+
+	const handleBarCodeRead = useCallback(
+		(data: string): void => {
+			// The user chose the gallery: the camera must not take over in the meantime
+			// (camera reads also pause or stall while the picker opens and closes).
+			if (isPickingRef.current) {
+				return;
+			}
+			scanGate(data, onScan);
+		},
+		[onScan, scanGate],
+	);
+
+	// A picked code is handled like a scanned one, but a failure gets the gallery's error toast.
+	const handlePickedCode = useCallback(
+		async (data: string): Promise<void> => {
+			try {
+				await onScan(data);
+			} catch (error) {
+				console.error('Failed to pick QR image:', error);
+				showToast({
+					type: 'error',
+					title: t('common.error'),
+					description: t('scanner.imageDecodeError'),
+				});
+			}
+		},
+		[onScan, t],
+	);
 
 	const handlePickImage = useCallback(async (): Promise<void> => {
-		if (isProcessingImage) {
+		if (isProcessingImage || isScanning) {
 			return;
 		}
 
 		setIsProcessingImage(true);
+		isPickingRef.current = true;
+		let pickedCode: string | undefined;
 
 		try {
 			const result = await launchImageLibrary({
@@ -35,7 +72,6 @@ const QRScannerContent = ({ onScan, onCopyClipboard }: QRScannerContentProps): R
 			});
 
 			if (result.didCancel) {
-				setIsProcessingImage(false);
 				return;
 			}
 
@@ -46,7 +82,6 @@ const QRScannerContent = ({ onScan, onCopyClipboard }: QRScannerContentProps): R
 					title: t('common.error'),
 					description: t('scanner.imagePickerError'),
 				});
-				setIsProcessingImage(false);
 				return;
 			}
 
@@ -57,7 +92,6 @@ const QRScannerContent = ({ onScan, onCopyClipboard }: QRScannerContentProps): R
 					title: t('common.error'),
 					description: t('scanner.imagePickerError'),
 				});
-				setIsProcessingImage(false);
 				return;
 			}
 
@@ -70,22 +104,39 @@ const QRScannerContent = ({ onScan, onCopyClipboard }: QRScannerContentProps): R
 					title: t('common.error'),
 					description: t('scanner.noQrFound'),
 				});
-				setIsProcessingImage(false);
 				return;
 			}
 
-			setIsProcessingImage(false);
-			await onScan(values[0]);
+			pickedCode = values[0];
 		} catch (error) {
-			setIsProcessingImage(false);
 			console.error('Failed to pick QR image:', error);
 			showToast({
 				type: 'error',
 				title: t('common.error'),
 				description: t('scanner.imageDecodeError'),
 			});
+		} finally {
+			setIsProcessingImage(false);
+			// Camera reads were dropped during the pick (and the camera may have been paused
+			// under the picker), so codes still in view must not count as having left it.
+			scanGate.refreshSeen();
+			isPickingRef.current = false;
 		}
-	}, [isProcessingImage, onScan, t]);
+
+		if (pickedCode === undefined) {
+			return;
+		}
+		// A pick is deliberate, so it skips the same-code cooldown. It can still lose
+		// a race with a camera scan that started just before the gallery was opened.
+		const accepted = scanGate(pickedCode, handlePickedCode, { skipCooldown: true });
+		if (!accepted) {
+			showToast({
+				type: 'info',
+				title: t('scanner.scanInProgressTitle'),
+				description: t('scanner.scanInProgressDescription'),
+			});
+		}
+	}, [handlePickedCode, isProcessingImage, isScanning, scanGate, t]);
 
 	const handleToggleTorch = useCallback((): void => {
 		setTorchMode(prevTorchMode => !prevTorchMode);
@@ -94,10 +145,11 @@ const QRScannerContent = ({ onScan, onCopyClipboard }: QRScannerContentProps): R
 	return (
 		<>
 			<View style={styles.cameraContainer}>
-				<Camera torchMode={torchMode} onBarCodeRead={onScan}>
+				<Camera torchMode={torchMode} onBarCodeRead={handleBarCodeRead}>
 					<View style={styles.actionsRow}>
 						<IconButton
-							disabled={isProcessingImage}
+							disabled={isProcessingImage || isScanning}
+							testID="QRScannerGalleryButton"
 							icon={isProcessingImage ? <ActivityIndicator color="#ffffff" /> : <ImageIcon size={20} />}
 							onPress={handlePickImage}
 						/>
@@ -113,6 +165,7 @@ const QRScannerContent = ({ onScan, onCopyClipboard }: QRScannerContentProps): R
 					size="large"
 					icon={<Qrcode />}
 					testID="QRScannerPasteButton"
+					disabled={isScanning}
 					onPress={onCopyClipboard}
 				/>
 			</View>

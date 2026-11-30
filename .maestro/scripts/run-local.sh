@@ -31,6 +31,12 @@ else
   flow_target=".maestro"
 fi
 
+# The backup-and-import flow exports a file and imports it again. Its export is removed after the run so
+# the next run cannot pick it by mistake. Only exports created during this run are deleted, so a
+# developer's own backups, including ones with the same name pattern, are kept.
+android_run_marker="/data/local/tmp/pubky-ring-maestro-run"
+ios_run_marker=""
+
 cleanup_ios_backup_files() {
   local simulator_root="$HOME/Library/Developer/CoreSimulator/Devices"
   local udids
@@ -41,22 +47,26 @@ cleanup_ios_backup_files() {
     [ -n "$udid" ] || continue
 
     find "$simulator_root/$udid/data/Containers/Shared/AppGroup" \
-      -path "*/File Provider Storage/pubky-backup-*.pkarr" \
+      -path "*/File Provider Storage/pubky-*backup-*.pkarr" \
+      -newer "$ios_run_marker" \
       -type f \
       -delete 2>/dev/null || true
   done <<< "$udids"
+  rm -f "$ios_run_marker"
 }
 
 cleanup_android_backup_files() {
-  adb shell 'rm -f /sdcard/Download/PubkyRing/pubky-backup-*.pkarr' || true
+  adb shell "find /sdcard/Download/PubkyRing -name 'pubky-*backup-*.pkarr' -newer $android_run_marker -delete; rm -f $android_run_marker" || true
 }
 
-if [ "$platform" = "ios" ] && [ "$(basename "$flow_target")" = "backup-and-import-file.yaml" ]; then
-  cleanup_ios_backup_files
-fi
-
-if [ "$platform" = "android" ] && [ "$(basename "$flow_target")" = "backup-and-import-file.yaml" ]; then
-  cleanup_android_backup_files
+if [ "$(basename "$flow_target")" = "backup-and-import-file.yaml" ]; then
+  if [ "$platform" = "ios" ]; then
+    ios_run_marker="$(mktemp -t pubky-ring-maestro-run)"
+    trap cleanup_ios_backup_files EXIT
+  else
+    adb shell "touch $android_run_marker" || true
+    trap cleanup_android_backup_files EXIT
+  fi
 fi
 
 bash .maestro/scripts/prepare-device-motion.sh "$platform"

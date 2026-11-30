@@ -16,7 +16,7 @@ jest.mock('react-native-facehash', () => ({
 		require('react').createElement(require('react-native').View, null, onRenderMouth()),
 }));
 
-it.each(['pubky #1 (Bitkit)', 'pubky #12 (Bitkit)'])(
+it.each(['pubky #1 (Bitkit)', 'pubky #12 (Bitkit)', 'pubky #2'])(
 	'uses the key initial for %s with both full and truncated display names',
 	storedName => {
 		mockStoredName = storedName;
@@ -32,6 +32,10 @@ it('uses the stored custom name for its initial', () => {
 	mockStoredName = 'Alice';
 	render(<ProfileAvatar pubky="barfs-public-key" name="Alice" />);
 	expect(screen.getByText('A')).toBeTruthy();
+	// A label the default allocator never produces counts as a custom name.
+	mockStoredName = 'pubky #09';
+	render(<ProfileAvatar pubky="barfs-public-key" name="pubky #09" />);
+	expect(screen.getByText('P')).toBeTruthy();
 });
 
 it('uses the supplied name for an identity not stored in Ring', () => {

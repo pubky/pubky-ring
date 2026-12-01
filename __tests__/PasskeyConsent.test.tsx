@@ -404,6 +404,7 @@ describe('PasskeyConsent', () => {
 			expect(refusePasskeyRequest).toHaveBeenCalledWith({
 				requestId: 'request-1',
 				envelope: props.envelope,
+				rpId: props.rpId,
 				reason,
 			});
 			expect(screen.getByTestId('PasskeyConsentLoading')).toBeTruthy();

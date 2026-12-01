@@ -585,6 +585,19 @@ const s = ref.prfSalt(r);
 const gcmNonce = fill(12, 0x40);
 const body = ref.sealMailbox({ s, gcmNonce, envelope, rpId: RP_ID });
 
+const reportRecipientSecret = fill(32, 0x20);
+const reportRecipientPublic = ref.x25519PublicKeyFromPrivate(reportRecipientSecret);
+const reportEphemeralSecret = fill(32, 0x30);
+const reportEpk = reportRecipientPublic.toString('base64url');
+const reportReason = 'client_id_mismatch';
+const reportSealedBody = ref.sealReport({
+	epk: reportRecipientPublic,
+	nonce: envelopeInput.nonce,
+	rpId: RP_ID,
+	reason: reportReason,
+	ephemeralSecret: reportEphemeralSecret,
+});
+
 const vectors = {
 	description:
 		'Pubky WebAuthn envelope, iOS PRF mailbox, refusal report and link parsing vectors. Regenerate with node scripts/passkey/generate-vectors.js.',
@@ -603,12 +616,20 @@ const vectors = {
 		bodyHex: hex(body),
 	},
 	report: {
+		version: ref.REPORT_VERSION,
 		nonceHex: hex(envelopeInput.nonce),
+		rpId: RP_ID,
 		relay: 'https://httprelay.staging.pubky.app/inbox/',
 		channel: ref.reportChannel(envelopeInput.nonce),
 		url: ref.reportUrl('https://httprelay.staging.pubky.app/inbox/', envelopeInput.nonce),
-		reason: 'client_id_mismatch',
-		body: ref.reportBody('client_id_mismatch'),
+		reason: reportReason,
+		recipientSecretHex: hex(reportRecipientSecret),
+		epk: reportEpk,
+		ephemeralSecretHex: hex(reportEphemeralSecret),
+		info: ref.REPORT_HPKE_INFO.toString('utf8'),
+		aadHex: hex(ref.reportAad(envelopeInput.nonce, RP_ID)),
+		plaintext: ref.reportPlaintext(reportReason, envelopeInput.nonce),
+		bodyHex: hex(reportSealedBody),
 	},
 	credentialId: {
 		rpId: RP_ID,

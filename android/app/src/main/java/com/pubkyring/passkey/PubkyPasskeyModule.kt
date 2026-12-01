@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Base64
 import androidx.credentials.CredentialManager
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -100,6 +101,29 @@ class PubkyPasskeyModule(private val reactContext: ReactApplicationContext) :
       promise.resolve(consentActivity(requestId)?.cancel(requestId, message, refused) ?: false)
     } catch (e: Exception) {
       promise.reject(ERROR_CODE, e)
+    }
+  }
+
+  @ReactMethod
+  fun sealRefusalReport(
+      epkBase64Url: String,
+      nonceBase64Url: String,
+      rpId: String,
+      reason: String,
+      promise: Promise,
+  ) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      promise.resolve(null)
+      return
+    }
+    try {
+      val epkRaw = PubkyWebAuthn.decodeBase64Url(epkBase64Url)
+      val nonce = PubkyWebAuthn.decodeBase64Url(nonceBase64Url)
+      val sealed = PubkyReportCrypto.seal(epkRaw, nonce, rpId, reason)
+      promise.resolve(Base64.encodeToString(sealed, Base64.NO_WRAP))
+    } catch (e: Exception) {
+      // Fail closed: callers never fall back to sending plaintext reports.
+      promise.resolve(null)
     }
   }
 }

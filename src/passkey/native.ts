@@ -20,6 +20,12 @@ interface PubkyPasskeyNativeModule {
 	openProviderSettings: () => Promise<boolean>;
 	completeRequest: (requestId: string, pubky: string, userVerified: boolean) => Promise<boolean>;
 	cancelRequest: (requestId: string, message: string, refused: boolean) => Promise<boolean>;
+	sealRefusalReport?: (
+		epkBase64Url: string,
+		nonceBase64Url: string,
+		rpId: string,
+		reason: string,
+	) => Promise<string | null>;
 }
 
 const nativeModule = NativeModules.PubkyPasskey as PubkyPasskeyNativeModule | undefined;
@@ -91,5 +97,31 @@ export const cancelPasskeyRequest = async (
 		return await nativeModule.cancelRequest(requestId, message, refused);
 	} catch {
 		return false;
+	}
+};
+
+/**
+ * Seals an encrypted v2 refusal report natively using platform RFC 9180 HPKE (Android Conscrypt).
+ * Returns raw sealed bytes (`0x02 || enc || ct || tag`), or null on failure (fail closed).
+ */
+export const sealPasskeyReport = async ({
+	epk,
+	nonce,
+	rpId,
+	reason,
+}: {
+	epk: string;
+	nonce: string;
+	rpId: string;
+	reason: string;
+}): Promise<Uint8Array | null> => {
+	if (!nativeModule?.sealRefusalReport || !isPasskeyProviderPlatformSupported()) return null;
+	try {
+		const base64 = await nativeModule.sealRefusalReport(epk, nonce, rpId, reason);
+		if (!base64) return null;
+		const { Buffer } = require('buffer');
+		return new Uint8Array(Buffer.from(base64, 'base64'));
+	} catch {
+		return null;
 	}
 };

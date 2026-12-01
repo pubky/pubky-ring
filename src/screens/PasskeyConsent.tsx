@@ -66,9 +66,14 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 			finished.current = true;
 			activeAuth.current?.abort();
 			setState({ status: 'loading' });
-			refusePasskeyRequest({ requestId: props.requestId, envelope: props.envelope, reason }).then();
+			refusePasskeyRequest({
+				requestId: props.requestId,
+				envelope: props.envelope,
+				rpId: props.rpId,
+				reason,
+			}).then();
 		},
-		[props.envelope, props.requestId],
+		[props.envelope, props.requestId, props.rpId],
 	);
 
 	const authorize = useCallback(

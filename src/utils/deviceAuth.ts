@@ -109,8 +109,13 @@ export const authenticateDevice = async (reason: string, signal?: AbortSignal): 
 	}
 };
 
-export const requireDeviceAuthentication = async (reason: string, signal?: AbortSignal): Promise<void> => {
+export const requireDeviceAuthentication = async (reason: string, signal?: AbortSignal): Promise<boolean> => {
 	assertNotAborted(signal);
-	if (isDeviceAuthRequired()) await authenticateDevice(reason, signal);
+	let verified = false;
+	if (isDeviceAuthRequired()) {
+		await authenticateDevice(reason, signal);
+		verified = true;
+	}
 	assertNotAborted(signal);
+	return verified;
 };

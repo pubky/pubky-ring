@@ -8,6 +8,7 @@ import {
 	preparePasskeyRequest,
 } from '../src/passkey/request';
 import { performAuth } from '../src/utils/pubky';
+import { DeviceAuthError } from '../src/utils/deviceAuth';
 import { completePasskeyRequest } from '../src/passkey/native';
 
 const PUBKY = 'o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo';
@@ -29,6 +30,16 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 
 jest.mock('../src/utils/pubky', () => ({
 	performAuth: jest.fn(),
+}));
+
+jest.mock('../src/utils/deviceAuth', () => ({
+	DeviceAuthError: class MockDeviceAuthError extends Error {
+		code: string;
+		constructor(code: string) {
+			super(code);
+			this.code = code;
+		}
+	},
 }));
 
 jest.mock('../src/utils/authorizedGrants', () => ({
@@ -93,7 +104,10 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 			`pubkyauth://signin_grant?x=%2526cid%253Dpubky.app&caps=%2Fpub%2Fpubky.app%2F%3Arw` +
 			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
 		mockParseDeepLink.mockResolvedValue(ok(matchingRustDetails()));
-		mockPerformAuth.mockResolvedValue(ok('success'));
+		mockPerformAuth.mockImplementation(async ({ onDeviceAuthResult }: { onDeviceAuthResult?: (v: boolean) => void }) => {
+			onDeviceAuthResult?.(true);
+			return ok('success');
+		});
 
 		const cache = makeCache();
 		const prepared = await preparePasskeyRequest(
@@ -280,5 +294,158 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		if (res.isErr()) {
 			expect((res.error as PasskeyRequestRejection).code).toBe('invalid_link');
 		}
+	});
+
+	it('derives UV from the actual device-auth result rather than the setting (L1)', async () => {
+		const url =
+			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
+			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
+		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
+		mockPerformAuth.mockImplementationOnce(async ({ onDeviceAuthResult }: { onDeviceAuthResult?: (v: boolean) => void }) => {
+			onDeviceAuthResult?.(false);
+			return ok('success');
+		});
+
+		const cache = makeCache();
+		const prepared = await preparePasskeyRequest(
+			{
+				requestId: 'req-uv',
+				rpId: RP_ID,
+				originHost: RP_ID,
+				envelope: makeEnvelope64(url, 11),
+				pubky: PUBKY,
+			},
+			{ nowSeconds: NOW, cache },
+		);
+		expect(prepared.isOk()).toBe(true);
+		if (!prepared.isOk()) return;
+
+		const approved = await approvePasskeyRequest({
+			request: prepared.value,
+			dispatch: jest.fn(),
+			cache,
+		});
+		expect(approved.isOk()).toBe(true);
+		expect(mockComplete).toHaveBeenCalledWith({
+			requestId: 'req-uv',
+			pubky: PUBKY,
+			userVerified: false,
+		});
+	});
+
+	it('rejects oversized or wrong-prefix base64 envelopes before decoding (L2)', async () => {
+		const resBadPrefix = await preparePasskeyRequest(
+			{
+				requestId: 'req-l2a',
+				rpId: RP_ID,
+				originHost: RP_ID,
+				envelope: 'A'.repeat(100),
+				pubky: PUBKY,
+			},
+			{ nowSeconds: NOW, cache: makeCache() },
+		);
+		expect(resBadPrefix.isErr()).toBe(true);
+		if (resBadPrefix.isErr()) {
+			expect((resBadPrefix.error as PasskeyRequestRejection).code).toBe('malformed');
+		}
+
+		const resTooLarge = await preparePasskeyRequest(
+			{
+				requestId: 'req-l2b',
+				rpId: RP_ID,
+				originHost: RP_ID,
+				envelope: `UEtZV0Ex${'A'.repeat(6000)}`,
+				pubky: PUBKY,
+			},
+			{ nowSeconds: NOW, cache: makeCache() },
+		);
+		expect(resTooLarge.isErr()).toBe(true);
+		if (resTooLarge.isErr()) {
+			expect((resTooLarge.error as PasskeyRequestRejection).code).toBe('malformed');
+		}
+	});
+
+	it('atomically consumes the nonce before signing so concurrent approvals cannot double-sign (L3, L4)', async () => {
+		const url =
+			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
+			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
+		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
+		let releaseFirst!: () => void;
+		mockPerformAuth.mockImplementationOnce(
+			({ onDeviceAuthResult }: { onDeviceAuthResult?: (v: boolean) => void }) =>
+				new Promise(resolve => {
+					releaseFirst = () => {
+						onDeviceAuthResult?.(true);
+						resolve(ok('success'));
+					};
+				}),
+		);
+
+		const cache = makeCache();
+		const prepared = await preparePasskeyRequest(
+			{
+				requestId: 'req-race',
+				rpId: RP_ID,
+				originHost: RP_ID,
+				envelope: makeEnvelope64(url, 12),
+				pubky: PUBKY,
+			},
+			{ nowSeconds: NOW, cache },
+		);
+		expect(prepared.isOk()).toBe(true);
+		if (!prepared.isOk()) return;
+
+		const first = approvePasskeyRequest({ request: prepared.value, dispatch: jest.fn(), cache });
+		const second = await approvePasskeyRequest({ request: prepared.value, dispatch: jest.fn(), cache });
+
+		expect(second.isErr()).toBe(true);
+		if (second.isErr()) {
+			expect(second.error).toBeInstanceOf(PasskeyRequestRejection);
+			expect((second.error as PasskeyRequestRejection).code).toBe('replayed');
+		}
+		expect(mockPerformAuth).toHaveBeenCalledTimes(1);
+
+		releaseFirst();
+		await expect(first).resolves.toMatchObject({ value: 'success' });
+	});
+
+	it('releases the nonce only if device auth is cancelled strictly before signing (L3)', async () => {
+		const url =
+			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
+			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
+		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
+
+		const cache = makeCache();
+		const prepared = await preparePasskeyRequest(
+			{
+				requestId: 'req-cancel',
+				rpId: RP_ID,
+				originHost: RP_ID,
+				envelope: makeEnvelope64(url, 13),
+				pubky: PUBKY,
+			},
+			{ nowSeconds: NOW, cache },
+		);
+		expect(prepared.isOk()).toBe(true);
+		if (!prepared.isOk()) return;
+
+		// Cancelled during device auth (before onDeviceAuthResult) -> nonce released, retry works.
+		mockPerformAuth.mockResolvedValueOnce(err(new DeviceAuthError('cancelled')));
+		const cancelled = await approvePasskeyRequest({ request: prepared.value, dispatch: jest.fn(), cache });
+		expect(cancelled.isErr()).toBe(true);
+		expect(cache.has(prepared.value.envelope.nonce)).toBe(false);
+
+		// Cancelled AFTER device auth completed -> nonce stays consumed.
+		mockPerformAuth.mockImplementationOnce(async ({ onDeviceAuthResult }: { onDeviceAuthResult?: (v: boolean) => void }) => {
+			onDeviceAuthResult?.(true);
+			return err(new DeviceAuthError('cancelled'));
+		});
+		const abortedAfterAuth = await approvePasskeyRequest({
+			request: prepared.value,
+			dispatch: jest.fn(),
+			cache,
+		});
+		expect(abortedAfterAuth.isErr()).toBe(true);
+		expect(cache.has(prepared.value.envelope.nonce)).toBe(true);
 	});
 });

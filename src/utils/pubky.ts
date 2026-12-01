@@ -1180,12 +1180,14 @@ export const performAuth = async ({
 	dispatch,
 	approvedCapabilities,
 	signal,
+	onDeviceAuthResult,
 }: {
 	pubky?: string;
 	authUrl: string;
 	dispatch: Dispatch;
 	approvedCapabilities?: string;
 	signal?: AbortSignal;
+	onDeviceAuthResult?: (verified: boolean) => void;
 }): Promise<Result<string>> => {
 	const request = new AbortController();
 	const abort = (): void => request.abort();
@@ -1210,10 +1212,11 @@ export const performAuth = async ({
 	try {
 		if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
 		checkActive();
-		await requireDeviceAuthentication(
+		const deviceAuthVerified = await requireDeviceAuthentication(
 			i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }),
 			request.signal,
 		);
+		onDeviceAuthResult?.(deviceAuthVerified === true);
 		checkActive();
 		// The network deadline begins after the user completes the OS challenge.
 		timer = setTimeout(() => {

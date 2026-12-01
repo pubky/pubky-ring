@@ -15,10 +15,13 @@
 import { Buffer } from 'buffer';
 
 export const ENVELOPE_MAGIC = 'PKYWA1';
+export const ENVELOPE_MAGIC_BASE64_PREFIX = 'UEtZV0Ex';
 export const ENVELOPE_VERSION = 1;
 export const ENVELOPE_NONCE_LENGTH = 16;
 export const ENVELOPE_HEADER_LENGTH = 6 + 1 + 1 + 4 + ENVELOPE_NONCE_LENGTH + 2;
 export const ENVELOPE_MAX_URL_LENGTH = 4096;
+export const ENVELOPE_MIN_BASE64_LENGTH = 40;
+export const ENVELOPE_MAX_BASE64_LENGTH = 5504;
 
 export interface PubkyEnvelope {
 	version: number;
@@ -42,6 +45,12 @@ const utf8Decode = (bytes: Uint8Array): string => {
 
 export const hasEnvelopeMagic = (bytes: Uint8Array): boolean =>
 	bytes.length >= MAGIC_BYTES.length && MAGIC_BYTES.every((byte, i) => bytes[i] === byte);
+
+/** Cheaply checks magic and length bounds on a base64url envelope string before decoding. */
+export const hasEnvelopeBase64Prefix = (value: string): boolean =>
+	value.length >= ENVELOPE_MIN_BASE64_LENGTH &&
+	value.length <= ENVELOPE_MAX_BASE64_LENGTH &&
+	value.startsWith(ENVELOPE_MAGIC_BASE64_PREFIX);
 
 export const encodeEnvelope = ({ version = ENVELOPE_VERSION, flags = 0, exp, nonce, url }: Omit<PubkyEnvelope, 'version' | 'flags'> & Partial<Pick<PubkyEnvelope, 'version' | 'flags'>>): Uint8Array => {
 	if (nonce.length !== ENVELOPE_NONCE_LENGTH) {

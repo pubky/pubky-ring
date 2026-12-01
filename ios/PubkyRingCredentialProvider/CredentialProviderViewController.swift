@@ -173,7 +173,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         return refuse("unknown_pubky", envelope: envelopeBytes)
       }
       let now = UInt32(Date().timeIntervalSince1970)
-      switch PasskeyPolicy.validate(envelopeBytes: envelopeBytes, rpId: rpId, now: now, hasSeenNonce: PasskeyNonceCache.has) {
+      switch PasskeyPolicy.validate(
+        envelopeBytes: envelopeBytes, rpId: rpId, now: now, hasSeenNonce: { PasskeyNonceCache.has($0) })
+      {
       case .failure(let reason):
         refuse(reason.rawValue, envelope: envelopeBytes)
       case .success(let validated):
@@ -201,12 +203,16 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         model.capabilities = parsed.capabilities
         model.encryptionApproved = true
         model.showDetails = snapshot.alwaysShowAuthDetails ?? false
-        // Auto Auth is a development setting; it skips consent exactly as QR scanning does.
+        // Auto Auth is a development setting; release builds can never skip consent regardless of snapshot.
+        #if DEBUG
         if snapshot.autoAuth {
           approve()
         } else {
           showConsent()
         }
+        #else
+        showConsent()
+        #endif
       }
     }
   }
@@ -223,16 +229,19 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
   private func approve() {
     guard let pending, model.phase == .consent || model.phase == .loading, !isFinished else { return }
+    let envelope = pending.validated.envelope
+    // Record the nonce atomically before device auth or signing can run.
+    guard PasskeyNonceCache.tryConsume(envelope.nonce, until: envelope.exp) else {
+      return refuse("replayed", envelope: pending.envelopeBytes)
+    }
     model.phase = .authorising
     // Sign the exact capabilities shown on the consent sheet (already parsed from envelope.url).
     let capabilities = AuthCapability.serialise(model.approvedCapabilities)
     Task { @MainActor in
       do {
-        let envelope = pending.validated.envelope
         let userVerified = try await PasskeyApprover.approve(
           url: envelope.url, identity: pending.identity, capabilities: capabilities,
           requireDeviceAuth: pending.snapshot.requireDeviceAuth)
-        PasskeyNonceCache.remember(envelope.nonce, until: envelope.exp)
         let credentialId = PasskeyShared.credentialId(rpId: pending.rpId, pubky: pending.identity.pubky)
         let key = try CeremonyKeys.loadOrCreate(credentialId: credentialId)
         let authenticatorData = WebAuthnEncoding.authenticatorData(rpId: pending.rpId, userVerified: userVerified)
@@ -245,6 +254,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         isFinished = true
         extensionContext.completeAssertionRequest(using: credential) { _ in }
       } catch PasskeyApprover.Failure.deviceAuthFailed {
+        // Device auth failed strictly before signing; release so the user can retry on this sheet.
+        PasskeyNonceCache.release(envelope.nonce)
         showConsent()
       } catch PasskeyApprover.Failure.secretUnavailable {
         refuse("secret_unavailable", envelope: pending.envelopeBytes)

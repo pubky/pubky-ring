@@ -58,19 +58,24 @@ enum PasskeyApprover {
   /// Ring stores only the raw 64-hex signing secret in the passkey access group under
   /// "pubky-secret:<storeKey>". Mnemonics remain in Ring's private access group, which this
   /// extension has no entitlement to read.
-  /// Adopted identities live in the shared group under "<sourceApp>:<pubky>" (SharedPubky.m).
+  /// Adopted identities live in the shared group under "<sourceApp>:<pubky>" (SharedPubky.m)
+  /// and are validated identically to src/utils/sharedPubky.ts (64 lowercase hex + derived pubky match).
   static func secretKey(for identity: PasskeySnapshot.Identity) -> String? {
-    let raw: String?
     if let sourceApp = identity.sourceApp {
-      raw = readKeychain(
-        service: "pubky.shared.v1", account: "\(sourceApp):\(identity.pubky)",
-        group: PasskeyShared.sharedKeychainGroup)
-    } else {
-      raw = readKeychain(
-        service: PasskeyShared.pubkySecretService(for: identity.storeKey), account: nil,
-        group: PasskeyShared.passkeyKeychainGroup)
+      guard
+        let raw = readKeychain(
+          service: "pubky.shared.v1", account: "\(sourceApp):\(identity.pubky)",
+          group: PasskeyShared.sharedKeychainGroup),
+        PasskeyShared.isValidAdoptedSecretKey(raw, expectedPubky: identity.pubky)
+      else { return nil }
+      return raw
     }
-    guard let raw, PasskeyShared.isValidSecretKey(raw) else { return nil }
+    guard
+      let raw = readKeychain(
+        service: PasskeyShared.pubkySecretService(for: identity.storeKey), account: nil,
+        group: PasskeyShared.passkeyKeychainGroup),
+      PasskeyShared.isValidSecretKey(raw)
+    else { return nil }
     return raw
   }
 
@@ -89,24 +94,5 @@ enum PasskeyApprover {
       return nil
     }
     return String(data: data, encoding: .utf8)
-  }
-}
-
-/// Replay cache for envelope nonces, kept in the App Group until each envelope expires.
-enum PasskeyNonceCache {
-  static func has(_ nonce: Data) -> Bool {
-    entries()[Base64Url.encode(nonce)] != nil
-  }
-
-  static func remember(_ nonce: Data, until exp: UInt32) {
-    let now = UInt32(Date().timeIntervalSince1970)
-    var all = entries().filter { $0.value + PasskeyPolicy.clockSkewSeconds >= now }
-    all[Base64Url.encode(nonce)] = exp
-    PasskeyShared.defaults?.set(all.mapValues { NSNumber(value: $0) }, forKey: PasskeyShared.seenNoncesKey)
-  }
-
-  private static func entries() -> [String: UInt32] {
-    let raw = PasskeyShared.defaults?.dictionary(forKey: PasskeyShared.seenNoncesKey) ?? [:]
-    return raw.compactMapValues { ($0 as? NSNumber)?.uint32Value }
   }
 }

@@ -35,6 +35,72 @@ enum PasskeyShared {
     }
   }
 
+  /// Adopted secrets from pubky.shared.v1 must match src/utils/sharedPubky.ts (/^[0-9a-f]{64}$/).
+  static func isValidLowercaseSecretKey(_ value: String) -> Bool {
+    value.utf8.count == 64 && value.utf8.allSatisfy { byte in
+      (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x66)
+    }
+  }
+
+  private static let z32Alphabet = Array("ybndrfg8ejkmcpqxot1uwisza345h769".utf8)
+
+  private static func hexDecode(_ hex: String) -> Data? {
+    let bytes = Array(hex.utf8)
+    guard bytes.count % 2 == 0 else { return nil }
+    var out = Data()
+    out.reserveCapacity(bytes.count / 2)
+    func nibble(_ b: UInt8) -> UInt8? {
+      switch b {
+      case 0x30...0x39: return b - 0x30
+      case 0x41...0x46: return b - 0x41 + 10
+      case 0x61...0x66: return b - 0x61 + 10
+      default: return nil
+      }
+    }
+    var i = 0
+    while i < bytes.count {
+      guard let hi = nibble(bytes[i]), let lo = nibble(bytes[i + 1]) else { return nil }
+      out.append((hi << 4) | lo)
+      i += 2
+    }
+    return out
+  }
+
+  static func z32Encode(_ data: Data) -> String {
+    var out: [UInt8] = []
+    out.reserveCapacity((data.count * 8 + 4) / 5)
+    var bits = 0
+    var value = 0
+    for byte in data {
+      value = (value << 8) | Int(byte)
+      bits += 8
+      while bits >= 5 {
+        bits -= 5
+        out.append(z32Alphabet[(value >> bits) & 0x1F])
+      }
+    }
+    if bits > 0 {
+      out.append(z32Alphabet[(value << (5 - bits)) & 0x1F])
+    }
+    return String(decoding: out, as: UTF8.self)
+  }
+
+  /// Derives the canonical z-base-32 Ed25519 public key from a 64-hex secret key.
+  static func derivePubky(fromSecretKeyHex secretKeyHex: String) -> String? {
+    guard isValidSecretKey(secretKeyHex),
+      let seed = hexDecode(secretKeyHex),
+      let privateKey = try? Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+    else { return nil }
+    return z32Encode(privateKey.publicKey.rawRepresentation)
+  }
+
+  /// Defence-in-depth parity with src/utils/sharedPubky.ts getExternalSecretKey:
+  /// requires 64 lowercase hex characters and confirms the derived public key matches expectedPubky.
+  static func isValidAdoptedSecretKey(_ value: String, expectedPubky: String) -> Bool {
+    guard isValidLowercaseSecretKey(value) else { return false }
+    return derivePubky(fromSecretKeyHex: value) == expectedPubky
+  }
+
   /// Cross-app group shared with Bitkit (see SharedPubky.m).
   static var sharedKeychainGroup: String { "\(appIdentifierPrefix)pubky.shared" }
 
@@ -99,5 +165,68 @@ struct PasskeySnapshot: Decodable {
 
   func identity(for pubky: String) -> Identity? {
     identities.first { $0.pubky == pubky }
+  }
+}
+
+/// Replay cache for envelope nonces, kept in the App Group until each envelope expires.
+/// Accesses are serialised with an NSLock so check-and-insert (tryConsume) is atomic before signing.
+enum PasskeyNonceCache {
+  private static let lock = NSLock()
+
+  static func has(
+    _ nonce: Data, now: UInt32 = UInt32(Date().timeIntervalSince1970), defaults: UserDefaults? = PasskeyShared.defaults
+  ) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    let key = Base64Url.encode(nonce)
+    guard let exp = entries(from: defaults)[key] else { return false }
+    return UInt64(exp) + UInt64(PasskeyPolicy.clockSkewSeconds) >= UInt64(now)
+  }
+
+  static func remember(
+    _ nonce: Data, until exp: UInt32, now: UInt32 = UInt32(Date().timeIntervalSince1970),
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) {
+    lock.lock()
+    defer { lock.unlock() }
+    var all = prunedEntries(now: now, defaults: defaults)
+    all[Base64Url.encode(nonce)] = exp
+    defaults?.set(all.mapValues { NSNumber(value: $0) }, forKey: PasskeyShared.seenNoncesKey)
+  }
+
+  /// Atomically checks and records a nonce before signing. Returns false if already seen.
+  static func tryConsume(
+    _ nonce: Data, until exp: UInt32, now: UInt32 = UInt32(Date().timeIntervalSince1970),
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    var all = prunedEntries(now: now, defaults: defaults)
+    let key = Base64Url.encode(nonce)
+    guard all[key] == nil else { return false }
+    all[key] = exp
+    defaults?.set(all.mapValues { NSNumber(value: $0) }, forKey: PasskeyShared.seenNoncesKey)
+    return true
+  }
+
+  /// Releases a reserved nonce when device auth fails strictly before signing can start.
+  static func release(
+    _ nonce: Data, now: UInt32 = UInt32(Date().timeIntervalSince1970), defaults: UserDefaults? = PasskeyShared.defaults
+  ) {
+    lock.lock()
+    defer { lock.unlock() }
+    var all = prunedEntries(now: now, defaults: defaults)
+    let key = Base64Url.encode(nonce)
+    guard all.removeValue(forKey: key) != nil else { return }
+    defaults?.set(all.mapValues { NSNumber(value: $0) }, forKey: PasskeyShared.seenNoncesKey)
+  }
+
+  private static func prunedEntries(now: UInt32, defaults: UserDefaults?) -> [String: UInt32] {
+    entries(from: defaults).filter { UInt64($0.value) + UInt64(PasskeyPolicy.clockSkewSeconds) >= UInt64(now) }
+  }
+
+  private static func entries(from defaults: UserDefaults?) -> [String: UInt32] {
+    let raw = defaults?.dictionary(forKey: PasskeyShared.seenNoncesKey) ?? [:]
+    return raw.compactMapValues { ($0 as? NSNumber)?.uint32Value }
   }
 }

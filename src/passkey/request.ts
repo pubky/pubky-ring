@@ -4,13 +4,13 @@ import { parseDeepLink } from '@synonymdev/react-native-pubky';
 import type { PubkyAuthDetails, PubkyDeepLinkDetails } from '@synonymdev/react-native-pubky';
 import { createMMKV } from 'react-native-mmkv';
 import { expectedSignerOfUrl, isExpectedSigner } from '../utils/expectedSigner';
+import { DeviceAuthError } from '../utils/deviceAuth';
 import { performAuth } from '../utils/pubky';
 import { getAuthorizedGrantCountFromStore, getStore } from '../utils/store-helpers';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants';
 import { getAuthorizablePubkys } from '../store/selectors/pubkySelectors';
-import { getRequireDeviceAuth } from '../store/selectors/settingsSelectors';
 import type { ConfirmAuthPayload } from '../sheets/types';
-import { base64UrlDecode, PubkyEnvelope } from './envelope';
+import { base64UrlDecode, hasEnvelopeBase64Prefix, PubkyEnvelope } from './envelope';
 import {
 	canonicaliseRelay,
 	isClientIdAllowed,
@@ -93,6 +93,9 @@ export const preparePasskeyRequest = async (
 	const fail = (code: PasskeyRequestError): Result<PreparedPasskeyRequest> => err(new PasskeyRequestRejection(code));
 	if (props.refusal) return fail(props.refusal);
 
+	if (!hasEnvelopeBase64Prefix(props.envelope)) {
+		return fail('malformed');
+	}
 	let envelopeBytes: Uint8Array;
 	try {
 		envelopeBytes = base64UrlDecode(props.envelope);
@@ -173,17 +176,30 @@ export const approvePasskeyRequest = async ({
 	signal?: AbortSignal;
 	cache?: NonceCache;
 }): Promise<Result<string>> => {
-	if (cache.has(request.envelope.nonce)) return err('replayed');
+	if (!cache.tryConsume(request.envelope.nonce, request.envelope.exp)) {
+		return err(new PasskeyRequestRejection('replayed'));
+	}
 	const currentCount = getAuthorizedGrantCountFromStore(request.storeKey);
+	let deviceAuthCompleted = false;
+	let userVerified = false;
 	const res = await performAuth({
 		pubky: request.storeKey,
 		authUrl: request.envelope.url,
 		dispatch,
 		approvedCapabilities,
 		signal,
+		onDeviceAuthResult: verified => {
+			deviceAuthCompleted = true;
+			userVerified = verified === true;
+		},
 	});
-	if (res.isErr()) return res;
-	cache.remember(request.envelope.nonce, request.envelope.exp);
+	if (res.isErr()) {
+		// Release only if device auth was cancelled strictly before signing could begin.
+		if (!deviceAuthCompleted && res.error instanceof DeviceAuthError && res.error.code === 'cancelled') {
+			cache.release(request.envelope.nonce);
+		}
+		return res;
+	}
 	syncAuthorizedGrantsAfterAuth({
 		pubky: request.storeKey,
 		dispatch,
@@ -193,7 +209,7 @@ export const approvePasskeyRequest = async ({
 	const completed = await completePasskeyRequest({
 		requestId: request.requestId,
 		pubky: request.pubky,
-		userVerified: getRequireDeviceAuth(getStore()),
+		userVerified,
 	});
 	return completed ? ok('success') : err('complete_failed');
 };

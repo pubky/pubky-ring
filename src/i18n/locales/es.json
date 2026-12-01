@@ -550,6 +550,11 @@
 			"title": "Passkeys de Pubky Ring",
 			"message": "Pubky Ring ya puede iniciar sesión en sitios Pubky desde la hoja de passkeys. Abre Pubky Ring una vez para que pueda mostrar tus pubkys aquí."
 		},
+		"register": {
+			"title": "Añadir sitio a Pubky Ring",
+			"message": "¿Permitir que este sitio muestre tu identidad de Pubky Ring en la hoja de passkeys?",
+			"swipeToConfirm": "Desliza para añadir sitio"
+		},
 		"settings": {
 			"title": "INICIO DE SESIÓN CON PASSKEY",
 			"description": "Inicia sesión en sitios Pubky desde la hoja de passkeys del navegador. Activa Pubky Ring como proveedor de passkeys.",

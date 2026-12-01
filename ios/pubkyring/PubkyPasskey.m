@@ -9,6 +9,8 @@
 static NSString *const kSnapshotFileName = @"passkey_snapshot.json";
 static NSString *const kRegisteredRpIdsKey = @"passkey.registeredRpIds";
 static NSString *const kErrorDomain = @"pubky_passkey";
+static const NSUInteger kMaxRegisteredRpIdsPerPubky = 20;
+static const NSTimeInterval kRegisteredRpIdLifetimeSeconds = 90.0 * 24.0 * 60.0 * 60.0;
 
 static NSString *AppGroup(void)
 {
@@ -105,8 +107,43 @@ RCT_EXPORT_METHOD(writeSnapshot:(NSString *)json
       ? identity[@"name"]
       : ShortPubky(pubky);
     NSMutableOrderedSet<NSString *> *rpIds = [NSMutableOrderedSet orderedSetWithArray:knownRpIds];
-    NSArray *extra = [registered[pubky] isKindOfClass:[NSArray class]] ? registered[pubky] : @[];
-    [rpIds addObjectsFromArray:extra];
+    id rawRegistered = registered[pubky];
+    if ([rawRegistered isKindOfClass:[NSDictionary class]]) {
+      NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+      NSTimeInterval cutoff = now - kRegisteredRpIdLifetimeSeconds;
+      NSDictionary *dict = (NSDictionary *)rawRegistered;
+      NSMutableArray<NSString *> *validKeys = [NSMutableArray array];
+      for (id key in dict) {
+        id tsObj = dict[key];
+        if ([key isKindOfClass:[NSString class]] && [tsObj isKindOfClass:[NSNumber class]]) {
+          NSTimeInterval ts = [tsObj doubleValue];
+          if (ts >= cutoff && ts <= now + 86400.0) {
+            [validKeys addObject:(NSString *)key];
+          }
+        }
+      }
+      [validKeys sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        double ta = [dict[a] doubleValue];
+        double tb = [dict[b] doubleValue];
+        if (ta != tb) {
+          return ta > tb ? NSOrderedAscending : NSOrderedDescending;
+        }
+        return [a compare:b];
+      }];
+      NSUInteger count = MIN(validKeys.count, kMaxRegisteredRpIdsPerPubky);
+      for (NSUInteger i = 0; i < count; i++) {
+        [rpIds addObject:validKeys[i]];
+      }
+    } else if ([rawRegistered isKindOfClass:[NSArray class]]) {
+      NSArray *legacy = (NSArray *)rawRegistered;
+      NSUInteger count = MIN(legacy.count, kMaxRegisteredRpIdsPerPubky);
+      for (NSUInteger i = 0; i < count; i++) {
+        id item = legacy[i];
+        if ([item isKindOfClass:[NSString class]]) {
+          [rpIds addObject:(NSString *)item];
+        }
+      }
+    }
     for (NSString *rpId in rpIds) {
       if (![rpId isKindOfClass:[NSString class]]) {
         continue;

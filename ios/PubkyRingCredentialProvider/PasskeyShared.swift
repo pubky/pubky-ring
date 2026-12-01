@@ -17,8 +17,23 @@ enum PasskeyShared {
     Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String ?? ""
   }
 
-  /// Ring's own keychain items (react-native-keychain writes to the first entry of keychain-access-groups).
-  static var ringKeychainGroup: String { "\(appIdentifierPrefix)app.pubkyring" }
+  /// Secret-only keychain group shared between Ring and the credential provider extension.
+  /// Holds only per-pubky signing secrets ("pubky-secret:<storeKey>") and ceremony keys;
+  /// mnemonics and session secrets stay in Ring's private group, which the extension cannot access.
+  static var passkeyKeychainGroup: String { "\(appIdentifierPrefix)app.pubkyring.passkey" }
+
+  /// Keychain service name for a Ring-owned pubky's signing secret key.
+  static func pubkySecretService(for storeKey: String) -> String { "pubky-secret:\(storeKey)" }
+
+  /// Pubky Ed25519 secret keys are 32 bytes encoded as 64 ASCII hex characters.
+  /// Rejects legacy JSON payloads containing mnemonics or any malformed data.
+  static func isValidSecretKey(_ value: String) -> Bool {
+    value.utf8.count == 64 && value.utf8.allSatisfy { byte in
+      (byte >= 0x30 && byte <= 0x39)
+        || (byte >= 0x41 && byte <= 0x46)
+        || (byte >= 0x61 && byte <= 0x66)
+    }
+  }
 
   /// Cross-app group shared with Bitkit (see SharedPubky.m).
   static var sharedKeychainGroup: String { "\(appIdentifierPrefix)pubky.shared" }

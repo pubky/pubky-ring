@@ -289,5 +289,13 @@ check("sheet drag springs back short of a quarter", !RingSheetDrag.shouldDismiss
 check("sheet drag dismisses on a fling", RingSheetDrag.shouldDismiss(translationY: 40, velocityY: 1200, height: 800))
 check("sheet drag ignores an upward fling", !RingSheetDrag.shouldDismiss(translationY: 0, velocityY: 1200, height: 800))
 
+check("passkey keychain group is isolated from ring private group", PasskeyShared.passkeyKeychainGroup.hasSuffix("app.pubkyring.passkey"))
+check("pubkySecretService uses pubky-secret prefix", PasskeyShared.pubkySecretService(for: "pk123") == "pubky-secret:pk123")
+check("isValidSecretKey accepts 64-char hex (mixed case)", PasskeyShared.isValidSecretKey(String(repeating: "0aBcDeF9", count: 8)))
+check("isValidSecretKey rejects legacy JSON containing mnemonic", !PasskeyShared.isValidSecretKey("{\"secretKey\":\"\(String(repeating: "a", count: 64))\",\"mnemonic\":\"abandon\"}"))
+check("isValidSecretKey rejects short or long values", !PasskeyShared.isValidSecretKey(String(repeating: "a", count: 63)) && !PasskeyShared.isValidSecretKey(String(repeating: "a", count: 65)))
+check("isValidSecretKey rejects non-hex characters", !PasskeyShared.isValidSecretKey(String(repeating: "g", count: 64)))
+check("isValidSecretKey rejects whitespace-padded hex", !PasskeyShared.isValidSecretKey(" " + String(repeating: "a", count: 63)))
+
 print(failures == 0 ? "all checks passed" : "\(failures) checks failed")
 exit(failures == 0 ? 0 : 1)

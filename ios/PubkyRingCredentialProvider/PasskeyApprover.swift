@@ -55,7 +55,9 @@ enum PasskeyApprover {
     return userVerified
   }
 
-  /// Ring stores `{secretKey, mnemonic}` JSON (older installs: the bare secret) under service = pubky.
+  /// Ring stores only the raw 64-hex signing secret in the passkey access group under
+  /// "pubky-secret:<storeKey>". Mnemonics remain in Ring's private access group, which this
+  /// extension has no entitlement to read.
   /// Adopted identities live in the shared group under "<sourceApp>:<pubky>" (SharedPubky.m).
   static func secretKey(for identity: PasskeySnapshot.Identity) -> String? {
     let raw: String?
@@ -64,14 +66,11 @@ enum PasskeyApprover {
         service: "pubky.shared.v1", account: "\(sourceApp):\(identity.pubky)",
         group: PasskeyShared.sharedKeychainGroup)
     } else {
-      raw = readKeychain(service: identity.storeKey, account: nil, group: PasskeyShared.ringKeychainGroup)
+      raw = readKeychain(
+        service: PasskeyShared.pubkySecretService(for: identity.storeKey), account: nil,
+        group: PasskeyShared.passkeyKeychainGroup)
     }
-    guard let raw, !raw.isEmpty else { return nil }
-    if let data = raw.data(using: .utf8),
-      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-    {
-      return json["secretKey"] as? String
-    }
+    guard let raw, PasskeyShared.isValidSecretKey(raw) else { return nil }
     return raw
   }
 
@@ -80,6 +79,7 @@ enum PasskeyApprover {
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
       kSecAttrAccessGroup as String: group,
+      kSecAttrSynchronizable as String: false,
       kSecReturnData as String: true,
       kSecMatchLimit as String: kSecMatchLimitOne,
     ]

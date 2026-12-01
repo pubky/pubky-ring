@@ -12,12 +12,14 @@ RCT_EXPORT_MODULE();
   NSBundle *bundle = NSBundle.mainBundle;
   NSString *version = [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
   NSString *buildNumber = [bundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
-  NSString *applicationId = bundle.bundleIdentifier;
+  NSString *applicationId = bundle.bundleIdentifier ?: @"";
+  NSString *appIdentifierPrefix = [bundle objectForInfoDictionaryKey:@"AppIdentifierPrefix"] ?: @"";
 
   return @{
     @"version": version,
     @"buildNumber": buildNumber,
-    @"applicationId": applicationId
+    @"applicationId": applicationId,
+    @"appIdentifierPrefix": appIdentifierPrefix
   };
 }
 

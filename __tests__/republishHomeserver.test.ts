@@ -1,7 +1,7 @@
 import { ok, err } from '@synonymdev/result';
 import { republishHomeserver as nativeRepublishHomeserver } from '@synonymdev/react-native-pubky';
 import { republishAllHomeserverRecords } from '../src/utils/pubky';
-import { getKeychainValue } from '../src/utils/keychain';
+import { getPubkySigningSecret } from '../src/utils/keychain';
 import { setHomeserver } from '../src/store/slices/pubkysSlice';
 import { EBackupPreference, TPubkys } from '../src/types/pubky';
 
@@ -21,7 +21,7 @@ jest.mock('../src/i18n', () => ({
 
 jest.mock('../src/utils/keychain', () => ({
 	__esModule: true,
-	getKeychainValue: jest.fn(),
+	getPubkySigningSecret: jest.fn(),
 }));
 
 jest.mock('../src/utils/helpers.ts', () => ({
@@ -55,7 +55,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 const nativeRepublishHomeserverMock = nativeRepublishHomeserver as jest.MockedFunction<
 	typeof nativeRepublishHomeserver
 >;
-const getKeychainValueMock = getKeychainValue as jest.MockedFunction<typeof getKeychainValue>;
+const getPubkySigningSecretMock = getPubkySigningSecret as jest.MockedFunction<typeof getPubkySigningSecret>;
 
 const createPubkys = (): TPubkys => ({
 	pubkyOne: {
@@ -97,9 +97,7 @@ describe('republishAllHomeserverRecords', () => {
 		jest.clearAllMocks();
 		jest.spyOn(console, 'log').mockImplementation(() => undefined);
 		jest.spyOn(console, 'error').mockImplementation(() => undefined);
-		getKeychainValueMock.mockImplementation(async ({ key }) =>
-			ok(JSON.stringify({ secretKey: `${key}-secret`, mnemonic: '' })),
-		);
+		getPubkySigningSecretMock.mockImplementation(async pubky => ok(`${pubky}-secret`));
 		nativeRepublishHomeserverMock.mockResolvedValue(ok('Homeserver republished successfully'));
 	});
 

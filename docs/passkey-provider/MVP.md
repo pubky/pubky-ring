@@ -236,6 +236,7 @@ Steps:
 Notes:
 
 - Identities adopted from Bitkit live in the `pubky.shared` keychain group under Synonym's team, so a build signed with another team cannot read them. Use identities created in Ring.
+- The extension only has access to the secret-only `$(AppIdentifierPrefix)app.pubkyring.passkey` keychain group (plus `pubky.shared` for adopted keys). Recovery phrases and session secrets stay in Ring's private `$(AppIdentifierPrefix)app.pubkyring` group. All Ring keychain items use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and are not synchronised or backed up, so **iCloud or device backup restores will not recover keys** — users must keep their recovery phrase or encrypted backup file. After upgrading an existing iOS install, open the Ring app once while unlocked so Ring migrates legacy entries before using the passkey extension.
 - The extension's protocol code can be checked without Xcode: `scripts/passkey/swift-vector-check/run.sh` (Swift 5.9 or later; it uses swift-crypto in place of CryptoKit). It also checks the sheet's strings, summaries, icon paths and avatar geometry.
 
 ## Demo on Vercel Hobby

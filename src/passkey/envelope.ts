@@ -35,12 +35,69 @@ const MAGIC_BYTES = new Uint8Array([...ENVELOPE_MAGIC].map(char => char.charCode
 
 const utf8Encode = (value: string): Uint8Array => new Uint8Array(Buffer.from(value, 'utf8'));
 
+/** Strict RFC 3629 UTF-8 byte validator (matches Swift's String(data:encoding:.utf8)). */
+const isValidUtf8 = (bytes: Uint8Array): boolean => {
+	let i = 0;
+	while (i < bytes.length) {
+		const b0 = bytes[i];
+		if (b0 <= 0x7f) {
+			i += 1;
+		} else if (b0 >= 0xc2 && b0 <= 0xdf) {
+			if (i + 1 >= bytes.length) return false;
+			const b1 = bytes[i + 1];
+			if (b1 < 0x80 || b1 > 0xbf) return false;
+			i += 2;
+		} else if (b0 === 0xe0) {
+			if (i + 2 >= bytes.length) return false;
+			const b1 = bytes[i + 1];
+			const b2 = bytes[i + 2];
+			if (b1 < 0xa0 || b1 > 0xbf || b2 < 0x80 || b2 > 0xbf) return false;
+			i += 3;
+		} else if ((b0 >= 0xe1 && b0 <= 0xec) || (b0 >= 0xee && b0 <= 0xef)) {
+			if (i + 2 >= bytes.length) return false;
+			const b1 = bytes[i + 1];
+			const b2 = bytes[i + 2];
+			if (b1 < 0x80 || b1 > 0xbf || b2 < 0x80 || b2 > 0xbf) return false;
+			i += 3;
+		} else if (b0 === 0xed) {
+			if (i + 2 >= bytes.length) return false;
+			const b1 = bytes[i + 1];
+			const b2 = bytes[i + 2];
+			if (b1 < 0x80 || b1 > 0x9f || b2 < 0x80 || b2 > 0xbf) return false;
+			i += 3;
+		} else if (b0 === 0xf0) {
+			if (i + 3 >= bytes.length) return false;
+			const b1 = bytes[i + 1];
+			const b2 = bytes[i + 2];
+			const b3 = bytes[i + 3];
+			if (b1 < 0x90 || b1 > 0xbf || b2 < 0x80 || b2 > 0xbf || b3 < 0x80 || b3 > 0xbf) return false;
+			i += 4;
+		} else if (b0 >= 0xf1 && b0 <= 0xf3) {
+			if (i + 3 >= bytes.length) return false;
+			const b1 = bytes[i + 1];
+			const b2 = bytes[i + 2];
+			const b3 = bytes[i + 3];
+			if (b1 < 0x80 || b1 > 0xbf || b2 < 0x80 || b2 > 0xbf || b3 < 0x80 || b3 > 0xbf) return false;
+			i += 4;
+		} else if (b0 === 0xf4) {
+			if (i + 3 >= bytes.length) return false;
+			const b1 = bytes[i + 1];
+			const b2 = bytes[i + 2];
+			const b3 = bytes[i + 3];
+			if (b1 < 0x80 || b1 > 0x8f || b2 < 0x80 || b2 > 0xbf || b3 < 0x80 || b3 > 0xbf) return false;
+			i += 4;
+		} else {
+			return false;
+		}
+	}
+	return true;
+};
+
 const utf8Decode = (bytes: Uint8Array): string => {
-	const text = Buffer.from(bytes).toString('utf8');
-	if (Buffer.byteLength(text, 'utf8') !== bytes.length) {
+	if (!isValidUtf8(bytes)) {
 		throw new Error('Envelope URL is not valid UTF-8');
 	}
-	return text;
+	return Buffer.from(bytes).toString('utf8');
 };
 
 export const hasEnvelopeMagic = (bytes: Uint8Array): boolean =>

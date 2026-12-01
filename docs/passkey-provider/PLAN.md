@@ -902,7 +902,17 @@ James answered decisions 1, 4, 5, 8 and 11. The MVP uses the recommended option 
 10. **Long term. Default:** treat Design A as the MVP design, and decide on Design C after real-device results.
 11. **Signing identity. Answered:** never use Synonym's team `KYH47R284B` for this work. The team ID, bundle IDs, keychain group and App Group come from `ios/Config/Signing.xcconfig`, with placeholders James fills in. `SharedPubky.m` reads its access group from `Info.plist` instead of hard-coding it.
 
-## 15. References
+## 15. Threat model and platform assumptions
+
+See [MVP.md](MVP.md#threat-model-and-platform-assumptions) for the full operational details. Key security assumptions and trade-offs:
+
+- **iOS `rpId` binding:** iOS does not expose a browser allowlist or `getOrigin` check to Credential Provider extensions; Ring relies on OS-enforced `rpId` binding (WebKit for web origins, Associated Domains `webcredentials` for native apps).
+- **Android origin binding:** Ring verifies the calling browser via `CallingAppInfo.getOrigin(privilegedAllowlist)` against Google's privileged browser allowlist (`assets/passkey_privileged_browsers.json`) and enforces `originHost == rpId` plus `cid == rpId`.
+- **Encrypted refusal reports:** v2 reports are sealed to the request's X25519 `epk` using RFC 9180 HPKE Base mode (`DHKEM(X25519, HKDF-SHA256)`, `HKDF-SHA256`, `AES-256-GCM`) with `info` domain separation and `aad` binding `(nonce, rpId)`, sent fire-and-forget after cancelling the ceremony. Encryption hides refusal reasons from the relay and other providers, but **cannot prevent forgery** because `epk` is public in the envelope; `pubky-app` must treat reports strictly as untrusted UX hints, never as an authentication signal.
+- **Device-only key storage and recovery impact:** iOS stores per-pubky signing secrets in a dedicated secret-only keychain group (`app.pubkyring.passkey`, isolating mnemonics in Ring's private group) with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and `kSecAttrSynchronizable = false`; Android sets `android:allowBackup="false"` with explicit backup/transfer exclusion rules. Device or cloud backups will not restore keys — users must retain their recovery phrase or encrypted backup file.
+- **Platform asymmetries:** iOS `authenticatorData` sets `BE=1, BS=1` (required by Apple's passkey APIs) while Android sets `0/0`; iOS ceremony keys live in the Secure Enclave while Android prefers StrongBox and falls back to TEE/Keystore ES256; Ring bundles `pubky-common` 0.16.1 while `pubky-app` uses SDK 0.18.0 (compensated by strict TS/Swift parsing and Rust JSON verification); `PASSKEY_KNOWN_RP_IDS` currently includes `staging.pubky.app` alongside `pubky.app` in production builds (confirm before launch).
+
+## 16. References
 
 Pubky:
 

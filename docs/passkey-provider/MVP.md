@@ -33,7 +33,7 @@ git push -u origin cursor/ring-passkey-signin-d16a
 
 Alternatively, install the Cursor GitHub app on `catch-21/pubky-app` so a later run can push it.
 
-The six commits are:
+The seven commits are:
 
 1. Upgrade `@synonymdev/pubky` to 0.18.0.
 2. Passkey sign-in: `src/libs/passkey/` (envelope, mailbox, WebAuthn request), `AuthController.getPasskeyAuthUrl()`, a `passkey` option on the grant flow (`af=v1`), and the `usePasskeyAuth` hook.
@@ -41,6 +41,7 @@ The six commits are:
 4. `/passkey-spike`: a device test page, not served when `PUBKY_RUNTIME_ENV=production`.
 5. `/.well-known/pubky-auth.json`, `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` route handlers.
 6. The grant uses the app's own client ID, and the passkey path is offered only where that client ID is the page's host.
+7. Encrypted refusal reports (`src/libs/passkey/report.ts`, `GrantFlowService`, `usePasskeyAuth`): extracts `approval_key_secret` in memory from the grant flow, decrypts v2 HPKE refusal reports via WebCrypto, rejects plaintext/tampered payloads, and surfaces decrypted reasons strictly as untrusted UX hints (toast wording only).
 
 ## How a sign-in runs
 
@@ -61,14 +62,17 @@ The six commits are:
 
 Both platforms show the same sheet as ConfirmAuth's Authorize sheet, always in the dark theme:
 
-- **Basic view:** the request summary and the identity pill. A Show Details button opens the rest, unless the user turned on "always show details" in Ring.
+- **Basic view:** the request summary, the Requesting Site card with the verified `rpId` and verified shield (always visible before swiping), an expected-identity banner whenever `spk` is present, and the identity pill. A Show Details button opens the rest, unless the user turned on "always show details" in Ring.
 - **Details view:**
-  - a Requesting Site card with the rpId that the browser (Android) or iOS verified;
+  - the same verified Requesting Site card (`rpId` verified by the browser on Android or by iOS) and expected-identity banner when `spk` is present;
   - the permission paths, or the identity check when no paths are requested;
   - the encryption switch, when encrypted paths are requested;
   - the relay that the request actually uses.
-- **Approval:** swipe to authorise. The assertion goes back as soon as the grant is posted, with no success state, because the page signs in straight away. ConfirmAuth keeps its success state.
-- **Cancel:** there is no Deny button. Dragging the sheet down cancels with the platform's cancellation error (`NotAllowedError` on the page):
+- **Tapjacking protection (Android):** `PasskeyConsentActivity` enables `window.setHideOverlayWindows(true)` (with `HIDE_OVERLAY_WINDOWS`), applies `filterTouchesWhenObscured` across the activity window and controls, and blocks touches flagged `FLAG_WINDOW_IS_OBSCURED` or `FLAG_WINDOW_IS_PARTIALLY_OBSCURED`.
+- **Expected signer (`spk`):** both platforms strictly validate `spk` (unique canonical 52-character z-base-32 pubky), refuse if Ring does not hold that key (`unknown_pubky`) or another key was selected (`expected_signer_mismatch`), and display the expected-identity banner on both basic and details views.
+- **Registration confirmation (iOS):** `prepareInterface(forPasskeyRegistration:)` displays a Ring confirmation sheet (`.registering` phase with the verified `rpId`, target identity pill, 60-second timeout, Cancel button, and swipe-to-confirm) before creating a ceremony key or registering the `rpId`. Registered `rpId`s are also capped at 20 per pubky and expire after 90 days.
+- **Approval:** swipe to authorise. The nonce is recorded atomically before device auth and signing (released only if device auth fails/cancels before signing begins). The WebAuthn `UV` flag reflects the actual device-auth result, never a static setting. The assertion goes back as soon as the grant is posted, with no success state, because the page signs in straight away. ConfirmAuth keeps its success state.
+- **Cancel:** there is no Deny button on assertion consent. Dragging the sheet down cancels with the platform's cancellation error (`NotAllowedError` on the page):
   - The sheet follows the finger and closes past a quarter of its height or on a fling, otherwise it springs back.
   - The basic view never scrolls, so a drag anywhere on it works. The details view scrolls when it has to, and closes only once it is scrolled to the top.
   - Only a mostly downward drag counts, so the horizontal swipe to authorise does not conflict with it.
@@ -78,16 +82,16 @@ Both platforms show the same sheet as ConfirmAuth's Authorize sheet, always in t
 - **Refusals** end the request at once, with no error screen. See [Refusals](#refusals).
 - **Pubky picker:**
   - Android lists one passkey entry per pubky, so no picker is needed.
-  - On iOS, the identity route arrives with the pubky that iOS chose. Only the list route (`prepareCredentialList`) with more than one pubky shows a picker, which keeps its Cancel button.
+  - On iOS, the identity route arrives with the pubky that iOS chose. Only the list route (`prepareCredentialList`) with more than one pubky shows a picker, which displays the verified `rpId` card and keeps its Cancel button.
 
 The iOS sheet is SwiftUI: `RingTheme.swift` and `RingComponents.swift` port Ring's colours, text styles, cards, buttons, identity pill, avatar, timer and swipe control.
 
 - The extension bundles Inter Tight (Regular, Medium, SemiBold and Bold), `shield.png` and Ring's `en.json` and `es.json`. It picks the language as the app does (English or Spanish, otherwise English).
-- The snapshot now also carries each pubky's display name and the "always show details" setting.
+- The snapshot carries each pubky's display name and the "always show details" setting. In release builds the iOS extension also guards `autoAuth` behind `#if DEBUG` so consent can never be skipped regardless of snapshot contents.
 
 ## Refusals
 
-Ring refuses, among others: a browser that is not on Google's privileged allowlist (`browser_not_allowed`, Android), an origin host other than the rpId (`origin_mismatch`, Android), a `cid` other than the rpId (`client_id_mismatch`), an expired, too long-lived, replayed or unsupported request, an unknown pubky, and a failed approval after the swipe (`approval_failed`, or `secret_unavailable` on iOS).
+Ring refuses, among others: a browser that is not on Google's privileged allowlist (`browser_not_allowed`, Android), an origin host other than the rpId (`origin_mismatch`, Android), a `cid` other than the rpId (`client_id_mismatch`), an expired, too long-lived, replayed or unsupported request, an unknown or mismatched expected signer (`unknown_pubky`, `expected_signer_mismatch`), and a failed approval after the swipe (`approval_failed`, or `secret_unavailable` on iOS).
 
 What the page sees, from Chromium's `CredManHelper` and WebKit's `WebAuthenticatorCoordinatorProxy`:
 
@@ -99,23 +103,53 @@ What the page sees, from Chromium's `CredManHelper` and WebKit's `WebAuthenticat
 
 The provider's message never reaches the page. `GetCredentialNoCredentialException` is avoided, because Chrome then falls back to Google Password Manager's sheet.
 
-So before refusing, Ring reports the reason through the request's own relay (`src/passkey/report.ts`, `PasskeyReport.swift`):
+To give the user a clear explanation without leaking refusal reasons to the relay or stalling the OS sheet, Ring cancels the ceremony **first** and then dispatches a best-effort **encrypted** refusal report fire-and-forget (`src/passkey/report.ts`, `PubkyReportCrypto.kt`, `PasskeyReport.swift`):
 
-- Channel: `base64url(SHA-256(utf8("pubky-ring-webauthn-report-v1/channel") || nonce))`, with the envelope's 16-byte nonce.
-- Ring POSTs `{"v":1,"reason":"<code>"}` (`application/json`) to `<relay without trailing slashes>/<channel>`, waits at most 3 seconds, then ends the request. Vectors are under `report` in `vectors.json`.
-- Only to an `https` relay with no query, named by a readable envelope. Requests with no envelope (`malformed`, `not_pubky_request`, `no_pubkys`, iOS `request_not_found` and `ios_too_old`) are refused without a report.
-- The grant, the assertion and the envelope are unchanged. Any app can make Ring send this fixed body to the relay its envelope names, which Ring accepts as low risk.
+- **Channel:** `base64url(SHA-256(utf8("pubky-ring-webauthn-report-v1/channel") || nonce))`, with the envelope's 16-byte nonce.
+- **Encryption (v2):** RFC 9180 HPKE Base mode (`DHKEM(X25519, HKDF-SHA256)`, `HKDF-SHA256`, `AES-256-GCM`) sealed to the request's 32-byte X25519 `epk`:
+  - `info`: `utf8("pubky-ring-webauthn-report-v1/hpke")` (domain-separated from Pubky `af=v1` grant approvals).
+  - `aad`: `utf8("pubky-ring-webauthn-report-v1/aad") || 0x00 || nonce (16) || 0x00 || utf8(rpId)`.
+  - Plaintext: `{"v":2,"reason":"<code>","nonce":"<base64url(nonce)>"}`.
+  - Wire format (`application/octet-stream`): `0x02 || enc (32 bytes) || ciphertext || tag (16 bytes)`.
+  - Uses each platform's built-in audited cryptography with zero new dependencies: Apple `CryptoKit` `HPKE` on iOS, Android API 34+ Conscrypt/BoringSSL JCA in `PubkyReportCrypto.kt`, and WebCrypto `crypto.subtle` in `pubky-app`.
+  - Vectors are under `report` in `__tests__/fixtures/passkey/vectors.json`.
+- **Fail-closed relay & key validation:** Ring only posts when a readable envelope provides a valid 32-byte `epk` and an `https` relay URL with no userinfo (`@`), no query or fragment, no `localhost`/`*.localhost`, and no IP-literal host (IPv4 dotted-quad, numeric/hex/octal shorthands, or IPv6 literals). Ring never falls back to plaintext.
+- **Cancel first, short timeout:** Both platforms cancel the WebAuthn request before sending the report with a `1.5 s` timeout, so a slow or attacker-controlled relay never delays the sheet. (On iOS, the OS may suspend the Credential Provider extension shortly after cancellation, making the post-cancel upload strictly best-effort.)
+- **When no report is sent:** Requests with no readable envelope (`malformed`, `not_pubky_request`, iOS `request_not_found`, `ios_too_old`, or `no_pubkys` without an `allowCredentials` envelope) are refused without a report. On iOS, if `no_pubkys` occurs on the `allowCredentials` route with a readable envelope carrying an allowed relay and `epk`, an encrypted report is still attempted.
+- **pubky-app handling (patch `0007`):** `GrantFlowService` exposes the request's `approval_key_secret` in memory (zeroed on settle/unmount, never persisted), `readRefusalReport` decrypts v2 HPKE reports via WebCrypto and rejects plaintext or tampered payloads, and `usePasskeyAuth` checks for a report before the iOS quick-`NotAllowedError` heuristic and maps the decrypted reason strictly to toast copy.
 
-### What pubky-app needs to change
+## Threat model and platform assumptions
 
-Not applied, since pubky-app is out of scope here:
+### Adversaries and security invariants
 
-1. `src/libs/passkey/`: add `reportChannel(nonce)` as above, next to the mailbox helpers, with a test against `vectors.report`. Add `readRefusalReport(envelope, signal)`: decode the envelope (`attempt.request.envelope`), take `relay` from its link (today `getDefaultHttpRelay()`), GET `${relay}/${reportChannel(nonce)}` with a timeout of about 2 seconds, and on a 200 with `v === 1` DELETE the channel and return `reason`. Return null otherwise.
-2. `usePasskeyAuth.tsx`, at the top of `runCeremony`'s `catch`: when the error is a `PasskeyCeremonyError` with reason `cancelled` or `failed`, await `readRefusalReport` first. This must run before the iOS quick-`NotAllowedError` check (`setNeedsTap`), because a refusal can arrive within 1.5 seconds.
-3. With a report:
-   - `browser_not_allowed`: settle as `passkey-failed`, so the deep-link hint shows, and say that the browser is not supported.
-   - Anything else: show a message for the reason, then settle as `failed`. For example, `client_id_mismatch` or `origin_mismatch` means "this site is not the one named in the request"; `expired` or `replayed` means "try again"; `unknown_pubky` means "that pubky is not in Ring"; `approval_failed` or `secret_unavailable` means "open Ring and try again". Ring's `passkey.errors.*` strings can be reused.
-4. Without a report, map `NotReadableError` to "Pubky Ring refused the request" (Android). Keep `NotAllowedError` as a cancel, as today.
+Adversaries considered: a malicious web page in an allowlisted browser, a lookalike phishing origin, another installed Android app (a competing credential provider that also sees the WebAuthn `requestJson`, or a `SYSTEM_ALERT_WINDOW` overlay app), a malicious or compromised HTTP relay, a compromised adopted-identity source app sharing the cross-app keychain group, and an attacker with physical access to a locked or backed-up device.
+
+The core invariant is that a signed Pubky grant is only ever minted for the exact browser/OS-verified `rpId` displayed to the user on the consent sheet, with identical parameters validated by Ring's strict parser (no duplicate query keys, strict RFC 3629 UTF-8), shown to the user, and signed by Rust (`validated == shown == signed`).
+
+### Platform origin-binding assumptions
+
+- **Android (privileged browser allowlist):** Ring verifies the calling browser via `CallingAppInfo.getOrigin(privilegedAllowlist)` against Google's privileged browser allowlist (`assets/passkey_privileged_browsers.json`, which should be refreshed periodically) and requires the verified origin's host to equal `rpId` exactly. Non-allowlisted callers are refused (`browser_not_allowed`).
+- **iOS (OS `rpId` binding):** iOS does not expose a browser allowlist or `getOrigin` API to Credential Provider extensions. Ring relies entirely on iOS / WebKit enforcing WebAuthn `rpId` binding (for web origins via Safari/WebKit, and for native apps via Apple Associated Domains `webcredentials`).
+
+### Encrypted refusal reports: guarantees and limits
+
+- **What encryption guarantees:** Confidentiality of the refusal reason against the HTTP relay, passive network observers, and other Android credential providers that saw the WebAuthn challenge; cryptographic domain separation from `af=v1` grant approvals (`info`); and binding to the specific ceremony `nonce` and `rpId` (`aad`).
+- **What encryption cannot guarantee:** Forgery resistance. Because `epk` is public inside the WebAuthn envelope, any actor that observed the envelope (such as another Android credential provider) can seal a valid v2 encrypted refusal report to `epk` and race it onto the relay channel. Therefore `pubky-app` **must** treat decrypted refusal reports strictly as untrusted UX hints (toast wording only) and **never** as an authentication, authorisation, or fallback-routing security signal.
+
+### Device-only key storage and recovery impact
+
+- **iOS:** Ring stores per-pubky signing keys in a dedicated secret-only keychain access group (`$(AppIdentifierPrefix)app.pubkyring.passkey`, separate from Ring's private group holding mnemonics and session secrets) with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and `kSecAttrSynchronizable = false`. The extension never has entitlement access to recovery phrases.
+- **Android:** `AndroidManifest.xml` sets `android:allowBackup="false"` with explicit backup and device-transfer exclusion rules (`backup_rules.xml`, `data_extraction_rules.xml`).
+- **Recovery impact:** Keys are strictly device-bound and are **not** restored by iCloud Backup, iTunes/Finder backups, Google Backup, or device-to-device transfers. Users must keep their recovery phrase or encrypted backup file to restore identities on a new device.
+
+### Platform asymmetries and operational notes
+
+- **`authenticatorData` backup flags:** iOS sets `BE=1, BS=1` (`WebAuthnEncoding.swift`) because Apple's `ASPasskeyAssertionCredential` rejects assertions without those bits set even for device-bound keys, whereas Android sets `BE=0, BS=0` (`PubkyWebAuthn.kt`). Neither flag is verified in Design A; any future Design C relying party that verifies assertions must account for this platform divergence.
+- **Ceremony key hardware backing:** iOS stores ceremony keys in the Secure Enclave (`CeremonyKeys.swift`). Android attempts StrongBox Keymaster first and falls back to TEE/Keystore ES256 (`CeremonyKeyStore.kt`). This asymmetry is acceptable for Design A (where ceremony assertions carry only the `userHandle` binding checked alongside the Pubky grant) and should be revisited if Design C verifies ceremony signatures server-side.
+- **Strict UTF-8 envelope decoding:** Both TypeScript (`isValidUtf8` in `src/passkey/envelope.ts`) and Swift (`String(data:encoding:.utf8)` in `PasskeyEnvelope.swift`) enforce strict RFC 3629 UTF-8 validation on envelope URLs, eliminating cross-platform decoding discrepancies on invalid/overlong/surrogate byte sequences.
+- **`PASSKEY_KNOWN_RP_IDS` staging entry (open question for launch):** `src/passkey/config.ts` currently includes both `pubky.app` and `staging.pubky.app` in production builds so staging can be exercised with release builds. Leaving `staging.pubky.app` in production builds means `staging.pubky.app` can always summon Ring's consent sheet; confirm before production release whether to keep it or restrict it to `__DEV__` builds.
+- **Rust core version skew:** Ring currently bundles `pubky-common` 0.16.1 via `@synonymdev/react-native-pubky` 0.15.0 while `pubky-app` uses SDK 0.18.0. Ring therefore enforces duplicate-key rejection, `spk` validation, and cross-checks of Rust's parsed JSON in TypeScript and Swift before showing consent or signing.
+- **Cross-repo `pubky-app` invariants:** Keep `getAuthClientId() === window.location.hostname` (`isPasskeyClientIdUsable`) and `session.info.publicKey.z32() === assertion.pubky` (`usePasskeyAuth.tsx`) intact; keep `/passkey-spike` disabled in production (`PUBKY_RUNTIME_ENV=production`); and configure and re-audit `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` before enabling native-app callers in production.
 
 ## Files
 
@@ -124,7 +158,7 @@ Not applied, since pubky-app is out of scope here:
 | Area | Files |
 |---|---|
 | Shared JS | `src/passkey/`: `envelope.ts`, `policy.ts` (`CLIENT_ID_POLICY`), `request.ts`, `report.ts`, `nonceCache.ts`, `snapshot.ts`, `usePasskeySnapshotSync.ts`, `native.ts`, `config.ts`, `PasskeyConsentRoot.tsx`. Also `src/screens/PasskeyConsent.tsx`, `src/components/AuthRequestContent.tsx` and `Sheet.tsx` (shared with ConfirmAuth), `src/components/PasskeySettingsSection.tsx`, `index.js` (`PubkyPasskeyConsent`), and i18n `passkey.*` |
-| Android | `android/app/src/main/java/com/pubkyring/passkey/`: `RingCredentialProviderService.kt`, `PasskeyConsentActivity.kt`, `PubkyPasskeyModule.kt`, `PubkyWebAuthn.kt`, `CeremonyKeyStore.kt`, `PasskeySnapshotStore.kt`. Also `AndroidManifest.xml`, `res/xml/pubky_credential_provider.xml`, `res/values*/bools.xml`, `assets/passkey_privileged_browsers.json`, and `androidx.credentials` 1.5.0 |
+| Android | `android/app/src/main/java/com/pubkyring/passkey/`: `RingCredentialProviderService.kt`, `PasskeyConsentActivity.kt`, `PubkyPasskeyModule.kt`, `PubkyWebAuthn.kt`, `PubkyReportCrypto.kt`, `CeremonyKeyStore.kt`, `PasskeySnapshotStore.kt`. Also `AndroidManifest.xml`, `res/xml/pubky_credential_provider.xml`, `res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`, `res/values*/bools.xml`, `assets/passkey_privileged_browsers.json`, and `androidx.credentials` 1.5.0 |
 | iOS extension | `ios/PubkyRingCredentialProvider/`: `CredentialProviderViewController.swift`, `PasskeyConsentView.swift`, `PasskeyApprover.swift`, `PasskeyEnvelope.swift`, `PasskeyPolicy.swift`, `PasskeyMailbox.swift`, `PasskeyReport.swift`, `PasskeyShared.swift`, `CeremonyKeys.swift`, `WebAuthnEncoding.swift`, the sheet's `RingTheme.swift`, `RingComponents.swift`, `RingGeometry.swift`, `RingAuthRequest.swift` and `RingStrings.swift`, `Info.plist`, entitlements |
 | iOS app | `ios/pubkyring/PubkyPasskey.m` (snapshot, identity store, provider status), `SharedPubky.m`, `Info.plist`, `pubkyring.entitlements`, `ios/Config/Signing.xcconfig`, `project.pbxproj` |
 | Scripts | `scripts/passkey/add-ios-credential-provider.rb`, `generate-vectors.js`, `protocol-reference.js`, `swift-vector-check/`, `emulator-check.html` |

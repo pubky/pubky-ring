@@ -22,15 +22,16 @@ enum PasskeyPolicy {
     case originMismatch = "origin_mismatch"
   }
 
-  struct Link {
+  struct Link: Equatable {
     let route: String
+    let capabilities: String?
     let clientId: String?
     let relay: String?
     let approvalFormat: String?
     let ephemeralPublicKey: String?
     let clientPublicKey: String?
     let hasSecret: Bool
-    let capabilities: String?
+    let expectedSigner: String?
   }
 
   struct Validated {
@@ -38,8 +39,31 @@ enum PasskeyPolicy {
     let link: Link
   }
 
+  struct VerifiedDeepLink: Equatable {
+    let relay: String
+    let capabilities: [AuthCapability]
+  }
+
+  private struct RawDeepLinkDetails: Decodable {
+    struct RawCapability: Decodable {
+      let path: String
+      let permission: String
+    }
+
+    let kind: String?
+    let relay: String?
+    let secret: String?
+    let client_id: String?
+    let client_public_key: String?
+    let approval_format: String?
+    let ephemeral_public_key: String?
+    let capabilities: [RawCapability]?
+  }
+
   static func normalise(_ host: String) -> String {
-    var value = host.trimmingCharacters(in: .whitespaces).lowercased()
+    guard !host.utf8.contains(where: { $0 <= 0x20 || $0 == 0x7F }) else { return "" }
+    guard host.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) }) else { return "" }
+    var value = host.lowercased()
     if value.hasSuffix(".") { value.removeLast() }
     return value
   }
@@ -52,22 +76,132 @@ enum PasskeyPolicy {
     return policy == .subdomain && candidate.hasSuffix(".\(expected)")
   }
 
+  static func isHttpsRelay(_ relay: String) -> Bool {
+    guard relay.lowercased().hasPrefix("https://") else { return false }
+    let rest = relay.dropFirst("https://".count)
+    guard let first = rest.first else { return false }
+    return first != "/" && first != "?" && first != "#"
+  }
+
+  static func canonicaliseRelay(_ relay: String) -> String? {
+    guard isHttpsRelay(relay) else { return nil }
+    let afterScheme = relay.dropFirst("https://".count)
+    let splitIndex = afterScheme.firstIndex { $0 == "/" || $0 == "?" || $0 == "#" } ?? afterScheme.endIndex
+    var authority = String(afterScheme[..<splitIndex]).lowercased()
+    if authority.hasSuffix(":443") { authority.removeLast(4) }
+    guard !authority.isEmpty else { return nil }
+    let rawRest = splitIndex < afterScheme.endIndex ? String(afterScheme[splitIndex...]) : ""
+    let rest = rawRest.hasPrefix("/") ? rawRest : "/\(rawRest)"
+    return "https://\(authority)\(rest)"
+  }
+
+  private static let z32Alphabet = Set("ybndrfg8ejkmcpqxot1uwisza345h769".utf8)
+  private static let z32Tail = Set("yo".utf8)
+
+  /// Canonical 52-char z-base-32 public key (same pattern as src/utils/expectedSigner.ts).
+  static func isValidExpectedSigner(_ value: String) -> Bool {
+    let bytes = Array(value.utf8)
+    guard bytes.count == 52 else { return false }
+    return bytes.dropLast().allSatisfy { z32Alphabet.contains($0) } && z32Tail.contains(bytes[51])
+  }
+
+  private static func hexNibble(_ byte: UInt8) -> UInt8? {
+    switch byte {
+    case 0x30...0x39: return byte - 0x30
+    case 0x41...0x46: return byte - 0x41 + 10
+    case 0x61...0x66: return byte - 0x61 + 10
+    default: return nil
+    }
+  }
+
+  private static func decodeStrictUTF8(_ bytes: [UInt8]) -> String? {
+    var result = ""
+    var iterator = bytes.makeIterator()
+    var decoder = UTF8()
+    while true {
+      switch decoder.decode(&iterator) {
+      case .scalarValue(let scalar):
+        result.unicodeScalars.append(scalar)
+      case .emptyInput:
+        return result
+      case .error:
+        return nil
+      }
+    }
+  }
+
+  private static func decodeFormComponent(_ raw: Substring) -> String? {
+    let bytes = Array(raw.utf8)
+    var out: [UInt8] = []
+    out.reserveCapacity(bytes.count)
+    var index = 0
+    while index < bytes.count {
+      let byte = bytes[index]
+      if byte == 0x2B {
+        out.append(0x20)
+        index += 1
+      } else if byte == 0x25 {
+        guard index + 2 < bytes.count,
+          let hi = hexNibble(bytes[index + 1]),
+          let lo = hexNibble(bytes[index + 2])
+        else { return nil }
+        out.append((hi << 4) | lo)
+        index += 3
+      } else {
+        out.append(byte)
+        index += 1
+      }
+    }
+    return decodeStrictUTF8(out)
+  }
+
   static func parseLink(_ url: String) -> Link? {
+    // Reject ASCII controls, whitespace and fragments before splitting: url::Url::parse in Rust
+    // silently strips tabs/newlines/leading-trailing whitespace and drops fragments.
+    guard !url.utf8.contains(where: { $0 <= 0x20 || $0 == 0x7F || $0 == 0x23 }) else { return nil }
     guard url.hasPrefix("pubkyauth://"), let query = url.firstIndex(of: "?") else { return nil }
-    var route = String(url[url.index(url.startIndex, offsetBy: "pubkyauth://".count)..<query])
-    if route.hasSuffix("/") { route.removeLast() }
-    guard route.allSatisfy({ $0 == "_" || ("a"..."z").contains($0) }) else { return nil }
+    var route = url[url.index(url.startIndex, offsetBy: "pubkyauth://".count)..<query]
+    if route.hasSuffix("/") { route = route.dropLast() }
+    guard route.utf8.allSatisfy({ $0 == 0x5F || (0x61...0x7A).contains($0) }) else { return nil }
     var params: [String: String] = [:]
+    var seenKeys = Set<String>()
     for pair in url[query...].dropFirst().split(separator: "&") {
       let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-      let decode = { (raw: Substring) in raw.replacingOccurrences(of: "+", with: " ").removingPercentEncoding }
-      guard let key = decode(parts[0]), let value = decode(parts.count > 1 ? parts[1] : "") else { return nil }
+      guard let key = decodeFormComponent(parts[0]),
+        let value = decodeFormComponent(parts.count > 1 ? parts[1] : ""),
+        !key.isEmpty
+      else { return nil }
+      let canonicalKey = key.lowercased()
+      guard seenKeys.insert(canonicalKey).inserted else { return nil }
       params[key] = value
     }
     return Link(
-      route: route, clientId: params["cid"], relay: params["relay"], approvalFormat: params["af"],
-      ephemeralPublicKey: params["epk"], clientPublicKey: params["cpk"], hasSecret: params["secret"] != nil,
-      capabilities: params["caps"])
+      route: String(route), capabilities: params["caps"], clientId: params["cid"], relay: params["relay"],
+      approvalFormat: params["af"], ephemeralPublicKey: params["epk"], clientPublicKey: params["cpk"],
+      hasSecret: params["secret"] != nil, expectedSigner: params["spk"])
+  }
+
+  static func verifyParsedDeepLink(
+    json: String, expected link: Link, rpId: String, policy: ClientIdPolicy = clientIdPolicy
+  ) -> VerifiedDeepLink? {
+    guard let data = json.data(using: .utf8),
+      let details = try? JSONDecoder().decode(RawDeepLinkDetails.self, from: data)
+    else { return nil }
+    guard details.kind == "signin_grant",
+      details.approval_format == "signed_approval_v1",
+      details.secret == nil,
+      let clientId = details.client_id, clientId == link.clientId,
+      isHostAllowed(clientId, rpId: rpId, policy: policy),
+      let clientPublicKey = details.client_public_key, clientPublicKey == link.clientPublicKey,
+      let ephemeralPublicKey = details.ephemeral_public_key, ephemeralPublicKey == link.ephemeralPublicKey,
+      let relay = details.relay, isHttpsRelay(relay),
+      let expectedRelay = link.relay,
+      canonicaliseRelay(relay) == canonicaliseRelay(expectedRelay)
+    else { return nil }
+    let capabilities = (details.capabilities ?? []).map {
+      AuthCapability(path: $0.path, permission: $0.permission)
+    }
+    return VerifiedDeepLink(relay: relay, capabilities: capabilities)
   }
 
   static func validate(
@@ -81,10 +215,10 @@ enum PasskeyPolicy {
     }
     if hasSeenNonce(envelope.nonce) { return .failure(.replayed) }
     guard let link = parseLink(envelope.url) else { return .failure(.malformed) }
-    guard link.route == "signin_grant", link.approvalFormat == "v1", link.ephemeralPublicKey?.isEmpty == false,
-      link.clientPublicKey?.isEmpty == false, !link.hasSecret
+    guard link.route == "signin_grant", link.capabilities != nil, link.approvalFormat == "v1",
+      link.ephemeralPublicKey?.isEmpty == false, link.clientPublicKey?.isEmpty == false, !link.hasSecret
     else { return .failure(.unsupportedLink) }
-    guard let relay = link.relay, relay.lowercased().hasPrefix("https://") else { return .failure(.insecureRelay) }
+    guard let relay = link.relay, isHttpsRelay(relay) else { return .failure(.insecureRelay) }
     guard let clientId = link.clientId, isHostAllowed(clientId, rpId: rpId, policy: policy) else {
       return .failure(.clientIdMismatch)
     }

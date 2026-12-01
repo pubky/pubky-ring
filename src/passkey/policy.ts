@@ -12,7 +12,18 @@ export const CLIENT_ID_POLICY: ClientIdPolicy = 'exact';
 export const ENVELOPE_MAX_LIFETIME_SECONDS = 300;
 export const ENVELOPE_CLOCK_SKEW_SECONDS = 30;
 
-const normaliseHost = (host: string): string => host.trim().toLowerCase().replace(/\.$/, '');
+const hasControlOrSpace = (value: string): boolean => {
+	for (let i = 0; i < value.length; i++) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x20 || code === 0x7f) return true;
+	}
+	return false;
+};
+
+const normaliseHost = (host: string): string => {
+	if (hasControlOrSpace(host) || /\s/.test(host)) return '';
+	return host.toLowerCase().replace(/\.$/, '');
+};
 
 export const isHostAllowed = (host: string, rpId: string, policy: ClientIdPolicy = CLIENT_ID_POLICY): boolean => {
 	const candidate = normaliseHost(host);
@@ -34,6 +45,7 @@ export const isClientIdAllowed = ({
 
 export interface PubkyAuthLinkFields {
 	route: string;
+	capabilities?: string;
 	clientId?: string;
 	relay?: string;
 	approvalFormat?: string;
@@ -43,30 +55,60 @@ export interface PubkyAuthLinkFields {
 	expectedSigner?: string;
 }
 
+const STRICT_PERCENT_RE = /^(?:[^%]|%[0-9A-Fa-f]{2})*$/;
+
+const decodeFormComponent = (raw: string): string | null => {
+	if (!STRICT_PERCENT_RE.test(raw)) return null;
+	try {
+		return decodeURIComponent(raw.replace(/\+/g, ' '));
+	} catch {
+		return null;
+	}
+};
+
+export const isHttpsRelay = (relay: string): boolean => /^https:\/\/[^/?#]+/i.test(relay);
+
+export const canonicaliseRelay = (relay: string): string | null => {
+	if (!isHttpsRelay(relay)) return null;
+	const afterScheme = relay.slice('https://'.length);
+	const splitIndex = afterScheme.search(/[/?#]/);
+	const authorityEnd = splitIndex === -1 ? afterScheme.length : splitIndex;
+	const authority = afterScheme.slice(0, authorityEnd).toLowerCase().replace(/:443$/, '');
+	if (!authority) return null;
+	const rawRest = splitIndex === -1 ? '' : afterScheme.slice(splitIndex);
+	const rest = rawRest.startsWith('/') ? rawRest : `/${rawRest}`;
+	return `https://${authority}${rest}`;
+};
+
 export const parsePubkyAuthLink = (url: string): PubkyAuthLinkFields | null => {
+	if (hasControlOrSpace(url) || url.includes('#')) return null;
 	const match = /^pubkyauth:\/\/([a-z_]*)\/?\?(.*)$/.exec(url);
 	if (!match) return null;
-	const params: Record<string, string> = {};
+	const params = new Map<string, string>();
+	const seenKeys = new Set<string>();
 	for (const pair of match[2].split('&')) {
 		if (!pair) continue;
 		const separator = pair.indexOf('=');
-		const key = separator === -1 ? pair : pair.slice(0, separator);
-		const value = separator === -1 ? '' : pair.slice(separator + 1);
-		try {
-			params[decodeURIComponent(key)] = decodeURIComponent(value.replace(/\+/g, ' '));
-		} catch {
-			return null;
-		}
+		const rawKey = separator === -1 ? pair : pair.slice(0, separator);
+		const rawValue = separator === -1 ? '' : pair.slice(separator + 1);
+		const key = decodeFormComponent(rawKey);
+		const value = decodeFormComponent(rawValue);
+		if (key === null || value === null || key.length === 0) return null;
+		const canonicalKey = key.toLowerCase();
+		if (seenKeys.has(canonicalKey)) return null;
+		seenKeys.add(canonicalKey);
+		params.set(key, value);
 	}
 	return {
 		route: match[1],
-		clientId: params.cid,
-		relay: params.relay,
-		approvalFormat: params.af,
-		ephemeralPublicKey: params.epk,
-		clientPublicKey: params.cpk,
-		hasSecret: params.secret !== undefined,
-		expectedSigner: params.spk,
+		capabilities: params.get('caps'),
+		clientId: params.get('cid'),
+		relay: params.get('relay'),
+		approvalFormat: params.get('af'),
+		ephemeralPublicKey: params.get('epk'),
+		clientPublicKey: params.get('cpk'),
+		hasSecret: params.has('secret'),
+		expectedSigner: params.get('spk'),
 	};
 };
 
@@ -123,6 +165,7 @@ export const validatePasskeyRequest = ({
 	}
 	if (
 		link.route !== 'signin_grant' ||
+		link.capabilities === undefined ||
 		link.approvalFormat !== 'v1' ||
 		!link.ephemeralPublicKey ||
 		!link.clientPublicKey ||
@@ -130,7 +173,7 @@ export const validatePasskeyRequest = ({
 	) {
 		return { ok: false, reason: 'unsupported_link' };
 	}
-	if (!link.relay || !/^https:\/\//i.test(link.relay)) {
+	if (!link.relay || !isHttpsRelay(link.relay)) {
 		return { ok: false, reason: 'insecure_relay' };
 	}
 	if (!link.clientId || !isClientIdAllowed({ clientId: link.clientId, rpId, policy })) {

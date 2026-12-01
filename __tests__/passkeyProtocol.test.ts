@@ -184,6 +184,7 @@ describe('parsePubkyAuthLink', () => {
 	it('reads the SDK grant parameters', () => {
 		expect(parsePubkyAuthLink(vectors.envelope.input.url)).toEqual({
 			route: 'signin_grant',
+			capabilities: '/pub/pubky.app/:rw',
 			clientId: RP_ID,
 			relay: 'https://httprelay.staging.pubky.app/inbox',
 			approvalFormat: 'v1',
@@ -193,6 +194,36 @@ describe('parsePubkyAuthLink', () => {
 			expectedSigner: undefined,
 		});
 		expect(parsePubkyAuthLink('https://example.com')).toBeNull();
+	});
+
+	it.each(vectors.linkParsing)('shared vector: $name', vector => {
+		const parsed = parsePubkyAuthLink(vector.url);
+		if (vector.parse === null) {
+			expect(parsed).toBeNull();
+		} else {
+			expect(parsed).toEqual({
+				route: vector.parse.route,
+				capabilities: vector.parse.capabilities ?? undefined,
+				clientId: vector.parse.clientId ?? undefined,
+				relay: vector.parse.relay ?? undefined,
+				approvalFormat: vector.parse.approvalFormat ?? undefined,
+				ephemeralPublicKey: vector.parse.ephemeralPublicKey ?? undefined,
+				clientPublicKey: vector.parse.clientPublicKey ?? undefined,
+				hasSecret: vector.parse.hasSecret,
+				expectedSigner: vector.parse.expectedSigner ?? undefined,
+			});
+		}
+
+		const result = validatePasskeyRequest({
+			envelopeBytes: envelopeFor(vector.url),
+			rpId: vector.rpId,
+			nowSeconds: NOW,
+		});
+		if (vector.validate === 'ok') {
+			expect(result.ok).toBe(true);
+		} else {
+			expect(result).toEqual({ ok: false, reason: vector.validate });
+		}
 	});
 });
 

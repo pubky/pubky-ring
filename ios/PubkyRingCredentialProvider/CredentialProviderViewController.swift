@@ -118,23 +118,24 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     if #available(iOS 18.0, *) {
       prfInput = requestParameters.extensionInput?.prf?.inputValues?.saltInput1
     }
+    let rpId = requestParameters.relyingPartyIdentifier
     listRequest = ListRequest(
-      rpId: requestParameters.relyingPartyIdentifier, clientDataHash: requestParameters.clientDataHash,
+      rpId: rpId, clientDataHash: requestParameters.clientDataHash,
       allowedCredentials: requestParameters.allowedCredentials, prfInput: prfInput)
-    model.rpId = requestParameters.relyingPartyIdentifier
+    model.rpId = rpId
     let allowListEnvelope = requestParameters.allowedCredentials.first(where: PasskeyEnvelope.hasMagic)
     guard let snapshot = PasskeySnapshot.load(), !snapshot.identities.isEmpty else {
-      return refuse("no_pubkys", envelope: allowListEnvelope)
+      return refuse("no_pubkys", envelope: allowListEnvelope, rpId: rpId)
     }
     if let allowListEnvelope,
       let envelope = PasskeyEnvelope.decode(allowListEnvelope),
       let expectedSigner = PasskeyPolicy.parseLink(envelope.url)?.expectedSigner
     {
       guard PasskeyPolicy.isValidExpectedSigner(expectedSigner) else {
-        return refuse("malformed", envelope: allowListEnvelope)
+        return refuse("malformed", envelope: allowListEnvelope, rpId: rpId)
       }
       guard snapshot.identity(for: expectedSigner) != nil else {
-        return refuse("unknown_pubky", envelope: allowListEnvelope)
+        return refuse("unknown_pubky", envelope: allowListEnvelope, rpId: rpId)
       }
       return choose(pubky: expectedSigner)
     }
@@ -170,28 +171,28 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         return refuse("ios_too_old")
       }
       guard let snapshot = PasskeySnapshot.load(), let identity = snapshot.identity(for: pubky) else {
-        return refuse("unknown_pubky", envelope: envelopeBytes)
+        return refuse("unknown_pubky", envelope: envelopeBytes, rpId: rpId)
       }
       let now = UInt32(Date().timeIntervalSince1970)
       switch PasskeyPolicy.validate(
         envelopeBytes: envelopeBytes, rpId: rpId, now: now, hasSeenNonce: { PasskeyNonceCache.has($0) })
       {
       case .failure(let reason):
-        refuse(reason.rawValue, envelope: envelopeBytes)
+        refuse(reason.rawValue, envelope: envelopeBytes, rpId: rpId)
       case .success(let validated):
         if let expectedSigner = validated.link.expectedSigner {
           guard snapshot.identity(for: expectedSigner) != nil else {
-            return refuse("unknown_pubky", envelope: envelopeBytes)
+            return refuse("unknown_pubky", envelope: envelopeBytes, rpId: rpId)
           }
           guard expectedSigner == identity.pubky else {
-            return refuse("expected_signer_mismatch", envelope: envelopeBytes)
+            return refuse("expected_signer_mismatch", envelope: envelopeBytes, rpId: rpId)
           }
         }
         guard
           let parsed = await PasskeyApprover.parseValidatedLink(
             url: validated.envelope.url, expected: validated.link, rpId: rpId)
         else {
-          return refuse("invalid_link", envelope: envelopeBytes)
+          return refuse("invalid_link", envelope: envelopeBytes, rpId: rpId)
         }
         pending = PendingRequest(
           rpId: rpId, clientDataHash: clientDataHash, identity: identity, snapshot: snapshot,
@@ -232,7 +233,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     let envelope = pending.validated.envelope
     // Record the nonce atomically before device auth or signing can run.
     guard PasskeyNonceCache.tryConsume(envelope.nonce, until: envelope.exp) else {
-      return refuse("replayed", envelope: pending.envelopeBytes)
+      return refuse("replayed", envelope: pending.envelopeBytes, rpId: pending.rpId)
     }
     model.phase = .authorising
     // Sign the exact capabilities shown on the consent sheet (already parsed from envelope.url).
@@ -258,9 +259,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         PasskeyNonceCache.release(envelope.nonce)
         showConsent()
       } catch PasskeyApprover.Failure.secretUnavailable {
-        refuse("secret_unavailable", envelope: pending.envelopeBytes)
+        refuse("secret_unavailable", envelope: pending.envelopeBytes, rpId: pending.rpId)
       } catch {
-        refuse("approval_failed", envelope: pending.envelopeBytes)
+        refuse("approval_failed", envelope: pending.envelopeBytes, rpId: pending.rpId)
       }
     }
   }
@@ -275,15 +276,20 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
   }
 
-  /// Ends a request Ring will not sign as a failure rather than a cancellation, after reporting
-  /// the reason to the request's relay when the envelope names one (PasskeyReport).
-  private func refuse(_ reason: String, envelope: Data? = nil) {
+  /// Ends a request Ring will not sign as a failure rather than a cancellation. Cancels the
+  /// ceremony first so a slow relay can never stall the sheet, then posts an encrypted refusal
+  /// report fire-and-forget with a short timeout (PasskeyReport).
+  private func refuse(_ reason: String, envelope: Data? = nil, rpId: String? = nil) {
     guard !isFinished else { return }
     isFinished = true
-    model.phase = .loading
-    Task { @MainActor in
-      if let envelope { await PasskeyReport.post(reason: reason, envelopeBytes: envelope) }
-      extensionContext.cancelRequest(withError: ASExtensionError(.failed))
+    let prepared = envelope.flatMap { env in
+      rpId.flatMap { PasskeyReport.prepare(reason: reason, envelopeBytes: env, rpId: $0) }
+    }
+    extensionContext.cancelRequest(withError: ASExtensionError(.failed))
+    if let prepared {
+      Task.detached(priority: .utility) {
+        await PasskeyReport.send(prepared)
+      }
     }
   }
 

@@ -129,18 +129,49 @@ check("mailbox bound to rpId", (try? PasskeyMailbox.open(body: unhex(mailbox["bo
 let cred = vectors["credentialId"] as! [String: Any]
 let report = vectors["report"] as! [String: Any]
 let reportNonce = unhex(report["nonceHex"] as! String)
+let reportRpId = report["rpId"] as! String
+let reportReason = report["reason"] as! String
+let reportEpk = report["epk"] as! String
+let reportRecipientPriv = try Curve25519.KeyAgreement.PrivateKey(
+  rawRepresentation: unhex(report["recipientSecretHex"] as! String))
 check("report channel", PasskeyReport.channel(nonce: reportNonce) == report["channel"] as! String)
-check("report body", String(decoding: PasskeyReport.body(reason: report["reason"] as! String), as: UTF8.self) == report["body"] as! String)
+check("report aad", hex(PasskeyReport.aad(nonce: reportNonce, rpId: reportRpId)) == report["aadHex"] as! String)
+check("report plaintext", String(decoding: PasskeyReport.plaintext(reason: reportReason, nonce: reportNonce)!, as: UTF8.self) == report["plaintext"] as! String)
+let vectorReportBody = unhex(report["bodyHex"] as! String)
+check("report opens reference HPKE vector", PasskeyReport.open(body: vectorReportBody, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) == reportReason)
+check("report rejects wrong rpId AAD", PasskeyReport.open(body: vectorReportBody, nonce: reportNonce, rpId: "evil.example", recipientPrivateKey: reportRecipientPriv) == nil)
+var wrongNonce = reportNonce
+wrongNonce[0] ^= 0xff
+check("report rejects wrong nonce AAD", PasskeyReport.open(body: vectorReportBody, nonce: wrongNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) == nil)
+var tamperedBody = vectorReportBody
+tamperedBody[tamperedBody.count - 1] ^= 0x01
+check("report rejects tampered tag", PasskeyReport.open(body: tamperedBody, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) == nil)
+let liveSealed = PasskeyReport.seal(reason: "expired", nonce: reportNonce, rpId: reportRpId, epkBase64Url: reportEpk)
+check("report live seal opens with CryptoKit HPKE", liveSealed.flatMap { PasskeyReport.open(body: $0, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) } == "expired")
 check("report url from the envelope's relay", PasskeyReport.url(envelopeBytes: bytes)?.absoluteString == "https://httprelay.staging.pubky.app/inbox/\(report["channel"] as! String)")
-func envelopeWith(relay: String) -> Data {
-  let url = "pubkyauth://signin_grant?relay=\(relay.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)&cid=pubky.app"
+func envelopeWith(relay: String, epk: String? = reportEpk) -> Data {
+  var url = "pubkyauth://signin_grant?relay=\(relay.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)&cid=pubky.app"
+  if let epk { url += "&epk=\(epk)" }
   var data = Data("PKYWA1".utf8) + Data([1, 0]) + Data([0x70, 0xdb, 0xd8, 0x80]) + reportNonce
   data += Data([UInt8(url.utf8.count >> 8), UInt8(url.utf8.count & 0xff)]) + Data(url.utf8)
   return data
 }
 check("report url trims the relay's slashes", PasskeyReport.url(envelopeBytes: envelopeWith(relay: report["relay"] as! String))?.absoluteString == (report["url"] as! String))
+check("report prepare seals encrypted body", PasskeyReport.prepare(reason: reportReason, envelopeBytes: envelopeWith(relay: report["relay"] as! String), rpId: reportRpId).flatMap { PasskeyReport.open(body: $0.body, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) } == reportReason)
+check("no report without epk", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://relay.example/inbox", epk: nil)) == nil)
+check("no report with bad epk length", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://relay.example/inbox", epk: "AQID")) == nil)
 check("no report to an http relay", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "http://relay.example/inbox")) == nil)
+check("no report to a relay with userinfo", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://user:pass@relay.example/inbox")) == nil)
+check("no report to a relay with empty userinfo", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://@relay.example/inbox")) == nil)
+check("no report to an IPv4 relay", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://127.0.0.1/inbox")) == nil)
+check("no report to a metadata IPv4 relay", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://169.254.169.254/latest/meta-data")) == nil)
+check("no report to a short IPv4 relay", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://127.1/inbox")) == nil)
+check("no report to a numeric IPv4 relay", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://2130706433/inbox")) == nil)
+check("no report to a hex IPv4 relay", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://0x7f000001/inbox")) == nil)
+check("no report to an IPv6 relay", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://[::1]/inbox")) == nil)
+check("no report to a localhost relay", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://localhost/inbox")) == nil)
 check("no report to a relay with a query", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://relay.example/inbox?x=1")) == nil)
+check("no report to a relay with a fragment", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://relay.example/inbox#x")) == nil)
 check("no report without an envelope", PasskeyReport.url(envelopeBytes: Data("nope".utf8)) == nil)
 
 check("credential id", hex(PasskeyShared.credentialId(rpId: cred["rpId"] as! String, pubky: cred["pubky"] as! String)) == cred["hex"] as! String)

@@ -121,8 +121,22 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     listRequest = ListRequest(
       rpId: requestParameters.relyingPartyIdentifier, clientDataHash: requestParameters.clientDataHash,
       allowedCredentials: requestParameters.allowedCredentials, prfInput: prfInput)
+    model.rpId = requestParameters.relyingPartyIdentifier
+    let allowListEnvelope = requestParameters.allowedCredentials.first(where: PasskeyEnvelope.hasMagic)
     guard let snapshot = PasskeySnapshot.load(), !snapshot.identities.isEmpty else {
-      return refuse("no_pubkys", envelope: requestParameters.allowedCredentials.first(where: PasskeyEnvelope.hasMagic))
+      return refuse("no_pubkys", envelope: allowListEnvelope)
+    }
+    if let allowListEnvelope,
+      let envelope = PasskeyEnvelope.decode(allowListEnvelope),
+      let expectedSigner = PasskeyPolicy.parseLink(envelope.url)?.expectedSigner
+    {
+      guard PasskeyPolicy.isValidExpectedSigner(expectedSigner) else {
+        return refuse("malformed", envelope: allowListEnvelope)
+      }
+      guard snapshot.identity(for: expectedSigner) != nil else {
+        return refuse("unknown_pubky", envelope: allowListEnvelope)
+      }
+      return choose(pubky: expectedSigner)
     }
     if snapshot.identities.count == 1 {
       return choose(pubky: snapshot.identities[0].pubky)
@@ -163,10 +177,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       case .failure(let reason):
         refuse(reason.rawValue, envelope: envelopeBytes)
       case .success(let validated):
-        if let expectedSigner = validated.link.expectedSigner,
-          !PasskeyPolicy.isValidExpectedSigner(expectedSigner) || expectedSigner != identity.pubky
-        {
-          return refuse("invalid_link", envelope: envelopeBytes)
+        if let expectedSigner = validated.link.expectedSigner {
+          guard snapshot.identity(for: expectedSigner) != nil else {
+            return refuse("unknown_pubky", envelope: envelopeBytes)
+          }
+          guard expectedSigner == identity.pubky else {
+            return refuse("expected_signer_mismatch", envelope: envelopeBytes)
+          }
         }
         guard
           let parsed = await PasskeyApprover.parseValidatedLink(
@@ -179,6 +196,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
           envelopeBytes: envelopeBytes, validated: validated)
         model.rpId = rpId
         model.relay = parsed.relay
+        model.expectedSigner = validated.link.expectedSigner
         model.identity = ConsentIdentity(identity)
         model.capabilities = parsed.capabilities
         model.encryptionApproved = true

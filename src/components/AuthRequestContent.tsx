@@ -76,6 +76,8 @@ interface AuthRequestContentProps {
 	testIDPrefix?: string;
 	/** Shown above the basic and details views. */
 	notice?: ReactNode;
+	/** Shown on the basic view, directly below the summary. */
+	basicHeader?: ReactNode;
 	/** First cards of the details view. */
 	detailsHeader?: ReactNode;
 	onShowDetails: () => void;
@@ -97,6 +99,7 @@ const AuthRequestContent = ({
 	authorizing,
 	testIDPrefix = 'ConfirmAuth',
 	notice,
+	basicHeader,
 	detailsHeader,
 	onShowDetails,
 	onConfirm,
@@ -278,6 +281,7 @@ const AuthRequestContent = ({
 					) : (
 						<>
 							<AuthSummary capabilities={approvedCapabilities} authorized={false} />
+							{basicHeader}
 							<View style={styles.hero}>
 								<View style={styles.shieldContainer}>
 									<Image
@@ -351,8 +355,8 @@ const styles = StyleSheet.create({
 	encryptionSwitch: { width: 36, height: 20, padding: 2, borderRadius: 10 },
 	switchThumb: { width: 16, height: 16, borderRadius: 8 },
 	spacer: { flex: 1, minHeight: 24 },
-	hero: { flex: 1, minHeight: 200, justifyContent: 'center', alignItems: 'center', gap: 24 },
-	shieldContainer: { width: '100%', maxWidth: 327, aspectRatio: 1 },
+	hero: { flex: 1, minHeight: 120, justifyContent: 'center', alignItems: 'center', gap: 24 },
+	shieldContainer: { width: '100%', maxWidth: 327, maxHeight: '100%', aspectRatio: 1 },
 	shield: { width: '100%', height: '100%' },
 	shieldIdentity: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
 	footer: { gap: 24, paddingBottom: 12 },

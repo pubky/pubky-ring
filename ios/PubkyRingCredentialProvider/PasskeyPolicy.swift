@@ -215,6 +215,9 @@ enum PasskeyPolicy {
     }
     if hasSeenNonce(envelope.nonce) { return .failure(.replayed) }
     guard let link = parseLink(envelope.url) else { return .failure(.malformed) }
+    if let expectedSigner = link.expectedSigner, !isValidExpectedSigner(expectedSigner) {
+      return .failure(.malformed)
+    }
     guard link.route == "signin_grant", link.capabilities != nil, link.approvalFormat == "v1",
       link.ephemeralPublicKey?.isEmpty == false, link.clientPublicKey?.isEmpty == false, !link.hasSecret
     else { return .failure(.unsupportedLink) }

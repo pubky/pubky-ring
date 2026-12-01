@@ -30,6 +30,9 @@ jest.mock('../src/passkey/request', () => ({
 jest.mock('../src/passkey/report', () => ({ refusePasskeyRequest: jest.fn(async () => true) }));
 jest.mock('../src/passkey/native', () => ({ cancelPasskeyRequest: jest.fn(async () => true) }));
 jest.mock('../src/utils/store-helpers.ts', () => ({ getAutoAuthFromStore: jest.fn(() => false) }));
+jest.mock('../src/utils/pubky', () => ({
+	truncatePubky: (pubky: string) => (pubky.startsWith('pk:') ? pubky.slice(3) : pubky),
+}));
 jest.mock('../src/utils/deviceAuth', () => ({
 	DeviceAuthError: class MockDeviceAuthError extends Error {
 		code: string;
@@ -132,7 +135,8 @@ jest.mock('../src/icons/index.ts', () => ({
 	Lock: () => null,
 	Globe: () => null,
 	List: () => null,
-	Shield: () => null,
+	Shield: (props: Record<string, unknown>) =>
+		require('react').createElement(require('react-native').View, props),
 }));
 jest.mock('../src/components/AuthSummary.tsx', () => ({
 	__esModule: true,
@@ -155,7 +159,7 @@ jest.mock('../src/components/SwipeToConfirm.tsx', () => ({
 const RELAY = 'https://httprelay.example.com/inbox';
 const props = { requestId: 'request-1', rpId: 'pubky.app', envelope: 'E', pubky: 'z32-pubky' };
 
-const prepared = (capabilities: AuthCapability[]) => ({
+const prepared = (capabilities: AuthCapability[], expectedSigner?: string) => ({
 	requestId: 'request-1',
 	rpId: 'pubky.app',
 	pubky: 'z32-pubky',
@@ -165,13 +169,15 @@ const prepared = (capabilities: AuthCapability[]) => ({
 		pubky: 'pk:z32-pubky',
 		authUrl: 'pubkyauth://signin_grant',
 		authDetails: { kind: 'signin_grant', client_id: 'pubky.app', relay: RELAY, capabilities },
+		...(expectedSigner ? { expectedSigner } : {}),
 	},
 });
 
 const renderConsent = async (
 	capabilities: AuthCapability[] = [{ path: '/pub/pubky.app/', permission: 'rw' }],
+	expectedSigner?: string,
 ) => {
-	jest.mocked(preparePasskeyRequest).mockResolvedValue(ok(prepared(capabilities)) as never);
+	jest.mocked(preparePasskeyRequest).mockResolvedValue(ok(prepared(capabilities, expectedSigner)) as never);
 	render(
 		<GestureHandlerRootView>
 			<PasskeyConsent {...props} />
@@ -221,24 +227,41 @@ describe('PasskeyConsent', () => {
 		jest.restoreAllMocks();
 	});
 
-	it('shows only the summary and identity in basics, like ConfirmAuth', async () => {
+	it('shows the verified site with shield, summary and identity in basics (M1)', async () => {
 		await renderConsent();
 		expect(screen.getByText('auth.authorize')).toBeTruthy();
 		expect(screen.getByTestId('mock-auth-summary').props).toMatchObject({
 			authorized: false,
 			capabilities: [{ path: '/pub/pubky.app/', permission: 'rw' }],
 		});
+		const site = screen.getByTestId('PasskeyConsentVerifiedSite');
+		expect(within(site).getByText('passkey.requestingSite')).toBeTruthy();
+		expect(within(site).getByText('pubky.app')).toBeTruthy();
+		expect(within(site).getByTestId('PasskeyConsentVerifiedShield')).toBeTruthy();
+		expect(within(site).getByText('passkey.verifiedByBrowser')).toBeTruthy();
 		expect(screen.getByTestId('mock-auth-identity')).toBeTruthy();
 		expect(screen.getByTestId('PasskeyConsentShowDetailsButton')).toBeTruthy();
 		expect(screen.getByTestId('PasskeyTimer')).toBeTruthy();
-		expect(screen.queryByTestId('PasskeyConsentVerifiedSite')).toBeNull();
-		expect(screen.queryByText('pubky.app')).toBeNull();
+		expect(screen.queryByTestId('PasskeyConsentExpectedIdentity')).toBeNull();
 		expect(screen.queryByText('/pub/pubky.app/')).toBeNull();
 		expect(screen.queryByText(RELAY)).toBeNull();
 		expect(screen.queryByTestId('passkey-back-button')).toBeNull();
 	});
 
-	it('puts the verified site, folders and relay behind Show Details', async () => {
+	it('shows the expected identity banner on basic and details views when spk is present (M4)', async () => {
+		await renderConsent(undefined, 'z32-pubky');
+		const banner = screen.getByTestId('PasskeyConsentExpectedIdentity');
+		expect(
+			within(banner).getByText(
+				'auth.expectedIdentityTitle {"appName":"pubky.app","name":"Test Pubky","pubky":"z32-pubky"}',
+			),
+		).toBeTruthy();
+		expect(within(banner).getByText('auth.expectedIdentityDescription')).toBeTruthy();
+		fireEvent.press(screen.getByTestId('PasskeyConsentShowDetailsButton'));
+		expect(screen.getByTestId('PasskeyConsentExpectedIdentity')).toBeTruthy();
+	});
+
+	it('shows the verified site, folders and relay behind Show Details', async () => {
 		await renderConsent();
 		fireEvent.press(screen.getByTestId('PasskeyConsentShowDetailsButton'));
 		const details = screen.getByTestId('PasskeyConsentDetailsScrollView');

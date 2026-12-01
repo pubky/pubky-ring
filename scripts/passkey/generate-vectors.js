@@ -545,6 +545,36 @@ const linkParsing = [
 		parse: baseParsed({ relay: 'https:///inbox' }),
 		validate: 'insecure_relay',
 	},
+
+	// Expected signer (spk) validation: must be canonical 52-char z32 ending in y or o
+	{
+		name: 'reject_empty_spk',
+		rpId: RP_ID,
+		url: buildUrl([...basePairs(), 'spk=']),
+		parse: baseParsed({ expectedSigner: '' }),
+		validate: 'malformed',
+	},
+	{
+		name: 'reject_invalid_spk',
+		rpId: RP_ID,
+		url: buildUrl([...basePairs(), 'spk=not-a-pubky']),
+		parse: baseParsed({ expectedSigner: 'not-a-pubky' }),
+		validate: 'malformed',
+	},
+	{
+		name: 'reject_non_canonical_spk_tail',
+		rpId: RP_ID,
+		url: buildUrl([...basePairs(), `spk=${PUBKY.slice(0, 51)}a`]),
+		parse: baseParsed({ expectedSigner: `${PUBKY.slice(0, 51)}a` }),
+		validate: 'malformed',
+	},
+	{
+		name: 'reject_uppercase_spk',
+		rpId: RP_ID,
+		url: buildUrl([...basePairs(), `spk=${PUBKY.toUpperCase()}`]),
+		parse: baseParsed({ expectedSigner: PUBKY.toUpperCase() }),
+		validate: 'malformed',
+	},
 ];
 
 const envelopeInput = { version: 1, flags: 0, exp: 1893456000, nonce: fill(16, 0x10), url: URL };

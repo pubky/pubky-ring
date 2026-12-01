@@ -58,6 +58,20 @@ describe('passkey envelope', () => {
 		expect(hasEnvelopeMagic(base64UrlDecode(vectors.envelope.base64url))).toBe(true);
 	});
 
+	it('rejects invalid UTF-8 sequences including 3-byte overlong and surrogate bytes', () => {
+		const makeBad = (urlBytes: number[]): Uint8Array => {
+			const base = encodeEnvelope({ exp: 1893456000, nonce: new Uint8Array(16).fill(1), url: 'abc' });
+			base.set(urlBytes, base.length - 3);
+			return base;
+		};
+		// 3-byte overlong NUL (previously bypassed naive re-encode length check via single 3-byte U+FFFD)
+		expect(() => decodeEnvelope(makeBad([0xe0, 0x80, 0x80]))).toThrow('not valid UTF-8');
+		// UTF-16 high surrogate U+D800
+		expect(() => decodeEnvelope(makeBad([0xed, 0xa0, 0x80]))).toThrow('not valid UTF-8');
+		// Stray continuation byte
+		expect(() => decodeEnvelope(makeBad([0x61, 0x80, 0x62]))).toThrow('not valid UTF-8');
+	});
+
 	it('rejects truncated, padded and foreign input', () => {
 		const bytes = hexToBytes(vectors.envelope.hex);
 		expect(() => decodeEnvelope(bytes.slice(0, bytes.length - 1))).toThrow();

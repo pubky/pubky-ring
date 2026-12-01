@@ -1,5 +1,6 @@
 package to.pubkyring.passkey
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyPairGenerator
@@ -25,14 +26,22 @@ object CeremonyKeyStore {
       return it
     }
     val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER)
-    generator.initialize(
-        KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
-            .build(),
-    )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      try {
+        generator.initialize(keySpecBuilder(alias).setIsStrongBoxBacked(true).build())
+        return generator.generateKeyPair().private
+      } catch (_: Exception) {
+        // Fall back to regular TEE/Android Keystore when StrongBox is unavailable.
+      }
+    }
+    generator.initialize(keySpecBuilder(alias).build())
     return generator.generateKeyPair().private
   }
+
+  private fun keySpecBuilder(alias: String): KeyGenParameterSpec.Builder =
+      KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+          .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+          .setDigests(KeyProperties.DIGEST_SHA256)
 
   /** DER-encoded ECDSA P-256 signature over authenticatorData || clientDataHash. */
   fun sign(credentialId: ByteArray, authenticatorData: ByteArray, clientDataHash: ByteArray): ByteArray =

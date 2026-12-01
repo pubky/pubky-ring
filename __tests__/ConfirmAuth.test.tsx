@@ -6,7 +6,7 @@ import { auth, authWithCapabilities, republishHomeserver, signIn } from '@synony
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
 import ConfirmAuth from '../src/screens/ConfirmAuth';
 import { performAuth } from '../src/utils/pubky';
-import { getKeychainValue, setSessionSecret } from '../src/utils/keychain';
+import { getPubkySigningSecret, setSessionSecret } from '../src/utils/keychain';
 import { getPubkyDataFromStore } from '../src/utils/store-helpers';
 import { syncAuthorizedGrantsAfterAuth } from '../src/utils/authorizedGrants';
 import { openXCancel, openXSuccess, openXError } from '../src/utils/xCallback';
@@ -51,7 +51,7 @@ jest.mock('../src/store/slices/pubkysSlice', () => ({
 	setHomeserver: (payload: unknown) => ({ type: 'pubky/setHomeserver', payload }),
 }));
 jest.mock('../src/utils/keychain', () => ({
-	getKeychainValue: jest.fn(),
+	getPubkySigningSecret: jest.fn(),
 	setSessionSecret: jest.fn(),
 }));
 jest.mock('../src/utils/store-helpers', () => ({
@@ -229,9 +229,7 @@ describe('ConfirmAuth v14 integration', () => {
 		jest.spyOn(console, 'error').mockImplementation(() => undefined);
 		jest.mocked(auth).mockReset().mockResolvedValue(ok([]));
 		jest.mocked(authWithCapabilities).mockReset().mockResolvedValue(ok('success'));
-		jest
-			.mocked(getKeychainValue)
-			.mockResolvedValue(ok(JSON.stringify({ secretKey: 'identity-secret', mnemonic: '' })));
+		jest.mocked(getPubkySigningSecret).mockResolvedValue(ok('identity-secret'));
 		jest.mocked(getPubkyDataFromStore).mockReturnValue({
 			...defaultPubkyState,
 			signedUp: true,
@@ -297,7 +295,7 @@ describe('ConfirmAuth v14 integration', () => {
 		renderRequest([]);
 		NativeModules.DeviceAuthentication.authenticate.mockRejectedValueOnce({ code: 'failed' });
 		await approve();
-		expect(getKeychainValue).not.toHaveBeenCalled();
+		expect(getPubkySigningSecret).not.toHaveBeenCalled();
 		expect(auth).not.toHaveBeenCalled();
 		expect(openXSuccess).not.toHaveBeenCalled();
 		expect(openXError).not.toHaveBeenCalled();
@@ -305,7 +303,7 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(NativeModules.DeviceAuthentication.authenticate).toHaveBeenCalledTimes(2);
 		expect(auth).toHaveBeenCalledTimes(1);
 		expect(NativeModules.DeviceAuthentication.authenticate.mock.invocationCallOrder[1]).toBeLessThan(
-			jest.mocked(getKeychainValue).mock.invocationCallOrder[0],
+			jest.mocked(getPubkySigningSecret).mock.invocationCallOrder[0],
 		);
 	});
 
@@ -341,7 +339,7 @@ describe('ConfirmAuth v14 integration', () => {
 		await act(async () => {
 			resolve(true);
 		});
-		expect(getKeychainValue).not.toHaveBeenCalled();
+		expect(getPubkySigningSecret).not.toHaveBeenCalled();
 		expect(auth).not.toHaveBeenCalled();
 		expect(openXSuccess).not.toHaveBeenCalled();
 		expect(openXCancel).toHaveBeenCalledTimes(1);
@@ -363,7 +361,7 @@ describe('ConfirmAuth v14 integration', () => {
 
 	it('does not authorize if credential retrieval completes after the network deadline', async () => {
 		let resolve!: (value: ReturnType<typeof ok<string>>) => void;
-		jest.mocked(getKeychainValue).mockImplementationOnce(
+		jest.mocked(getPubkySigningSecret).mockImplementationOnce(
 			() =>
 				new Promise(res => {
 					resolve = res;
@@ -375,7 +373,7 @@ describe('ConfirmAuth v14 integration', () => {
 			jest.advanceTimersByTime(20000);
 		});
 		await act(async () => {
-			resolve(ok(JSON.stringify({ secretKey: 'late-secret', mnemonic: '' })));
+			resolve(ok('late-secret'));
 		});
 		expect(auth).not.toHaveBeenCalled();
 		expect(openXSuccess).not.toHaveBeenCalled();

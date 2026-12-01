@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { ThemeProvider } from 'styled-components/native';
 import { showToast } from '@synonymdev/react-native-toast';
-import { Linking, useColorScheme } from 'react-native';
+import { AppState, Linking, useColorScheme } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -16,6 +16,7 @@ import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
 import { parseInput } from './src/utils/inputParser.ts';
 import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
+import { migrateAllPubkyKeychainEntries } from './src/utils/keychain.ts';
 import { getAllPubkysFromStore } from './src/utils/store-helpers.ts';
 import { usePasskeySnapshotSync } from './src/passkey/usePasskeySnapshotSync.ts';
 import './src/theme/toast';
@@ -64,9 +65,33 @@ function App(): React.JSX.Element {
 		};
 	}, [dispatch]);
 
-	// Publish the pubkys this app owns so other apps can use them. The store is rehydrated by the time App mounts.
+	// Migrate legacy keychain entries into split device-only storage, then publish owned pubkys.
+	// Retry when returning to the foreground if any migration was deferred while the device was locked.
 	useEffect(() => {
-		publishAllOwnedPubkys(getAllPubkysFromStore());
+		let cancelled = false;
+		let pendingRetry = false;
+
+		const runKeychainStartup = async (): Promise<void> => {
+			const summary = await migrateAllPubkyKeychainEntries(getAllPubkysFromStore());
+			if (cancelled) {
+				return;
+			}
+			pendingRetry = summary.deferred > 0;
+			await publishAllOwnedPubkys(getAllPubkysFromStore());
+		};
+
+		runKeychainStartup();
+
+		const subscription = AppState.addEventListener('change', nextState => {
+			if (nextState === 'active' && pendingRetry) {
+				runKeychainStartup();
+			}
+		});
+
+		return (): void => {
+			cancelled = true;
+			subscription.remove();
+		};
 	}, []);
 
 	useEffect(() => {

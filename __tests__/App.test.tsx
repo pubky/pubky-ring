@@ -52,6 +52,16 @@ jest.mock('../src/utils/pubky.ts', () => ({
 	publishAllOwnedPubkys: jest.fn(),
 }));
 
+jest.mock('../src/utils/keychain.ts', () => ({
+	__esModule: true,
+	migrateAllPubkyKeychainEntries: jest.fn(async () => ({
+		migrated: 0,
+		alreadyMigrated: 0,
+		deferred: 0,
+		failed: 0,
+	})),
+}));
+
 jest.mock('../src/utils/store-helpers.ts', () => ({
 	__esModule: true,
 	getAllPubkysFromStore: jest.fn(() => ({})),

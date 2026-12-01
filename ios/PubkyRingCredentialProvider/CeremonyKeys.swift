@@ -56,7 +56,7 @@ enum CeremonyKeys {
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
       kSecAttrAccount as String: account,
-      kSecAttrAccessGroup as String: PasskeyShared.ringKeychainGroup,
+      kSecAttrAccessGroup as String: PasskeyShared.passkeyKeychainGroup,
       kSecAttrSynchronizable as String: false,
     ]
   }
@@ -74,7 +74,7 @@ enum CeremonyKeys {
     var item = query(account: account)
     SecItemDelete(item as CFDictionary)
     item[kSecValueData as String] = data
-    item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     let status = SecItemAdd(item as CFDictionary, nil)
     guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
   }

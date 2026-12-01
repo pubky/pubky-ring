@@ -396,7 +396,7 @@ flowchart LR
   **[Verified]**, [docs](https://developer.apple.com/documentation/bundleresources/information-property-list/nsextension/nsextensionattributes/ascredentialproviderextensioncapabilities).
 - **Entitlements, on both the app and the extension:**
   - `com.apple.developer.authentication-services.autofill-credential-provider = YES` **[Verified]**;
-  - `keychain-access-groups` containing `$(AppIdentifierPrefix)app.pubkyring`, so the extension can read Ring's existing items **[Verified rule; Spike to confirm with Ring's real items]**;
+  - `keychain-access-groups`: both targets include `$(AppIdentifierPrefix)app.pubkyring.passkey` (secret-only signing keys and ceremony keys) and `$(AppIdentifierPrefix)pubky.shared` (Bitkit shared keys); only the main app includes `$(AppIdentifierPrefix)app.pubkyring` (recovery phrases, session secrets, and pre-migration legacy items);
   - `com.apple.security.application-groups = $(RING_APP_GROUP)` for the snapshot and the identity metadata.
 - **Signing:** upstream hard-wires team `KYH47R284B`, and `SharedPubky.m` hard-coded `KYH47R284B.pubky.shared`. The MVP moves the team, bundle IDs and App Group into `ios/Config/Signing.xcconfig`, and `SharedPubky.m` builds the group from `Info.plist` (decision 11).
 - **Linking `PubkyCore`:**
@@ -430,11 +430,12 @@ Registration builds a minimal CBOR `attestationObject` (`fmt: "none"`) containin
 ### 5.4 Keys and shared state
 
 - **Pubky secret:**
-  1. Read just in time with `SecItemCopyMatching(service = pubky, account = pubky, accessGroup = TEAM.app.pubkyring)`.
-  2. Parse `{secretKey, mnemonic}`, keep only `secretKey` and drop the rest straight away.
-  3. Before shipping, split the mnemonic into its own item so the extension never loads it (section 8.1).
+  1. Ring stores each pubky's signing secret (`pubky-secret:<storeKey>`) in a dedicated secret-only keychain access group (`$(AppIdentifierPrefix)app.pubkyring.passkey`) with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and `kSecAttrSynchronizable = false`.
+  2. Recovery phrases (`pubky-mnemonic:<storeKey>`) and session secrets stay in Ring's private access group (`$(AppIdentifierPrefix)app.pubkyring`), which is not listed in the extension's entitlements.
+  3. The extension reads `pubky-secret:<storeKey>` from `app.pubkyring.passkey` just in time after consent and validates that the value is a 64-character hex secret key, never loading or parsing mnemonics.
   4. Adopted Bitkit identities are read from the existing `pubky.shared` group, as `SharedPubky.m` already does.
-- **Ceremony keys:** Secure Enclave P-256 keys (`kSecAttrTokenIDSecureEnclave`), created in the extension under the shared access group and labelled by credential ID. They cannot be exported.
+  5. **Recovery impact:** `WhenUnlockedThisDeviceOnly` excludes keys from iCloud Keychain and iCloud/Finder backups; users must retain their recovery phrase or encrypted backup file. Upgrading users must open Ring once while unlocked so legacy entries migrate before using the extension.
+- **Ceremony keys:** Secure Enclave P-256 keys (`kSecAttrTokenIDSecureEnclave`), created in the extension under `$(AppIdentifierPrefix)app.pubkyring.passkey` with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and labelled by credential ID. They cannot be exported.
 - **Snapshot**, written by the app to `passkey_snapshot.json` in the App Group container on every relevant store change and at launch:
   - the pubkys that can authorise (signed up, or adopted from another app), with their display names, store keys and `sourceApp` for adopted keys;
   - the rpIds to register identities for (`PASSKEY_KNOWN_RP_IDS`);
@@ -625,8 +626,8 @@ Shared test vectors go in `__tests__/fixtures/passkey/*.json`: envelopes, mailbo
   - read the secret only after consent;
   - never log;
   - avoid long-lived Swift `String` copies where possible. The uniffi API takes `String`, which cannot be reliably wiped. That is a known limitation **[Verified API shape]**.
-  - Today the keychain item also holds the **mnemonic** (`src/utils/pubky.ts` lines 574–581). Before shipping, migrate to a secret-only item that the extension reads and a mnemonic item it never touches. The migration must cover existing `migrateKeychainEntry` users.
-  - Keychain accessibility is `AfterFirstUnlock` today. Consider `WhenUnlockedThisDeviceOnly` for the new secret-only item, which matches `SharedPubky.m`'s shared records.
+  - **Secret/mnemonic split and access-group isolation (implemented):** per-pubky signing secrets (`pubky-secret:<pubky>`) live in `$(AppIdentifierPrefix)app.pubkyring.passkey` (shared with the extension), while mnemonics (`pubky-mnemonic:<pubky>`) and session secrets stay in `$(AppIdentifierPrefix)app.pubkyring` (main app only). Legacy combined entries migrate safely on startup (write new, verify read-back, then delete old; retry on foreground if locked).
+  - **Device-only accessibility (implemented):** all Ring keychain items use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` with `kSecAttrSynchronizable = false`, and Android disables cloud backup and device-to-device transfer (`backup_rules.xml`, `data_extraction_rules.xml`). Users must keep their recovery phrase or encrypted backup file, because OS backups and iCloud Keychain no longer restore keys.
 - **Ceremony keys** live in the Secure Enclave or Android Keystore and cannot be exported. Their compromise yields nothing on the Pubky side: no grant and no session.
 - **Android** adds no new process or storage for secrets. The consent activity is not exported, and is reachable only through the system `PendingIntent`.
 

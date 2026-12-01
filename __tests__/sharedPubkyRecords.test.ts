@@ -85,11 +85,30 @@ beforeEach(() => {
 
 describe('wipeKeychain', () => {
 	it('unpublishes the owned shared records instead of resetting the shared service', async () => {
+		getAllGenericPasswordServicesMock.mockResolvedValue([
+			`pubky-secret:${PUBKY}`,
+			`pubky-mnemonic:${PUBKY}`,
+			PUBKY,
+			SHARED_PUBKY_SERVICE,
+		]);
 		const res = await wipeKeychain();
 
 		expect(res.isOk()).toBe(true);
-		expect(resetGenericPasswordMock).toHaveBeenCalledWith({ service: PUBKY });
-		expect(resetGenericPasswordMock).not.toHaveBeenCalledWith({ service: SHARED_PUBKY_SERVICE });
+		expect(resetGenericPasswordMock).toHaveBeenCalledWith({
+			service: `pubky-secret:${PUBKY}`,
+			accessGroup: 'app.pubkyring.passkey',
+		});
+		expect(resetGenericPasswordMock).toHaveBeenCalledWith({
+			service: `pubky-mnemonic:${PUBKY}`,
+			accessGroup: 'app.pubkyring',
+		});
+		expect(resetGenericPasswordMock).toHaveBeenCalledWith({
+			service: PUBKY,
+			accessGroup: 'app.pubkyring',
+		});
+		expect(resetGenericPasswordMock).not.toHaveBeenCalledWith(
+			expect.objectContaining({ service: SHARED_PUBKY_SERVICE }),
+		);
 		expect(unpublishAllOwnedPubkys).toHaveBeenCalled();
 	});
 
@@ -104,11 +123,22 @@ describe('wipeKeychain', () => {
 });
 
 describe('deletePubky', () => {
-	it('resets the keychain entry and unpublishes the shared record', async () => {
+	it('resets the split and legacy keychain entries and unpublishes the shared record', async () => {
 		await deletePubky(PUBKY, jest.fn());
 		await new Promise(setImmediate);
 
-		expect(resetGenericPasswordMock).toHaveBeenCalledWith({ service: PUBKY });
+		expect(resetGenericPasswordMock).toHaveBeenCalledWith({
+			service: `pubky-secret:${PUBKY}`,
+			accessGroup: 'app.pubkyring.passkey',
+		});
+		expect(resetGenericPasswordMock).toHaveBeenCalledWith({
+			service: `pubky-mnemonic:${PUBKY}`,
+			accessGroup: 'app.pubkyring',
+		});
+		expect(resetGenericPasswordMock).toHaveBeenCalledWith({
+			service: PUBKY,
+			accessGroup: 'app.pubkyring',
+		});
 		expect(unpublishOwnedPubky).toHaveBeenCalledWith(PUBKY);
 	});
 
@@ -161,8 +191,11 @@ describe('pruneMissingExternalPubkys', () => {
 
 		await pruneMissingExternalPubkys(pubkys, jest.fn());
 
-		expect(resetGenericPasswordMock).toHaveBeenCalledWith({ service: sessionSecret });
-		expect(resetGenericPasswordMock).not.toHaveBeenCalledWith({ service: PUBKY });
+		expect(resetGenericPasswordMock).toHaveBeenCalledWith({
+			service: sessionSecret,
+			accessGroup: 'app.pubkyring',
+		});
+		expect(resetGenericPasswordMock).not.toHaveBeenCalledWith(expect.objectContaining({ service: PUBKY }));
 	});
 
 	it('removes adopted pubkys that only another source app publishes', async () => {

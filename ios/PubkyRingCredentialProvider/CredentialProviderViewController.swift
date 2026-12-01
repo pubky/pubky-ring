@@ -163,13 +163,24 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       case .failure(let reason):
         refuse(reason.rawValue, envelope: envelopeBytes)
       case .success(let validated):
+        if let expectedSigner = validated.link.expectedSigner,
+          !PasskeyPolicy.isValidExpectedSigner(expectedSigner) || expectedSigner != identity.pubky
+        {
+          return refuse("invalid_link", envelope: envelopeBytes)
+        }
+        guard
+          let parsed = await PasskeyApprover.parseValidatedLink(
+            url: validated.envelope.url, expected: validated.link, rpId: rpId)
+        else {
+          return refuse("invalid_link", envelope: envelopeBytes)
+        }
         pending = PendingRequest(
           rpId: rpId, clientDataHash: clientDataHash, identity: identity, snapshot: snapshot,
           envelopeBytes: envelopeBytes, validated: validated)
         model.rpId = rpId
-        model.relay = validated.link.relay
+        model.relay = parsed.relay
         model.identity = ConsentIdentity(identity)
-        model.capabilities = AuthCapability.parse(validated.link.capabilities)
+        model.capabilities = parsed.capabilities
         model.encryptionApproved = true
         model.showDetails = snapshot.alwaysShowAuthDetails ?? false
         // Auto Auth is a development setting; it skips consent exactly as QR scanning does.
@@ -195,10 +206,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
   private func approve() {
     guard let pending, model.phase == .consent || model.phase == .loading, !isFinished else { return }
     model.phase = .authorising
-    // As on Android: the approved scopes are sent only when the user had an encryption choice.
-    let capabilities =
-      AuthCapability.hasEncryption(model.capabilities)
-      ? AuthCapability.serialise(model.approvedCapabilities) : pending.validated.link.capabilities ?? ""
+    // Sign the exact capabilities shown on the consent sheet (already parsed from envelope.url).
+    let capabilities = AuthCapability.serialise(model.approvedCapabilities)
     Task { @MainActor in
       do {
         let envelope = pending.validated.envelope

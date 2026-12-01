@@ -1,8 +1,9 @@
 import type { Dispatch } from 'redux';
 import { Result, err, ok } from '@synonymdev/result';
+import { parseDeepLink } from '@synonymdev/react-native-pubky';
+import type { PubkyAuthDetails, PubkyDeepLinkDetails } from '@synonymdev/react-native-pubky';
 import { createMMKV } from 'react-native-mmkv';
-import { createConfirmAuthPayload } from '../utils/actions/authAction';
-import { InputAction, parseInput } from '../utils/inputParser';
+import { expectedSignerOfUrl, isExpectedSigner } from '../utils/expectedSigner';
 import { performAuth } from '../utils/pubky';
 import { getAuthorizedGrantCountFromStore, getStore } from '../utils/store-helpers';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants';
@@ -10,7 +11,14 @@ import { getAuthorizablePubkys } from '../store/selectors/pubkySelectors';
 import { getRequireDeviceAuth } from '../store/selectors/settingsSelectors';
 import type { ConfirmAuthPayload } from '../sheets/types';
 import { base64UrlDecode, PubkyEnvelope } from './envelope';
-import { PasskeyRejectReason, validatePasskeyRequest } from './policy';
+import {
+	canonicaliseRelay,
+	isClientIdAllowed,
+	isHttpsRelay,
+	PasskeyRejectReason,
+	PubkyAuthLinkFields,
+	validatePasskeyRequest,
+} from './policy';
 import { createNonceCache, NonceCache } from './nonceCache';
 import { toZ32 } from './snapshot';
 import { completePasskeyRequest } from './native';
@@ -56,6 +64,23 @@ const getNonceCache = (): NonceCache => {
 	return nonceCache;
 };
 
+const matchesValidatedLink = (
+	details: PubkyDeepLinkDetails,
+	link: PubkyAuthLinkFields,
+	rpId: string,
+): details is PubkyDeepLinkDetails & PubkyAuthDetails => {
+	if (details.kind !== 'signin_grant') return false;
+	if (details.approval_format !== 'signed_approval_v1') return false;
+	if (details.secret !== undefined) return false;
+	if (!details.client_id || details.client_id !== link.clientId) return false;
+	if (!isClientIdAllowed({ clientId: details.client_id, rpId })) return false;
+	if (!details.client_public_key || details.client_public_key !== link.clientPublicKey) return false;
+	if (!details.ephemeral_public_key || details.ephemeral_public_key !== link.ephemeralPublicKey) return false;
+	if (!details.relay || !isHttpsRelay(details.relay)) return false;
+	if (!link.relay || canonicaliseRelay(details.relay) !== canonicaliseRelay(link.relay)) return false;
+	return true;
+};
+
 export const preparePasskeyRequest = async (
 	props: PasskeyRequestProps,
 	{ nowSeconds = Math.floor(Date.now() / 1000), cache = getNonceCache() }: { nowSeconds?: number; cache?: NonceCache } = {},
@@ -82,14 +107,30 @@ export const preparePasskeyRequest = async (
 	const storeKey = Object.keys(authorizable).find(key => toZ32(key) === props.pubky);
 	if (!storeKey) return fail('unknown_pubky');
 
-	const parsed = await parseInput(validation.envelope.url, 'deeplink');
-	if (parsed.action !== InputAction.Auth || parsed.data.action !== InputAction.Auth) {
+	// Enforce spk and invoke Rust parseDeepLink directly on the exact validated
+	// envelope URL (never through parseInput's multi-pass decoding).
+	const expected = expectedSignerOfUrl(validation.envelope.url);
+	if (!expected.ok || (expected.expectedSigner && !isExpectedSigner(storeKey, expected.expectedSigner))) {
 		return fail('invalid_link');
 	}
-	const payload = await createConfirmAuthPayload({ data: parsed.data, pubky: storeKey });
-	if (payload.isErr()) {
-		return err(new PasskeyRequestRejection('invalid_link', payload.error.message));
+
+	const parsed = await parseDeepLink(validation.envelope.url);
+	if (parsed.isErr()) {
+		return err(new PasskeyRequestRejection('invalid_link', parsed.error.message));
 	}
+	if (!matchesValidatedLink(parsed.value, validation.link, props.rpId)) {
+		return fail('invalid_link');
+	}
+
+	const payload: ConfirmAuthPayload = {
+		pubky: storeKey,
+		authUrl: validation.envelope.url,
+		authDetails: {
+			...parsed.value,
+			capabilities: parsed.value.capabilities ?? [],
+		},
+		...(expected.expectedSigner ? { expectedSigner: expected.expectedSigner } : {}),
+	};
 
 	return ok({
 		requestId: props.requestId,
@@ -97,7 +138,7 @@ export const preparePasskeyRequest = async (
 		pubky: props.pubky,
 		storeKey,
 		envelope: validation.envelope,
-		payload: payload.value,
+		payload,
 	});
 };
 
@@ -122,7 +163,7 @@ export const approvePasskeyRequest = async ({
 	const currentCount = getAuthorizedGrantCountFromStore(request.storeKey);
 	const res = await performAuth({
 		pubky: request.storeKey,
-		authUrl: request.payload.authUrl,
+		authUrl: request.envelope.url,
 		dispatch,
 		approvedCapabilities,
 		signal,

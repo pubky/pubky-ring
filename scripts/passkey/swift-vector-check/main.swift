@@ -58,6 +58,63 @@ check("cid mismatch", rejection(PasskeyPolicy.validate(envelopeBytes: bytes, rpI
 check("subdomain refused under exact", rejection(PasskeyPolicy.validate(envelopeBytes: bytes, rpId: "vercel.app", now: exp - 60, hasSeenNonce: { _ in false })) == "client_id_mismatch")
 check("subdomain allowed under relaxed policy", rejection(PasskeyPolicy.validate(envelopeBytes: bytes, rpId: "vercel.app", now: exp - 60, hasSeenNonce: { _ in false }, policy: .subdomain)) == "ok")
 
+func makeEnvelope(url: String, exp: UInt32 = exp) -> Data {
+  var data = Data("PKYWA1".utf8) + Data([1, 0])
+  data.append(contentsOf: [UInt8((exp >> 24) & 0xff), UInt8((exp >> 16) & 0xff), UInt8((exp >> 8) & 0xff), UInt8(exp & 0xff)])
+  data.append(Data(repeating: 1, count: 16))
+  let urlBytes = Data(url.utf8)
+  data.append(contentsOf: [UInt8((urlBytes.count >> 8) & 0xff), UInt8(urlBytes.count & 0xff)])
+  data.append(urlBytes)
+  return data
+}
+
+let linkVectors = vectors["linkParsing"] as! [[String: Any]]
+for vector in linkVectors {
+  let name = vector["name"] as! String
+  let url = vector["url"] as! String
+  let vectorRpId = vector["rpId"] as! String
+  let parsed = PasskeyPolicy.parseLink(url)
+  if vector["parse"] is NSNull {
+    check("link parse \(name)", parsed == nil)
+  } else {
+    let expected = vector["parse"] as! [String: Any]
+    let expectedLink = PasskeyPolicy.Link(
+      route: expected["route"] as! String,
+      capabilities: expected["capabilities"] as? String,
+      clientId: expected["clientId"] as? String,
+      relay: expected["relay"] as? String,
+      approvalFormat: expected["approvalFormat"] as? String,
+      ephemeralPublicKey: expected["ephemeralPublicKey"] as? String,
+      clientPublicKey: expected["clientPublicKey"] as? String,
+      hasSecret: expected["hasSecret"] as! Bool,
+      expectedSigner: expected["expectedSigner"] as? String)
+    check("link parse \(name)", parsed == expectedLink)
+  }
+  let actualValidation = rejection(PasskeyPolicy.validate(envelopeBytes: makeEnvelope(url: url), rpId: vectorRpId, now: exp - 60, hasSeenNonce: { _ in false }))
+  check("link validate \(name)", actualValidation == (vector["validate"] as! String))
+}
+
+let validLink = PasskeyPolicy.parseLink(input["url"] as! String)!
+let matchingRustJson = """
+{"kind":"signin_grant","relay":"https://httprelay.staging.pubky.app/inbox","client_id":"pubky-ring-demo.vercel.app","client_public_key":"qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy","approval_format":"signed_approval_v1","ephemeral_public_key":"kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ","capabilities":[{"path":"/pub/pubky.app/","permission":"rw"}]}
+"""
+let verified = PasskeyPolicy.verifyParsedDeepLink(json: matchingRustJson, expected: validLink, rpId: rpId)
+check("verifyParsedDeepLink accepts matching Rust JSON", verified == PasskeyPolicy.VerifiedDeepLink(relay: "https://httprelay.staging.pubky.app/inbox", capabilities: [AuthCapability(path: "/pub/pubky.app/", permission: "rw")]))
+let mismatchedCidJson = matchingRustJson.replacingOccurrences(of: "pubky-ring-demo.vercel.app", with: "pubky.app")
+check("verifyParsedDeepLink rejects mismatched client_id", PasskeyPolicy.verifyParsedDeepLink(json: mismatchedCidJson, expected: validLink, rpId: rpId) == nil)
+let mismatchedRelayJson = matchingRustJson.replacingOccurrences(of: "httprelay.staging.pubky.app", with: "evil.example")
+check("verifyParsedDeepLink rejects mismatched relay", PasskeyPolicy.verifyParsedDeepLink(json: mismatchedRelayJson, expected: validLink, rpId: rpId) == nil)
+let bareGrantJson = matchingRustJson.replacingOccurrences(of: "signed_approval_v1", with: "bare_grant")
+check("verifyParsedDeepLink rejects bare_grant", PasskeyPolicy.verifyParsedDeepLink(json: bareGrantJson, expected: validLink, rpId: rpId) == nil)
+let canonicalRelayLink = PasskeyPolicy.Link(
+  route: validLink.route, capabilities: validLink.capabilities, clientId: validLink.clientId,
+  relay: "HTTPS://HTTPRELAY.STAGING.PUBKY.APP:443/inbox", approvalFormat: validLink.approvalFormat,
+  ephemeralPublicKey: validLink.ephemeralPublicKey, clientPublicKey: validLink.clientPublicKey,
+  hasSecret: false, expectedSigner: nil)
+check("verifyParsedDeepLink canonicalises relay scheme/host/:443", PasskeyPolicy.verifyParsedDeepLink(json: matchingRustJson, expected: canonicalRelayLink, rpId: rpId) != nil)
+check("isValidExpectedSigner accepts canonical z32", PasskeyPolicy.isValidExpectedSigner("o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo"))
+check("isValidExpectedSigner rejects invalid z32", !PasskeyPolicy.isValidExpectedSigner("not-a-pubky"))
+
 let mailbox = vectors["mailbox"] as! [String: Any]
 let prfInput = unhex(mailbox["prfInputHex"] as! String)
 let salt = PasskeyMailbox.prfSalt(prfInput)

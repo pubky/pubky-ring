@@ -19,6 +19,18 @@ enum PasskeyApprover {
     }
   }
 
+  /// Parses the exact validated envelope URL with Rust's parseDeepLink so the consent UI displays
+  /// the exact capabilities and relay that authWithCapabilities will sign.
+  static func parseValidatedLink(
+    url: String, expected link: PasskeyPolicy.Link, rpId: String
+  ) async -> PasskeyPolicy.VerifiedDeepLink? {
+    let result = await Task.detached(priority: .userInitiated) {
+      parseDeepLink(url: url)
+    }.value
+    guard result.first?.lowercased() != "true", result.count > 1 else { return nil }
+    return PasskeyPolicy.verifyParsedDeepLink(json: result[1], expected: link, rpId: rpId)
+  }
+
   /// Returns whether the user was verified with device authentication (the UV flag).
   static func approve(
     url: String, identity: PasskeySnapshot.Identity, capabilities: String, requireDeviceAuth: Bool

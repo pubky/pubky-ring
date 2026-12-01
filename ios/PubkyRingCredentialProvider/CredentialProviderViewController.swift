@@ -21,8 +21,17 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     let prfInput: Data?
   }
 
+  private struct PendingRegistration {
+    let rpId: String
+    let pubky: String
+    let userName: String
+    let userHandle: Data
+    let clientDataHash: Data
+  }
+
   private let model = PasskeyConsentModel()
   private var pending: PendingRequest?
+  private var pendingRegistration: PendingRegistration?
   private var listRequest: ListRequest?
   private var isConfiguring = false
   private var isFinished = false
@@ -229,6 +238,10 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
   }
 
   private func approve() {
+    if model.phase == .registering {
+      approveRegistration()
+      return
+    }
     guard let pending, model.phase == .consent || model.phase == .loading, !isFinished else { return }
     let envelope = pending.validated.envelope
     // Record the nonce atomically before device auth or signing can run.
@@ -300,31 +313,55 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity,
       let pubky = String(data: identity.userHandle, encoding: .utf8),
       request.supportedAlgorithms.contains(.ES256),
-      PasskeySnapshot.load()?.identity(for: pubky) != nil
+      let snapshotIdentity = PasskeySnapshot.load()?.identity(for: pubky)
     else {
       extensionContext.cancelRequest(withError: ASExtensionError(.failed))
       return
     }
-    let rpId = identity.relyingPartyIdentifier
-    let credentialId = PasskeyShared.credentialId(rpId: rpId, pubky: pubky)
+    let rpId = identity.relyingPartyIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !rpId.isEmpty, rpId.count <= 253 else {
+      extensionContext.cancelRequest(withError: ASExtensionError(.failed))
+      return
+    }
+    pendingRegistration = PendingRegistration(
+      rpId: rpId, pubky: pubky, userName: identity.userName,
+      userHandle: identity.userHandle, clientDataHash: request.clientDataHash)
+    model.rpId = rpId
+    model.identity = ConsentIdentity(snapshotIdentity)
+    model.phase = .registering
+    let generation = model.consentGeneration
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(PasskeyConsentView.consentTimeout * 1_000_000_000))
+      guard let self, self.model.phase == .registering, self.model.consentGeneration == generation else { return }
+      self.deny()
+    }
+  }
+
+  private func approveRegistration() {
+    guard let registration = pendingRegistration, model.phase == .registering, !isFinished else { return }
+    model.phase = .authorising
+    let credentialId = PasskeyShared.credentialId(rpId: registration.rpId, pubky: registration.pubky)
     do {
       let key = try CeremonyKeys.loadOrCreate(credentialId: credentialId)
       let authenticatorData = WebAuthnEncoding.authenticatorData(
-        rpId: rpId, userVerified: false,
+        rpId: registration.rpId, userVerified: false,
         attestedCredentialData: WebAuthnEncoding.attestedCredentialData(
           credentialId: credentialId, publicKey: key.publicKey))
-      PasskeyShared.addRegisteredRpId(rpId, pubky: pubky)
+      PasskeyShared.addRegisteredRpId(registration.rpId, pubky: registration.pubky)
       let stored = ASPasskeyCredentialIdentity(
-        relyingPartyIdentifier: rpId, userName: identity.userName, credentialID: credentialId,
-        userHandle: identity.userHandle, recordIdentifier: pubky)
-      Task {
+        relyingPartyIdentifier: registration.rpId, userName: registration.userName, credentialID: credentialId,
+        userHandle: registration.userHandle, recordIdentifier: registration.pubky)
+      Task { @MainActor in
         try? await ASCredentialIdentityStore.shared.saveCredentialIdentities([stored])
+        guard !isFinished else { return }
+        isFinished = true
         let credential = ASPasskeyRegistrationCredential(
-          relyingParty: rpId, clientDataHash: request.clientDataHash, credentialID: credentialId,
+          relyingParty: registration.rpId, clientDataHash: registration.clientDataHash, credentialID: credentialId,
           attestationObject: WebAuthnEncoding.noneAttestationObject(authData: authenticatorData))
         extensionContext.completeRegistrationRequest(using: credential) { _ in }
       }
     } catch {
+      isFinished = true
       extensionContext.cancelRequest(withError: ASExtensionError(.failed))
     }
   }

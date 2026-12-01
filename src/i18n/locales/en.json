@@ -549,6 +549,11 @@
 			"title": "Pubky Ring passkeys",
 			"message": "Pubky Ring can now sign you in to Pubky websites from the passkey sheet. Open Pubky Ring once so it can list your pubkys here."
 		},
+		"register": {
+			"title": "Add site to Pubky Ring",
+			"message": "Allow this site to show your Pubky Ring identity in the passkey sheet?",
+			"swipeToConfirm": "Swipe to add site"
+		},
 		"settings": {
 			"title": "PASSKEY SIGN-IN",
 			"description": "Sign in to Pubky websites from the passkey sheet in your browser. Turn on Pubky Ring as a passkey provider.",

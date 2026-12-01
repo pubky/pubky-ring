@@ -124,17 +124,76 @@ enum PasskeyShared {
     pubky.count <= 12 ? pubky : "\(pubky.prefix(6))…\(pubky.suffix(6))"
   }
 
+  static let maxRegisteredRpIdsPerPubky = 20
+  static let registeredRpIdLifetimeSeconds: TimeInterval = 90 * 24 * 60 * 60
+
   /// rpIds the user registered Ring for with navigator.credentials.create(), per pubky.
-  static func registeredRpIds() -> [String: [String]] {
-    defaults?.dictionary(forKey: registeredRpIdsKey) as? [String: [String]] ?? [:]
+  /// Stored as `[pubky: [rpId: unixTimestampSeconds]]`; reads legacy `[pubky: [rpId]]` arrays too.
+  /// Expired entries (> 90 days) are filtered out and each pubky is capped at 20 most-recent entries.
+  static func registeredRpIds(
+    now: TimeInterval = Date().timeIntervalSince1970,
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) -> [String: [String]] {
+    let entries = registeredRpIdEntries(now: now, defaults: defaults)
+    return entries.mapValues { map in
+      map.sorted { lhs, rhs in
+        if lhs.value != rhs.value { return lhs.value > rhs.value }
+        return lhs.key < rhs.key
+      }
+      .prefix(maxRegisteredRpIdsPerPubky)
+      .map(\.key)
+      .sorted()
+    }
   }
 
-  static func addRegisteredRpId(_ rpId: String, pubky: String) {
-    var all = registeredRpIds()
-    var rpIds = Set(all[pubky] ?? [])
-    rpIds.insert(rpId)
-    all[pubky] = rpIds.sorted()
+  static func addRegisteredRpId(
+    _ rpId: String,
+    pubky: String,
+    now: TimeInterval = Date().timeIntervalSince1970,
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) {
+    let trimmed = rpId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !trimmed.isEmpty, trimmed.count <= 253 else { return }
+    var all = registeredRpIdEntries(now: now, defaults: defaults)
+    var perPubky = all[pubky] ?? [:]
+    perPubky[trimmed] = now
+    if perPubky.count > maxRegisteredRpIdsPerPubky {
+      let kept = perPubky.sorted { lhs, rhs in
+        if lhs.value != rhs.value { return lhs.value > rhs.value }
+        return lhs.key < rhs.key
+      }.prefix(maxRegisteredRpIdsPerPubky)
+      perPubky = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+    }
+    all[pubky] = perPubky
     defaults?.set(all, forKey: registeredRpIdsKey)
+  }
+
+  private static func registeredRpIdEntries(
+    now: TimeInterval,
+    defaults: UserDefaults?
+  ) -> [String: [String: TimeInterval]] {
+    guard let raw = defaults?.dictionary(forKey: registeredRpIdsKey) else { return [:] }
+    let cutoff = now - registeredRpIdLifetimeSeconds
+    var result: [String: [String: TimeInterval]] = [:]
+    for (pubky, value) in raw {
+      var valid: [String: TimeInterval] = [:]
+      if let dict = value as? [String: Any] {
+        for (rpId, tsValue) in dict {
+          if let ts = (tsValue as? NSNumber)?.doubleValue, ts >= cutoff, ts <= now + 86_400 {
+            valid[rpId] = ts
+          }
+        }
+      } else if let legacyList = value as? [String] {
+        // Legacy un-timestamped entries get one lifetime window from now on upgrade.
+        for rpId in legacyList.prefix(maxRegisteredRpIdsPerPubky) {
+          valid[rpId] = now
+        }
+      }
+      if !valid.isEmpty {
+        result[pubky] = valid
+      }
+    }
+    return result
   }
 }
 

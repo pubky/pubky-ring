@@ -8,6 +8,8 @@ final class PasskeyConsentModel: ObservableObject {
     /// The provider's own credential list (prepareCredentialList) with more than one pubky.
     case choosing
     case consent
+    /// Explicit user confirmation before registering a new rpId in the OS credential store.
+    case registering
     case authorising
     /// The extension was opened from Settings to finish setting it up.
     case info
@@ -15,7 +17,7 @@ final class PasskeyConsentModel: ObservableObject {
 
   @Published var phase: Phase = .loading {
     didSet {
-      if phase == .consent && oldValue != .consent { consentGeneration += 1 }
+      if (phase == .consent || phase == .registering) && oldValue != phase { consentGeneration += 1 }
     }
   }
   /// Bumped whenever consent is shown again, which restarts the timer.
@@ -76,6 +78,7 @@ struct PasskeyConsentView: View {
     switch model.phase {
     case .info: return t("passkey.setup.title", [:])
     case .choosing: return t("pubky.selectPubky", [:])
+    case .registering: return t("passkey.register.title", [:])
     case .loading, .consent, .authorising: return t("auth.authorize", [:])
     }
   }
@@ -102,7 +105,7 @@ struct PasskeyConsentView: View {
         .padding(.horizontal, 8)
         .accessibilityAddTraits(.isHeader)
       ZStack {
-        if model.phase == .consent {
+        if model.phase == .consent || model.phase == .registering {
           RingTimer(duration: Self.consentTimeout).id(model.consentGeneration)
         }
       }
@@ -121,8 +124,27 @@ struct PasskeyConsentView: View {
       messageLayout(t("passkey.setup.message", [:]), button: t("common.done", [:]))
     case .choosing:
       picker
+    case .registering:
+      if let identity = model.identity { registration(identity) }
     case .consent, .authorising:
       if let identity = model.identity { request(identity) }
+    }
+  }
+
+  private func registration(_ identity: ConsentIdentity) -> some View {
+    VStack(spacing: 0) {
+      VStack(alignment: .leading, spacing: 16) {
+        RingLabel(t("passkey.register.message", [:]), .baseM)
+        verifiedSiteCard
+        RingIdentityPill(identity: identity, fullWidth: true)
+      }
+      .frame(maxHeight: .infinity, alignment: .top)
+      VStack(spacing: 16) {
+        RingButton(title: t("common.cancel", [:]), variant: .secondary, action: onDeny)
+        RingSwipeToConfirm(
+          text: t("passkey.register.swipeToConfirm", [:]), loading: false, onConfirm: onApprove)
+      }
+      .padding(.bottom, 12)
     }
   }
 

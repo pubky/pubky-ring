@@ -212,6 +212,9 @@ check("rejection raw values match the i18n keys", PasskeyPolicy.Rejection.unsupp
 for key in ["not_pubky_request", "no_pubkys", "request_not_found", "ios_too_old", "secret_unavailable", "expected_signer_mismatch"] {
   check("iOS error \(key) in en and es", en.t("passkey.errors.\(key)") != "passkey.errors.\(key)" && es.t("passkey.errors.\(key)") != en.t("passkey.errors.\(key)"))
 }
+for key in ["title", "message", "swipeToConfirm"] {
+  check("iOS register \(key) in en and es", en.t("passkey.register.\(key)") != "passkey.register.\(key)" && es.t("passkey.register.\(key)") != en.t("passkey.register.\(key)"))
+}
 
 func summary(_ table: RingStringTable, _ caps: [AuthCapability], authorised: Bool = false) -> (text: String, bold: [String]) {
   let runs = AuthSummaryText.runs(capabilities: caps, authorised: authorised, t: table.t)
@@ -349,6 +352,24 @@ check("nonce tryConsume succeeds after expiry", PasskeyNonceCache.tryConsume(tes
 PasskeyNonceCache.release(testNonce, now: 2031, defaults: nonceDefaults)
 check("nonce release allows retry before signing", PasskeyNonceCache.tryConsume(testNonce, until: 2200, now: 2031, defaults: nonceDefaults))
 nonceDefaults.removePersistentDomain(forName: nonceSuiteName)
+
+// L7: Registered rpIds cap (20 per pubky), expiry (90 days), and legacy array migration
+let rpSuiteName = "passkey.rpids.\(UUID().uuidString)"
+let rpDefaults = UserDefaults(suiteName: rpSuiteName)!
+let testPubky = "o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo"
+let baseNow: TimeInterval = 1_800_000_000
+for i in 1...25 {
+  PasskeyShared.addRegisteredRpId(
+    "site-\(String(format: "%02d", i)).example", pubky: testPubky, now: baseNow + Double(i), defaults: rpDefaults)
+}
+let capped = PasskeyShared.registeredRpIds(now: baseNow + 30, defaults: rpDefaults)[testPubky] ?? []
+check("registered rpIds capped at 20 per pubky", capped.count == PasskeyShared.maxRegisteredRpIdsPerPubky)
+check("registered rpIds evicts oldest when over cap", !capped.contains("site-01.example") && !capped.contains("site-05.example") && capped.contains("site-06.example") && capped.contains("site-25.example"))
+let afterExpiry = PasskeyShared.registeredRpIds(now: baseNow + PasskeyShared.registeredRpIdLifetimeSeconds + 100, defaults: rpDefaults)[testPubky] ?? []
+check("registered rpIds expire after 90 days", afterExpiry.isEmpty)
+rpDefaults.set([testPubky: ["legacy.example"]], forKey: PasskeyShared.registeredRpIdsKey)
+check("registered rpIds reads legacy array entries", PasskeyShared.registeredRpIds(now: baseNow, defaults: rpDefaults)[testPubky] == ["legacy.example"])
+rpDefaults.removePersistentDomain(forName: rpSuiteName)
 
 print(failures == 0 ? "all checks passed" : "\(failures) checks failed")
 exit(failures == 0 ? 0 : 1)

@@ -4,6 +4,7 @@ import {
 	base64UrlEncode,
 	decodeEnvelope,
 	encodeEnvelope,
+	hasEnvelopeBase64Prefix,
 	hasEnvelopeMagic,
 } from '../src/passkey/envelope';
 import {
@@ -65,6 +66,14 @@ describe('passkey envelope', () => {
 		const badVersion = bytes.slice();
 		badVersion[6] = 2;
 		expect(() => decodeEnvelope(badVersion)).toThrow('Unsupported envelope version 2');
+	});
+
+	it('checks magic and length bounds on the base64url prefix before decoding (L2)', () => {
+		expect(hasEnvelopeBase64Prefix(vectors.envelope.base64url)).toBe(true);
+		expect(hasEnvelopeBase64Prefix(`UEtZV0Ex${'A'.repeat(32)}`)).toBe(true);
+		expect(hasEnvelopeBase64Prefix(`UEtZV0Ex${'A'.repeat(31)}`)).toBe(false);
+		expect(hasEnvelopeBase64Prefix(`UEtZV0Ex${'A'.repeat(5497)}`)).toBe(false);
+		expect(hasEnvelopeBase64Prefix('AAAAAAAA' + 'A'.repeat(60))).toBe(false);
 	});
 
 	it('encodes base64url like Node', () => {
@@ -177,6 +186,19 @@ describe('passkey nonce cache', () => {
 		expect(cache.has(nonce)).toBe(true);
 		now = 1200;
 		expect(cache.has(nonce)).toBe(false);
+	});
+
+	it('atomically consumes nonces and supports release before signing (L3)', () => {
+		const storage = new Map<string, string>();
+		const cache = createNonceCache(
+			{ getString: key => storage.get(key), set: (key, value) => storage.set(key, value) },
+			() => 1000,
+		);
+		const nonce = new Uint8Array(16).fill(9);
+		expect(cache.tryConsume(nonce, 1100)).toBe(true);
+		expect(cache.tryConsume(nonce, 1100)).toBe(false);
+		cache.release(nonce);
+		expect(cache.tryConsume(nonce, 1100)).toBe(true);
 	});
 });
 

@@ -12,18 +12,33 @@ import org.json.JSONObject
  */
 object PubkyWebAuthn {
   private val ENVELOPE_MAGIC = "PKYWA1".toByteArray(Charsets.US_ASCII)
+  // "PKYWA1" is 6 bytes (a multiple of 3), so its base64/base64url prefix is always exact.
+  private const val ENVELOPE_MAGIC_BASE64_PREFIX = "UEtZV0Ex"
+  private const val MIN_ENVELOPE_BASE64_LENGTH = 40 // 30-byte header
+  private const val MAX_ENVELOPE_BASE64_LENGTH = 5504 // 30 + 4096 bytes (+ optional padding)
   private const val FLAG_USER_PRESENT = 0x01
   private const val FLAG_USER_VERIFIED = 0x04
 
   data class Request(val rpId: String, val challenge: ByteArray)
 
-  /** Reads rpId and challenge from a WebAuthn get() request JSON. Null if either is missing. */
+  fun hasPubkyEnvelopePrefix(challengeBase64: String): Boolean =
+      challengeBase64.length in MIN_ENVELOPE_BASE64_LENGTH..MAX_ENVELOPE_BASE64_LENGTH &&
+          challengeBase64.startsWith(ENVELOPE_MAGIC_BASE64_PREFIX)
+
+  /**
+   * Reads rpId and challenge from a WebAuthn get() request JSON.
+   * Checks the base64 magic prefix and bounds before decoding the challenge.
+   */
   fun parseRequest(requestJson: String): Request? =
       try {
         val json = JSONObject(requestJson)
         val rpId = json.optString("rpId")
         val challenge = json.optString("challenge")
-        if (rpId.isEmpty() || challenge.isEmpty()) null else Request(rpId, decodeBase64Url(challenge))
+        if (rpId.isEmpty() || !hasPubkyEnvelopePrefix(challenge)) {
+          null
+        } else {
+          Request(rpId, decodeBase64Url(challenge))
+        }
       } catch (e: Exception) {
         null
       }

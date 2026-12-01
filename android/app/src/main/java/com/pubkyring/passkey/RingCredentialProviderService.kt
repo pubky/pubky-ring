@@ -23,6 +23,10 @@ import androidx.credentials.provider.PublicKeyCredentialEntry
 import to.pubkyring.R
 
 private const val TAG = "PubkyPasskey"
+private const val REQUEST_CODES_PREFS = "pubky_passkey_request_codes"
+private const val KEY_NEXT_CODE = "__next_request_code__"
+private const val KEY_PUBKY_PREFIX = "pubky:"
+private const val ACTION_CONSENT_PREFIX = "to.pubkyring.passkey.CONSENT."
 
 /**
  * Offers one passkey entry per pubky, but only for WebAuthn get() requests whose challenge
@@ -31,6 +35,19 @@ private const val TAG = "PubkyPasskey"
  */
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 class RingCredentialProviderService : CredentialProviderService() {
+  private val requestCodeLock = Any()
+
+  private fun requestCodeFor(pubky: String): Int =
+      synchronized(requestCodeLock) {
+        val prefs = getSharedPreferences(REQUEST_CODES_PREFS, MODE_PRIVATE)
+        val key = "$KEY_PUBKY_PREFIX$pubky"
+        val existing = prefs.getInt(key, 0)
+        if (existing > 0) return existing
+        val next = prefs.getInt(KEY_NEXT_CODE, 1).coerceAtLeast(1)
+        val nextStored = if (next == Int.MAX_VALUE) 1 else next + 1
+        prefs.edit().putInt(key, next).putInt(KEY_NEXT_CODE, nextStored).apply()
+        next
+      }
 
   override fun onBeginGetCredentialRequest(
       request: BeginGetCredentialRequest,
@@ -61,12 +78,13 @@ class RingCredentialProviderService : CredentialProviderService() {
   ): CredentialEntry {
     val intent =
         Intent(this, PasskeyConsentActivity::class.java)
+            .setAction("$ACTION_CONSENT_PREFIX${identity.pubky}")
             .setPackage(packageName)
             .putExtra(PasskeyConsentActivity.EXTRA_PUBKY, identity.pubky)
     val pendingIntent =
         PendingIntent.getActivity(
             this,
-            identity.pubky.hashCode(),
+            requestCodeFor(identity.pubky),
             intent,
             // The system fills in the provider request, so the intent must be mutable.
             PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

@@ -34,6 +34,23 @@ export const createNonceCache = (storage: NonceStorage, now: () => number = () =
 			entries[base64UrlEncode(nonce)] = exp;
 			storage.set(STORAGE_KEY, JSON.stringify(entries));
 		},
+		/** Atomically checks and records a nonce before signing. Returns false if already seen. */
+		tryConsume: (nonce: Uint8Array, exp: number): boolean => {
+			const entries = prune(read());
+			const key = base64UrlEncode(nonce);
+			if (key in entries) return false;
+			entries[key] = exp;
+			storage.set(STORAGE_KEY, JSON.stringify(entries));
+			return true;
+		},
+		/** Releases a reserved nonce when device auth is cancelled strictly before signing. */
+		release: (nonce: Uint8Array): void => {
+			const entries = prune(read());
+			const key = base64UrlEncode(nonce);
+			if (!(key in entries)) return;
+			delete entries[key];
+			storage.set(STORAGE_KEY, JSON.stringify(entries));
+		},
 	};
 };
 

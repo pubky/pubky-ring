@@ -20,7 +20,7 @@ jest.mock('../src/utils/deviceAuth', () => ({
 beforeEach(() => {
 	jest.clearAllMocks();
 	jest.mocked(getPubkyDataFromStore).mockReturnValue({ sourceApp: undefined } as never);
-	jest.mocked(requireDeviceAuthentication).mockResolvedValue(undefined);
+	jest.mocked(requireDeviceAuthentication).mockResolvedValue(true);
 	jest.mocked(getPubkySecretKey).mockResolvedValue(ok({ secretKey: 'secret', mnemonic: 'phrase' }));
 });
 

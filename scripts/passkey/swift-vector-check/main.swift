@@ -297,5 +297,27 @@ check("isValidSecretKey rejects short or long values", !PasskeyShared.isValidSec
 check("isValidSecretKey rejects non-hex characters", !PasskeyShared.isValidSecretKey(String(repeating: "g", count: 64)))
 check("isValidSecretKey rejects whitespace-padded hex", !PasskeyShared.isValidSecretKey(" " + String(repeating: "a", count: 63)))
 
+// L5: Adopted secret validation (64 lowercase hex + derived Ed25519 z32 public key match)
+let rfc8032Secret = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+let rfc8032Pubky = "47pjoycnsrfmxikm95jh13y88e8qnhzu5kungjpxyepgt7a8krpy"
+check("derivePubky matches RFC 8032 test vector 1", PasskeyShared.derivePubky(fromSecretKeyHex: rfc8032Secret) == rfc8032Pubky)
+check("isValidAdoptedSecretKey accepts matching lowercase secret", PasskeyShared.isValidAdoptedSecretKey(rfc8032Secret, expectedPubky: rfc8032Pubky))
+check("isValidAdoptedSecretKey rejects uppercase hex (parity with sharedPubky.ts)", !PasskeyShared.isValidAdoptedSecretKey(rfc8032Secret.uppercased(), expectedPubky: rfc8032Pubky))
+check("isValidAdoptedSecretKey rejects secret for a different pubky", !PasskeyShared.isValidAdoptedSecretKey(rfc8032Secret, expectedPubky: "o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo"))
+check("isValidAdoptedSecretKey rejects malformed secret", !PasskeyShared.isValidAdoptedSecretKey("not-a-secret", expectedPubky: rfc8032Pubky))
+
+// L3: Atomic nonce check-and-insert (tryConsume), replay rejection, expiry pruning, release
+let nonceSuiteName = "passkey.vectorcheck.\(UUID().uuidString)"
+let nonceDefaults = UserDefaults(suiteName: nonceSuiteName)!
+let testNonce = Data(repeating: 0x42, count: 16)
+check("nonce tryConsume succeeds first time", PasskeyNonceCache.tryConsume(testNonce, until: 2000, now: 1900, defaults: nonceDefaults))
+check("nonce tryConsume fails on immediate replay", !PasskeyNonceCache.tryConsume(testNonce, until: 2000, now: 1900, defaults: nonceDefaults))
+check("nonce has reports active nonce", PasskeyNonceCache.has(testNonce, now: 2030, defaults: nonceDefaults))
+check("nonce has expires past clock skew", !PasskeyNonceCache.has(testNonce, now: 2031, defaults: nonceDefaults))
+check("nonce tryConsume succeeds after expiry", PasskeyNonceCache.tryConsume(testNonce, until: 2200, now: 2031, defaults: nonceDefaults))
+PasskeyNonceCache.release(testNonce, now: 2031, defaults: nonceDefaults)
+check("nonce release allows retry before signing", PasskeyNonceCache.tryConsume(testNonce, until: 2200, now: 2031, defaults: nonceDefaults))
+nonceDefaults.removePersistentDomain(forName: nonceSuiteName)
+
 print(failures == 0 ? "all checks passed" : "\(failures) checks failed")
 exit(failures == 0 ? 0 : 1)

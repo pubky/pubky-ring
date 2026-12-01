@@ -20,6 +20,7 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimEnabled">false</item>
         <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:filterTouchesWhenObscured">true</item>
     </style>
 
 </resources>

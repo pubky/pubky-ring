@@ -819,6 +819,74 @@
 				"expectedSigner": null
 			},
 			"validate": "insecure_relay"
+		},
+		{
+			"name": "reject_empty_spk",
+			"rpId": "pubky-ring-demo.vercel.app",
+			"url": "pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw&relay=https%3A%2F%2Fhttprelay.staging.pubky.app%2Finbox&cid=pubky-ring-demo.vercel.app&cpk=qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy&af=v1&epk=kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ&spk=",
+			"parse": {
+				"route": "signin_grant",
+				"capabilities": "/pub/pubky.app/:rw",
+				"clientId": "pubky-ring-demo.vercel.app",
+				"relay": "https://httprelay.staging.pubky.app/inbox",
+				"approvalFormat": "v1",
+				"ephemeralPublicKey": "kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ",
+				"clientPublicKey": "qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy",
+				"hasSecret": false,
+				"expectedSigner": ""
+			},
+			"validate": "malformed"
+		},
+		{
+			"name": "reject_invalid_spk",
+			"rpId": "pubky-ring-demo.vercel.app",
+			"url": "pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw&relay=https%3A%2F%2Fhttprelay.staging.pubky.app%2Finbox&cid=pubky-ring-demo.vercel.app&cpk=qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy&af=v1&epk=kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ&spk=not-a-pubky",
+			"parse": {
+				"route": "signin_grant",
+				"capabilities": "/pub/pubky.app/:rw",
+				"clientId": "pubky-ring-demo.vercel.app",
+				"relay": "https://httprelay.staging.pubky.app/inbox",
+				"approvalFormat": "v1",
+				"ephemeralPublicKey": "kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ",
+				"clientPublicKey": "qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy",
+				"hasSecret": false,
+				"expectedSigner": "not-a-pubky"
+			},
+			"validate": "malformed"
+		},
+		{
+			"name": "reject_non_canonical_spk_tail",
+			"rpId": "pubky-ring-demo.vercel.app",
+			"url": "pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw&relay=https%3A%2F%2Fhttprelay.staging.pubky.app%2Finbox&cid=pubky-ring-demo.vercel.app&cpk=qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy&af=v1&epk=kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ&spk=o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1nga",
+			"parse": {
+				"route": "signin_grant",
+				"capabilities": "/pub/pubky.app/:rw",
+				"clientId": "pubky-ring-demo.vercel.app",
+				"relay": "https://httprelay.staging.pubky.app/inbox",
+				"approvalFormat": "v1",
+				"ephemeralPublicKey": "kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ",
+				"clientPublicKey": "qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy",
+				"hasSecret": false,
+				"expectedSigner": "o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1nga"
+			},
+			"validate": "malformed"
+		},
+		{
+			"name": "reject_uppercase_spk",
+			"rpId": "pubky-ring-demo.vercel.app",
+			"url": "pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw&relay=https%3A%2F%2Fhttprelay.staging.pubky.app%2Finbox&cid=pubky-ring-demo.vercel.app&cpk=qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy&af=v1&epk=kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ&spk=O1GG96EWUOJMOPCJBZ8895478WDTXTZZUXNFJJZ8O8E77CSA1NGO",
+			"parse": {
+				"route": "signin_grant",
+				"capabilities": "/pub/pubky.app/:rw",
+				"clientId": "pubky-ring-demo.vercel.app",
+				"relay": "https://httprelay.staging.pubky.app/inbox",
+				"approvalFormat": "v1",
+				"ephemeralPublicKey": "kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ",
+				"clientPublicKey": "qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy",
+				"hasSecret": false,
+				"expectedSigner": "O1GG96EWUOJMOPCJBZ8895478WDTXTZZUXNFJJZ8O8E77CSA1NGO"
+			},
+			"validate": "malformed"
 		}
 	]
 }

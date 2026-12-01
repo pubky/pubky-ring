@@ -56,6 +56,10 @@ export interface PubkyAuthLinkFields {
 }
 
 const STRICT_PERCENT_RE = /^(?:[^%]|%[0-9A-Fa-f]{2})*$/;
+// Canonical 52-char z-base-32 public key (same pattern as src/utils/expectedSigner.ts).
+const Z32_PUBLIC_KEY_RE = /^[ybndrfg8ejkmcpqxot1uwisza345h769]{51}[yo]$/;
+
+export const isValidExpectedSigner = (value: string): boolean => Z32_PUBLIC_KEY_RE.test(value);
 
 const decodeFormComponent = (raw: string): string | null => {
 	if (!STRICT_PERCENT_RE.test(raw)) return null;
@@ -161,6 +165,9 @@ export const validatePasskeyRequest = ({
 	}
 	const link = parsePubkyAuthLink(envelope.url);
 	if (!link) {
+		return { ok: false, reason: 'malformed' };
+	}
+	if (link.expectedSigner !== undefined && !isValidExpectedSigner(link.expectedSigner)) {
 		return { ok: false, reason: 'malformed' };
 	}
 	if (

@@ -538,6 +538,7 @@
 			"client_id_mismatch": "La app indicada en la solicitud no coincide con el sitio web.",
 			"origin_mismatch": "El origen del navegador no coincide con el sitio web.",
 			"unknown_pubky": "Este pubky no está disponible en Pubky Ring.",
+			"expected_signer_mismatch": "Esta solicitud de inicio de sesión es para otro pubky.",
 			"invalid_link": "Pubky Ring no pudo leer la solicitud de inicio de sesión.",
 			"not_pubky_request": "Esta solicitud no es un inicio de sesión de Pubky.",
 			"no_pubkys": "Abre Pubky Ring y añade un pubky primero.",

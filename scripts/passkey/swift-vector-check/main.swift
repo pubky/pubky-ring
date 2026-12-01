@@ -178,7 +178,7 @@ check("Spanish lookup", es.t("auth.showDetails") != en.t("auth.showDetails"))
 check("missing key", en.t("auth.nope") == "auth.nope")
 check("passkey rejection keys exist", ["malformed", "expired", "lifetime", "replayed", "unsupported_link", "insecure_relay", "client_id_mismatch", "origin_mismatch"].allSatisfy { en.t("passkey.errors.\($0)") != "passkey.errors.\($0)" && es.t("passkey.errors.\($0)") != "passkey.errors.\($0)" })
 check("rejection raw values match the i18n keys", PasskeyPolicy.Rejection.unsupportedLink.rawValue == "unsupported_link")
-for key in ["not_pubky_request", "no_pubkys", "request_not_found", "ios_too_old", "secret_unavailable"] {
+for key in ["not_pubky_request", "no_pubkys", "request_not_found", "ios_too_old", "secret_unavailable", "expected_signer_mismatch"] {
   check("iOS error \(key) in en and es", en.t("passkey.errors.\(key)") != "passkey.errors.\(key)" && es.t("passkey.errors.\(key)") != en.t("passkey.errors.\(key)"))
 }
 

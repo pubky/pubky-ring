@@ -38,7 +38,12 @@ export interface PasskeyRequestProps {
 	refusal?: 'browser_not_allowed' | 'origin_mismatch';
 }
 
-export type PasskeyRequestError = PasskeyRejectReason | 'unknown_pubky' | 'invalid_link' | 'browser_not_allowed';
+export type PasskeyRequestError =
+	| PasskeyRejectReason
+	| 'unknown_pubky'
+	| 'expected_signer_mismatch'
+	| 'invalid_link'
+	| 'browser_not_allowed';
 
 export class PasskeyRequestRejection extends Error {
 	readonly code: PasskeyRequestError;
@@ -110,8 +115,17 @@ export const preparePasskeyRequest = async (
 	// Enforce spk and invoke Rust parseDeepLink directly on the exact validated
 	// envelope URL (never through parseInput's multi-pass decoding).
 	const expected = expectedSignerOfUrl(validation.envelope.url);
-	if (!expected.ok || (expected.expectedSigner && !isExpectedSigner(storeKey, expected.expectedSigner))) {
-		return fail('invalid_link');
+	if (!expected.ok || expected.expectedSigner !== validation.link.expectedSigner) {
+		return fail('malformed');
+	}
+	if (expected.expectedSigner) {
+		const holdsExpected = Object.keys(authorizable).some(key => toZ32(key) === expected.expectedSigner);
+		if (!holdsExpected) {
+			return fail('unknown_pubky');
+		}
+		if (!isExpectedSigner(storeKey, expected.expectedSigner)) {
+			return fail('expected_signer_mismatch');
+		}
 	}
 
 	const parsed = await parseDeepLink(validation.envelope.url);

@@ -185,7 +185,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		}
 	});
 
-	it('refuses if spk does not match the selected pubky', async () => {
+	it('refuses with unknown_pubky if Ring does not hold spk', async () => {
 		const url =
 			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
 			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}&spk=${OTHER_PUBKY}`;
@@ -203,9 +203,60 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 
 		expect(res.isErr()).toBe(true);
 		if (res.isErr()) {
-			expect((res.error as PasskeyRequestRejection).code).toBe('invalid_link');
+			expect((res.error as PasskeyRequestRejection).code).toBe('unknown_pubky');
 		}
 		expect(mockParseDeepLink).not.toHaveBeenCalled();
+	});
+
+	it('refuses with expected_signer_mismatch if Ring holds spk but a different pubky was selected', async () => {
+		const { getAuthorizablePubkys } = jest.requireMock('../src/store/selectors/pubkySelectors');
+		getAuthorizablePubkys.mockReturnValueOnce({
+			[PUBKY]: { signedUp: true, name: 'Alice' },
+			[OTHER_PUBKY]: { signedUp: true, name: 'Bob' },
+		});
+		const url =
+			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
+			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}&spk=${OTHER_PUBKY}`;
+
+		const res = await preparePasskeyRequest(
+			{
+				requestId: 'req-4b',
+				rpId: RP_ID,
+				originHost: RP_ID,
+				envelope: makeEnvelope64(url),
+				pubky: PUBKY,
+			},
+			{ nowSeconds: NOW, cache: makeCache() },
+		);
+
+		expect(res.isErr()).toBe(true);
+		if (res.isErr()) {
+			expect((res.error as PasskeyRequestRejection).code).toBe('expected_signer_mismatch');
+		}
+		expect(mockParseDeepLink).not.toHaveBeenCalled();
+	});
+
+	it('populates expectedSigner on payload when spk matches the selected pubky', async () => {
+		const url =
+			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
+			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}&spk=${PUBKY}`;
+		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
+
+		const res = await preparePasskeyRequest(
+			{
+				requestId: 'req-4c',
+				rpId: RP_ID,
+				originHost: RP_ID,
+				envelope: makeEnvelope64(url),
+				pubky: PUBKY,
+			},
+			{ nowSeconds: NOW, cache: makeCache() },
+		);
+
+		expect(res.isOk()).toBe(true);
+		if (res.isOk()) {
+			expect(res.value.payload.expectedSigner).toBe(PUBKY);
+		}
 	});
 
 	it('refuses if Rust parseDeepLink returns an error', async () => {

@@ -138,7 +138,20 @@ enum PasskeyShared {
   static let maxRegisteredRpIdsPerPubky = 20
   static let registeredRpIdLifetimeSeconds: TimeInterval = 90 * 24 * 60 * 60
 
-  /// rpIds the user registered Ring for with navigator.credentials.create(), per pubky.
+  /// Normalises an rpId for storage and comparison: trims whitespace, lowercases, and drops a trailing dot.
+  static func normaliseRpId(_ rpId: String) -> String? {
+    var trimmed = rpId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if trimmed.hasSuffix(".") { trimmed.removeLast() }
+    guard !trimmed.isEmpty, trimmed.count <= 253 else { return nil }
+    return trimmed
+  }
+
+  /// Display name stored on ASPasskeyCredentialIdentity entries, matching PubkyPasskey.m's syncIdentities.
+  static func credentialUserName(for identity: PasskeySnapshot.Identity) -> String {
+    identity.name.isEmpty ? shortPubky(identity.pubky) : identity.name
+  }
+
+  /// rpIds the user registered Ring for with navigator.credentials.create() or "Remember this site", per pubky.
   /// Stored as `[pubky: [rpId: unixTimestampSeconds]]`; reads legacy `[pubky: [rpId]]` arrays too.
   /// Expired entries (> 90 days) are filtered out and each pubky is capped at 20 most-recent entries.
   static func registeredRpIds(
@@ -157,6 +170,19 @@ enum PasskeyShared {
     }
   }
 
+  /// Returns true when `rpId` is currently registered, unexpired, and within the 20-rpId cap for `pubky`.
+  static func isRegisteredRpId(
+    _ rpId: String,
+    pubky: String,
+    now: TimeInterval = Date().timeIntervalSince1970,
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) -> Bool {
+    let canonical = canonicalPubky(pubky)
+    guard !canonical.isEmpty, let normalised = normaliseRpId(rpId) else { return false }
+    let active = registeredRpIds(now: now, defaults: defaults)[canonical] ?? []
+    return active.contains { normaliseRpId($0) == normalised }
+  }
+
   static func addRegisteredRpId(
     _ rpId: String,
     pubky: String,
@@ -164,8 +190,7 @@ enum PasskeyShared {
     defaults: UserDefaults? = PasskeyShared.defaults
   ) {
     let canonical = canonicalPubky(pubky)
-    let trimmed = rpId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard !canonical.isEmpty, !trimmed.isEmpty, trimmed.count <= 253 else { return }
+    guard !canonical.isEmpty, let trimmed = normaliseRpId(rpId) else { return }
     var all = registeredRpIdEntries(now: now, defaults: defaults)
     var perPubky = all[canonical] ?? [:]
     perPubky[trimmed] = now
@@ -178,6 +203,40 @@ enum PasskeyShared {
     }
     all[canonical] = perPubky
     defaults?.set(all, forKey: registeredRpIdsKey)
+  }
+
+  /// Removes a single registered rpId for `pubky` whilst preserving valid entries
+  /// (90-day expiry) for that pubky and every other pubky.
+  static func removeRegisteredRpId(
+    _ rpId: String,
+    forPubky pubky: String,
+    now: TimeInterval = Date().timeIntervalSince1970,
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) {
+    let canonical = canonicalPubky(pubky)
+    guard !canonical.isEmpty, let normalised = normaliseRpId(rpId) else { return }
+    var all = registeredRpIdEntries(now: now, defaults: defaults)
+    var changed = false
+    for key in Set([pubky, canonical, "pk:\(canonical)"]) {
+      guard var perPubky = all[key] else { continue }
+      let matches = perPubky.keys.filter { normaliseRpId($0) == normalised }
+      guard !matches.isEmpty else { continue }
+      changed = true
+      for match in matches {
+        perPubky.removeValue(forKey: match)
+      }
+      if perPubky.isEmpty {
+        all.removeValue(forKey: key)
+      } else {
+        all[key] = perPubky
+      }
+    }
+    guard changed else { return }
+    if all.isEmpty {
+      defaults?.removeObject(forKey: registeredRpIdsKey)
+    } else {
+      defaults?.set(all, forKey: registeredRpIdsKey)
+    }
   }
 
   /// Prunes all registered rpIds for a deleted identity whilst preserving valid entries
@@ -231,6 +290,88 @@ enum PasskeyShared {
       }
     }
     return result
+  }
+}
+
+/// Decision logic for the iOS sign-in consent sheet's "Remember this site" checkbox (L7-safe).
+/// Kept free of UIKit/SwiftUI/AuthenticationServices so VectorCheck exercises every rule on Linux.
+enum PasskeySitePreference {
+  /// Built-in known rpIds always registered by Ring (mirrors PASSKEY_KNOWN_RP_IDS defaults).
+  static let defaultKnownRpIds = ["pubky.app", "staging.pubky.app"]
+
+  struct InitialState: Equatable {
+    let isVisible: Bool
+    let isRemembered: Bool
+    let isChecked: Bool
+  }
+
+  enum Action: Equatable {
+    case none
+    case remember
+    case forget
+  }
+
+  /// Shown only when `rpId` is valid and not one of the built-in/configured known rpIds.
+  static func shouldShow(rpId: String, knownRpIds: [String]) -> Bool {
+    guard let normalised = PasskeyShared.normaliseRpId(rpId) else { return false }
+    let known = Set((defaultKnownRpIds + knownRpIds).compactMap(PasskeyShared.normaliseRpId))
+    return !known.contains(normalised)
+  }
+
+  /// Evaluates checkbox visibility and default ticked state for a validated sign-in and pubky.
+  static func initialState(
+    rpId: String,
+    pubky: String,
+    knownRpIds: [String],
+    now: TimeInterval = Date().timeIntervalSince1970,
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) -> InitialState {
+    guard shouldShow(rpId: rpId, knownRpIds: knownRpIds) else {
+      return InitialState(isVisible: false, isRemembered: false, isChecked: false)
+    }
+    let remembered = PasskeyShared.isRegisteredRpId(rpId, pubky: pubky, now: now, defaults: defaults)
+    return InitialState(isVisible: true, isRemembered: remembered, isChecked: remembered)
+  }
+
+  /// Decides what registration update to apply after a sign-in completes.
+  /// Preserves L7: returns `.none` unless the checkbox was applicable, consent was shown,
+  /// and the sign-in succeeded.
+  static func action(
+    isVisible: Bool,
+    wasRemembered: Bool,
+    isChecked: Bool,
+    signInSucceeded: Bool,
+    consentShown: Bool = true
+  ) -> Action {
+    guard isVisible, signInSucceeded, consentShown else { return .none }
+    if isChecked {
+      return .remember
+    }
+    return wasRemembered ? .forget : .none
+  }
+
+  /// Applies `.remember` or `.forget` to App Group UserDefaults only if `identityExists()` confirms
+  /// the pubky is still present in the latest snapshot (consistent with H060/H061/H063 guards).
+  @discardableResult
+  static func applyToStorage(
+    action: Action,
+    rpId: String,
+    pubky: String,
+    identityExists: () -> Bool,
+    now: TimeInterval = Date().timeIntervalSince1970,
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) -> Bool {
+    guard action != .none, identityExists() else { return false }
+    switch action {
+    case .none:
+      return false
+    case .remember:
+      PasskeyShared.addRegisteredRpId(rpId, pubky: pubky, now: now, defaults: defaults)
+      return true
+    case .forget:
+      PasskeyShared.removeRegisteredRpId(rpId, forPubky: pubky, now: now, defaults: defaults)
+      return true
+    }
   }
 }
 

@@ -107,6 +107,51 @@ struct RingAuthSummary: View {
   }
 }
 
+/// Accessible checkbox row used in the Requesting Site card on the Details view.
+struct RingCheckboxRow: View {
+  @Binding var isChecked: Bool
+  let title: String
+  let hint: String
+  @Environment(\.isEnabled) private var isEnabled
+
+  var body: some View {
+    Button {
+      isChecked.toggle()
+    } label: {
+      HStack(alignment: .top, spacing: 12) {
+        ZStack {
+          RoundedRectangle(cornerRadius: 6)
+            .fill(isChecked ? RingColour.pubkyApp : Color.clear)
+            .overlay(
+              RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(isChecked ? RingColour.pubkyApp : RingColour.input, lineWidth: 1.5)
+            )
+          if isChecked {
+            RingIconView(icon: .check, size: 14, colour: RingColour.background, strokeWidth: 2.5)
+          }
+        }
+        .frame(width: 20, height: 20)
+        VStack(alignment: .leading, spacing: 2) {
+          RingLabel(title, .smM, colour: RingColour.foreground)
+            .multilineTextAlignment(.leading)
+          RingLabel(hint, .smM)
+            .multilineTextAlignment(.leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .frame(minHeight: 44, alignment: .topLeading)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .opacity(isEnabled ? 1 : 0.4)
+    .accessibilityRepresentation {
+      Toggle(title, isOn: $isChecked)
+        .accessibilityLabel(title)
+        .accessibilityHint(hint)
+    }
+  }
+}
+
 /// The encryption toggle in the Authorize sheet's details (36×20, blue when on).
 struct RingSwitch: View {
   @Binding var isOn: Bool

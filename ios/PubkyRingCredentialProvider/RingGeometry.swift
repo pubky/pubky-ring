@@ -280,12 +280,13 @@ enum RingSVGPath {
 
 /// The Lucide icons Ring's Authorize sheet uses (lucide-react-native 1.28, 24×24, stroke 2, round caps).
 enum RingIcon: CaseIterable {
-  case arrowLeft, eye, folder, globe, keyRound, list, lock, pencil, shield, userRoundCheck
+  case arrowLeft, check, eye, folder, globe, keyRound, list, lock, pencil, shield, userRoundCheck
 
   /// Stroked outlines, plus any shapes Lucide fills with currentColor.
   var paths: (stroke: [String], fill: [String]) {
     switch self {
     case .arrowLeft: return (["m12 19-7-7 7-7", "M19 12H5"], [])
+    case .check: return (["M20 6 9 17l-5-5"], [])
     case .eye:
       return (
         [

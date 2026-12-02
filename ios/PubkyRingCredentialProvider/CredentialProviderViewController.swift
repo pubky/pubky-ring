@@ -131,6 +131,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     listRequest = ListRequest(
       rpId: rpId, clientDataHash: requestParameters.clientDataHash,
       allowedCredentials: requestParameters.allowedCredentials, prfInput: prfInput)
+    model.configureSitePreference(knownRpIds: nil)
     model.rpId = rpId
     let allowListEnvelope = requestParameters.allowedCredentials.first(where: PasskeyEnvelope.hasMagic)
     guard let snapshot = PasskeySnapshot.load(), !snapshot.identities.isEmpty else {
@@ -164,6 +165,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
   }
 
   private func start(rpId: String, pubky: String, clientDataHash: Data, allowedCredentials: [Data], prfInput: Data?) {
+    model.configureSitePreference(knownRpIds: nil)
     model.phase = .loading
     Task { @MainActor in
       // The envelope comes first so that every later refusal can be reported to the page.
@@ -213,6 +215,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         model.capabilities = parsed.capabilities
         model.encryptionApproved = true
         model.showDetails = snapshot.alwaysShowAuthDetails ?? false
+        model.configureSitePreference(knownRpIds: snapshot.knownRpIds)
         // Auto Auth is a development setting; release builds can never skip consent regardless of snapshot.
         #if DEBUG
         if snapshot.autoAuth {
@@ -253,6 +256,10 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     guard PasskeyNonceCache.tryConsume(envelope.nonce, until: envelope.exp) else {
       return refuse("replayed", envelope: pending.envelopeBytes, rpId: pending.rpId)
     }
+    let consentShown = model.phase == .consent
+    let canRememberSite = model.canRememberSite
+    let wasRemembered = model.initiallyRememberedSite
+    let rememberSite = model.rememberSite
     model.phase = .authorising
     // Sign the exact capabilities shown on the consent sheet (already parsed from envelope.url).
     let capabilities = AuthCapability.serialise(model.approvedCapabilities)
@@ -268,6 +275,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         let credential = ASPasskeyAssertionCredential(
           userHandle: Data(pending.identity.pubky.utf8), relyingParty: pending.rpId, signature: signature,
           clientDataHash: pending.clientDataHash, authenticatorData: authenticatorData, credentialID: credentialId)
+        // Apply the user's "Remember this site" preference only after approval and assertion signing succeed.
+        guard !isFinished else { return }
+        let siteAction = PasskeySitePreference.action(
+          isVisible: canRememberSite, wasRemembered: wasRemembered, isChecked: rememberSite,
+          signInSucceeded: true, consentShown: consentShown)
+        await applySitePreferenceIfNeeded(action: siteAction, rpId: pending.rpId, identity: pending.identity)
         // The website signs in as soon as it has the grant, so hand the assertion back at once.
         guard !isFinished else { return }
         isFinished = true
@@ -283,6 +296,44 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       } catch {
         refuse("approval_failed", envelope: pending.envelopeBytes, rpId: pending.rpId)
       }
+    }
+  }
+
+  private func applySitePreferenceIfNeeded(
+    action: PasskeySitePreference.Action, rpId: String, identity: PasskeySnapshot.Identity
+  ) async {
+    guard action != .none, let normalisedRpId = PasskeyShared.normaliseRpId(rpId) else { return }
+    // Re-check the latest snapshot before mutating registeredRpIds or ASCredentialIdentityStore
+    // so a concurrently deleted or wiped identity cannot repopulate passkey state (H060/H061/H063).
+    let identityStillExists: () -> Bool = {
+      guard let current = PasskeySnapshot.load()?.identity(for: identity.pubky) else { return false }
+      return current.storeKey == identity.storeKey && current.sourceApp == identity.sourceApp
+    }
+    guard PasskeySitePreference.applyToStorage(
+      action: action, rpId: normalisedRpId, pubky: identity.pubky, identityExists: identityStillExists)
+    else { return }
+    let credentialId = PasskeyShared.credentialId(rpId: normalisedRpId, pubky: identity.pubky)
+    let stored = ASPasskeyCredentialIdentity(
+      relyingPartyIdentifier: normalisedRpId,
+      userName: PasskeyShared.credentialUserName(for: identity),
+      credentialID: credentialId,
+      userHandle: Data(identity.pubky.utf8),
+      recordIdentifier: identity.pubky)
+    switch action {
+    case .none:
+      break
+    case .remember:
+      guard identityStillExists() else {
+        PasskeyShared.removeRegisteredRpIds(forPubky: identity.pubky)
+        return
+      }
+      try? await ASCredentialIdentityStore.shared.saveCredentialIdentities([stored])
+      if !identityStillExists() {
+        PasskeyShared.removeRegisteredRpIds(forPubky: identity.pubky)
+        try? await ASCredentialIdentityStore.shared.removeCredentialIdentities([stored])
+      }
+    case .forget:
+      try? await ASCredentialIdentityStore.shared.removeCredentialIdentities([stored])
     }
   }
 
@@ -333,6 +384,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     pendingRegistration = PendingRegistration(
       rpId: rpId, pubky: pubky, userName: identity.userName,
       userHandle: identity.userHandle, clientDataHash: request.clientDataHash)
+    model.configureSitePreference(knownRpIds: nil)
     model.rpId = rpId
     model.identity = ConsentIdentity(snapshotIdentity)
     model.phase = .registering

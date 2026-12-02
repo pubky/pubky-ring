@@ -41,6 +41,7 @@ Dir[File.join(EXTENSION_DIR, '*.swift')].sort.each do |path|
   extension.add_file_references([group.new_reference(File.basename(path))])
 end
 group.new_reference('Info.plist')
+extension.add_resources([group.new_reference('PrivacyInfo.xcprivacy')])
 group.new_reference("#{TARGET_NAME}.entitlements")
 
 # The consent sheet draws Ring's fonts, shield and translations from the extension bundle.

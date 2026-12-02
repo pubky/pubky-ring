@@ -210,7 +210,6 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
           envelopeBytes: envelopeBytes, validated: validated)
         model.rpId = rpId
         model.relay = parsed.relay
-        model.expectedSigner = validated.link.expectedSigner
         model.identity = ConsentIdentity(identity)
         model.capabilities = parsed.capabilities
         model.encryptionApproved = true

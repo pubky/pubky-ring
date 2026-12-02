@@ -277,7 +277,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		expect(mockParseDeepLink).not.toHaveBeenCalled();
 	});
 
-	it('populates expectedSigner on payload when spk matches the selected pubky', async () => {
+	it('allows the request when spk matches the selected pubky', async () => {
 		const url =
 			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
 			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}&spk=${PUBKY}`;
@@ -296,7 +296,9 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 
 		expect(res.isOk()).toBe(true);
 		if (res.isOk()) {
-			expect(res.value.payload.expectedSigner).toBe(PUBKY);
+			expect(res.value.pubky).toBe(PUBKY);
+			expect(res.value.storeKey).toBe(PUBKY);
+			expect(res.value.payload.authUrl).toBe(url);
 		}
 	});
 

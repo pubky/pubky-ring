@@ -4,11 +4,10 @@ import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import type { RootState } from '../store';
 import { ActivityIndicator } from '../theme/components.ts';
-import { TextBaseB, TextSmM, TextXsM } from '../theme/typography';
+import { TextSmM, TextXsM } from '../theme/typography';
 import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { getAutoAuthFromStore } from '../utils/store-helpers.ts';
-import { truncatePubky } from '../utils/pubky';
 import { DeviceAuthError } from '../utils/deviceAuth';
 import { buildApprovedCapabilities, hasEncryptionCapabilities } from '../utils/authCapabilities.ts';
 import PermissionCard from '../components/PermissionCard.tsx';
@@ -186,7 +185,6 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 	}
 
 	const authorizing = state.status === 'authorizing';
-	const expectedSigner = state.request.payload.expectedSigner;
 	const verifiedSiteCard = (
 		<PermissionCard
 			testID="PasskeyConsentVerifiedSite"
@@ -227,25 +225,6 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 					relay={state.request.payload.authDetails.relay}
 					authorizing={authorizing}
 					testIDPrefix="PasskeyConsent"
-					notice={
-						expectedSigner && (
-							<View style={styles.expectedIdentity} testID="PasskeyConsentExpectedIdentity">
-								<TextBaseB color="#061a2f">
-									{pubkyName
-										? t('auth.expectedIdentityTitle', {
-												appName: state.request.rpId,
-												name: pubkyName,
-												pubky: truncatePubky(state.request.storeKey),
-											})
-										: t('auth.expectedIdentityTitleNoName', {
-												appName: state.request.rpId,
-												pubky: truncatePubky(state.request.storeKey),
-											})}
-								</TextBaseB>
-								<TextSmM color="#061a2f">{t('auth.expectedIdentityDescription')}</TextSmM>
-							</View>
-						)
-					}
 					basicHeader={verifiedSiteCard}
 					detailsHeader={verifiedSiteCard}
 					onShowDetails={() => setShowDetails(true)}
@@ -263,14 +242,6 @@ const styles = StyleSheet.create({
 	loading: { flex: 1 },
 	note: { marginTop: 8 },
 	basicVerifiedSite: { marginTop: 16 },
-	expectedIdentity: {
-		gap: 4,
-		marginBottom: 16,
-		paddingHorizontal: 16,
-		paddingVertical: 12,
-		borderRadius: 12,
-		backgroundColor: '#0085FF',
-	},
 });
 
 export default memo(PasskeyConsent);

@@ -27,7 +27,6 @@ final class PasskeyConsentModel: ObservableObject {
   @Published var choices: [ConsentIdentity] = []
   @Published var rpId = ""
   @Published var relay: String?
-  @Published var expectedSigner: String?
   @Published var identity: ConsentIdentity? {
     didSet {
       if identity?.pubky != oldValue?.pubky {
@@ -260,25 +259,6 @@ struct PasskeyConsentView: View {
     }
   }
 
-  @ViewBuilder private func expectedIdentityBanner(for identity: ConsentIdentity) -> some View {
-    if model.expectedSigner != nil {
-      let truncated = RingFormat.truncatePubky(identity.storeKey)
-      let titleText =
-        identity.displayName.map { name in
-          t("auth.expectedIdentityTitle", ["appName": model.rpId, "name": name, "pubky": truncated])
-        } ?? t("auth.expectedIdentityTitleNoName", ["appName": model.rpId, "pubky": truncated])
-      VStack(alignment: .leading, spacing: 4) {
-        RingLabel(titleText, .baseB, colour: Color(ringHex: 0x061A2F))
-        RingLabel(t("auth.expectedIdentityDescription", [:]), .smM, colour: Color(ringHex: 0x061A2F))
-      }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 12)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(RoundedRectangle(cornerRadius: 12).fill(RingColour.blue))
-      .padding(.bottom, 16)
-    }
-  }
-
   private func verifiedSiteCard(showRememberSite: Bool = false) -> some View {
     RingCard {
       sectionTitle(t("passkey.requestingSite", [:]))
@@ -307,7 +287,6 @@ struct PasskeyConsentView: View {
 
   @ViewBuilder private func requestBody(_ view: RequestView, identity: ConsentIdentity) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      expectedIdentityBanner(for: identity)
       switch view {
       case .basic:
         RingAuthSummary(capabilities: model.approvedCapabilities)

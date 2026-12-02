@@ -151,7 +151,6 @@ export const preparePasskeyRequest = async (
 			...parsed.value,
 			capabilities: parsed.value.capabilities ?? [],
 		},
-		...(expected.expectedSigner ? { expectedSigner: expected.expectedSigner } : {}),
 	};
 
 	return ok({

@@ -20,6 +20,17 @@ const hasControlOrSpace = (value: string): boolean => {
 	return false;
 };
 
+const hasControlSpaceOrNonAscii = (value: string): boolean => {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code <= 0x20 || code >= 0x7f) return true;
+	}
+	return false;
+};
+
+const DNS_HOST = /^[a-z0-9.-]+$/;
+const NUMERIC_LABEL = /^(?:[0-9]+|0x[0-9a-f]+)$/;
+
 const normaliseHost = (host: string): string => {
 	if (hasControlOrSpace(host) || /\s/.test(host)) return '';
 	return host.toLowerCase().replace(/\.$/, '');
@@ -70,10 +81,73 @@ const decodeFormComponent = (raw: string): string | null => {
 	}
 };
 
-export const isHttpsRelay = (relay: string): boolean => /^https:\/\/[^/?#]+/i.test(relay);
+/**
+ * Rejects non-https relays, queries/fragments, userinfo, host-less authorities (e.g. https://:443),
+ * invalid ports, localhost, and IP-literal hosts (IPv4 dotted-quad, numeric/hex/octal shorthands,
+ * and IPv6 literals). Shared by consent-time policy and refusal-report dispatch.
+ */
+export const isAllowedRelayUrl = (relay: string): boolean => {
+	if (!relay || relay.includes('?') || relay.includes('#') || hasControlSpaceOrNonAscii(relay)) {
+		return false;
+	}
+	const schemeIdx = relay.indexOf('://');
+	if (schemeIdx === -1 || relay.slice(0, schemeIdx).toLowerCase() !== 'https') {
+		return false;
+	}
+	const afterScheme = relay.slice(schemeIdx + 3);
+	const slashIdx = afterScheme.indexOf('/');
+	const authority = slashIdx === -1 ? afterScheme : afterScheme.slice(0, slashIdx);
+	if (!authority || authority.includes('@')) {
+		return false;
+	}
+	if (authority.includes('[') || authority.includes(']') || (authority.match(/:/g)?.length ?? 0) > 1) {
+		return false;
+	}
+	const colonIdx = authority.indexOf(':');
+	// Check the raw host (before JS URL normalises IPv4 numeric/octal/hex shorthands).
+	const rawHost = (colonIdx === -1 ? authority : authority.slice(0, colonIdx)).toLowerCase();
+	if (colonIdx !== -1) {
+		const rawPort = authority.slice(colonIdx + 1);
+		if (!/^[0-9]+$/.test(rawPort)) return false;
+		const port = Number(rawPort);
+		if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(relay);
+	} catch {
+		return false;
+	}
+	if (
+		parsed.protocol !== 'https:' ||
+		parsed.username !== '' ||
+		parsed.password !== '' ||
+		parsed.search !== '' ||
+		parsed.hash !== ''
+	) {
+		return false;
+	}
+	const checkHost = (candidate: string): boolean => {
+		const host = candidate.toLowerCase();
+		if (!host || host.includes(':') || host.includes('[') || host.includes(']') || !DNS_HOST.test(host)) {
+			return false;
+		}
+		if (host.startsWith('.') || host.startsWith('-') || host.endsWith('-')) return false;
+		const trimmed = host.endsWith('.') ? host.slice(0, -1) : host;
+		if (!trimmed || trimmed.endsWith('.') || trimmed.includes('..')) return false;
+		if (trimmed === 'localhost' || trimmed.endsWith('.localhost')) return false;
+		const labels = trimmed.split('.');
+		const last = labels[labels.length - 1];
+		if (!last || NUMERIC_LABEL.test(last) || labels.every(label => NUMERIC_LABEL.test(label))) {
+			return false;
+		}
+		return true;
+	};
+	return checkHost(rawHost) && checkHost(parsed.hostname);
+};
 
 export const canonicaliseRelay = (relay: string): string | null => {
-	if (!isHttpsRelay(relay)) return null;
+	if (!isAllowedRelayUrl(relay)) return null;
 	const afterScheme = relay.slice('https://'.length);
 	const splitIndex = afterScheme.search(/[/?#]/);
 	const authorityEnd = splitIndex === -1 ? afterScheme.length : splitIndex;
@@ -180,7 +254,7 @@ export const validatePasskeyRequest = ({
 	) {
 		return { ok: false, reason: 'unsupported_link' };
 	}
-	if (!link.relay || !isHttpsRelay(link.relay)) {
+	if (!link.relay || !isAllowedRelayUrl(link.relay)) {
 		return { ok: false, reason: 'insecure_relay' };
 	}
 	if (!link.clientId || !isClientIdAllowed({ clientId: link.clientId, rpId, policy })) {

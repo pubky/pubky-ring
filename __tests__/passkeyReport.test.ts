@@ -126,6 +126,11 @@ describe('passkey encrypted refusal report', () => {
 			'https://relay.example/inbox?x=1',
 			'https://relay.example/inbox#frag',
 			'https://relay.example/in box',
+			'https://:443',
+			'https://:443/inbox',
+			'https://relay.example:/inbox',
+			'https://relay.example:0/inbox',
+			'https://relay.example:65536/inbox',
 		];
 		for (const relay of rejectedRelays) {
 			expect(isAllowedRelayUrl(relay)).toBe(false);

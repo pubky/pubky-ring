@@ -76,15 +76,77 @@ enum PasskeyPolicy {
     return policy == .subdomain && candidate.hasSuffix(".\(expected)")
   }
 
-  static func isHttpsRelay(_ relay: String) -> Bool {
-    guard relay.lowercased().hasPrefix("https://") else { return false }
-    let rest = relay.dropFirst("https://".count)
-    guard let first = rest.first else { return false }
-    return first != "/" && first != "?" && first != "#"
+  /// Rejects non-https relays, queries/fragments, userinfo, host-less authorities (e.g. https://:443),
+  /// invalid ports, localhost, and IP-literal hosts (IPv4 dotted-quad, numeric/hex/octal shorthands,
+  /// and IPv6 literals). Shared by consent-time policy, mailbox discovery, and refusal reports.
+  static func isAllowedRelayURL(_ relay: String) -> Bool {
+    guard !relay.isEmpty,
+      !relay.contains("?"),
+      !relay.contains("#"),
+      relay.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7f })
+    else { return false }
+    guard let schemeRange = relay.range(of: "://"),
+      relay[..<schemeRange.lowerBound].lowercased() == "https"
+    else { return false }
+    let afterScheme = relay[schemeRange.upperBound...]
+    let authorityEnd = afterScheme.firstIndex(of: "/") ?? afterScheme.endIndex
+    let authority = afterScheme[..<authorityEnd]
+    // Reject userinfo (including empty-password `https://@host`) and IPv6 brackets.
+    guard !authority.isEmpty, !authority.contains("@"), !authority.contains("["), !authority.contains("]") else {
+      return false
+    }
+    let authorityParts = authority.split(separator: ":", omittingEmptySubsequences: false)
+    guard authorityParts.count <= 2 else { return false }
+    let rawAuthorityHost = String(authorityParts[0]).lowercased()
+    if authorityParts.count == 2 {
+      let rawPort = authorityParts[1]
+      guard !rawPort.isEmpty,
+        rawPort.unicodeScalars.allSatisfy({ $0 >= "0" && $0 <= "9" }),
+        let port = Int(rawPort),
+        port >= 1 && port <= 65535
+      else { return false }
+    }
+    guard let components = URLComponents(string: relay),
+      components.scheme?.lowercased() == "https",
+      components.user == nil,
+      components.password == nil,
+      components.query == nil,
+      components.fragment == nil,
+      let parsedHost = components.host,
+      !parsedHost.isEmpty
+    else { return false }
+    let isNumericLabel: (Substring) -> Bool = { label in
+      if label.allSatisfy({ $0 >= "0" && $0 <= "9" }) { return true }
+      if label.hasPrefix("0x") && label.count > 2
+        && label.dropFirst(2).allSatisfy({
+          ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
+        })
+      {
+        return true
+      }
+      return false
+    }
+    let checkHost: (String) -> Bool = { candidate in
+      let host = candidate.lowercased()
+      guard !host.isEmpty, !host.contains(":"), !host.contains("["), !host.contains("]"),
+        host.unicodeScalars.allSatisfy({
+          ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "." || $0 == "-"
+        })
+      else { return false }
+      if host.hasPrefix(".") || host.hasPrefix("-") || host.hasSuffix("-") { return false }
+      let trimmed = host.hasSuffix(".") ? String(host.dropLast()) : host
+      guard !trimmed.isEmpty, !trimmed.hasSuffix("."), !trimmed.contains("..") else { return false }
+      if trimmed == "localhost" || trimmed.hasSuffix(".localhost") { return false }
+      let labels = trimmed.split(separator: ".")
+      guard let last = labels.last else { return false }
+      if isNumericLabel(last) || labels.allSatisfy(isNumericLabel) { return false }
+      return true
+    }
+    return checkHost(rawAuthorityHost) && checkHost(parsedHost)
   }
 
   static func canonicaliseRelay(_ relay: String) -> String? {
-    guard isHttpsRelay(relay) else { return nil }
+    guard isAllowedRelayURL(relay) else { return nil }
     let afterScheme = relay.dropFirst("https://".count)
     let splitIndex = afterScheme.firstIndex { $0 == "/" || $0 == "?" || $0 == "#" } ?? afterScheme.endIndex
     var authority = String(afterScheme[..<splitIndex]).lowercased()
@@ -194,9 +256,11 @@ enum PasskeyPolicy {
       isHostAllowed(clientId, rpId: rpId, policy: policy),
       let clientPublicKey = details.client_public_key, clientPublicKey == link.clientPublicKey,
       let ephemeralPublicKey = details.ephemeral_public_key, ephemeralPublicKey == link.ephemeralPublicKey,
-      let relay = details.relay, isHttpsRelay(relay),
+      let relay = details.relay, isAllowedRelayURL(relay),
       let expectedRelay = link.relay,
-      canonicaliseRelay(relay) == canonicaliseRelay(expectedRelay)
+      let canonicalRelay = canonicaliseRelay(relay),
+      let canonicalExpected = canonicaliseRelay(expectedRelay),
+      canonicalRelay == canonicalExpected
     else { return nil }
     let capabilities = (details.capabilities ?? []).map {
       AuthCapability(path: $0.path, permission: $0.permission)
@@ -221,7 +285,7 @@ enum PasskeyPolicy {
     guard link.route == "signin_grant", link.capabilities != nil, link.approvalFormat == "v1",
       link.ephemeralPublicKey?.isEmpty == false, link.clientPublicKey?.isEmpty == false, !link.hasSecret
     else { return .failure(.unsupportedLink) }
-    guard let relay = link.relay, isHttpsRelay(relay) else { return .failure(.insecureRelay) }
+    guard let relay = link.relay, isAllowedRelayURL(relay) else { return .failure(.insecureRelay) }
     guard let clientId = link.clientId, isHostAllowed(clientId, rpId: rpId, policy: policy) else {
       return .failure(.clientIdMismatch)
     }

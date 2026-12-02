@@ -54,59 +54,9 @@ enum PasskeyReport {
     return Data("{\"v\":\(version),\"reason\":\"\(reason)\",\"nonce\":\"\(Base64Url.encode(nonce))\"}".utf8)
   }
 
-  /// Rejects non-https relays, queries/fragments, userinfo, localhost, and IP-literal hosts
-  /// (IPv4 dotted-quad, numeric/hex/octal shorthands, and IPv6 literals).
+  /// Shared with consent-time policy (`PasskeyPolicy.isAllowedRelayURL`).
   static func isAllowedRelayURL(_ relay: String) -> Bool {
-    guard !relay.isEmpty,
-      !relay.contains("?"),
-      !relay.contains("#"),
-      relay.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7f })
-    else { return false }
-    guard let schemeRange = relay.range(of: "://"),
-      relay[..<schemeRange.lowerBound].lowercased() == "https"
-    else { return false }
-    let afterScheme = relay[schemeRange.upperBound...]
-    let authorityEnd = afterScheme.firstIndex(of: "/") ?? afterScheme.endIndex
-    let authority = afterScheme[..<authorityEnd]
-    // Reject any userinfo (including empty-password `https://@host`).
-    guard !authority.isEmpty, !authority.contains("@") else { return false }
-    guard let components = URLComponents(string: relay),
-      components.scheme?.lowercased() == "https",
-      components.user == nil,
-      components.password == nil,
-      components.query == nil,
-      components.fragment == nil,
-      let rawHost = components.host,
-      !rawHost.isEmpty
-    else { return false }
-    let host = rawHost.lowercased()
-    // Reject IPv6 literals or unexpected characters.
-    guard !host.contains(":"), !host.contains("["), !host.contains("]"),
-      host.unicodeScalars.allSatisfy({
-        ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") || $0 == "." || $0 == "-"
-      })
-    else { return false }
-    if host.hasPrefix(".") || host.hasPrefix("-") || host.hasSuffix("-") { return false }
-    let trimmed = host.hasSuffix(".") ? String(host.dropLast()) : host
-    guard !trimmed.isEmpty, !trimmed.hasSuffix("."), !trimmed.contains("..") else { return false }
-    if trimmed == "localhost" || trimmed.hasSuffix(".localhost") { return false }
-    let labels = trimmed.split(separator: ".")
-    guard let last = labels.last else { return false }
-    // A DNS TLD always contains a letter; all-numeric / hex labels catch IPv4 dotted-quad
-    // as well as single-integer, hex (0x...), octal, and shorthand (127.1) IPv4 literals.
-    let isNumericLabel: (Substring) -> Bool = { label in
-      if label.allSatisfy({ $0 >= "0" && $0 <= "9" }) { return true }
-      if label.hasPrefix("0x") && label.count > 2
-        && label.dropFirst(2).allSatisfy({
-          ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
-        })
-      {
-        return true
-      }
-      return false
-    }
-    if isNumericLabel(last) || labels.allSatisfy(isNumericLabel) { return false }
-    return true
+    PasskeyPolicy.isAllowedRelayURL(relay)
   }
 
   /// Validated report channel URL for a readable envelope, only when the relay URL passes

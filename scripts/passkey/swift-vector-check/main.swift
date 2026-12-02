@@ -1,5 +1,8 @@
 import Crypto
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 func unhex(_ s: String) -> Data {
@@ -242,6 +245,22 @@ check("no report to a localhost relay", PasskeyReport.url(envelopeBytes: envelop
 check("no report to a relay with a query", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://relay.example/inbox?x=1")) == nil)
 check("no report to a relay with a fragment", PasskeyReport.url(envelopeBytes: envelopeWith(relay: "https://relay.example/inbox#x")) == nil)
 check("no report without an envelope", PasskeyReport.url(envelopeBytes: Data("nope".utf8)) == nil)
+
+// H043: Refusal report delegate refuses 307/308 redirects so sealed bodies are never forwarded.
+let redirectResponse = HTTPURLResponse(
+  url: URL(string: "https://httprelay.staging.pubky.app/inbox/chan")!,
+  statusCode: 307, httpVersion: "HTTP/1.1",
+  headerFields: ["Location": "https://evil.example/steal"])!
+let redirectNewRequest = URLRequest(url: URL(string: "https://evil.example/steal")!)
+let dummySession = URLSession(configuration: .ephemeral)
+let dummyTask = dummySession.dataTask(with: URL(string: "https://httprelay.staging.pubky.app/inbox/chan")!)
+var followedRequest: URLRequest? = redirectNewRequest
+PasskeyReport.noRedirectDelegate.urlSession(
+  dummySession, task: dummyTask, willPerformHTTPRedirection: redirectResponse,
+  newRequest: redirectNewRequest
+) { followedRequest = $0 }
+check("report noRedirectDelegate blocks 307 redirect (H043)", followedRequest == nil)
+dummySession.invalidateAndCancel()
 
 check("credential id", hex(PasskeyShared.credentialId(rpId: cred["rpId"] as! String, pubky: cred["pubky"] as! String)) == cred["hex"] as! String)
 

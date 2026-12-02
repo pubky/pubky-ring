@@ -99,9 +99,10 @@ export const postRefusalReport = async (
 			method: 'POST',
 			headers: { 'Content-Type': 'application/octet-stream' },
 			body: sealed,
+			redirect: 'error',
 			signal: controller.signal,
 		});
-		return res.ok;
+		return res.ok && !res.redirected;
 	} catch {
 		return false;
 	} finally {

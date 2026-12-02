@@ -136,11 +136,36 @@ enum PasskeyReport {
     return Prepared(url: url, body: sealed)
   }
 
+  /// Refuses all HTTP redirects so a 307/308 relay response cannot re-POST the sealed report
+  /// to another origin (H043).
+  final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+      _ session: URLSession,
+      task: URLSessionTask,
+      willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest,
+      completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+      completionHandler(nil)
+    }
+  }
+
+  static let noRedirectDelegate = NoRedirectDelegate()
+
+  private static let noRedirectSession: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpShouldSetCookies = false
+    config.httpCookieAcceptPolicy = .never
+    config.urlCache = nil
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    return URLSession(configuration: config, delegate: noRedirectDelegate, delegateQueue: nil)
+  }()
+
   static func send(_ report: Prepared) async {
     var request = URLRequest(url: report.url, timeoutInterval: timeout)
     request.httpMethod = "POST"
     request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
     request.httpBody = report.body
-    _ = try? await URLSession.shared.data(for: request)
+    _ = try? await noRedirectSession.data(for: request)
   }
 }

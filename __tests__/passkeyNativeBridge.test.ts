@@ -250,6 +250,7 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
 		expect(url).toBe(vectors.report.url);
 		expect(init.method).toBe('POST');
+		expect(init.redirect).toBe('error');
 		expect((init.headers as Record<string, string>)['Content-Type']).toBe(
 			'application/octet-stream',
 		);

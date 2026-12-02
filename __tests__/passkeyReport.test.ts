@@ -180,6 +180,7 @@ describe('passkey encrypted refusal report', () => {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/octet-stream' },
 				body: new Uint8Array(Buffer.from(vectors.report.bodyHex, 'hex')),
+				redirect: 'error',
 			}),
 		);
 		resolveFetch({ ok: true } as Response);
@@ -221,6 +222,36 @@ describe('passkey encrypted refusal report', () => {
 		});
 		expect(cancelPasskeyRequest).toHaveBeenCalledWith('request-2', 'malformed', { refused: true });
 		expect(cancelPasskeyRequest).toHaveBeenCalledWith('request-3', 'expired', { refused: true });
+	});
+
+	it('disallows redirects on refusal report POSTs (H043)', async () => {
+		const target = reportTargetFor(envelopeWith(vectors.report.relay))!;
+		const redirectRejectFetch = jest.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+			expect(init?.redirect).toBe('error');
+			throw new TypeError('redirect disallowed');
+		});
+		await expect(
+			postRefusalReport(target, {
+				rpId: vectors.report.rpId,
+				reason: 'expired',
+				fetchImpl: redirectRejectFetch,
+				sealReport: refSeal,
+			}),
+		).resolves.toBe(false);
+		expect(redirectRejectFetch).toHaveBeenCalledWith(
+			vectors.report.url,
+			expect.objectContaining({ method: 'POST', redirect: 'error' }),
+		);
+
+		const redirectedResponseFetch = jest.fn(async () => ({ ok: true, redirected: true }) as Response);
+		await expect(
+			postRefusalReport(target, {
+				rpId: vectors.report.rpId,
+				reason: 'expired',
+				fetchImpl: redirectedResponseFetch,
+				sealReport: refSeal,
+			}),
+		).resolves.toBe(false);
 	});
 
 	it('gives up on a slow relay after the short timeout', async () => {

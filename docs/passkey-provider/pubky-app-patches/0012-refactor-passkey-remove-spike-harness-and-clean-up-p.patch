@@ -1,0 +1,938 @@
+From ad2233de62c2f082731dd062dcd56b23924fd670 Mon Sep 17 00:00:00 2001
+From: James <74595920+catch-21@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 13:41:29 +0000
+Subject: [PATCH 12/13] refactor(passkey): remove spike harness and clean up
+ passkey helpers
+
+Delete the /passkey-spike route, PasskeySpike component and its DEV_ROUTES / PUBLIC_ROUTES entries. Send the WebAuthn PRF extension only on the iOS mailbox route. Replace isAndroidIntentDevice reuse with an explicit isPasskeyCapableBrowser helper supporting Chrome, Brave, Firefox, Opera and Samsung on Android and Safari on iOS. Await pending client capabilities on early taps in usePasskeyAuth, remove unused exports, and use NextResponse.json in /.well-known/pubky-auth.json.
+---
+ .../.well-known/pubky-auth.json/route.test.ts |  20 ++
+ src/app/.well-known/pubky-auth.json/route.ts  |   3 +-
+ src/app/passkey-spike/page.tsx                |  14 --
+ src/app/routes.ts                             |   3 -
+ .../organisms/PasskeySpike/PasskeySpike.tsx   | 180 ------------------
+ src/config/passkey.ts                         |   5 +-
+ .../usePasskeyAuth/usePasskeyAuth.test.tsx    |  68 ++++++-
+ src/hooks/usePasskeyAuth/usePasskeyAuth.tsx   |  29 ++-
+ src/libs/passkey/association.ts               |   2 +-
+ src/libs/passkey/envelope.ts                  |   2 +-
+ src/libs/passkey/mailbox.ts                   |   3 +
+ src/libs/passkey/passkey.test.ts              | 167 ++++++++++++++--
+ src/libs/passkey/passkey.ts                   |  22 ++-
+ src/libs/pwa/platform.test.ts                 |  44 ++++-
+ src/libs/pwa/platform.ts                      |  10 +-
+ 15 files changed, 338 insertions(+), 234 deletions(-)
+ create mode 100644 src/app/.well-known/pubky-auth.json/route.test.ts
+ delete mode 100644 src/app/passkey-spike/page.tsx
+ delete mode 100644 src/components/organisms/PasskeySpike/PasskeySpike.tsx
+
+diff --git a/src/app/.well-known/pubky-auth.json/route.test.ts b/src/app/.well-known/pubky-auth.json/route.test.ts
+new file mode 100644
+index 00000000..fc43d817
+--- /dev/null
++++ b/src/app/.well-known/pubky-auth.json/route.test.ts
+@@ -0,0 +1,20 @@
++import { describe, expect, it, vi } from 'vitest';
++import { GET } from './route';
++
++vi.mock('@/config/network', () => ({
++  getDefaultHttpRelay: () => 'https://httprelay.staging.pubky.app/inbox',
++}));
++
++describe('Route: /.well-known/pubky-auth.json', () => {
++  it('returns the configured mailboxRelay via NextResponse.json with cache and CORS headers', async () => {
++    const response = GET();
++
++    expect(response.status).toBe(200);
++    expect(response.headers.get('Cache-Control')).toBe('public, max-age=300');
++    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
++    expect(response.headers.get('Content-Type')).toContain('application/json');
++    await expect(response.json()).resolves.toEqual({
++      mailboxRelay: 'https://httprelay.staging.pubky.app/inbox',
++    });
++  });
++});
+diff --git a/src/app/.well-known/pubky-auth.json/route.ts b/src/app/.well-known/pubky-auth.json/route.ts
+index fd128353..fc7592c4 100644
+--- a/src/app/.well-known/pubky-auth.json/route.ts
++++ b/src/app/.well-known/pubky-auth.json/route.ts
+@@ -1,3 +1,4 @@
++import { NextResponse } from 'next/server';
+ import { getDefaultHttpRelay } from '@/config/network';
+ 
+ /**
+@@ -7,7 +8,7 @@ import { getDefaultHttpRelay } from '@/config/network';
+ export const dynamic = 'force-dynamic';
+ 
+ export function GET() {
+-  return Response.json(
++  return NextResponse.json(
+     { mailboxRelay: getDefaultHttpRelay() },
+     { headers: { 'Cache-Control': 'public, max-age=300', 'Access-Control-Allow-Origin': '*' } },
+   );
+diff --git a/src/app/passkey-spike/page.tsx b/src/app/passkey-spike/page.tsx
+deleted file mode 100644
+index ffb47261..00000000
+--- a/src/app/passkey-spike/page.tsx
++++ /dev/null
+@@ -1,14 +0,0 @@
+-import { notFound } from 'next/navigation';
+-import { getDeployEnv } from '@/config/network';
+-import { PasskeySpike } from '@/organisms/PasskeySpike/PasskeySpike';
+-
+-/**
+- * Device harness for Pubky Ring as an OS passkey provider. Reachable on staging deploys only.
+- * The deploy environment is a runtime value, so the gate is evaluated per request.
+- */
+-export const dynamic = 'force-dynamic';
+-
+-export default function PasskeySpikePage() {
+-  if (getDeployEnv() === 'production') notFound();
+-  return <PasskeySpike />;
+-}
+diff --git a/src/app/routes.ts b/src/app/routes.ts
+index 0c39490b..cb5df40e 100644
+--- a/src/app/routes.ts
++++ b/src/app/routes.ts
+@@ -109,8 +109,6 @@ export enum LEGAL_ROUTES {
+ export enum DEV_ROUTES {
+   /** Sentry verification harness — gated to non-production by the page itself. */
+   SENTRY_TEST = '/sentry-test',
+-  /** Pubky Ring passkey provider device harness (pubky-ring docs/passkey-provider/PLAN.md). */
+-  PASSKEY_SPIKE = '/passkey-spike',
+ }
+ 
+ export const EXPLORE_ROUTES: string[] = [APP_ROUTES.HOME, APP_ROUTES.HOT, APP_ROUTES.SEARCH, APP_ROUTES.COLLECTIONS];
+@@ -133,7 +131,6 @@ export const PUBLIC_ROUTES: string[] = [
+   // Sentry verification harness must be reachable without a session on preview deploys.
+   // The page returns 404 in production via isSentryTestHarnessEnabled().
+   DEV_ROUTES.SENTRY_TEST,
+-  DEV_ROUTES.PASSKEY_SPIKE,
+ ];
+ 
+ export const ALLOWED_ROUTES = [
+diff --git a/src/components/organisms/PasskeySpike/PasskeySpike.tsx b/src/components/organisms/PasskeySpike/PasskeySpike.tsx
+deleted file mode 100644
+index 76e8c972..00000000
+--- a/src/components/organisms/PasskeySpike/PasskeySpike.tsx
++++ /dev/null
+@@ -1,180 +0,0 @@
+-'use client';
+-
+-import { useEffect, useState } from 'react';
+-import { getDefaultHttpRelay } from '@/config/network';
+-import { getPasskeyClientId, getPasskeyRpId, isPasskeyClientIdUsable } from '@/config/passkey';
+-import { AuthController } from '@/controllers/auth/auth';
+-import { base64UrlEncode, randomBytes } from '@/libs/passkey/envelope';
+-import {
+-  defaultPasskeyRoute,
+-  getPasskeyAssertion,
+-  isPasskeySignInSupported,
+-  type PasskeyRoute,
+-  preparePasskeyRequest,
+-} from '@/libs/passkey/passkey';
+-
+-type LogLine = { at: string; text: string };
+-
+-const ROUTES: { value: PasskeyRoute; label: string }[] = [
+-  { value: 'challenge', label: 'Challenge (Android)' },
+-  { value: 'mailbox', label: 'PRF mailbox (iOS 18+)' },
+-  { value: 'allowCredentials', label: 'allowCredentials (iOS 17 experiment)' },
+-];
+-
+-/**
+- * Device harness for Pubky Ring as an OS passkey provider. It runs the same request the sign-in
+- * page sends and logs every step. It never adopts the session.
+- */
+-export function PasskeySpike() {
+-  const [route, setRoute] = useState<PasskeyRoute>('challenge');
+-  const [log, setLog] = useState<LogLine[]>([]);
+-  const [busy, setBusy] = useState(false);
+-  const [info, setInfo] = useState<Record<string, string>>({});
+-
+-  const write = (text: string) => setLog((lines) => [...lines, { at: new Date().toISOString().slice(11, 23), text }]);
+-
+-  useEffect(() => {
+-    setRoute(defaultPasskeyRoute());
+-    const details: Record<string, string> = {
+-      rpId: getPasskeyRpId(),
+-      clientId: getPasskeyClientId(),
+-      clientIdMatchesHost: String(isPasskeyClientIdUsable()),
+-      relay: getDefaultHttpRelay(),
+-      secureContext: String(window.isSecureContext),
+-      passkeySignInSupported: String(isPasskeySignInSupported()),
+-      userAgent: navigator.userAgent,
+-    };
+-    setInfo(details);
+-    const getCapabilities = (
+-      window.PublicKeyCredential as unknown as { getClientCapabilities?: () => Promise<Record<string, boolean>> }
+-    )?.getClientCapabilities;
+-    if (getCapabilities) {
+-      void getCapabilities()
+-        .then((capabilities) =>
+-          setInfo((current) => ({ ...current, clientCapabilities: JSON.stringify(capabilities) })),
+-        )
+-        .catch(() => undefined);
+-    }
+-  }, []);
+-
+-  const runSignIn = async () => {
+-    setBusy(true);
+-    setLog([]);
+-    let flow: Awaited<ReturnType<typeof AuthController.getPasskeyAuthUrl>> | null = null;
+-    try {
+-      flow = await AuthController.getPasskeyAuthUrl();
+-      write(`Grant flow started: ${flow.authorizationUrl}`);
+-      const approval = flow.awaitApproval;
+-      approval.catch(() => undefined);
+-      const request = await preparePasskeyRequest({
+-        authorizationUrl: flow.authorizationUrl,
+-        relay: getDefaultHttpRelay(),
+-        route,
+-      });
+-      write(`Envelope: ${request.envelope.length} bytes, route ${route}`);
+-      if (request.mailbox) write(`Mailbox posted on channel ${request.mailbox.channel}`);
+-      write('Calling navigator.credentials.get()...');
+-      const assertion = await getPasskeyAssertion(request);
+-      write(`Assertion: credential ${assertion.credentialId}, userHandle ${assertion.pubky}`);
+-      const session = await approval;
+-      const approver = session.info.publicKey.z32();
+-      write(`Session from relay: ${approver}`);
+-      write(
+-        approver === assertion.pubky
+-          ? 'PASS: userHandle matches the approving pubky'
+-          : 'FAIL: userHandle does not match the approving pubky',
+-      );
+-      write(`Capabilities: ${session.info.capabilities.join(', ')}`);
+-    } catch (error) {
+-      const name = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+-      write(`Error: ${name}`);
+-    } finally {
+-      flow?.cancelAuthFlow();
+-      setBusy(false);
+-    }
+-  };
+-
+-  const runEnrolment = async () => {
+-    setBusy(true);
+-    setLog([]);
+-    try {
+-      write('Calling navigator.credentials.create() to register Pubky Ring for this site (iOS)...');
+-      const credential = (await navigator.credentials.create({
+-        publicKey: {
+-          rp: { id: getPasskeyRpId(), name: 'Pubky' },
+-          user: { id: randomBytes(16), name: 'Pubky Ring', displayName: 'Pubky Ring' },
+-          challenge: randomBytes(32),
+-          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+-          authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
+-          attestation: 'none',
+-          timeout: 120_000,
+-          hints: ['client-device'],
+-        } as PublicKeyCredentialCreationOptions,
+-      })) as PublicKeyCredential | null;
+-      write(
+-        credential ? `Registered credential ${base64UrlEncode(new Uint8Array(credential.rawId))}` : 'No credential',
+-      );
+-    } catch (error) {
+-      write(`Error: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
+-    } finally {
+-      setBusy(false);
+-    }
+-  };
+-
+-  return (
+-    <main className="mx-auto flex max-w-xl flex-col gap-4 p-6 text-sm">
+-      <h1 className="text-2xl font-bold">{'Pubky Ring passkey spike'}</h1>
+-      <p className="text-muted-foreground">
+-        {'Runs a Pubky sign-in request through the OS passkey sheet. Pick Pubky Ring in the sheet.'}
+-      </p>
+-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 break-all" data-testid="passkey-spike-info">
+-        {Object.entries(info).map(([key, value]) => (
+-          <div key={key} className="contents">
+-            <dt className="font-bold">{key}</dt>
+-            <dd>{value}</dd>
+-          </div>
+-        ))}
+-      </dl>
+-      <fieldset className="flex flex-col gap-1">
+-        <legend className="font-bold">{'Request route'}</legend>
+-        {ROUTES.map((option) => (
+-          <label key={option.value} className="flex items-center gap-2">
+-            <input
+-              type="radio"
+-              name="route"
+-              value={option.value}
+-              checked={route === option.value}
+-              onChange={() => setRoute(option.value)}
+-            />
+-            {option.label}
+-          </label>
+-        ))}
+-      </fieldset>
+-      <button
+-        type="button"
+-        className="rounded-md bg-brand px-4 py-3 font-bold text-black disabled:opacity-50"
+-        onClick={() => void runSignIn()}
+-        disabled={busy}
+-        data-testid="passkey-spike-sign-in"
+-      >
+-        {'Sign in with Pubky Ring passkey'}
+-      </button>
+-      <button
+-        type="button"
+-        className="rounded-md border px-4 py-3 disabled:opacity-50"
+-        onClick={() => void runEnrolment()}
+-        disabled={busy}
+-        data-testid="passkey-spike-enrol"
+-      >
+-        {'Register Pubky Ring for this site (iOS)'}
+-      </button>
+-      <ol className="flex flex-col gap-1 font-mono text-xs break-all" data-testid="passkey-spike-log">
+-        {log.map((line, index) => (
+-          <li key={index}>
+-            <span className="text-muted-foreground">{line.at}</span> {line.text}
+-          </li>
+-        ))}
+-      </ol>
+-    </main>
+-  );
+-}
+diff --git a/src/config/passkey.ts b/src/config/passkey.ts
+index 86d463de..929bfb67 100644
+--- a/src/config/passkey.ts
++++ b/src/config/passkey.ts
+@@ -38,11 +38,8 @@ export const arePasskeyDebugFlagsEnabled = (): boolean => {
+ /** WebAuthn rpId for the passkey path: the page's own host. */
+ export const getPasskeyRpId = (): string => window.location.hostname;
+ 
+-/** The app's grant client ID, which saved sessions must carry (`PUBKY_RUNTIME_AUTH_CLIENT_ID`). */
+-export const getPasskeyClientId = (): string => getAuthClientId();
+-
+ /**
+  * Ring refuses a `cid` that differs from the rpId (decision 4), so the passkey path is offered only
+  * where the client ID is this host: pubky.app itself, or a deploy that sets the client ID to its host.
+  */
+-export const isPasskeyClientIdUsable = (): boolean => getPasskeyClientId() === getPasskeyRpId();
++export const isPasskeyClientIdUsable = (): boolean => getAuthClientId() === getPasskeyRpId();
+diff --git a/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx b/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
+index afa3aaa1..0e122679 100644
+--- a/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
++++ b/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
+@@ -22,7 +22,7 @@ const mockReadCapabilities = vi.fn(async (): Promise<PasskeyClientCapabilities>
+ 
+ vi.mock('@/molecules/Toaster/toast');
+ vi.mock('@/config/network', () => ({ getDefaultHttpRelay: () => 'https://relay.example.com/inbox' }));
+-vi.mock('@/libs/pwa/platform', () => ({ isIosDevice: () => mockIsIos(), isAndroidIntentDevice: () => true }));
++vi.mock('@/libs/pwa/platform', () => ({ isIosDevice: () => mockIsIos(), isAndroidDevice: () => true }));
+ vi.mock('@/controllers/auth/auth', () => ({
+   AuthController: {
+     getPasskeyAuthUrl: (...args: unknown[]) => mockGetPasskeyAuthUrl(...args),
+@@ -117,6 +117,70 @@ describe('usePasskeyAuth', () => {
+     await waitFor(() => expect(result.current.isSupported).toBe(false));
+   });
+ 
++  it('waits for pending client capabilities on an early tap so immediateGet is not missed', async () => {
++    let resolveCapabilities!: (value: PasskeyClientCapabilities) => void;
++    mockReadCapabilities.mockReturnValueOnce(
++      new Promise<PasskeyClientCapabilities>((resolve) => {
++        resolveCapabilities = resolve;
++      }),
++    );
++    const { session } = startFlow();
++    mockGetAssertion.mockResolvedValueOnce({ pubky: PUBKY, credentialId: 'abc' });
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++    expect(mockGetPasskeyAuthUrl).not.toHaveBeenCalled();
++
++    resolveCapabilities({ immediateGet: true });
++
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('session'));
++    expect(mockPrepare).toHaveBeenCalledWith(expect.objectContaining({ capabilities: { immediateGet: true } }));
++    expect(mockInitializeAuthenticatedSession).toHaveBeenCalledWith({ session });
++  });
++
++  it('settles as passkey-failed without starting a flow if an early tap resolves to unsupported capabilities', async () => {
++    let resolveCapabilities!: (value: PasskeyClientCapabilities) => void;
++    mockReadCapabilities.mockReturnValueOnce(
++      new Promise<PasskeyClientCapabilities>((resolve) => {
++        resolveCapabilities = resolve;
++      }),
++    );
++    mockIsSupported.mockImplementation((capabilities) => capabilities?.['extension:prf'] !== false);
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++    resolveCapabilities({ 'extension:prf': false });
++
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('passkey-failed'));
++    expect(result.current.isSupported).toBe(false);
++    expect(mockGetPasskeyAuthUrl).not.toHaveBeenCalled();
++    expect(mockPrepare).not.toHaveBeenCalled();
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it('aborts cleanly if unmounted while an early tap is awaiting client capabilities', async () => {
++    let resolveCapabilities!: (value: PasskeyClientCapabilities) => void;
++    mockReadCapabilities.mockReturnValueOnce(
++      new Promise<PasskeyClientCapabilities>((resolve) => {
++        resolveCapabilities = resolve;
++      }),
++    );
++    const onAttemptSettled = vi.fn();
++    const { result, unmount } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++    unmount();
++    resolveCapabilities({ immediateGet: true });
++    await act(async () => {
++      await Promise.resolve();
++    });
++
++    expect(mockGetPasskeyAuthUrl).not.toHaveBeenCalled();
++    expect(onAttemptSettled).not.toHaveBeenCalled();
++  });
++
+   it('refuses a session approved by a different pubky, retains it, logs without personal data, and offers the deep link', async () => {
+     const attackerPubky = 'attacker-pubky';
+     const { cancelAuthFlow, session } = startFlow(mockRingSession(['/pub/pubky.app/:rw'], attackerPubky));
+@@ -277,6 +341,7 @@ describe('usePasskeyAuth', () => {
+     mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
+     const onAttemptSettled = vi.fn();
+     const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++    await waitFor(() => expect(mockIsSupported).toHaveBeenCalledWith({}));
+ 
+     act(() => {
+       result.current.startPasskeyAuth();
+@@ -336,6 +401,7 @@ describe('usePasskeyAuth', () => {
+     );
+     const onAttemptSettled = vi.fn();
+     const { result, unmount } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++    await waitFor(() => expect(mockIsSupported).toHaveBeenCalledWith({}));
+ 
+     act(() => result.current.startPasskeyAuth());
+     unmount();
+diff --git a/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx b/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
+index eaa009b9..390db414 100644
+--- a/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
++++ b/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
+@@ -86,6 +86,8 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+   const needsTapRef = useRef(false);
+   const nextIdRef = useRef(0);
+   const capabilitiesRef = useRef<PasskeyClientCapabilities>({});
++  const capabilitiesResolvedRef = useRef(false);
++  const capabilitiesPromiseRef = useRef<Promise<PasskeyClientCapabilities> | null>(null);
+   const onAttemptSettledRef = useRef(options.onAttemptSettled);
+ 
+   useEffect(() => {
+@@ -94,13 +96,20 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+ 
+   useEffect(() => {
+     let active = true;
++    capabilitiesResolvedRef.current = false;
+     setIsSupported(isPasskeySignInSupported());
+     // Resolved before the tap, so the button can pick the deep link synchronously inside the gesture.
+-    void readPasskeyClientCapabilities().then((capabilities) => {
+-      if (!active) return;
+-      capabilitiesRef.current = capabilities;
+-      setIsSupported(isPasskeySignInSupported(capabilities));
++    // If a tap lands before resolution finishes, startPasskeyAuth awaits this promise so immediateGet
++    // and capability exclusions (e.g. extension:prf === false on iOS) are never missed.
++    const capabilitiesPromise = readPasskeyClientCapabilities().then((capabilities) => {
++      if (active) {
++        capabilitiesRef.current = capabilities;
++        capabilitiesResolvedRef.current = true;
++        setIsSupported(isPasskeySignInSupported(capabilities));
++      }
++      return capabilities;
+     });
++    capabilitiesPromiseRef.current = capabilitiesPromise;
+     return () => {
+       active = false;
+       nextIdRef.current += 1;
+@@ -201,6 +210,16 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+     void (async () => {
+       let flow: Awaited<ReturnType<typeof AuthController.getPasskeyAuthUrl>> | null = null;
+       try {
++        const capabilities = capabilitiesResolvedRef.current
++          ? capabilitiesRef.current
++          : capabilitiesPromiseRef.current
++            ? await capabilitiesPromiseRef.current
++            : capabilitiesRef.current;
++        if (!isLatest()) return;
++        if (!isPasskeySignInSupported(capabilities)) {
++          setIsSupported(false);
++          throw new PasskeyCeremonyError('unsupported', 'Passkey sign-in is not supported');
++        }
+         const { expectedPubky } = getShopReauthorizationIdentity();
+         flow = await AuthController.getPasskeyAuthUrl(expectedPubky);
+         void flow.awaitApproval.catch(() => undefined);
+@@ -211,7 +230,7 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+         const request = await preparePasskeyRequest({
+           authorizationUrl: flow.authorizationUrl,
+           relay: getDefaultHttpRelay(),
+-          capabilities: capabilitiesRef.current,
++          capabilities,
+           signal: controller.signal,
+         });
+         if (!isLatest()) {
+diff --git a/src/libs/passkey/association.ts b/src/libs/passkey/association.ts
+index 429b1e60..7a8e737a 100644
+--- a/src/libs/passkey/association.ts
++++ b/src/libs/passkey/association.ts
+@@ -40,7 +40,7 @@ function parseValidatedList(
+ }
+ 
+ /** Pubky Ring's Android application ID. */
+-export const DEFAULT_ANDROID_PACKAGE = 'to.pubky.ring';
++const DEFAULT_ANDROID_PACKAGE = 'to.pubky.ring';
+ 
+ export function getPasskeyAssetLinks(env: PasskeyAssociationEnv = process.env) {
+   const fingerprints = parseValidatedList(env.PASSKEY_ANDROID_CERT_SHA256, SHA256_FINGERPRINT_RE, (fp) =>
+diff --git a/src/libs/passkey/envelope.ts b/src/libs/passkey/envelope.ts
+index a089778b..196a306f 100644
+--- a/src/libs/passkey/envelope.ts
++++ b/src/libs/passkey/envelope.ts
+@@ -7,7 +7,7 @@
+  */
+ 
+ const MAGIC = new TextEncoder().encode('PKYWA1');
+-export const ENVELOPE_VERSION = 1;
++const ENVELOPE_VERSION = 1;
+ export const ENVELOPE_NONCE_LENGTH = 16;
+ const HEADER_LENGTH = MAGIC.length + 1 + 1 + 4 + ENVELOPE_NONCE_LENGTH + 2;
+ const MAX_URL_LENGTH = 4096;
+diff --git a/src/libs/passkey/mailbox.ts b/src/libs/passkey/mailbox.ts
+index 068b7197..5cd2dd00 100644
+--- a/src/libs/passkey/mailbox.ts
++++ b/src/libs/passkey/mailbox.ts
+@@ -22,8 +22,10 @@ const concat = (...parts: Uint8Array[]): Uint8Array<ArrayBuffer> => {
+ const sha256 = async (...parts: Uint8Array[]): Promise<Uint8Array<ArrayBuffer>> =>
+   new Uint8Array(await crypto.subtle.digest('SHA-256', concat(...parts)));
+ 
++/** Exported for protocol vector tests. */
+ export const prfSalt = (prfInput: Uint8Array) => sha256(encoder.encode('WebAuthn PRF'), new Uint8Array([0]), prfInput);
+ 
++/** Exported for protocol vector tests. */
+ export async function mailboxKeyBytes(salt: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+   const ikm = await crypto.subtle.importKey('raw', concat(salt), 'HKDF', false, ['deriveBits']);
+   const bits = await crypto.subtle.deriveBits(
+@@ -34,6 +36,7 @@ export async function mailboxKeyBytes(salt: Uint8Array): Promise<Uint8Array<Arra
+   return new Uint8Array(bits);
+ }
+ 
++/** Exported for protocol vector tests. */
+ export const mailboxChannel = async (salt: Uint8Array): Promise<string> =>
+   base64UrlEncode(await sha256(encoder.encode(`${DOMAIN}/channel`), salt));
+ 
+diff --git a/src/libs/passkey/passkey.test.ts b/src/libs/passkey/passkey.test.ts
+index 0a254484..23de1d5f 100644
+--- a/src/libs/passkey/passkey.test.ts
++++ b/src/libs/passkey/passkey.test.ts
+@@ -1,5 +1,4 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+-import { isIosDevice } from '@/libs/pwa/platform';
+ import vectors from './__fixtures__/vectors.json';
+ import { getAppleAppSiteAssociation, getPasskeyAssetLinks } from './association';
+ import { base64UrlDecode, base64UrlEncode, encodeEnvelope } from './envelope';
+@@ -15,6 +14,7 @@ import {
+   buildPasskeyRequest,
+   defaultPasskeyRoute,
+   getPasskeyAssertion,
++  isPasskeyCapableBrowser,
+   isPasskeySignInSupported,
+   PasskeyCeremonyError,
+   preparePasskeyRequest,
+@@ -22,10 +22,15 @@ import {
+   shouldUsePasskeyImmediateMode,
+ } from './passkey';
+ 
+-vi.mock('@/libs/pwa/platform', () => ({
+-  isIosDevice: vi.fn(() => false),
+-  isAndroidIntentDevice: vi.fn(() => true),
+-}));
++const platformMocks = vi.hoisted(() => ({ useReal: false, ios: false, android: true }));
++vi.mock('@/libs/pwa/platform', async (importOriginal) => {
++  const actual = await importOriginal<typeof import('@/libs/pwa/platform')>();
++  return {
++    ...actual,
++    isIosDevice: vi.fn(() => (platformMocks.useReal ? actual.isIosDevice() : platformMocks.ios)),
++    isAndroidDevice: vi.fn(() => (platformMocks.useReal ? actual.isAndroidDevice() : platformMocks.android)),
++  };
++});
+ 
+ const authClientId = vi.hoisted(() => ({ value: 'localhost' }));
+ vi.mock('@/config/auth', async (importOriginal) => ({
+@@ -213,22 +218,25 @@ describe('buildPasskeyRequest', () => {
+     expect(new TextDecoder().decode(envelope.subarray(0, 6))).toBe('PKYWA1');
+     expect(new DataView(envelope.buffer).getUint32(8)).toBe(1120);
+     expect(mailbox).toBeUndefined();
++    expect(publicKey.extensions).toBeUndefined();
+   });
+ 
+-  it('adds a mailbox on the iOS route', async () => {
++  it('adds a mailbox and PRF extension only on the iOS mailbox route', async () => {
+     const { mailbox, options } = await buildPasskeyRequest({ authorizationUrl, rpId: RP_ID, route: 'mailbox' });
+     expect(mailbox?.channel).toMatch(/^[A-Za-z0-9_-]{43}$/);
+     const prf = (options.publicKey!.extensions as { prf: { eval: { first: Uint8Array } } }).prf;
+     expect(prf.eval.first).toHaveLength(32);
+   });
+ 
+-  it('sends the envelope as a credential ID on the allowCredentials route', async () => {
+-    const { options, envelope } = await buildPasskeyRequest({
++  it('sends the envelope as a credential ID without PRF on the allowCredentials route', async () => {
++    const { options, envelope, mailbox } = await buildPasskeyRequest({
+       authorizationUrl,
+       rpId: RP_ID,
+       route: 'allowCredentials',
+     });
+     expect(options.publicKey!.allowCredentials).toEqual([{ type: 'public-key', id: envelope }]);
++    expect(options.publicKey!.extensions).toBeUndefined();
++    expect(mailbox).toBeUndefined();
+   });
+ 
+   it('asks for immediate UI mode on the challenge route when told to', async () => {
+@@ -259,19 +267,19 @@ describe('buildPasskeyRequest', () => {
+ 
+ describe('defaultPasskeyRoute', () => {
+   afterEach(() => {
+-    vi.mocked(isIosDevice).mockReturnValue(false);
++    platformMocks.ios = false;
+     deployEnv.value = 'staging';
+     window.history.replaceState(null, '', '/');
+   });
+ 
+   it('uses challenge on Android and mailbox on iOS by default', () => {
+     expect(defaultPasskeyRoute()).toBe('challenge');
+-    vi.mocked(isIosDevice).mockReturnValue(true);
++    platformMocks.ios = true;
+     expect(defaultPasskeyRoute()).toBe('mailbox');
+   });
+ 
+   it('honours ringTransport=allowCredentials only in non-production', () => {
+-    vi.mocked(isIosDevice).mockReturnValue(true);
++    platformMocks.ios = true;
+     window.history.replaceState(null, '', '/?ringTransport=allowCredentials');
+ 
+     deployEnv.value = 'staging';
+@@ -284,7 +292,7 @@ describe('defaultPasskeyRoute', () => {
+ 
+ describe('shouldUsePasskeyImmediateMode', () => {
+   afterEach(() => {
+-    vi.mocked(isIosDevice).mockReturnValue(false);
++    platformMocks.ios = false;
+     deployEnv.value = 'staging';
+     window.history.replaceState(null, '', '/');
+   });
+@@ -298,7 +306,7 @@ describe('shouldUsePasskeyImmediateMode', () => {
+   it('keeps the iOS routes on the normal sheet', () => {
+     expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'mailbox')).toBe(false);
+     expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'allowCredentials')).toBe(false);
+-    vi.mocked(isIosDevice).mockReturnValue(true);
++    platformMocks.ios = true;
+     expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'challenge')).toBe(false);
+     expect(shouldUsePasskeyImmediateMode({ immediateGet: true })).toBe(false);
+   });
+@@ -456,16 +464,145 @@ describe('isPasskeySignInSupported', () => {
+   });
+ 
+   it('is off on the iOS mailbox route without the PRF extension', () => {
+-    vi.mocked(isIosDevice).mockReturnValue(true);
++    platformMocks.ios = true;
+     try {
+       expect(isPasskeySignInSupported({ 'extension:prf': true })).toBe(true);
+       expect(isPasskeySignInSupported({ 'extension:prf': false })).toBe(false);
+     } finally {
+-      vi.mocked(isIosDevice).mockReturnValue(false);
++      platformMocks.ios = false;
+     }
+   });
+ });
+ 
++describe('isPasskeyCapableBrowser (per user agent)', () => {
++  const definedNavigatorKeys = new Set<string>();
++
++  const setNavigator = (overrides: Record<string, unknown>) => {
++    for (const [key, value] of Object.entries(overrides)) {
++      Object.defineProperty(window.navigator, key, { configurable: true, value });
++      definedNavigatorKeys.add(key);
++    }
++  };
++
++  beforeEach(() => {
++    platformMocks.useReal = true;
++    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
++    Object.defineProperty(window, 'PublicKeyCredential', {
++      value: function PublicKeyCredential() {},
++      configurable: true,
++    });
++    Object.defineProperty(navigator, 'credentials', { value: { get: vi.fn() }, configurable: true });
++  });
++
++  afterEach(() => {
++    platformMocks.useReal = false;
++    for (const key of definedNavigatorKeys) Reflect.deleteProperty(window.navigator, key);
++    definedNavigatorKeys.clear();
++  });
++
++  it.each([
++    [
++      'Chrome on Android',
++      {
++        userAgent:
++          'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
++        platform: 'Linux armv8l',
++        maxTouchPoints: 5,
++      },
++    ],
++    [
++      'Brave on Android',
++      {
++        userAgent:
++          'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 Brave',
++        platform: 'Linux armv8l',
++        maxTouchPoints: 5,
++      },
++    ],
++    [
++      'Firefox on Android',
++      {
++        userAgent: 'Mozilla/5.0 (Android 15; Mobile; rv:136.0) Gecko/136.0 Firefox/136.0',
++        platform: 'Linux armv8l',
++        maxTouchPoints: 5,
++      },
++    ],
++    [
++      'Opera on Android',
++      {
++        userAgent:
++          'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 OPR/85.0.0.0',
++        platform: 'Linux armv8l',
++        maxTouchPoints: 5,
++      },
++    ],
++    [
++      'Samsung Internet on Android',
++      {
++        userAgent:
++          'Mozilla/5.0 (Linux; Android 15; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36',
++        platform: 'Linux armv8l',
++        maxTouchPoints: 5,
++      },
++    ],
++    [
++      'Safari on iOS (iPhone)',
++      {
++        userAgent:
++          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1',
++        platform: 'iPhone',
++        maxTouchPoints: 5,
++      },
++    ],
++    [
++      'Safari on iPadOS',
++      {
++        userAgent:
++          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15',
++        platform: 'MacIntel',
++        maxTouchPoints: 5,
++      },
++    ],
++  ])('supports %s', (_label, nav) => {
++    setNavigator(nav);
++    expect(isPasskeyCapableBrowser()).toBe(true);
++    expect(isPasskeySignInSupported()).toBe(true);
++  });
++
++  it.each([
++    [
++      'Chrome on desktop Linux',
++      {
++        userAgent:
++          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
++        platform: 'Linux x86_64',
++        maxTouchPoints: 0,
++      },
++    ],
++    [
++      'Safari on desktop macOS',
++      {
++        userAgent:
++          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15',
++        platform: 'MacIntel',
++        maxTouchPoints: 0,
++      },
++    ],
++    [
++      'Firefox on desktop macOS',
++      {
++        userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:136.0) Gecko/20100101 Firefox/136.0',
++        platform: 'MacIntel',
++        maxTouchPoints: 0,
++      },
++    ],
++  ])('excludes %s', (_label, nav) => {
++    setNavigator(nav);
++    expect(isPasskeyCapableBrowser()).toBe(false);
++    expect(isPasskeySignInSupported()).toBe(false);
++  });
++});
++
+ describe('preparePasskeyRequest', () => {
+   beforeEach(() => {
+     Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+diff --git a/src/libs/passkey/passkey.ts b/src/libs/passkey/passkey.ts
+index eb99bec5..3d109c64 100644
+--- a/src/libs/passkey/passkey.ts
++++ b/src/libs/passkey/passkey.ts
+@@ -9,7 +9,7 @@ import {
+   PASSKEY_IMMEDIATE_QUERY,
+   PASSKEY_ROUTE_QUERY,
+ } from '@/config/passkey';
+-import { isAndroidIntentDevice, isIosDevice } from '@/libs/pwa/platform';
++import { isAndroidDevice, isIosDevice } from '@/libs/pwa/platform';
+ import { base64UrlEncode, encodeEnvelope, ENVELOPE_NONCE_LENGTH, randomBytes } from './envelope';
+ import { postMailbox, sealMailbox } from './mailbox';
+ 
+@@ -86,6 +86,18 @@ export function defaultPasskeyRoute(): PasskeyRoute {
+   return 'mailbox';
+ }
+ 
++/**
++ * Whether the current mobile browser can invoke Pubky Ring as an OS passkey provider:
++ * - Android: Credential Manager works across Chrome, Brave, Firefox, Opera, and Samsung Internet
++ *   (decoupled from `isAndroidIntentDevice`, which excludes Firefox for `intent://` deep links).
++ * - iOS / iPadOS: WebAuthn invokes ASAuthorizationController (Safari and iOS WebKit browsers).
++ *
++ * Desktop browsers return false so they keep the QR code sign-in flow.
++ */
++export function isPasskeyCapableBrowser(): boolean {
++  return isIosDevice() || isAndroidDevice();
++}
++
+ /**
+  * Mobile browsers with WebAuthn in a secure context, on a host whose client ID Ring accepts,
+  * unless turned off with `?ringPasskey=0` or the localStorage switch. Client capabilities, where
+@@ -109,7 +121,7 @@ export function isPasskeySignInSupported(capabilities: PasskeyClientCapabilities
+   ) {
+     return false;
+   }
+-  if (!isIosDevice() && !isAndroidIntentDevice()) return false;
++  if (!isPasskeyCapableBrowser()) return false;
+   if (defaultPasskeyRoute() === 'mailbox' && capabilities['extension:prf'] === false) return false;
+   return true;
+ }
+@@ -161,8 +173,8 @@ export async function buildPasskeyRequest({
+     nonce: randomBytes(ENVELOPE_NONCE_LENGTH),
+     url: authorizationUrl,
+   }) as Uint8Array<ArrayBuffer>;
+-  const prfInput = randomBytes(32);
+-  const mailbox = route === 'mailbox' ? await sealMailbox({ prfInput, envelope, rpId }) : undefined;
++  const prfInput = route === 'mailbox' ? randomBytes(32) : undefined;
++  const mailbox = prfInput ? await sealMailbox({ prfInput, envelope, rpId }) : undefined;
+   const publicKey: PublicKeyCredentialRequestOptions & { hints?: string[] } = {
+     challenge: envelope,
+     rpId,
+@@ -171,7 +183,7 @@ export async function buildPasskeyRequest({
+     timeout: PASSKEY_CEREMONY_TIMEOUT_MS,
+     // Keep the request on this phone: a cross-device (hybrid QR) passkey cannot be Ring here.
+     hints: ['client-device'],
+-    extensions: { prf: { eval: { first: prfInput } } } as AuthenticationExtensionsClientInputs,
++    ...(prfInput ? { extensions: { prf: { eval: { first: prfInput } } } as AuthenticationExtensionsClientInputs } : {}),
+   };
+   return {
+     options: {
+diff --git a/src/libs/pwa/platform.test.ts b/src/libs/pwa/platform.test.ts
+index 85c65c78..28aab1ef 100644
+--- a/src/libs/pwa/platform.test.ts
++++ b/src/libs/pwa/platform.test.ts
+@@ -1,6 +1,12 @@
+ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { PWA_STANDALONE_MEDIA_QUERY } from '@/config/pwa';
+-import { isAndroidIntentDevice, isAppBadgeSupported, isIosDevice, isStandaloneDisplayMode } from './platform';
++import {
++  isAndroidDevice,
++  isAndroidIntentDevice,
++  isAppBadgeSupported,
++  isIosDevice,
++  isStandaloneDisplayMode,
++} from './platform';
+ 
+ const definedNavigatorKeys = new Set<string>();
+ 
+@@ -67,6 +73,42 @@ describe('platform', () => {
+     });
+   });
+ 
++  describe('isAndroidDevice', () => {
++    it.each([
++      [
++        'Chrome on Android',
++        'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
++      ],
++      [
++        'Brave on Android',
++        'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 Brave',
++      ],
++      ['Firefox on Android', 'Mozilla/5.0 (Android 15; Mobile; rv:136.0) Gecko/136.0 Firefox/136.0'],
++      [
++        'Opera on Android',
++        'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36 OPR/85.0.0.0',
++      ],
++      [
++        'Samsung Internet on Android',
++        'Mozilla/5.0 (Linux; Android 15; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36',
++      ],
++    ])('detects %s', (_label, userAgent) => {
++      defineNavigator({ userAgent });
++      expect(isAndroidDevice()).toBe(true);
++    });
++
++    it('does not flag iOS or desktop user agents', () => {
++      defineNavigator({
++        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15',
++      });
++      expect(isAndroidDevice()).toBe(false);
++      defineNavigator({
++        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36',
++      });
++      expect(isAndroidDevice()).toBe(false);
++    });
++  });
++
+   describe('isAndroidIntentDevice', () => {
+     it('detects Android Chrome user agents', () => {
+       defineNavigator({
+diff --git a/src/libs/pwa/platform.ts b/src/libs/pwa/platform.ts
+index 905b4b0c..0b3c7982 100644
+--- a/src/libs/pwa/platform.ts
++++ b/src/libs/pwa/platform.ts
+@@ -20,6 +20,12 @@ export function isIosDevice(): boolean {
+   return /iPad|iPhone|iPod/.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1);
+ }
+ 
++/** Any Android browser (Chrome, Brave, Firefox, Opera, Samsung Internet, etc.), regardless of `intent://` quirks. */
++export function isAndroidDevice(): boolean {
++  if (typeof navigator === 'undefined') return false;
++  return /Android/i.test(navigator.userAgent);
++}
++
+ /**
+  * Android browser where an `intent://` deep link can name a specific app package.
+  * Firefox for Android (`Firefox/` in the user agent) is excluded because its `intent://`
+@@ -27,9 +33,7 @@ export function isIosDevice(): boolean {
+  * mode drops `Android` from the user agent, so it also falls back to the plain scheme.
+  */
+ export function isAndroidIntentDevice(): boolean {
+-  if (typeof navigator === 'undefined') return false;
+-  const { userAgent } = navigator;
+-  return /Android/i.test(userAgent) && !/Firefox\//.test(userAgent);
++  return isAndroidDevice() && !/Firefox\//.test(navigator.userAgent);
+ }
+ 
+ export function isAppBadgeSupported(): boolean {
+-- 
+2.43.0
+

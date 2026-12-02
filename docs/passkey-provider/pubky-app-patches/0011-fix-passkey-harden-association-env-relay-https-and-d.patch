@@ -1,0 +1,698 @@
+From 2eb4d7fe2ac85b8d2fb0fdd80fea749f7e2cbb8e Mon Sep 17 00:00:00 2001
+From: James <74595920+catch-21@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 13:35:05 +0000
+Subject: [PATCH 11/13] fix(passkey): harden association env, relay https and
+ debug flags
+
+Validate PASSKEY_ANDROID_CERT_SHA256, PASSKEY_ANDROID_PACKAGE and PASSKEY_IOS_APP_IDS in association.ts (failing closed on malformed values) and document them in .env.example and docs/environment.md. Require https:// for PUBKY_RUNTIME_DEFAULT_HTTP_RELAY (allowing http:// only for localhost in non-production). Gate ringTransport and ringImmediate debug query flags to non-production while keeping ringPasskey=0 available everywhere.
+---
+ .env.example                                  |  18 +++
+ docs/environment.md                           |  12 +-
+ .../apple-app-site-association/route.test.ts  |  35 ++++++
+ .../apple-app-site-association/route.ts       |   2 +-
+ .../.well-known/assetlinks.json/route.test.ts |  47 +++++++
+ src/app/.well-known/assetlinks.json/route.ts  |   2 +-
+ src/config/passkey.ts                         |  18 ++-
+ src/libs/passkey/association.ts               |  60 +++++++--
+ src/libs/passkey/passkey.test.ts              | 119 ++++++++++++++++--
+ src/libs/passkey/passkey.ts                   |   9 +-
+ .../runtime-config.schema.test.ts             |  70 +++++++++++
+ .../runtime-config/runtime-config.schema.ts   |  36 +++++-
+ 12 files changed, 402 insertions(+), 26 deletions(-)
+ create mode 100644 src/app/.well-known/apple-app-site-association/route.test.ts
+ create mode 100644 src/app/.well-known/assetlinks.json/route.test.ts
+
+diff --git a/.env.example b/.env.example
+index 05463ec2..237b0739 100644
+--- a/.env.example
++++ b/.env.example
+@@ -34,6 +34,7 @@ NEXT_PUBLIC_DEBUG_MODE=false
+ # PUBKY_RUNTIME_HOMESERVER=ufibwbmed6jeq9k4p583go95wofakh9fwpp4k734trq79pd9u1uy
+ # PUBKY_RUNTIME_HOMESERVER_URL=https://homeserver.staging.pubky.app
+ # PUBKY_RUNTIME_HOMEGATE_URL=https://homegate.staging.pubky.app
++# Must use https:// (http:// is allowed only for localhost in non-production).
+ # PUBKY_RUNTIME_DEFAULT_HTTP_RELAY=https://httprelay.staging.pubky.app/inbox
+ # PUBKY_RUNTIME_PKARR_RELAYS=["https://pkarr.pubky.app","https://pkarr.pubky.org"]
+ # PUBKY_RUNTIME_TESTNET=false
+@@ -197,6 +198,23 @@ SUPPORT_ACCOUNT_ID=123
+ # staging.pubky.app in staging. Custom deployments can override without rebuilding.
+ # PUBKY_RUNTIME_AUTH_CLIENT_ID=my-pubky-app.example
+ 
++# =============================================================================
++# Passkey Association Files (server-side, .well-known routes)
++# =============================================================================
++# Read at request time by `/.well-known/assetlinks.json` and
++# `/.well-known/apple-app-site-association` (validated in `src/libs/passkey/association.ts`).
++# Malformed entries fail closed to empty lists so partial/invalid configs are never served.
++# IMPORTANT: In production, PASSKEY_ANDROID_CERT_SHA256 MUST be set exclusively to
++# Pubky Ring's release signing certificate SHA-256 fingerprint(s) (never debug keys),
++# and PASSKEY_IOS_APP_IDS MUST use the production Apple Team ID + bundle ID.
++#
++# Optional Android package ID (defaults to `to.pubky.ring`).
++# PASSKEY_ANDROID_PACKAGE=to.pubky.ring
++# Comma-separated 32-byte colon-delimited SHA-256 certificate fingerprints (XX:XX:...:XX).
++# PASSKEY_ANDROID_CERT_SHA256=
++# Comma-separated Apple App IDs in `<10-CHAR-TEAM-ID>.<bundle.id>` format.
++# PASSKEY_IOS_APP_IDS=
++
+ # Shop navigation always embeds /shop-embed inside /shop. Deploy the compatible
+ # App, Shop/BFF and same-origin proxy together; see docs/shop-embedding.md.
+ # Development-only Next proxy (production uses its deployment reverse proxy).
+diff --git a/docs/environment.md b/docs/environment.md
+index 99bbc185..86405ef8 100644
+--- a/docs/environment.md
++++ b/docs/environment.md
+@@ -74,7 +74,7 @@ All **environment-specific and deployer-facing public values** are configured at
+ 
+ The contract has these tiers:
+ 
+-- **Required (9 network values)**: `nexusUrl`, `cdnUrl`, `homeserver`, `homeserverUrl`, `homegateUrl`, `defaultHttpRelay`, `pkarrRelays`, `testnet`, `deployEnv`. (`deployEnv` — `PUBKY_RUNTIME_ENV`, `"production"` or `"staging"` — is the deploy's declared identity; it drives the staging homeserver sign-in guard (`isStagingHomeserverDeploy` in `@/config/network`) and the Bitkit Android package the sign-in buttons open (`to.bitkit.dev`, the regtest build, on staging; `to.bitkit` in production; `@/libs/deeplink/deeplink`). It is declared explicitly instead of inferred from network values so config drift can never silently disable the guard.) (`cdnUrl` names Nexus's `/static` base, for 0.x files and avatars; v1 files live beside it at `/v1/static`, derived from this value with no env var of its own: `getV1CdnUrl` in `@/config/nexus`.) (`homeserverUrl` is the homeserver's HTTP base URL, used for invite-code verification — the homeserver pubkey has no resolvable HTTPS endpoint, see [pubky-homeserver#410](https://github.com/pubky/pubky-homeserver/issues/410).)
++- **Required (9 network values)**: `nexusUrl`, `cdnUrl`, `homeserver`, `homeserverUrl`, `homegateUrl`, `defaultHttpRelay`, `pkarrRelays`, `testnet`, `deployEnv`. (`defaultHttpRelay` — `PUBKY_RUNTIME_DEFAULT_HTTP_RELAY` — must use `https://`; `http://` is permitted only for localhost in non-production environments.) (`deployEnv` — `PUBKY_RUNTIME_ENV`, `"production"` or `"staging"` — is the deploy's declared identity; it drives the staging homeserver sign-in guard (`isStagingHomeserverDeploy` in `@/config/network`) and the Bitkit Android package the sign-in buttons open (`to.bitkit.dev`, the regtest build, on staging; `to.bitkit` in production; `@/libs/deeplink/deeplink`). It is declared explicitly instead of inferred from network values so config drift can never silently disable the guard.) (`cdnUrl` names Nexus's `/static` base, for 0.x files and avatars; v1 files live beside it at `/v1/static`, derived from this value with no env var of its own: `getV1CdnUrl` in `@/config/nexus`.) (`homeserverUrl` is the homeserver's HTTP base URL, used for invite-code verification — the homeserver pubkey has no resolvable HTTPS endpoint, see [pubky-homeserver#410](https://github.com/pubky/pubky-homeserver/issues/410).)
+ - **Embedded Shop**: Shop navigation always opens `/shop`, which embeds the separately deployed Shop at `/shop-embed`. There is no enable flag or external fallback. See [Embedded Shop](#embedded-shop) for deployment requirements.
+ - **Optional (5 Sentry values)**: `sentryDsn` (absent/empty disables Sentry entirely), `sentryEnvironment` (absent falls back to `NODE_ENV`), `sentryTracesSampleRate` / `sentryReplaysSessionSampleRate` / `sentryReplaysOnErrorSampleRate` (defaults `0.1` / `0.0` / `1.0`). A malformed value (bad DSN URL, rate outside `[0,1]`) fails loudly.
+ - **Optional (2 Pulse values)**: `pulseClientKey` (absent/empty disables Pulse entirely; a provided value must start with `pulse_client_`) and `pulseEndpoint` (absent uses the SDK's hosted ingest host). See the Pulse paragraph below.
+@@ -234,6 +234,16 @@ Changing it requires new authorization for saved grants issued with the previous
+ by signing in again. This public client ID identifies the app; requests prove possession of the grant's proof key.
+ See [grant migration and Locks integration](migrations/2600-grant-auth-and-locks.md) for release checks.
+ 
++### Passkey association files (server-side)
++
++The `.well-known` passkey association routes (`/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`) read three optional server-side runtime environment variables validated in `src/libs/passkey/association.ts`:
++
++- `PASSKEY_ANDROID_CERT_SHA256`: comma-separated 32-byte colon-delimited SHA-256 APK signing certificate fingerprints (`XX:XX:...:XX`). Production deployments must use Pubky Ring's release signing fingerprints only.
++- `PASSKEY_ANDROID_PACKAGE`: optional Android application ID (defaults to `to.pubky.ring`).
++- `PASSKEY_IOS_APP_IDS`: comma-separated Apple App IDs (`<10-char TEAM_ID>.<bundle.id>`).
++
++All three fail closed: any malformed fingerprint, package name, or App ID causes the endpoint to serve an empty list rather than partial or invalid entries.
++
+ ### Embedded Shop
+ 
+ Shop navigation always opens the same-origin `/shop` shell and embeds Shop at `/shop-embed`. New Ring/Bitkit and Passport approvals include Shop/Chat storage scopes; root grants (`/:rw`) saved by the former recovery-key sign-in still restore and cover them. There is no enable flag or external Shop URL. Deploy compatible App and Shop builds, the proxy, and Shop's BFF together, and verify BFF readiness before promoting the deployment. At sign-out App also ends the marketplace sessions Shop persisted in `localStorage` at the transaction service, which needs `marketplaceUrl` (`PUBKY_RUNTIME_MARKETPLACE_URL`, the same origin the Shop reads from the same-named variable). It is optional and has no deployed default: unset, App logs a warning and the sessions expire on their own after 24 hours. Preview deployments leave it unset on purpose, because the staging service's CORS allowlist does not include preview origins and the browser would block the request. Local dev defaults to `http://localhost:3100`; an explicit blank value disables the revocation. A later BFF outage shows an unavailable state that retries automatically; see [Shop embedding](shop-embedding.md) and [ADR 0025](adr/0025-same-origin-shop-session.md). Local development can set `SHOP_EMBED_PROXY_ORIGIN=http://localhost:3001` for a prefix-preserving Next rewrite; this build-tool setting is ignored in production.
+diff --git a/src/app/.well-known/apple-app-site-association/route.test.ts b/src/app/.well-known/apple-app-site-association/route.test.ts
+new file mode 100644
+index 00000000..a98122f2
+--- /dev/null
++++ b/src/app/.well-known/apple-app-site-association/route.test.ts
+@@ -0,0 +1,35 @@
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { GET } from './route';
++
++describe('Route: /.well-known/apple-app-site-association', () => {
++  afterEach(() => {
++    vi.unstubAllEnvs();
++  });
++
++  it('returns an empty apps list with Cache-Control when unconfigured', async () => {
++    vi.stubEnv('PASSKEY_IOS_APP_IDS', '');
++
++    const response = GET();
++    expect(response.status).toBe(200);
++    expect(response.headers.get('Cache-Control')).toBe('public, max-age=300');
++    await expect(response.json()).resolves.toEqual({ webcredentials: { apps: [] } });
++  });
++
++  it('serves validated Apple App IDs when configured', async () => {
++    vi.stubEnv('PASSKEY_IOS_APP_IDS', 'AB12CD34EF.to.pubky.ring');
++
++    const response = GET();
++    expect(response.status).toBe(200);
++    await expect(response.json()).resolves.toEqual({
++      webcredentials: { apps: ['AB12CD34EF.to.pubky.ring'] },
++    });
++  });
++
++  it('fails closed to an empty apps list when configured values are malformed', async () => {
++    vi.stubEnv('PASSKEY_IOS_APP_IDS', 'SHORT.to.pubky.ring');
++
++    const response = GET();
++    expect(response.status).toBe(200);
++    await expect(response.json()).resolves.toEqual({ webcredentials: { apps: [] } });
++  });
++});
+diff --git a/src/app/.well-known/apple-app-site-association/route.ts b/src/app/.well-known/apple-app-site-association/route.ts
+index 4f101b35..71d1a972 100644
+--- a/src/app/.well-known/apple-app-site-association/route.ts
++++ b/src/app/.well-known/apple-app-site-association/route.ts
+@@ -9,7 +9,7 @@ import { getAppleAppSiteAssociation } from '@/libs/passkey/association';
+ export const dynamic = 'force-dynamic';
+ 
+ export function GET() {
+-  return NextResponse.json(getAppleAppSiteAssociation(process.env), {
++  return NextResponse.json(getAppleAppSiteAssociation(), {
+     headers: { 'Cache-Control': 'public, max-age=300' },
+   });
+ }
+diff --git a/src/app/.well-known/assetlinks.json/route.test.ts b/src/app/.well-known/assetlinks.json/route.test.ts
+new file mode 100644
+index 00000000..6e035349
+--- /dev/null
++++ b/src/app/.well-known/assetlinks.json/route.test.ts
+@@ -0,0 +1,47 @@
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { GET } from './route';
++
++const VALID_SHA256 = 'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99';
++
++describe('Route: /.well-known/assetlinks.json', () => {
++  afterEach(() => {
++    vi.unstubAllEnvs();
++  });
++
++  it('returns an empty list with Cache-Control when unconfigured', async () => {
++    vi.stubEnv('PASSKEY_ANDROID_CERT_SHA256', '');
++    vi.stubEnv('PASSKEY_ANDROID_PACKAGE', '');
++
++    const response = GET();
++    expect(response.status).toBe(200);
++    expect(response.headers.get('Cache-Control')).toBe('public, max-age=300');
++    await expect(response.json()).resolves.toEqual([]);
++  });
++
++  it('serves validated Digital Asset Links entries when configured', async () => {
++    vi.stubEnv('PASSKEY_ANDROID_CERT_SHA256', VALID_SHA256.toLowerCase());
++    vi.stubEnv('PASSKEY_ANDROID_PACKAGE', 'to.pubky.ring');
++
++    const response = GET();
++    expect(response.status).toBe(200);
++    await expect(response.json()).resolves.toEqual([
++      {
++        relation: ['delegate_permission/common.get_login_creds'],
++        target: {
++          namespace: 'android_app',
++          package_name: 'to.pubky.ring',
++          sha256_cert_fingerprints: [VALID_SHA256],
++        },
++      },
++    ]);
++  });
++
++  it('fails closed to an empty list when configured values are malformed', async () => {
++    vi.stubEnv('PASSKEY_ANDROID_CERT_SHA256', 'not-a-sha256');
++    vi.stubEnv('PASSKEY_ANDROID_PACKAGE', 'to.pubky.ring');
++
++    const response = GET();
++    expect(response.status).toBe(200);
++    await expect(response.json()).resolves.toEqual([]);
++  });
++});
+diff --git a/src/app/.well-known/assetlinks.json/route.ts b/src/app/.well-known/assetlinks.json/route.ts
+index ef8ea0bc..b730b73c 100644
+--- a/src/app/.well-known/assetlinks.json/route.ts
++++ b/src/app/.well-known/assetlinks.json/route.ts
+@@ -9,5 +9,5 @@ import { getPasskeyAssetLinks } from '@/libs/passkey/association';
+ export const dynamic = 'force-dynamic';
+ 
+ export function GET() {
+-  return NextResponse.json(getPasskeyAssetLinks(process.env), { headers: { 'Cache-Control': 'public, max-age=300' } });
++  return NextResponse.json(getPasskeyAssetLinks(), { headers: { 'Cache-Control': 'public, max-age=300' } });
+ }
+diff --git a/src/config/passkey.ts b/src/config/passkey.ts
+index 6a0572a4..86d463de 100644
+--- a/src/config/passkey.ts
++++ b/src/config/passkey.ts
+@@ -1,4 +1,5 @@
+ import { getAuthClientId } from '@/config/auth';
++import { getDeployEnv } from '@/config/network';
+ 
+ /**
+  * Passkey sign-in with Pubky Ring as the OS passkey provider. Design and decisions:
+@@ -11,16 +12,29 @@ export const PASSKEY_ENVELOPE_LIFETIME_S = 120;
+ /** WebAuthn get() timeout. Covers the OS sheet, Ring's consent screen and the relay post. */
+ export const PASSKEY_CEREMONY_TIMEOUT_MS = 120_000;
+ 
+-/** Query parameter that forces the iOS 17 `allowCredentials` request route (debug only). */
++/** Query parameter that forces the iOS 17 `allowCredentials` request route (non-production debug only). */
+ export const PASSKEY_ROUTE_QUERY = 'ringTransport';
+ 
+ /** Query parameter or localStorage key that turns passkey sign-in off and restores the deep link. */
+ export const PASSKEY_DISABLE_QUERY = 'ringPasskey';
+ export const PASSKEY_DISABLE_STORAGE_KEY = 'pubky-ring-passkey-disabled';
+ 
+-/** Query parameter that turns off immediate UI mode (`uiMode: 'immediate'`) for device testing. */
++/** Query parameter that turns off immediate UI mode (`uiMode: 'immediate'`) for non-production device testing. */
+ export const PASSKEY_IMMEDIATE_QUERY = 'ringImmediate';
+ 
++/**
++ * Whether debug passkey query flags (`ringTransport`, `ringImmediate`) are honoured.
++ * Disabled in production (`PUBKY_RUNTIME_ENV=production`) and fails closed if runtime config
++ * cannot resolve; `ringPasskey=0` stays enabled everywhere because it only falls back to the deep link.
++ */
++export const arePasskeyDebugFlagsEnabled = (): boolean => {
++  try {
++    return getDeployEnv() !== 'production';
++  } catch {
++    return false;
++  }
++};
++
+ /** WebAuthn rpId for the passkey path: the page's own host. */
+ export const getPasskeyRpId = (): string => window.location.hostname;
+ 
+diff --git a/src/libs/passkey/association.ts b/src/libs/passkey/association.ts
+index f1b6d884..429b1e60 100644
+--- a/src/libs/passkey/association.ts
++++ b/src/libs/passkey/association.ts
+@@ -1,29 +1,67 @@
+-type Env = Record<string, string | undefined>;
++type PasskeyAssociationEnv = Record<string, string | undefined>;
+ 
+-const list = (value: string | undefined): string[] =>
+-  (value ?? '')
+-    .split(',')
+-    .map((item) => item.trim())
+-    .filter(Boolean);
++/**
++ * Server-side runtime environment variables controlling the `.well-known` passkey association
++ * endpoints (`/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association`):
++ *
++ * - `PASSKEY_ANDROID_CERT_SHA256`: comma-separated 32-byte colon-delimited SHA-256 APK signing
++ *   certificate fingerprints (`XX:XX:...:XX`). Production deployments MUST use Pubky Ring's
++ *   release signing fingerprints.
++ * - `PASSKEY_ANDROID_PACKAGE`: optional Android application ID (defaults to `to.pubky.ring`).
++ * - `PASSKEY_IOS_APP_IDS`: comma-separated Apple App IDs in `<TEAM_ID>.<bundle_id>` format
++ *   (10-character uppercase alphanumeric Team ID followed by a reverse-DNS bundle ID).
++ *
++ * All three variables fail closed: if any entry is malformed, the corresponding association
++ * payload returns an empty list rather than serving partial or invalid entries.
++ */
++const SHA256_FINGERPRINT_RE = /^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){31}$/;
++const ANDROID_PACKAGE_RE = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
++const IOS_APP_ID_RE =
++  /^[A-Z0-9]{10}\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
++
++function parseValidatedList(
++  value: string | undefined,
++  pattern: RegExp,
++  transform: (item: string) => string = (item) => item,
++): string[] {
++  if (!value || value.trim() === '') return [];
++  const entries = value.split(',').map((item) => item.trim());
++  const validated: string[] = [];
++  const seen = new Set<string>();
++  for (const entry of entries) {
++    if (!pattern.test(entry)) return [];
++    const normalized = transform(entry);
++    if (!seen.has(normalized)) {
++      seen.add(normalized);
++      validated.push(normalized);
++    }
++  }
++  return validated;
++}
+ 
+ /** Pubky Ring's Android application ID. */
+ export const DEFAULT_ANDROID_PACKAGE = 'to.pubky.ring';
+ 
+-export function getPasskeyAssetLinks(env: Env) {
+-  const fingerprints = list(env.PASSKEY_ANDROID_CERT_SHA256).map((fingerprint) => fingerprint.toUpperCase());
++export function getPasskeyAssetLinks(env: PasskeyAssociationEnv = process.env) {
++  const fingerprints = parseValidatedList(env.PASSKEY_ANDROID_CERT_SHA256, SHA256_FINGERPRINT_RE, (fp) =>
++    fp.toUpperCase(),
++  );
+   if (fingerprints.length === 0) return [];
++  const rawPackage = env.PASSKEY_ANDROID_PACKAGE?.trim();
++  const packageName = rawPackage || DEFAULT_ANDROID_PACKAGE;
++  if (!ANDROID_PACKAGE_RE.test(packageName)) return [];
+   return [
+     {
+       relation: ['delegate_permission/common.get_login_creds'],
+       target: {
+         namespace: 'android_app',
+-        package_name: env.PASSKEY_ANDROID_PACKAGE?.trim() || DEFAULT_ANDROID_PACKAGE,
++        package_name: packageName,
+         sha256_cert_fingerprints: fingerprints,
+       },
+     },
+   ];
+ }
+ 
+-export function getAppleAppSiteAssociation(env: Env) {
+-  return { webcredentials: { apps: list(env.PASSKEY_IOS_APP_IDS) } };
++export function getAppleAppSiteAssociation(env: PasskeyAssociationEnv = process.env) {
++  return { webcredentials: { apps: parseValidatedList(env.PASSKEY_IOS_APP_IDS, IOS_APP_ID_RE) } };
+ }
+diff --git a/src/libs/passkey/passkey.test.ts b/src/libs/passkey/passkey.test.ts
+index 723d3ca6..0a254484 100644
+--- a/src/libs/passkey/passkey.test.ts
++++ b/src/libs/passkey/passkey.test.ts
+@@ -13,6 +13,7 @@ import {
+ } from './mailbox';
+ import {
+   buildPasskeyRequest,
++  defaultPasskeyRoute,
+   getPasskeyAssertion,
+   isPasskeySignInSupported,
+   PasskeyCeremonyError,
+@@ -32,6 +33,12 @@ vi.mock('@/config/auth', async (importOriginal) => ({
+   getAuthClientId: () => authClientId.value,
+ }));
+ 
++const deployEnv = vi.hoisted(() => ({ value: 'staging' as 'production' | 'staging' }));
++vi.mock('@/config/network', async (importOriginal) => ({
++  ...(await importOriginal<typeof import('@/config/network')>()),
++  getDeployEnv: () => deployEnv.value,
++}));
++
+ const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
+ const fromHex = (value: string) => new Uint8Array(Buffer.from(value, 'hex'));
+ const RP_ID = vectors.mailbox.rpId;
+@@ -250,9 +257,35 @@ describe('buildPasskeyRequest', () => {
+   });
+ });
+ 
++describe('defaultPasskeyRoute', () => {
++  afterEach(() => {
++    vi.mocked(isIosDevice).mockReturnValue(false);
++    deployEnv.value = 'staging';
++    window.history.replaceState(null, '', '/');
++  });
++
++  it('uses challenge on Android and mailbox on iOS by default', () => {
++    expect(defaultPasskeyRoute()).toBe('challenge');
++    vi.mocked(isIosDevice).mockReturnValue(true);
++    expect(defaultPasskeyRoute()).toBe('mailbox');
++  });
++
++  it('honours ringTransport=allowCredentials only in non-production', () => {
++    vi.mocked(isIosDevice).mockReturnValue(true);
++    window.history.replaceState(null, '', '/?ringTransport=allowCredentials');
++
++    deployEnv.value = 'staging';
++    expect(defaultPasskeyRoute()).toBe('allowCredentials');
++
++    deployEnv.value = 'production';
++    expect(defaultPasskeyRoute()).toBe('mailbox');
++  });
++});
++
+ describe('shouldUsePasskeyImmediateMode', () => {
+   afterEach(() => {
+     vi.mocked(isIosDevice).mockReturnValue(false);
++    deployEnv.value = 'staging';
+     window.history.replaceState(null, '', '/');
+   });
+ 
+@@ -270,9 +303,14 @@ describe('shouldUsePasskeyImmediateMode', () => {
+     expect(shouldUsePasskeyImmediateMode({ immediateGet: true })).toBe(false);
+   });
+ 
+-  it('can be turned off with a query parameter', () => {
++  it('honours ringImmediate=0 only in non-production', () => {
+     window.history.replaceState(null, '', '/?ringImmediate=0');
++
++    deployEnv.value = 'staging';
+     expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'challenge')).toBe(false);
++
++    deployEnv.value = 'production';
++    expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'challenge')).toBe(true);
+   });
+ });
+ 
+@@ -387,12 +425,14 @@ describe('isPasskeySignInSupported', () => {
+     expect(isPasskeySignInSupported()).toBe(false);
+   });
+ 
+-  it('can be turned off with a query parameter or localStorage', () => {
++  it('can be turned off with a query parameter or localStorage (including in production)', () => {
++    deployEnv.value = 'production';
+     window.history.replaceState(null, '', '/?ringPasskey=0');
+     expect(isPasskeySignInSupported()).toBe(false);
+     window.history.replaceState(null, '', '/');
+     window.localStorage.setItem('pubky-ring-passkey-disabled', 'true');
+     expect(isPasskeySignInSupported()).toBe(false);
++    deployEnv.value = 'staging';
+   });
+ 
+   it('is off outside a secure context or without WebAuthn', () => {
+@@ -485,24 +525,89 @@ describe('preparePasskeyRequest', () => {
+ });
+ 
+ describe('association files', () => {
++  const SHA256_A = 'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99';
++  const SHA256_B = '11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00';
++
+   it('serve nothing until configured', () => {
+     expect(getPasskeyAssetLinks({})).toEqual([]);
++    expect(getPasskeyAssetLinks({ PASSKEY_ANDROID_CERT_SHA256: '   ' })).toEqual([]);
+     expect(getAppleAppSiteAssociation({})).toEqual({ webcredentials: { apps: [] } });
++    expect(getAppleAppSiteAssociation({ PASSKEY_IOS_APP_IDS: '   ' })).toEqual({ webcredentials: { apps: [] } });
+   });
+ 
+-  it('list the configured apps', () => {
+-    expect(getPasskeyAssetLinks({ PASSKEY_ANDROID_CERT_SHA256: 'aa:bb, cc:dd' })).toEqual([
++  it('list the configured apps with normalised uppercase fingerprints and deduplication', () => {
++    expect(
++      getPasskeyAssetLinks({
++        PASSKEY_ANDROID_CERT_SHA256: `${SHA256_A.toLowerCase()}, ${SHA256_B}, ${SHA256_A}`,
++      }),
++    ).toEqual([
+       {
+         relation: ['delegate_permission/common.get_login_creds'],
+         target: {
+           namespace: 'android_app',
+           package_name: 'to.pubky.ring',
+-          sha256_cert_fingerprints: ['AA:BB', 'CC:DD'],
++          sha256_cert_fingerprints: [SHA256_A, SHA256_B],
++        },
++      },
++    ]);
++    expect(
++      getPasskeyAssetLinks({
++        PASSKEY_ANDROID_PACKAGE: 'to.pubky.ring.staging',
++        PASSKEY_ANDROID_CERT_SHA256: SHA256_A,
++      }),
++    ).toEqual([
++      {
++        relation: ['delegate_permission/common.get_login_creds'],
++        target: {
++          namespace: 'android_app',
++          package_name: 'to.pubky.ring.staging',
++          sha256_cert_fingerprints: [SHA256_A],
+         },
+       },
+     ]);
+-    expect(getAppleAppSiteAssociation({ PASSKEY_IOS_APP_IDS: 'TEAMID.app.example.ring' })).toEqual({
+-      webcredentials: { apps: ['TEAMID.app.example.ring'] },
++    expect(
++      getAppleAppSiteAssociation({
++        PASSKEY_IOS_APP_IDS: 'AB12CD34EF.app.example.ring, AB12CD34EF.app.example.ring, 9876543210.to.pubky.ring-dev',
++      }),
++    ).toEqual({
++      webcredentials: { apps: ['AB12CD34EF.app.example.ring', '9876543210.to.pubky.ring-dev'] },
++    });
++  });
++
++  it.each([
++    'aa:bb',
++    `${SHA256_A}:00`,
++    SHA256_A.replaceAll(':', ''),
++    `GG${SHA256_A.slice(2)}`,
++    `${SHA256_A}, invalid`,
++    `${SHA256_A},`,
++  ])('fails closed on malformed SHA-256 fingerprint %s', (fingerprint) => {
++    expect(getPasskeyAssetLinks({ PASSKEY_ANDROID_CERT_SHA256: fingerprint })).toEqual([]);
++  });
++
++  it.each(['ring', '123.pubky.ring', 'to.pubky..ring', 'to.pubky-ring', 'to.pubky.ring!'])(
++    'fails closed on malformed Android package name %s',
++    (pkg) => {
++      expect(
++        getPasskeyAssetLinks({
++          PASSKEY_ANDROID_PACKAGE: pkg,
++          PASSKEY_ANDROID_CERT_SHA256: SHA256_A,
++        }),
++      ).toEqual([]);
++    },
++  );
++
++  it.each([
++    'TEAMID.to.pubky.ring',
++    'ab12cd34ef.to.pubky.ring',
++    'AB12CD34EF.ring',
++    'AB12CD34EF.',
++    'AB12CD34EF.to..ring',
++    'AB12CD34EF.to.pubky.ring, bad',
++    'AB12CD34EF.to.pubky.ring,',
++  ])('fails closed on malformed iOS App ID %s', (appIds) => {
++    expect(getAppleAppSiteAssociation({ PASSKEY_IOS_APP_IDS: appIds })).toEqual({
++      webcredentials: { apps: [] },
+     });
+   });
+ });
+diff --git a/src/libs/passkey/passkey.ts b/src/libs/passkey/passkey.ts
+index 7a6493e9..eb99bec5 100644
+--- a/src/libs/passkey/passkey.ts
++++ b/src/libs/passkey/passkey.ts
+@@ -1,4 +1,5 @@
+ import {
++  arePasskeyDebugFlagsEnabled,
+   getPasskeyRpId,
+   isPasskeyClientIdUsable,
+   PASSKEY_CEREMONY_TIMEOUT_MS,
+@@ -79,7 +80,10 @@ export async function readPasskeyClientCapabilities(): Promise<PasskeyClientCapa
+ 
+ export function defaultPasskeyRoute(): PasskeyRoute {
+   if (!isIosDevice()) return 'challenge';
+-  return readFlag(PASSKEY_ROUTE_QUERY) === 'allowCredentials' ? 'allowCredentials' : 'mailbox';
++  if (arePasskeyDebugFlagsEnabled() && readFlag(PASSKEY_ROUTE_QUERY) === 'allowCredentials') {
++    return 'allowCredentials';
++  }
++  return 'mailbox';
+ }
+ 
+ /**
+@@ -126,7 +130,8 @@ export function shouldUsePasskeyImmediateMode(
+ ): boolean {
+   if (capabilities.immediateGet !== true) return false;
+   if (route !== 'challenge' || isIosDevice()) return false;
+-  return !isFlagOff(PASSKEY_IMMEDIATE_QUERY);
++  if (arePasskeyDebugFlagsEnabled() && isFlagOff(PASSKEY_IMMEDIATE_QUERY)) return false;
++  return true;
+ }
+ 
+ export interface PasskeyRequest {
+diff --git a/src/libs/runtime-config/runtime-config.schema.test.ts b/src/libs/runtime-config/runtime-config.schema.test.ts
+index 83344a73..5eb75f03 100644
+--- a/src/libs/runtime-config/runtime-config.schema.test.ts
++++ b/src/libs/runtime-config/runtime-config.schema.test.ts
+@@ -104,6 +104,76 @@ describe('runtimeEnvInputSchema', () => {
+     expect(runtimeEnvInputSchema.parse(VALID_ENV_INPUT).e2eLocksStubUrl).toBeUndefined();
+   });
+ 
++  describe('defaultHttpRelay protocol hardening (PUBKY_RUNTIME_DEFAULT_HTTP_RELAY)', () => {
++    it('accepts https:// relays in production and staging', () => {
++      expect(
++        runtimeEnvInputSchema.parse({ ...VALID_ENV_INPUT, defaultHttpRelay: 'https://relay.example.com/inbox' })
++          .defaultHttpRelay,
++      ).toBe('https://relay.example.com/inbox');
++      expect(
++        runtimeEnvInputSchema.parse({
++          ...VALID_ENV_INPUT,
++          deployEnv: 'staging',
++          defaultHttpRelay: 'https://relay.staging.example.com/inbox',
++        }).defaultHttpRelay,
++      ).toBe('https://relay.staging.example.com/inbox');
++    });
++
++    it.each(['http://localhost:15412/inbox/', 'http://127.0.0.1:15412/inbox', 'http://[::1]:15412/inbox'])(
++      'rejects http:// localhost relay %s in production',
++      (relay) => {
++        const result = runtimeEnvInputSchema.safeParse({
++          ...VALID_ENV_INPUT,
++          deployEnv: 'production',
++          defaultHttpRelay: relay,
++        });
++        expect(result.success).toBe(false);
++        expect(result.error?.issues).toEqual([
++          expect.objectContaining({
++            path: ['defaultHttpRelay'],
++            message: 'PUBKY_RUNTIME_DEFAULT_HTTP_RELAY must use https:// in production',
++          }),
++        ]);
++      },
++    );
++
++    it.each(['http://localhost:15412/inbox/', 'http://127.0.0.1:15412/inbox', 'http://[::1]:15412/inbox'])(
++      'allows http:// localhost relay %s in non-production',
++      (relay) => {
++        expect(
++          runtimeEnvInputSchema.parse({
++            ...VALID_ENV_INPUT,
++            deployEnv: 'staging',
++            defaultHttpRelay: relay,
++          }).defaultHttpRelay,
++        ).toBe(relay);
++        expect(runtimeEnvInputSchemaWithDefaults.parse({ defaultHttpRelay: relay }).defaultHttpRelay).toBe(relay);
++      },
++    );
++
++    it.each([
++      'http://relay.example.com/inbox',
++      'http://localhost.evil.com/inbox',
++      'http://localhost@evil.com/inbox',
++      'http://127.0.0.1.evil.com/inbox',
++      'ftp://relay.example.com/inbox',
++      'ws://localhost:15412/inbox',
++    ])('rejects non-https non-localhost relay %s in all environments', (relay) => {
++      expect(() =>
++        runtimeEnvInputSchema.parse({ ...VALID_ENV_INPUT, deployEnv: 'production', defaultHttpRelay: relay }),
++      ).toThrow(/PUBKY_RUNTIME_DEFAULT_HTTP_RELAY must use https/);
++      expect(() =>
++        runtimeEnvInputSchema.parse({ ...VALID_ENV_INPUT, deployEnv: 'staging', defaultHttpRelay: relay }),
++      ).toThrow(/PUBKY_RUNTIME_DEFAULT_HTTP_RELAY must use https/);
++      expect(() => runtimeEnvInputSchemaWithDefaults.parse({ defaultHttpRelay: relay })).toThrow(
++        /PUBKY_RUNTIME_DEFAULT_HTTP_RELAY must use https/,
++      );
++      expect(() => runtimeConfigValueSchema.parse({ ...NETWORK_RUNTIME_DEFAULTS, defaultHttpRelay: relay })).toThrow(
++        /PUBKY_RUNTIME_DEFAULT_HTTP_RELAY must use https/,
++      );
++    });
++  });
++
+   it('throws on malformed PKARR_RELAYS JSON', () => {
+     expect(() => runtimeEnvInputSchema.parse({ ...VALID_ENV_INPUT, pkarrRelays: 'not-json' })).toThrow();
+   });
+diff --git a/src/libs/runtime-config/runtime-config.schema.ts b/src/libs/runtime-config/runtime-config.schema.ts
+index 5d611a63..3b42d14a 100644
+--- a/src/libs/runtime-config/runtime-config.schema.ts
++++ b/src/libs/runtime-config/runtime-config.schema.ts
+@@ -29,6 +29,33 @@ import { parseRegionModes } from '@/libs/region/regionModes';
+ // ---------------------------------------------------------------------------
+ 
+ const urlValue = z.url();
++const LOCALHOST_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
++
++function isHttpsUrl(val: string): boolean {
++  try {
++    return new URL(val).protocol === 'https:';
++  } catch {
++    return false;
++  }
++}
++
++function isLocalhostHttpUrl(val: string): boolean {
++  try {
++    const parsed = new URL(val);
++    return parsed.protocol === 'http:' && LOCALHOST_HOSTNAMES.has(parsed.hostname.toLowerCase());
++  } catch {
++    return false;
++  }
++}
++
++const defaultHttpRelayValue = urlValue.superRefine((val, ctx) => {
++  if (!isHttpsUrl(val) && !isLocalhostHttpUrl(val)) {
++    ctx.addIssue({
++      code: 'custom',
++      message: 'PUBKY_RUNTIME_DEFAULT_HTTP_RELAY must use https:// (http:// is allowed only for localhost)',
++    });
++  }
++});
+ const homeserverValue = z.string().min(1);
+ /**
+  * Declared deploy identity. Drives environment-gated behavior (e.g. the staging
+@@ -246,7 +273,7 @@ export const networkConfigValueSchema = z.object({
+   /** Homeserver HTTP base URL: the homeserver pubkey has no resolvable HTTPS endpoint (pubky-homeserver#410) */
+   homeserverUrl: urlValue,
+   homegateUrl: urlValue,
+-  defaultHttpRelay: urlValue,
++  defaultHttpRelay: defaultHttpRelayValue,
+   pkarrRelays: pkarrRelaysValue,
+   testnet: testnetValue,
+   deployEnv: deployEnvValue,
+@@ -424,6 +451,13 @@ export const runtimeEnvInputSchema = z
+         message: 'E2E Locks stub URL must not be set in production',
+       });
+     }
++    if (config.deployEnv === 'production' && !isHttpsUrl(config.defaultHttpRelay)) {
++      ctx.addIssue({
++        code: 'custom',
++        path: ['defaultHttpRelay'],
++        message: 'PUBKY_RUNTIME_DEFAULT_HTTP_RELAY must use https:// in production',
++      });
++    }
+   });
+ 
+ /**
+-- 
+2.43.0
+

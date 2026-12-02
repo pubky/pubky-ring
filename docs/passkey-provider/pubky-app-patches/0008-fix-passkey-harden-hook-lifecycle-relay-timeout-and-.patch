@@ -1,0 +1,1453 @@
+From 76da3d9ab0bcb1aaa3ecda06024570b3ee41ede2 Mon Sep 17 00:00:00 2001
+From: James <74595920+catch-21@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 13:09:27 +0000
+Subject: [PATCH 08/13] fix(passkey): harden hook lifecycle, relay timeout and
+ grant checks
+
+- Guard iOS two-tap retry with allowTapRetry so fast second-tap dismissals settle as passkey-failed; update getPasskeyAssertion JSDoc
+- Invalidate in-flight passkey setup on unmount via nextIdRef and wire AbortSignal through preparePasskeyRequest, postMailbox and credentials.get
+- Add ref-based re-entry guards for startPasskeyAuth and continuePasskeyAuth against rapid double taps
+- Add request timeout to postMailbox and log unexpected/mailbox start failures without double-logging AppError
+- Use cross-realm-safe error name/message inspection in getPasskeyAssertion; warn without personal data and retain unadopted sessions via AuthController.retainUnusedSession on pubky mismatch
+- Skip writing ephemeral passkey flow state to sessionStorage in GrantFlowService while keeping in-memory resume intact
+- Add unit tests (including U08 regression coverage ensuring a cancelled or refused ceremony never adopts a late grant) and a real-SDK signedApprovalV1 tampered-grant contract test
+---
+ .../controllers/auth/auth.migration.test.ts   |  37 ++
+ src/core/controllers/auth/auth.ts             |   6 +
+ .../grant-flow.passkey.contract.test.ts       | 478 ++++++++++++++++++
+ .../services/homeserver/grant-flow.test.ts    |  14 +
+ src/core/services/homeserver/grant-flow.ts    |   8 +-
+ .../usePasskeyAuth/usePasskeyAuth.test.tsx    | 254 +++++++++-
+ src/hooks/usePasskeyAuth/usePasskeyAuth.tsx   |  81 ++-
+ src/libs/passkey/mailbox.ts                   |  40 +-
+ src/libs/passkey/passkey.test.ts              | 163 +++++-
+ src/libs/passkey/passkey.ts                   |  22 +-
+ 10 files changed, 1072 insertions(+), 31 deletions(-)
+ create mode 100644 src/core/services/homeserver/grant-flow.passkey.contract.test.ts
+
+diff --git a/src/core/controllers/auth/auth.migration.test.ts b/src/core/controllers/auth/auth.migration.test.ts
+index ae77a03c..d64e47cc 100644
+--- a/src/core/controllers/auth/auth.migration.test.ts
++++ b/src/core/controllers/auth/auth.migration.test.ts
+@@ -454,6 +454,43 @@ describe('grant-only session lifecycle', () => {
+       name: 'AuthFlowCanceled',
+     });
+   });
++  it('defers passkey adoption and retains an unadopted session when refused by the hook', async () => {
++    const flow = startFlow();
++    const result = await AuthController.getPasskeyAuthUrl();
++    expect(AuthApplication.startGrantFlow).toHaveBeenCalledWith(
++      expect.objectContaining({
++        purpose: 'signin',
++        capabilities: getHomeserverCapabilities(),
++        fresh: true,
++        passkey: true,
++      }),
++    );
++    const session = grantSession();
++    flow.approval.resolve(session);
++    await expect(result.awaitApproval).resolves.toBe(session);
++    expect(AuthApplication.saveSession).not.toHaveBeenCalled();
++
++    await AuthController.retainUnusedSession({ session });
++
++    expect(AuthApplication.retainUnusedSession).toHaveBeenCalledExactlyOnceWith(session);
++    await expect(AuthController.initializeAuthenticatedSession({ session })).rejects.toMatchObject({
++      name: 'AuthFlowCanceled',
++    });
++  });
++  it('never adopts a passkey grant that arrives after the flow is canceled', async () => {
++    const flow = startFlow();
++    const result = await AuthController.getPasskeyAuthUrl();
++    result.cancelAuthFlow();
++    const lateSession = grantSession(undefined, OTHER_PUBKY);
++    flow.approval.resolve(lateSession);
++    await expect(result.awaitApproval).rejects.toMatchObject({ name: 'AuthFlowCanceled' });
++    expect(AuthApplication.saveSession).not.toHaveBeenCalled();
++    expect(AuthApplication.retainUnusedSession).toHaveBeenCalledExactlyOnceWith(lateSession);
++    expect(useAuthStore.getState().session).toBe(narrowGrant);
++    await expect(AuthController.initializeAuthenticatedSession({ session: lateSession })).rejects.toMatchObject({
++      name: 'AuthFlowCanceled',
++    });
++  });
+   it('does not adopt an approved Passport session superseded by a newer Ring request', async () => {
+     const flow = startFlow();
+     const result = await AuthController.getPassportAuthUrl({ xCallback: { xSource: 'Pubky' } });
+diff --git a/src/core/controllers/auth/auth.ts b/src/core/controllers/auth/auth.ts
+index 554ba3e5..8b6c11cc 100644
+--- a/src/core/controllers/auth/auth.ts
++++ b/src/core/controllers/auth/auth.ts
+@@ -1175,6 +1175,12 @@ export class AuthController {
+     await adopt();
+   }
+ 
++  /** Retains an unadopted deferred approval in SDK storage and drops its pending adoption. */
++  static async retainUnusedSession({ session }: THomeserverSessionResult): Promise<void> {
++    this.pendingSessionAdoptions.delete(session);
++    await AuthApplication.retainUnusedSession(session);
++  }
++
+   /** Uses the grant upgrade while keeping the merged Locks UI's entry point. */
+   static async getUpgradeAuthUrl(fresh = false): Promise<TGenerateAuthUrlResult | null> {
+     return this.requestCapabilities(LOCKS_CAPABILITIES, fresh);
+diff --git a/src/core/services/homeserver/grant-flow.passkey.contract.test.ts b/src/core/services/homeserver/grant-flow.passkey.contract.test.ts
+new file mode 100644
+index 00000000..bb8609c3
+--- /dev/null
++++ b/src/core/services/homeserver/grant-flow.passkey.contract.test.ts
+@@ -0,0 +1,478 @@
++import {
++  createCipheriv,
++  createHmac,
++  createPrivateKey,
++  createPublicKey,
++  diffieHellman,
++  generateKeyPairSync,
++  sign as signEd25519,
++  webcrypto,
++} from 'node:crypto';
++import { Keypair, Pubky, PublicKey, SigninGrantDeepLink } from '@synonymdev/pubky';
++import { IDBFactory } from 'fake-indexeddb';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { APP_CAPABILITIES } from '@/config/auth';
++import { getDefaultHttpRelay } from '@/config/network';
++import { isAppError } from '@/libs/error/error.utils';
++import { createTestWebLocks } from '@/test-utils/web-locks';
++import { GrantFlowService } from './grant-flow';
++
++// Public signed routing fixtures: zero-seed user -> one-seed homeserver -> legacy-cookie.test.
++// Byte-identical to grant-flow.recovery.contract.test.ts and session-store.contract.test.ts.
++const USER = '8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo';
++const HOMESERVER = 'tkrq8zmwb8a3m9k15csu3q17qmfgqnp9dskbrg9uq1rydpyxp7qy';
++const USER_SEED = new Uint8Array(32);
++const ATTACKER_SEED = new Uint8Array(32).fill(1);
++const routingPackets: Record<string, string> = {
++  [USER]:
++    'XTDocF4Xf6HpVOBIowal9ggCGKv383XHTY9OHqmQRvRPd+0uJDBTxrKwIUzoaERgl/4+DWme0M3YTe3XfM1wBAAGZRcomIAAAACAAAAAAAEAAAAABl9wdWJreTQ4cGlueHhncXM0MW40YWlkaWRlbnc1YXBxcDF1cmZtemR6dHI4anQ0YWJya2RuNDM1ZXdvAABBAAEAAA4QADgAADR0a3JxOHptd2I4YTNtOWsxNWNzdTNxMTdxbWZncW5wOWRza2JyZzl1cTFyeWRweXhwN3F5AA==',
++  [HOMESERVER]:
++    'FSgcCvQf4IDHyAtpTkQvSSCN3RsLYv7QC1vNT3qOf9nhNFbL89xLKYGT7LAfAeBLX723CTWU1v5jzB2PCWZnDwAGZRcomIAAAACAAAAAAAEAAAAANHRrcnE4em13YjhhM205azE1Y3N1M3ExN3FtZmdxbnA5ZHNrYnJnOXVxMXJ5ZHB5eHA3cXkAAEEAAQAADhAAFgABDWxlZ2FjeS1jb29raWUEdGVzdAA=',
++};
++
++const X25519_SPKI_PREFIX = Buffer.from('302a300506032b656e032100', 'hex');
++const ED25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
++const HPKE_WIRE_PREFIX = Buffer.from('pubky-hpke-v1\0');
++const HPKE_INFO = Buffer.from('pubky-grant-approval-hpke-v1');
++const KEM_SUITE_ID = Buffer.from([0x4b, 0x45, 0x4d, 0x00, 0x20]); // "KEM" || 0x0020 (X25519-HKDF-SHA256)
++const HPKE_SUITE_ID = Buffer.from([0x48, 0x50, 0x4b, 0x45, 0x00, 0x20, 0x00, 0x01, 0x00, 0x03]); // "HPKE" || KEM || KDF || ChaCha20Poly1305
++
++const hmacSha256 = (key: Buffer, data: Buffer): Buffer => createHmac('sha256', key).update(data).digest();
++
++const labeledExtract = (suiteId: Buffer, salt: Buffer, label: string, ikm: Buffer): Buffer => {
++  const effectiveSalt = salt.length > 0 ? salt : Buffer.alloc(32, 0);
++  return hmacSha256(effectiveSalt, Buffer.concat([Buffer.from('HPKE-v1'), suiteId, Buffer.from(label), ikm]));
++};
++
++const labeledExpand = (suiteId: Buffer, prk: Buffer, label: string, info: Buffer, length: number): Buffer => {
++  const len = Buffer.alloc(2);
++  len.writeUInt16BE(length, 0);
++  const labeledInfo = Buffer.concat([len, Buffer.from('HPKE-v1'), suiteId, Buffer.from(label), info, Buffer.from([1])]);
++  return hmacSha256(prk, labeledInfo).subarray(0, length);
++};
++
++/**
++ * RFC 9180 Base-mode single-shot HPKE seal matching `pubky-sdk/src/actors/auth/grant/approval_encryption.rs`
++ * (X25519-HKDF-SHA256, HKDF-SHA256, ChaCha20Poly1305, empty AAD).
++ */
++function sealHpkeApproval(recipientPublicKey: Uint8Array, plaintext: string): Uint8Array<ArrayBuffer> {
++  const pkR = createPublicKey({
++    key: Buffer.concat([X25519_SPKI_PREFIX, Buffer.from(recipientPublicKey)]),
++    format: 'der',
++    type: 'spki',
++  });
++  const ephemeral = generateKeyPairSync('x25519');
++  const enc = ephemeral.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32);
++  const dh = diffieHellman({ privateKey: ephemeral.privateKey, publicKey: pkR });
++  const kemContext = Buffer.concat([enc, Buffer.from(recipientPublicKey)]);
++  const eaePrk = labeledExtract(KEM_SUITE_ID, Buffer.alloc(0), 'eae_prk', dh);
++  const sharedSecret = labeledExpand(KEM_SUITE_ID, eaePrk, 'shared_secret', kemContext, 32);
++
++  const pskIdHash = labeledExtract(HPKE_SUITE_ID, Buffer.alloc(0), 'psk_id_hash', Buffer.alloc(0));
++  const infoHash = labeledExtract(HPKE_SUITE_ID, Buffer.alloc(0), 'info_hash', HPKE_INFO);
++  const scheduleContext = Buffer.concat([Buffer.from([0x00]), pskIdHash, infoHash]);
++  const secret = labeledExtract(HPKE_SUITE_ID, sharedSecret, 'secret', Buffer.alloc(0));
++  const key = labeledExpand(HPKE_SUITE_ID, secret, 'key', scheduleContext, 32);
++  const nonce = labeledExpand(HPKE_SUITE_ID, secret, 'base_nonce', scheduleContext, 12);
++
++  const cipher = createCipheriv('chacha20-poly1305', key, nonce, { authTagLength: 16 });
++  const encrypted = Buffer.concat([cipher.update(Buffer.from(plaintext, 'utf8')), cipher.final(), cipher.getAuthTag()]);
++  const wire = Buffer.concat([HPKE_WIRE_PREFIX, enc, encrypted]);
++  return new Uint8Array(wire.buffer.slice(wire.byteOffset, wire.byteOffset + wire.byteLength));
++}
++
++function signJws(seed: Uint8Array, typ: string, payload: unknown): string {
++  const header = Buffer.from(JSON.stringify({ alg: 'EdDSA', typ })).toString('base64url');
++  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
++  const signingInput = `${header}.${body}`;
++  const key = createPrivateKey({
++    key: Buffer.concat([ED25519_PKCS8_PREFIX, Buffer.from(seed)]),
++    format: 'der',
++    type: 'pkcs8',
++  });
++  const signature = signEd25519(null, Buffer.from(signingInput), key).toString('base64url');
++  return `${signingInput}.${signature}`;
++}
++
++type GrantClaims = {
++  iss: string;
++  cnf: string;
++  client_id: string;
++  caps: string[];
++  jti: string;
++  iat: number;
++  exp: number;
++};
++const decodeClaims = (jws: string): GrantClaims => JSON.parse(Buffer.from(jws.split('.')[1], 'base64url').toString());
++const response = (url: string, body: BodyInit | null) =>
++  Object.defineProperty(new Response(body, { headers: { 'Content-Type': 'application/json' } }), 'url', { value: url });
++
++function buildSignedApprovalV1(
++  authorizationUrl: string,
++  options: {
++    issuerPubky?: string;
++    grantSignerSeed?: Uint8Array;
++    envelopeSignerSeed?: Uint8Array;
++  } = {},
++): { grantJws: string; approvalJws: string; epk: Uint8Array } {
++  const parsed = SigninGrantDeepLink.parse(authorizationUrl);
++  try {
++    const epk = parsed.ephemeralPublicKey;
++    if (!epk) throw new Error('Expected HPKE ephemeral public key on signedApprovalV1 link');
++    const now = Math.floor(Date.now() / 1_000);
++    const claims: GrantClaims = {
++      iss: options.issuerPubky ?? USER,
++      client_id: parsed.clientId,
++      caps: parsed.capabilities.split(','),
++      cnf: parsed.clientPublicKey.z32(),
++      jti: Buffer.from(webcrypto.getRandomValues(new Uint8Array(16))).toString('base64url'),
++      iat: now,
++      exp: now + 3_600,
++    };
++    const grantJws = signJws(options.grantSignerSeed ?? USER_SEED, 'pubky-grant', claims);
++    const envelope = {
++      version: 'v1',
++      grant: grantJws,
++      encryption_keys: { version: 'v1', keys: [] },
++    };
++    const approvalJws = signJws(options.envelopeSignerSeed ?? USER_SEED, 'pubky-grant-approval', envelope);
++    return { grantJws, approvalJws, epk: new Uint8Array(epk) };
++  } finally {
++    parsed.free();
++  }
++}
++
++/** In-memory HTTP boundary; signing, HPKE encryption, SDK verification, PKARR and PoP remain real. */
++function createRelayFixture() {
++  const queued = new Map<string, ArrayBuffer>();
++  const waiting = new Map<string, (body: ArrayBuffer) => void>();
++  const requests: { method: string; url: string }[] = [];
++  const exchanges: { grant: string; pop: string }[] = [];
++  const relay = `${getDefaultHttpRelay().replace(/\/+$/, '')}/`;
++
++  const deliver = (channelUrl: string, body: Uint8Array<ArrayBuffer>) => {
++    const buffer = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
++    queued.set(channelUrl, buffer);
++    waiting.get(channelUrl)?.(buffer);
++  };
++
++  const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
++    const request = input instanceof Request ? input : new Request(input, init);
++    requests.push({ method: request.method, url: request.url });
++    if (request.url.startsWith(relay)) {
++      if (request.method === 'POST') {
++        const payload = await request.arrayBuffer();
++        queued.set(request.url, payload);
++        waiting.get(request.url)?.(payload);
++        return response(request.url, null);
++      }
++      if (request.method === 'DELETE') {
++        queued.delete(request.url);
++        return response(request.url, null);
++      }
++      const payload = queued.get(request.url);
++      if (payload) return response(request.url, payload);
++      return new Promise<Response>((resolve, reject) => {
++        const onPayload = (body: ArrayBuffer) => {
++          waiting.delete(request.url);
++          resolve(response(request.url, body));
++        };
++        waiting.set(request.url, onPayload);
++        const abort = () => {
++          if (waiting.get(request.url) === onPayload) waiting.delete(request.url);
++          reject(new DOMException('Fixture relay request aborted', 'AbortError'));
++        };
++        if (request.signal.aborted) abort();
++        else request.signal.addEventListener('abort', abort, { once: true });
++      });
++    }
++    const packet = routingPackets[new URL(request.url).pathname.slice(1)];
++    if (packet) return response(request.url, Buffer.from(packet, 'base64'));
++    const body: { grant: string; pop: string } = await request.json();
++    exchanges.push(body);
++    const grant = decodeClaims(body.grant);
++    const [header, payload, signature] = body.pop.split('.');
++    const publicKey = PublicKey.from(grant.cnf);
++    try {
++      const key = await crypto.subtle.importKey('raw', new Uint8Array(publicKey.toUint8Array()), 'Ed25519', false, [
++        'verify',
++      ]);
++      expect(
++        await crypto.subtle.verify(
++          'Ed25519',
++          key,
++          Buffer.from(signature, 'base64url'),
++          new TextEncoder().encode(`${header}.${payload}`),
++        ),
++      ).toBe(true);
++    } finally {
++      publicKey.free();
++    }
++    const now = Math.floor(Date.now() / 1_000);
++    return response(
++      request.url,
++      JSON.stringify({
++        token: 'synthetic-offline-bearer',
++        session: {
++          homeserver: HOMESERVER,
++          pubky: grant.iss,
++          client_id: grant.client_id,
++          capabilities: grant.caps,
++          grant_id: grant.jti,
++          token_expires_at: now + 3_600,
++          grant_expires_at: grant.exp,
++          created_at: now,
++        },
++      }),
++    );
++  };
++
++  return { fetch, requests, exchanges, deliver };
++}
++
++beforeEach(() => {
++  sessionStorage.clear();
++  vi.stubGlobal('crypto', webcrypto);
++  vi.stubGlobal('indexedDB', new IDBFactory());
++  vi.stubGlobal('isSecureContext', true);
++  Object.defineProperty(navigator, 'locks', {
++    configurable: true,
++    value: createTestWebLocks(),
++  });
++});
++
++afterEach(() => {
++  GrantFlowService.clear();
++  sessionStorage.clear();
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++  Reflect.deleteProperty(navigator, 'locks');
++});
++
++describe('passkey signedApprovalV1 grant verification (real SDK 0.18.0)', () => {
++  it('accepts a valid signedApprovalV1 passkey approval and keeps flow key material out of sessionStorage', async () => {
++    const relay = createRelayFixture();
++    vi.stubGlobal('fetch', relay.fetch);
++    const sdk = new Pubky();
++    const flow = await GrantFlowService.start(sdk, {
++      purpose: 'signin',
++      capabilities: APP_CAPABILITIES,
++      generation: '',
++      fresh: true,
++      passkey: true,
++    });
++    const signer = sdk.signer(Keypair.fromSecret(USER_SEED));
++    try {
++      const url = new URL(flow.authorizationUrl);
++      expect(url.searchParams.get('af')).toBe('v1');
++      expect(url.searchParams.get('epk')).toBeTruthy();
++      expect(url.searchParams.get('secret')).toBeNull();
++      expect(sessionStorage.getItem('pubky-app-pending-grant-v1')).toBeNull();
++
++      await signer.approveAuthRequest(flow.authorizationUrl);
++      const session = await flow.awaitApproval;
++      try {
++        expect(session.info.publicKey.z32()).toBe(USER);
++        expect(relay.exchanges).toHaveLength(1);
++      } finally {
++        session.free();
++      }
++    } finally {
++      flow.cancelAuthFlow();
++      signer.free();
++    }
++  });
++
++  it('accepts an untampered HPKE-sealed signedApprovalV1 built by the test harness (control)', async () => {
++    const relay = createRelayFixture();
++    vi.stubGlobal('fetch', relay.fetch);
++    const sdk = new Pubky();
++    const flow = await GrantFlowService.start(sdk, {
++      purpose: 'signin',
++      capabilities: APP_CAPABILITIES,
++      generation: '',
++      fresh: true,
++      passkey: true,
++    });
++    try {
++      await vi.waitFor(() => expect(relay.requests.some(({ method }) => method === 'GET')).toBe(true));
++      const channelUrl = relay.requests.find(({ method }) => method === 'GET')!.url;
++      const { approvalJws, epk } = buildSignedApprovalV1(flow.authorizationUrl);
++      relay.deliver(channelUrl, sealHpkeApproval(epk, approvalJws));
++
++      const session = await flow.awaitApproval;
++      try {
++        expect(session.info.publicKey.z32()).toBe(USER);
++        expect(relay.exchanges).toHaveLength(1);
++      } finally {
++        session.free();
++      }
++    } finally {
++      flow.cancelAuthFlow();
++    }
++  });
++
++  it('rejects a forged approval claiming the victim issuer signed with an attacker key before exchange', async () => {
++    const relay = createRelayFixture();
++    vi.stubGlobal('fetch', relay.fetch);
++    const sdk = new Pubky();
++    const flow = await GrantFlowService.start(sdk, {
++      purpose: 'signin',
++      capabilities: APP_CAPABILITIES,
++      generation: '',
++      fresh: true,
++      passkey: true,
++    });
++    try {
++      await vi.waitFor(() => expect(relay.requests.some(({ method }) => method === 'GET')).toBe(true));
++      const channelUrl = relay.requests.find(({ method }) => method === 'GET')!.url;
++      const { approvalJws, epk } = buildSignedApprovalV1(flow.authorizationUrl, {
++        issuerPubky: USER,
++        grantSignerSeed: ATTACKER_SEED,
++        envelopeSignerSeed: ATTACKER_SEED,
++      });
++      relay.deliver(channelUrl, sealHpkeApproval(epk, approvalJws));
++
++      const error = await flow.awaitApproval.then(
++        () => null,
++        (rejection: unknown) => rejection,
++      );
++      expect(isAppError(error)).toBe(true);
++      if (isAppError(error)) {
++        expect(String(error.context?.originalError)).toContain('invalid JWS signature');
++      }
++      expect(relay.exchanges).toHaveLength(0);
++    } finally {
++      flow.cancelAuthFlow();
++    }
++  });
++
++  it('rejects a tampered signature byte on a signedApprovalV1 envelope before exchange', async () => {
++    const relay = createRelayFixture();
++    vi.stubGlobal('fetch', relay.fetch);
++    const sdk = new Pubky();
++    const flow = await GrantFlowService.start(sdk, {
++      purpose: 'signin',
++      capabilities: APP_CAPABILITIES,
++      generation: '',
++      fresh: true,
++      passkey: true,
++    });
++    try {
++      await vi.waitFor(() => expect(relay.requests.some(({ method }) => method === 'GET')).toBe(true));
++      const channelUrl = relay.requests.find(({ method }) => method === 'GET')!.url;
++      const { approvalJws, epk } = buildSignedApprovalV1(flow.authorizationUrl);
++      const [header, payload, signature] = approvalJws.split('.');
++      const sigBytes = Buffer.from(signature, 'base64url');
++      sigBytes[0] ^= 0xff;
++      const tampered = `${header}.${payload}.${sigBytes.toString('base64url')}`;
++      relay.deliver(channelUrl, sealHpkeApproval(epk, tampered));
++
++      const error = await flow.awaitApproval.then(
++        () => null,
++        (rejection: unknown) => rejection,
++      );
++      expect(isAppError(error)).toBe(true);
++      if (isAppError(error)) {
++        expect(String(error.context?.originalError)).toContain('invalid JWS signature');
++      }
++      expect(relay.exchanges).toHaveLength(0);
++    } finally {
++      flow.cancelAuthFlow();
++    }
++  });
++
++  it('rejects an approval whose inner grant was swapped after signing before exchange', async () => {
++    const relay = createRelayFixture();
++    vi.stubGlobal('fetch', relay.fetch);
++    const sdk = new Pubky();
++    const flow = await GrantFlowService.start(sdk, {
++      purpose: 'signin',
++      capabilities: APP_CAPABILITIES,
++      generation: '',
++      fresh: true,
++      passkey: true,
++    });
++    try {
++      await vi.waitFor(() => expect(relay.requests.some(({ method }) => method === 'GET')).toBe(true));
++      const channelUrl = relay.requests.find(({ method }) => method === 'GET')!.url;
++      const { approvalJws, epk } = buildSignedApprovalV1(flow.authorizationUrl);
++      const { grantJws: otherGrant } = buildSignedApprovalV1(flow.authorizationUrl);
++      const [header, payload, signature] = approvalJws.split('.');
++      const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString());
++      decoded.grant = otherGrant;
++      const tampered = `${header}.${Buffer.from(JSON.stringify(decoded)).toString('base64url')}.${signature}`;
++      relay.deliver(channelUrl, sealHpkeApproval(epk, tampered));
++
++      const error = await flow.awaitApproval.then(
++        () => null,
++        (rejection: unknown) => rejection,
++      );
++      expect(isAppError(error)).toBe(true);
++      if (isAppError(error)) {
++        expect(String(error.context?.originalError)).toContain('invalid JWS signature');
++      }
++      expect(relay.exchanges).toHaveLength(0);
++    } finally {
++      flow.cancelAuthFlow();
++    }
++  });
++
++  it('rejects a bare-grant downgrade posted to a signedApprovalV1 passkey flow before exchange', async () => {
++    const relay = createRelayFixture();
++    vi.stubGlobal('fetch', relay.fetch);
++    const sdk = new Pubky();
++    const flow = await GrantFlowService.start(sdk, {
++      purpose: 'signin',
++      capabilities: APP_CAPABILITIES,
++      generation: '',
++      fresh: true,
++      passkey: true,
++    });
++    try {
++      await vi.waitFor(() => expect(relay.requests.some(({ method }) => method === 'GET')).toBe(true));
++      const channelUrl = relay.requests.find(({ method }) => method === 'GET')!.url;
++      const { grantJws, epk } = buildSignedApprovalV1(flow.authorizationUrl);
++      relay.deliver(channelUrl, sealHpkeApproval(epk, grantJws));
++
++      const error = await flow.awaitApproval.then(
++        () => null,
++        (rejection: unknown) => rejection,
++      );
++      expect(isAppError(error)).toBe(true);
++      expect(relay.exchanges).toHaveLength(0);
++    } finally {
++      flow.cancelAuthFlow();
++    }
++  });
++
++  it('rejects tampered HPKE ciphertext on the relay before exchange', async () => {
++    const relay = createRelayFixture();
++    vi.stubGlobal('fetch', relay.fetch);
++    const sdk = new Pubky();
++    const flow = await GrantFlowService.start(sdk, {
++      purpose: 'signin',
++      capabilities: APP_CAPABILITIES,
++      generation: '',
++      fresh: true,
++      passkey: true,
++    });
++    try {
++      await vi.waitFor(() => expect(relay.requests.some(({ method }) => method === 'GET')).toBe(true));
++      const channelUrl = relay.requests.find(({ method }) => method === 'GET')!.url;
++      const { approvalJws, epk } = buildSignedApprovalV1(flow.authorizationUrl);
++      const sealed = sealHpkeApproval(epk, approvalJws);
++      sealed[sealed.length - 1] ^= 0xff;
++      relay.deliver(channelUrl, sealed);
++
++      const error = await flow.awaitApproval.then(
++        () => null,
++        (rejection: unknown) => rejection,
++      );
++      expect(isAppError(error)).toBe(true);
++      expect(relay.exchanges).toHaveLength(0);
++    } finally {
++      flow.cancelAuthFlow();
++    }
++  });
++});
+diff --git a/src/core/services/homeserver/grant-flow.test.ts b/src/core/services/homeserver/grant-flow.test.ts
+index 6d249566..d5dfbf5b 100644
+--- a/src/core/services/homeserver/grant-flow.test.ts
++++ b/src/core/services/homeserver/grant-flow.test.ts
+@@ -119,6 +119,20 @@ describe('pending Ring grant flow', () => {
+     expect(sdk.startGrantAuthFlow).toHaveBeenCalledTimes(2);
+     expect(sdk.resumeDelegatedGrantAuthFlow).not.toHaveBeenCalled();
+   });
++  it('uses signedApprovalV1 for passkey flows and never writes flow key material to sessionStorage', async () => {
++    const sdk = makeSdk();
++    await GrantFlowService.start(sdk, request);
++    expect(sessionStorage.getItem(savedKey)).not.toBeNull();
++
++    await GrantFlowService.start(sdk, { ...request, fresh: true, passkey: true });
++
++    expect(sdk.startGrantAuthFlow).toHaveBeenLastCalledWith(
++      request.capabilities,
++      expect.anything(),
++      expect.objectContaining({ approvalFormat: 'signedApprovalV1' }),
++    );
++    expect(sessionStorage.getItem(savedKey)).toBeNull();
++  });
+   it('does not duplicate a plaintext invite in binding metadata', async () => {
+     const sdk = makeSdk();
+     await GrantFlowService.start(sdk, { ...request, purpose: 'signup', inviteCode: 'private-invite' });
+diff --git a/src/core/services/homeserver/grant-flow.ts b/src/core/services/homeserver/grant-flow.ts
+index ae240dbe..e8c79aa4 100644
+--- a/src/core/services/homeserver/grant-flow.ts
++++ b/src/core/services/homeserver/grant-flow.ts
+@@ -180,7 +180,7 @@ export class GrantFlowService {
+       // attempts retain their existing tab-scoped lifetime and binding.
+       // A passkey request is bound to one WebAuthn ceremony, so it is never resumed after a reload.
+       const durable = request.purpose === 'signin' && !request.xCallback && !request.passkey;
+-      let saved = !request.fresh && canResume(tabRecord, context) ? tabRecord : null;
++      let saved = !request.fresh && !request.passkey && canResume(tabRecord, context) ? tabRecord : null;
+       if (durable) {
+         const candidates = await PendingGrantStore.getCandidates(context, previous?.id ?? tabRecord?.id);
+         assertCurrent();
+@@ -313,7 +313,11 @@ export class GrantFlowService {
+           owner.lease = undefined;
+         }
+         assertCurrent();
+-        sessionStorage.setItem(PENDING_KEY, JSON.stringify(record));
++        // Passkey flows are one-shot and never resume across reloads; keep ephemeral key material
++        // out of sessionStorage (in-memory `serialized` still handles iOS hide/network resume).
++        if (!request.passkey) {
++          sessionStorage.setItem(PENDING_KEY, JSON.stringify(record));
++        }
+       } else {
+         assertCurrent();
+         // Preserve original age across process recovery; sessionStorage is only the tab's preferred record.
+diff --git a/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx b/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
+index 16104347..43fb43a6 100644
+--- a/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
++++ b/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
+@@ -1,5 +1,10 @@
+ import { act, renderHook, waitFor } from '@testing-library/react';
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { createAuthApprovalMismatchError, createCanceledError } from '@/libs/error/auth-flow-canceled';
++import { NetworkErrorCode } from '@/libs/error/error.codes';
++import { Err } from '@/libs/error/error.factories';
++import { ErrorService } from '@/libs/error/error.types';
++import { Logger } from '@/libs/logger/logger';
+ import { PasskeyCeremonyError, type PasskeyClientCapabilities } from '@/libs/passkey/passkey';
+ import { toast } from '@/molecules/Toaster/toast';
+ import { mockRingSession } from '@/test-utils/pubky';
+@@ -7,6 +12,7 @@ import { PASSKEY_APPROVAL_GRACE_MS, usePasskeyAuth } from './usePasskeyAuth';
+ 
+ const mockGetPasskeyAuthUrl = vi.fn();
+ const mockInitializeAuthenticatedSession = vi.fn();
++const mockRetainUnusedSession = vi.fn();
+ const mockPrepare = vi.fn();
+ const mockGetAssertion = vi.fn();
+ const mockIsIos = vi.fn(() => false);
+@@ -20,6 +26,7 @@ vi.mock('@/controllers/auth/auth', () => ({
+   AuthController: {
+     getPasskeyAuthUrl: (...args: unknown[]) => mockGetPasskeyAuthUrl(...args),
+     initializeAuthenticatedSession: (...args: unknown[]) => mockInitializeAuthenticatedSession(...args),
++    retainUnusedSession: (...args: unknown[]) => mockRetainUnusedSession(...args),
+   },
+ }));
+ vi.mock('@/libs/passkey/passkey', async () => {
+@@ -51,13 +58,16 @@ const startFlow = (
+ describe('usePasskeyAuth', () => {
+   beforeEach(() => {
+     vi.clearAllMocks();
++    mockIsIos.mockReturnValue(false);
+     mockIsSupported.mockReturnValue(true);
+     mockReadCapabilities.mockResolvedValue({});
+     mockPrepare.mockResolvedValue({ options: {}, envelope: new Uint8Array() });
+     mockInitializeAuthenticatedSession.mockResolvedValue(undefined);
++    mockRetainUnusedSession.mockResolvedValue(undefined);
+   });
+ 
+   afterEach(() => {
++    vi.restoreAllMocks();
+     vi.useRealTimers();
+   });
+ 
+@@ -75,6 +85,7 @@ describe('usePasskeyAuth', () => {
+       authorizationUrl: 'pubkyauth://signin_grant?cid=demo.example',
+       relay: 'https://relay.example.com/inbox',
+       capabilities: {},
++      signal: expect.any(AbortSignal),
+     });
+     expect(mockInitializeAuthenticatedSession).toHaveBeenCalledWith({ session });
+     expect(result.current.isPending).toBe(false);
+@@ -104,9 +115,11 @@ describe('usePasskeyAuth', () => {
+     await waitFor(() => expect(result.current.isSupported).toBe(false));
+   });
+ 
+-  it('refuses a session approved by a different pubky and offers the deep link', async () => {
+-    const { cancelAuthFlow } = startFlow(mockRingSession(['/pub/pubky.app/:rw'], 'attacker-pubky'));
+-    mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
++  it('refuses a session approved by a different pubky, retains it, logs without personal data, and offers the deep link', async () => {
++    const attackerPubky = 'attacker-pubky';
++    const { cancelAuthFlow, session } = startFlow(mockRingSession(['/pub/pubky.app/:rw'], attackerPubky));
++    mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'cred-id-123' });
++    const warnSpy = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
+     const onAttemptSettled = vi.fn();
+     const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
+ 
+@@ -114,8 +127,14 @@ describe('usePasskeyAuth', () => {
+ 
+     await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('passkey-failed'));
+     expect(mockInitializeAuthenticatedSession).not.toHaveBeenCalled();
++    expect(mockRetainUnusedSession).toHaveBeenCalledExactlyOnceWith({ session });
+     expect(cancelAuthFlow).toHaveBeenCalled();
+     expect(toast).not.toHaveBeenCalled();
++    expect(warnSpy).toHaveBeenCalledOnce();
++    const logged = JSON.stringify(warnSpy.mock.calls);
++    expect(logged).not.toContain(PUBKY);
++    expect(logged).not.toContain(attackerPubky);
++    expect(logged).not.toContain('cred-id-123');
+   });
+ 
+   it.each([
+@@ -219,4 +238,233 @@ describe('usePasskeyAuth', () => {
+     expect(mockInitializeAuthenticatedSession).toHaveBeenCalledWith({ session });
+     mockIsIos.mockReturnValue(false);
+   });
++
++  it('settles as passkey-failed on fast iOS cancellation during the second tap instead of looping', async () => {
++    mockIsIos.mockReturnValue(true);
++    const { cancelAuthFlow } = startFlow();
++    mockGetAssertion
++      .mockRejectedValueOnce(new PasskeyCeremonyError('cancelled', 'NotAllowedError'))
++      .mockRejectedValueOnce(new PasskeyCeremonyError('cancelled', 'NotAllowedError'));
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++    await waitFor(() => expect(result.current.needsTap).toBe(true));
++
++    act(() => result.current.continuePasskeyAuth());
++
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('passkey-failed'));
++    expect(result.current.needsTap).toBe(false);
++    expect(result.current.isPending).toBe(false);
++    expect(cancelAuthFlow).toHaveBeenCalledOnce();
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it('ignores rapid double-taps on startPasskeyAuth before re-render', async () => {
++    let resolveFlow!: (value: {
++      authorizationUrl: string;
++      awaitApproval: Promise<unknown>;
++      cancelAuthFlow: () => void;
++    }) => void;
++    mockGetPasskeyAuthUrl.mockReturnValue(
++      new Promise((resolve) => {
++        resolveFlow = resolve;
++      }),
++    );
++    const session = mockRingSession(['/pub/pubky.app/:rw'], PUBKY);
++    mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => {
++      result.current.startPasskeyAuth();
++      result.current.startPasskeyAuth();
++    });
++
++    expect(mockGetPasskeyAuthUrl).toHaveBeenCalledTimes(1);
++    resolveFlow({
++      authorizationUrl: 'pubkyauth://signin_grant?cid=demo.example',
++      awaitApproval: Promise.resolve(session),
++      cancelAuthFlow: vi.fn(),
++    });
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('session'));
++    expect(mockPrepare).toHaveBeenCalledTimes(1);
++  });
++
++  it('ignores rapid double-taps on continuePasskeyAuth before re-render', async () => {
++    mockIsIos.mockReturnValue(true);
++    const { session } = startFlow();
++    let resolveSecond!: (value: { pubky: string; credentialId: string }) => void;
++    mockGetAssertion
++      .mockRejectedValueOnce(new PasskeyCeremonyError('cancelled', 'NotAllowedError'))
++      .mockImplementationOnce(
++        () =>
++          new Promise((resolve) => {
++            resolveSecond = resolve;
++          }),
++      );
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++    await waitFor(() => expect(result.current.needsTap).toBe(true));
++
++    act(() => {
++      result.current.continuePasskeyAuth();
++      result.current.continuePasskeyAuth();
++    });
++
++    expect(mockGetAssertion).toHaveBeenCalledTimes(2);
++    resolveSecond({ pubky: PUBKY, credentialId: 'abc' });
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('session'));
++    expect(mockInitializeAuthenticatedSession).toHaveBeenCalledWith({ session });
++  });
++
++  it('cancels the flow and skips prepare and credentials.get on unmount during getPasskeyAuthUrl', async () => {
++    const cancelAuthFlow = vi.fn();
++    let resolveFlow!: (value: {
++      authorizationUrl: string;
++      awaitApproval: Promise<unknown>;
++      cancelAuthFlow: () => void;
++    }) => void;
++    mockGetPasskeyAuthUrl.mockReturnValue(
++      new Promise((resolve) => {
++        resolveFlow = resolve;
++      }),
++    );
++    const onAttemptSettled = vi.fn();
++    const { result, unmount } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++    unmount();
++
++    resolveFlow({
++      authorizationUrl: 'pubkyauth://signin_grant?cid=demo.example',
++      awaitApproval: new Promise(() => undefined),
++      cancelAuthFlow,
++    });
++    await waitFor(() => expect(cancelAuthFlow).toHaveBeenCalledOnce());
++    expect(mockPrepare).not.toHaveBeenCalled();
++    expect(mockGetAssertion).not.toHaveBeenCalled();
++    expect(onAttemptSettled).not.toHaveBeenCalled();
++  });
++
++  it('aborts preparePasskeyRequest, cancels the flow, and skips credentials.get on unmount', async () => {
++    const { cancelAuthFlow } = startFlow();
++    let passedSignal: AbortSignal | undefined;
++    let rejectPrepare!: (error: unknown) => void;
++    mockPrepare.mockImplementation(
++      ({ signal }: { signal?: AbortSignal }) =>
++        new Promise((_resolve, reject) => {
++          passedSignal = signal;
++          rejectPrepare = reject;
++        }),
++    );
++    const errorSpy = vi.spyOn(Logger, 'error').mockImplementation(() => undefined);
++    const onAttemptSettled = vi.fn();
++    const { result, unmount } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++    await waitFor(() => expect(mockPrepare).toHaveBeenCalledOnce());
++    expect(passedSignal?.aborted).toBe(false);
++
++    unmount();
++
++    expect(passedSignal?.aborted).toBe(true);
++    rejectPrepare(new PasskeyCeremonyError('mailbox', 'aborted'));
++    await waitFor(() => expect(cancelAuthFlow).toHaveBeenCalledOnce());
++    expect(mockGetAssertion).not.toHaveBeenCalled();
++    expect(onAttemptSettled).not.toHaveBeenCalled();
++    expect(errorSpy).not.toHaveBeenCalled();
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it('logs unexpected start failures without double-logging AppError', async () => {
++    const errorSpy = vi.spyOn(Logger, 'error').mockImplementation(() => undefined);
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    mockGetPasskeyAuthUrl.mockRejectedValueOnce(new Error('unexpected failure'));
++    act(() => result.current.startPasskeyAuth());
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('failed'));
++    expect(errorSpy).toHaveBeenCalledOnce();
++    expect(toast).toHaveBeenCalledWith(
++      expect.objectContaining({ variant: 'error', description: 'Could not start passkey sign-in. Try again.' }),
++    );
++
++    errorSpy.mockClear();
++    onAttemptSettled.mockClear();
++    mockGetPasskeyAuthUrl.mockRejectedValueOnce(
++      Err.network(NetworkErrorCode.CONNECTION_FAILED, 'offline', {
++        service: ErrorService.Homeserver,
++        operation: 'startGrantFlow',
++      }),
++    );
++    // Err.* logs on construction; clear that before running the hook's catch path.
++    errorSpy.mockClear();
++    act(() => result.current.startPasskeyAuth());
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('failed'));
++    expect(errorSpy).not.toHaveBeenCalled();
++  });
++
++  it('settles quietly as superseded on AuthFlowCanceled', async () => {
++    startFlow(undefined, Promise.reject(createCanceledError()));
++    mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('superseded'));
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it('shows the approval mismatch toast without logging an error', async () => {
++    startFlow(undefined, Promise.reject(createAuthApprovalMismatchError('identity')));
++    mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
++    const errorSpy = vi.spyOn(Logger, 'error').mockImplementation(() => undefined);
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('failed'));
++    expect(errorSpy).not.toHaveBeenCalled();
++    expect(toast).toHaveBeenCalledWith(
++      expect.objectContaining({
++        variant: 'error',
++        description: 'Approve with the account you are signed in with.',
++      }),
++    );
++  });
++
++  it.each(['cancelled', 'failed'] as const)(
++    'never adopts a session if a grant arrives after a %s passkey ceremony',
++    async (reason) => {
++      let resolveApproval!: (session: ReturnType<typeof mockRingSession>) => void;
++      const awaitApproval = new Promise<ReturnType<typeof mockRingSession>>((resolve) => {
++        resolveApproval = resolve;
++      });
++      const { cancelAuthFlow } = startFlow(undefined, awaitApproval);
++      mockGetAssertion.mockRejectedValueOnce(new PasskeyCeremonyError(reason, `Passkey ${reason}`));
++      const onAttemptSettled = vi.fn();
++      const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++      act(() => result.current.startPasskeyAuth());
++
++      await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('passkey-failed'));
++      expect(cancelAuthFlow).toHaveBeenCalledOnce();
++      expect(result.current.isPending).toBe(false);
++      expect(mockInitializeAuthenticatedSession).not.toHaveBeenCalled();
++
++      // Simulate a grant still arriving on the relay after Ring cancelled or refused.
++      resolveApproval(mockRingSession(['/pub/pubky.app/:rw'], PUBKY));
++      await act(async () => {
++        await Promise.resolve();
++      });
++
++      expect(mockInitializeAuthenticatedSession).not.toHaveBeenCalled();
++      expect(onAttemptSettled).toHaveBeenCalledTimes(1);
++    },
++  );
+ });
+diff --git a/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx b/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
+index 03f60cf2..0e7d2996 100644
+--- a/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
++++ b/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
+@@ -29,21 +29,33 @@ type Attempt = {
+   request: PasskeyRequest;
+   awaitApproval: Promise<Session>;
+   cancelAuthFlow: () => void;
++  signal: AbortSignal;
+ };
+ 
+-const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
++const withTimeout = <T,>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> =>
+   new Promise<T>((resolve, reject) => {
+-    const timer = setTimeout(
+-      () => reject(new PasskeyCeremonyError('timeout', 'Timed out waiting for the Pubky Ring approval')),
+-      ms,
+-    );
++    if (signal?.aborted) {
++      reject(signal.reason ?? new DOMException('Passkey approval wait aborted', 'AbortError'));
++      return;
++    }
++    const onAbort = () => {
++      clearTimeout(timer);
++      reject(signal?.reason ?? new DOMException('Passkey approval wait aborted', 'AbortError'));
++    };
++    const timer = setTimeout(() => {
++      signal?.removeEventListener('abort', onAbort);
++      reject(new PasskeyCeremonyError('timeout', 'Timed out waiting for the Pubky Ring approval'));
++    }, ms);
++    signal?.addEventListener('abort', onAbort, { once: true });
+     promise.then(
+       (value) => {
+         clearTimeout(timer);
++        signal?.removeEventListener('abort', onAbort);
+         resolve(value);
+       },
+       (error: unknown) => {
+         clearTimeout(timer);
++        signal?.removeEventListener('abort', onAbort);
+         reject(error);
+       },
+     );
+@@ -63,6 +75,9 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+   const [isPending, setIsPending] = useState(false);
+   const [needsTap, setNeedsTap] = useState(false);
+   const attemptRef = useRef<Attempt | null>(null);
++  const abortControllerRef = useRef<AbortController | null>(null);
++  const isPendingRef = useRef(false);
++  const needsTapRef = useRef(false);
+   const nextIdRef = useRef(0);
+   const capabilitiesRef = useRef<PasskeyClientCapabilities>({});
+   const onAttemptSettledRef = useRef(options.onAttemptSettled);
+@@ -82,8 +97,13 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+     });
+     return () => {
+       active = false;
++      nextIdRef.current += 1;
++      abortControllerRef.current?.abort();
++      abortControllerRef.current = null;
+       attemptRef.current?.cancelAuthFlow();
+       attemptRef.current = null;
++      isPendingRef.current = false;
++      needsTapRef.current = false;
+     };
+   }, []);
+ 
+@@ -92,22 +112,30 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+   const settle = (attempt: Attempt, result: PasskeyAttemptResult) => {
+     if (!isCurrent(attempt)) return;
+     attemptRef.current = null;
++    abortControllerRef.current = null;
++    isPendingRef.current = false;
++    needsTapRef.current = false;
+     setNeedsTap(false);
+     setIsPending(false);
+     if (result === 'failed' || result === 'passkey-failed') attempt.cancelAuthFlow();
+     onAttemptSettledRef.current?.(result);
+   };
+ 
+-  const runCeremony = async (attempt: Attempt) => {
++  const runCeremony = async (attempt: Attempt, allowTapRetry: boolean) => {
+     const startedAt = Date.now();
+     try {
+       const assertion = await getPasskeyAssertion(attempt.request);
+       if (!isCurrent(attempt)) return;
+-      const session = await withTimeout(attempt.awaitApproval, PASSKEY_APPROVAL_GRACE_MS);
+-      if (!isCurrent(attempt)) return;
++      const session = await withTimeout(attempt.awaitApproval, PASSKEY_APPROVAL_GRACE_MS, attempt.signal);
++      if (!isCurrent(attempt)) {
++        void AuthController.retainUnusedSession({ session });
++        return;
++      }
+       // A provider that saw the request could race a forged approval for its own key onto the relay.
+       // Only accept the session if the pubky that approved is the one the user picked in the OS sheet.
+       if (session.info.publicKey.z32() !== assertion.pubky) {
++        Logger.warn('Passkey sign-in refused: approving pubky did not match the passkey userHandle.');
++        await AuthController.retainUnusedSession({ session });
+         settle(attempt, 'passkey-failed');
+         return;
+       }
+@@ -116,11 +144,13 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+     } catch (error) {
+       if (!isCurrent(attempt)) return;
+       if (
++        allowTapRetry &&
+         error instanceof PasskeyCeremonyError &&
+         error.reason === 'cancelled' &&
+         isIosDevice() &&
+         Date.now() - startedAt < IOS_GESTURE_REFUSAL_MS
+       ) {
++        needsTapRef.current = true;
+         setNeedsTap(true);
+         return;
+       }
+@@ -132,7 +162,7 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+         settle(attempt, 'passkey-failed');
+         return;
+       }
+-      if (!(error instanceof PasskeyCeremonyError) && !isAppError(error)) {
++      if (!isAppError(error) && !isAuthApprovalMismatchError(error) && !isWrongEnvironmentHomeserverError(error)) {
+         Logger.error('Passkey sign-in failed:', error);
+       }
+       toast({
+@@ -150,9 +180,13 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+   };
+ 
+   const startPasskeyAuth = () => {
+-    if (attemptRef.current || isPending) return;
++    if (isPendingRef.current || attemptRef.current) return;
++    isPendingRef.current = true;
++    needsTapRef.current = false;
+     const id = ++nextIdRef.current;
+     const isLatest = () => nextIdRef.current === id;
++    const controller = new AbortController();
++    abortControllerRef.current = controller;
+     setIsPending(true);
+     setNeedsTap(false);
+     void (async () => {
+@@ -160,21 +194,34 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+       try {
+         flow = await AuthController.getPasskeyAuthUrl();
+         void flow.awaitApproval.catch(() => undefined);
++        if (!isLatest()) {
++          flow.cancelAuthFlow();
++          return;
++        }
+         const request = await preparePasskeyRequest({
+           authorizationUrl: flow.authorizationUrl,
+           relay: getDefaultHttpRelay(),
+           capabilities: capabilitiesRef.current,
++          signal: controller.signal,
+         });
+         if (!isLatest()) {
+           flow.cancelAuthFlow();
+           return;
+         }
+-        const attempt: Attempt = { request, awaitApproval: flow.awaitApproval, cancelAuthFlow: flow.cancelAuthFlow };
++        const attempt: Attempt = {
++          request,
++          awaitApproval: flow.awaitApproval,
++          cancelAuthFlow: flow.cancelAuthFlow,
++          signal: controller.signal,
++        };
+         attemptRef.current = attempt;
+-        await runCeremony(attempt);
++        await runCeremony(attempt, true);
+       } catch (error) {
+-        if (!isLatest()) return;
+         flow?.cancelAuthFlow();
++        if (!isLatest()) return;
++        isPendingRef.current = false;
++        needsTapRef.current = false;
++        abortControllerRef.current = null;
+         setIsPending(false);
+         if (isAuthFlowCanceledError(error)) {
+           onAttemptSettledRef.current?.('superseded');
+@@ -184,6 +231,9 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+           onAttemptSettledRef.current?.('passkey-failed');
+           return;
+         }
++        if (!isAppError(error) && !isAuthApprovalMismatchError(error)) {
++          Logger.error('Passkey sign-in failed to start:', error);
++        }
+         toast({
+           variant: 'error',
+           description:
+@@ -198,9 +248,10 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+ 
+   const continuePasskeyAuth = () => {
+     const attempt = attemptRef.current;
+-    if (!attempt || !needsTap) return;
++    if (!attempt || !needsTapRef.current) return;
++    needsTapRef.current = false;
+     setNeedsTap(false);
+-    void runCeremony(attempt);
++    void runCeremony(attempt, false);
+   };
+ 
+   return { isSupported, startPasskeyAuth, continuePasskeyAuth, needsTap, isPending };
+diff --git a/src/libs/passkey/mailbox.ts b/src/libs/passkey/mailbox.ts
+index 184f847f..068b7197 100644
+--- a/src/libs/passkey/mailbox.ts
++++ b/src/libs/passkey/mailbox.ts
+@@ -59,23 +59,49 @@ export async function sealMailbox({
+   return { channel: await mailboxChannel(salt), body: concat(gcmNonce, new Uint8Array(ciphertext)) };
+ }
+ 
++/** Request timeout for posting the sealed iOS envelope to the HTTP relay. */
++export const PASSKEY_MAILBOX_TIMEOUT_MS = 10_000;
++
+ /** Leaves the sealed envelope on the relay inbox, where Ring's extension fetches it. */
+ export async function postMailbox({
+   relay,
+   channel,
+   body,
+   signal,
++  timeoutMs = PASSKEY_MAILBOX_TIMEOUT_MS,
+ }: {
+   relay: string;
+   channel: string;
+   body: Uint8Array<ArrayBuffer>;
+   signal?: AbortSignal;
++  timeoutMs?: number;
+ }): Promise<void> {
+-  const response = await fetch(`${relay.replace(/\/+$/, '')}/${channel}`, {
+-    method: 'POST',
+-    headers: { 'Content-Type': 'application/octet-stream' },
+-    body,
+-    signal,
+-  });
+-  if (!response.ok) throw new Error(`Mailbox relay responded ${response.status}`);
++  if (signal?.aborted) {
++    throw signal.reason ?? new DOMException('Mailbox relay request was aborted', 'AbortError');
++  }
++  const controller = new AbortController();
++  let timedOut = false;
++  const onCallerAbort = () => controller.abort(signal?.reason);
++  signal?.addEventListener('abort', onCallerAbort, { once: true });
++  const timer = setTimeout(() => {
++    timedOut = true;
++    controller.abort();
++  }, timeoutMs);
++  try {
++    const response = await fetch(`${relay.replace(/\/+$/, '')}/${channel}`, {
++      method: 'POST',
++      headers: { 'Content-Type': 'application/octet-stream' },
++      body,
++      signal: controller.signal,
++    });
++    if (!response.ok) throw new Error(`Mailbox relay responded ${response.status}`);
++  } catch (error) {
++    if (timedOut) {
++      throw new Error(`Mailbox relay request timed out after ${timeoutMs}ms`, { cause: error });
++    }
++    throw error;
++  } finally {
++    clearTimeout(timer);
++    signal?.removeEventListener('abort', onCallerAbort);
++  }
+ }
+diff --git a/src/libs/passkey/passkey.test.ts b/src/libs/passkey/passkey.test.ts
+index ab1b9d43..723d3ca6 100644
+--- a/src/libs/passkey/passkey.test.ts
++++ b/src/libs/passkey/passkey.test.ts
+@@ -3,7 +3,14 @@ import { isIosDevice } from '@/libs/pwa/platform';
+ import vectors from './__fixtures__/vectors.json';
+ import { getAppleAppSiteAssociation, getPasskeyAssetLinks } from './association';
+ import { base64UrlDecode, base64UrlEncode, encodeEnvelope } from './envelope';
+-import { mailboxChannel, mailboxKeyBytes, prfSalt, sealMailbox } from './mailbox';
++import {
++  mailboxChannel,
++  mailboxKeyBytes,
++  PASSKEY_MAILBOX_TIMEOUT_MS,
++  postMailbox,
++  prfSalt,
++  sealMailbox,
++} from './mailbox';
+ import {
+   buildPasskeyRequest,
+   getPasskeyAssertion,
+@@ -61,6 +68,125 @@ describe('passkey mailbox', () => {
+     expect(sealed.channel).toBe(vectors.mailbox.channel);
+     expect(hex(sealed.body)).toBe(vectors.mailbox.bodyHex);
+   });
++
++  it('posts the sealed body to the relay and strips trailing slashes', async () => {
++    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
++    vi.stubGlobal('fetch', fetchMock);
++    const body = new Uint8Array([1, 2, 3]);
++
++    try {
++      await postMailbox({ relay: 'https://relay.example.com/inbox///', channel: 'chan-1', body });
++      expect(fetchMock).toHaveBeenCalledWith(
++        'https://relay.example.com/inbox/chan-1',
++        expect.objectContaining({
++          method: 'POST',
++          headers: { 'Content-Type': 'application/octet-stream' },
++          body,
++          signal: expect.any(AbortSignal),
++        }),
++      );
++    } finally {
++      vi.unstubAllGlobals();
++    }
++  });
++
++  it('throws on non-ok relay responses', async () => {
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
++    try {
++      await expect(
++        postMailbox({ relay: 'https://relay.example.com/inbox', channel: 'chan-1', body: new Uint8Array([1]) }),
++      ).rejects.toThrow('Mailbox relay responded 503');
++    } finally {
++      vi.unstubAllGlobals();
++    }
++  });
++
++  it('aborts without calling fetch when the caller signal is already aborted', async () => {
++    const fetchMock = vi.fn();
++    vi.stubGlobal('fetch', fetchMock);
++    const controller = new AbortController();
++    controller.abort();
++
++    try {
++      await expect(
++        postMailbox({
++          relay: 'https://relay.example.com/inbox',
++          channel: 'chan-1',
++          body: new Uint8Array([1]),
++          signal: controller.signal,
++        }),
++      ).rejects.toThrow();
++      expect(fetchMock).not.toHaveBeenCalled();
++    } finally {
++      vi.unstubAllGlobals();
++    }
++  });
++
++  it('aborts an in-flight relay fetch when the caller signal aborts', async () => {
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(
++        (_url: string, init?: RequestInit) =>
++          new Promise((_resolve, reject) => {
++            init?.signal?.addEventListener(
++              'abort',
++              () => reject(new DOMException('The operation was aborted.', 'AbortError')),
++              { once: true },
++            );
++          }),
++      ),
++    );
++    const controller = new AbortController();
++
++    try {
++      const promise = postMailbox({
++        relay: 'https://relay.example.com/inbox',
++        channel: 'chan-1',
++        body: new Uint8Array([1]),
++        signal: controller.signal,
++      });
++      controller.abort();
++      await expect(promise).rejects.toThrow();
++    } finally {
++      vi.unstubAllGlobals();
++    }
++  });
++
++  it('times out a stalled relay fetch', async () => {
++    vi.useFakeTimers();
++    let passedSignal: AbortSignal | undefined;
++    vi.stubGlobal(
++      'fetch',
++      vi.fn(
++        (_url: string, init?: RequestInit) =>
++          new Promise((_resolve, reject) => {
++            passedSignal = init?.signal ?? undefined;
++            init?.signal?.addEventListener(
++              'abort',
++              () => reject(new DOMException('The operation was aborted.', 'AbortError')),
++              { once: true },
++            );
++          }),
++      ),
++    );
++
++    try {
++      const promise = postMailbox({
++        relay: 'https://relay.example.com/inbox',
++        channel: 'chan-1',
++        body: new Uint8Array([1]),
++      });
++      const expectation = expect(promise).rejects.toThrow(
++        `Mailbox relay request timed out after ${PASSKEY_MAILBOX_TIMEOUT_MS}ms`,
++      );
++      await vi.advanceTimersByTimeAsync(PASSKEY_MAILBOX_TIMEOUT_MS);
++      await expectation;
++      expect(passedSignal?.aborted).toBe(true);
++    } finally {
++      vi.useRealTimers();
++      vi.unstubAllGlobals();
++    }
++  });
+ });
+ 
+ describe('buildPasskeyRequest', () => {
+@@ -214,6 +340,21 @@ describe('getPasskeyAssertion', () => {
+     await expect(getPasskeyAssertion(request)).rejects.toMatchObject({ reason: 'cancelled' });
+   });
+ 
++  it.each([
++    ['cross-realm NotAllowedError', { name: 'NotAllowedError', message: 'User cancelled' }, 'cancelled'],
++    ['cross-realm AbortError', { name: 'AbortError', message: 'Aborted' }, 'cancelled'],
++    ['cross-realm SecurityError', { name: 'SecurityError', message: 'Invalid domain' }, 'failed'],
++  ])('classifies %s without relying on same-realm DOMException instanceof', async (_label, thrown, expectedReason) => {
++    mockGet(async () => {
++      throw thrown;
++    });
++    const request = await buildPasskeyRequest({ authorizationUrl: 'pubkyauth://x', rpId: RP_ID, route: 'challenge' });
++    await expect(getPasskeyAssertion(request)).rejects.toMatchObject({
++      reason: expectedReason,
++      message: thrown.message,
++    });
++  });
++
+   it('refuses an assertion without a userHandle', async () => {
+     mockGet(async () => ({ rawId: new ArrayBuffer(1), response: { userHandle: null } }));
+     const request = await buildPasskeyRequest({ authorizationUrl: 'pubkyauth://x', rpId: RP_ID, route: 'challenge' });
+@@ -321,6 +462,26 @@ describe('preparePasskeyRequest', () => {
+       }),
+     ).rejects.toMatchObject({ reason: 'unsupported' });
+   });
++
++  it('wraps relay failures as a mailbox PasskeyCeremonyError and forwards signal', async () => {
++    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 502 }));
++    vi.stubGlobal('fetch', fetchMock);
++    const controller = new AbortController();
++
++    try {
++      await expect(
++        preparePasskeyRequest({
++          authorizationUrl: 'pubkyauth://x',
++          relay: 'https://relay.example.com/inbox',
++          route: 'mailbox',
++          signal: controller.signal,
++        }),
++      ).rejects.toMatchObject({ reason: 'mailbox' });
++      expect(fetchMock).toHaveBeenCalledOnce();
++    } finally {
++      vi.unstubAllGlobals();
++    }
++  });
+ });
+ 
+ describe('association files', () => {
+diff --git a/src/libs/passkey/passkey.ts b/src/libs/passkey/passkey.ts
+index 56f87dd8..7a6493e9 100644
+--- a/src/libs/passkey/passkey.ts
++++ b/src/libs/passkey/passkey.ts
+@@ -211,23 +211,39 @@ export async function preparePasskeyRequest({
+   return request;
+ }
+ 
++const getErrorName = (error: unknown): string => {
++  if (typeof error === 'object' && error !== null && 'name' in error && typeof error.name === 'string') {
++    return error.name;
++  }
++  return '';
++};
++
++const getErrorMessage = (error: unknown): string => {
++  if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') {
++    return error.message;
++  }
++  return 'Passkey request failed';
++};
++
+ /**
+  * Runs the WebAuthn ceremony that hands the Pubky grant request to Ring. Ring posts the signed
+  * approval to the relay before it returns, so the caller's `awaitApproval` delivers the session.
+  * The assertion itself is not a credential: callers only use its userHandle to check that the
+  * approving pubky is the one the user picked in the OS sheet.
+  *
+- * `navigator.credentials.get` is called synchronously, so a click handler keeps its user activation.
++ * `navigator.credentials.get` is called before this function's first `await`, so a click handler
++ * that already holds a prepared `PasskeyRequest` (such as an iOS second-tap retry) keeps its user
++ * activation; callers that perform async setup beforehand may lose transient activation on Safari.
+  */
+ export async function getPasskeyAssertion(request: PasskeyRequest): Promise<PasskeyAssertion> {
+   let credential: Credential | null;
+   try {
+     credential = await navigator.credentials.get(request.options);
+   } catch (error) {
+-    const name = error instanceof DOMException ? error.name : '';
++    const name = getErrorName(error);
+     throw new PasskeyCeremonyError(
+       name === 'NotAllowedError' || name === 'AbortError' ? 'cancelled' : 'failed',
+-      error instanceof Error ? error.message : 'Passkey request failed',
++      getErrorMessage(error),
+       error,
+     );
+   }
+-- 
+2.43.0
+

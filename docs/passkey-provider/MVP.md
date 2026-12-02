@@ -17,31 +17,35 @@ No homeserver or Pubky SDK changes were needed.
 ## Branches
 
 - **Ring:** `cursor/passkey-mvp-d16a` in `catch-21/pubky-ring`, cut from upstream `main` at `b1f9157`.
-- **pubky-app:** `cursor/ring-passkey-signin-d16a`, cut from upstream `dev` at `0e427866`. The Cursor bot has no write access to `catch-21/pubky-app`, so the branch is delivered as patches in [`pubky-app-patches/`](pubky-app-patches).
+- **pubky-app:** `cursor/ring-passkey-signin-d16a` in `catch-21/pubky-app` at `b20fce33`, cut from its merge-base with upstream `pubky/pubky-app` `dev` at `03cbf22f`. The full patch series is mirrored in [`pubky-app-patches/`](pubky-app-patches).
 
 ### pubky-app branch
 
-The patches apply cleanly to `0e427866` and reproduce the branch exactly. To publish it:
+The 13 patches apply cleanly to `03cbf22f` and reproduce `catch-21/pubky-app` branch `cursor/ring-passkey-signin-d16a` at `b20fce33` exactly:
 
 ```bash
 git clone https://github.com/catch-21/pubky-app.git && cd pubky-app
 git fetch https://github.com/pubky/pubky-app.git dev
-git checkout -b cursor/ring-passkey-signin-d16a 0e427866
+git checkout -b cursor/ring-passkey-signin-d16a 03cbf22f
 git am /path/to/pubky-ring/docs/passkey-provider/pubky-app-patches/*.patch
 git push -u origin cursor/ring-passkey-signin-d16a
 ```
 
-Alternatively, install the Cursor GitHub app on `catch-21/pubky-app` so a later run can push it.
+The 13 commits are:
 
-The seven commits are:
-
-1. Upgrade `@synonymdev/pubky` to 0.18.0.
-2. Passkey sign-in: `src/libs/passkey/` (envelope, mailbox, WebAuthn request), `AuthController.getPasskeyAuthUrl()`, a `passkey` option on the grant flow (`af=v1`), and the `usePasskeyAuth` hook.
-3. `SignIn`: on mobile, the Ring button runs the passkey flow when the browser supports it. Otherwise it uses the existing deep link.
-4. `/passkey-spike`: a device test page, not served when `PUBKY_RUNTIME_ENV=production`.
-5. `/.well-known/pubky-auth.json`, `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` route handlers.
-6. The grant uses the app's own client ID, and the passkey path is offered only where that client ID is the page's host.
-7. Encrypted refusal reports (`src/libs/passkey/report.ts`, `GrantFlowService`, `usePasskeyAuth`): extracts `approval_key_secret` in memory from the grant flow, decrypts v2 HPKE refusal reports via WebCrypto, rejects plaintext/tampered payloads, and surfaces decrypted reasons strictly as untrusted UX hints (toast wording only).
+1. `0001`: Passkey sign-in (`src/libs/passkey/` envelope, mailbox, WebAuthn request, `AuthController.getPasskeyAuthUrl()`, `af=v1` grant flow, and `usePasskeyAuth`).
+2. `0002`: `SignIn` mobile Pubky Ring passkey button with deep-link fallback.
+3. `0003`: `/passkey-spike` device harness for staging deploys (later removed in `0012`).
+4. `0004`: `/.well-known/pubky-auth.json`, `/.well-known/assetlinks.json`, and `/.well-known/apple-app-site-association` route handlers.
+5. `0005`: Request the app's own client ID and offer the passkey only where it equals the page's host.
+6. `0006`: Gate on client capabilities and use `immediate` UI mode.
+7. `0007`: Single Ring button with a deep-link hint on passkey failure.
+8. `0008`: Harden hook lifecycle, relay timeout, and grant checks.
+9. `0009`: Coordinate passkey pending lock and fallback hint toast.
+10. `0010`: Bind passkey Shop reauthorisation to `expectedPubky` and `spk`.
+11. `0011`: Harden association environment parsing, relay HTTPS checks, and debug flags.
+12. `0012`: Remove the temporary `/passkey-spike` harness and tidy passkey helpers.
+13. `0013`: Encrypted refusal reports (`src/libs/passkey/report.ts`, `GrantFlowService`, `usePasskeyAuth`): extracts `approval_key_secret` in memory from the grant flow (zeroed on every exit path, never persisted), decrypts v2 HPKE refusal reports via WebCrypto, rejects plaintext or tampered payloads, and treats decrypted refusal reasons strictly as untrusted UX hints (static toast copy only, never as an authentication or authorisation signal).
 
 ## How a sign-in runs
 
@@ -116,7 +120,7 @@ To give the user a clear explanation without leaking refusal reasons to the rela
 - **Fail-closed relay & key validation:** Ring only posts when a readable envelope provides a valid 32-byte `epk` and an `https` relay URL with no userinfo (`@`), no query or fragment, no `localhost`/`*.localhost`, and no IP-literal host (IPv4 dotted-quad, numeric/hex/octal shorthands, or IPv6 literals). Ring never falls back to plaintext.
 - **Cancel first, short timeout:** Both platforms cancel the WebAuthn request before sending the report with a `1.5 s` timeout, so a slow or attacker-controlled relay never delays the sheet. (On iOS, the OS may suspend the Credential Provider extension shortly after cancellation, making the post-cancel upload strictly best-effort.)
 - **When no report is sent:** Requests with no readable envelope (`malformed`, `not_pubky_request`, iOS `request_not_found`, `ios_too_old`, or `no_pubkys` without an `allowCredentials` envelope) are refused without a report. On iOS, if `no_pubkys` occurs on the `allowCredentials` route with a readable envelope carrying an allowed relay and `epk`, an encrypted report is still attempted.
-- **pubky-app handling (patch `0007`):** `GrantFlowService` exposes the request's `approval_key_secret` in memory (zeroed on settle/unmount, never persisted), `readRefusalReport` decrypts v2 HPKE reports via WebCrypto and rejects plaintext or tampered payloads, and `usePasskeyAuth` checks for a report before the iOS quick-`NotAllowedError` heuristic and maps the decrypted reason strictly to toast copy.
+- **pubky-app handling (patch `0013`):** `GrantFlowService` exposes the request's `approval_key_secret` in memory (zeroed on every exit path, never persisted), `readRefusalReport` decrypts v2 HPKE reports via WebCrypto and rejects plaintext or tampered payloads, and `usePasskeyAuth` checks for a report before the iOS quick-`NotAllowedError` heuristic and maps the decrypted reason strictly to static toast copy (UX hint only, never authorisation).
 
 ## Threat model and platform assumptions
 

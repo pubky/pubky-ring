@@ -1,0 +1,673 @@
+From 9a4a1bd9d47c9f8bf27c62411652c15e3b06c6ac Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Thu, 12 Nov 2026 12:23:18 +0000
+Subject: [PATCH 07/13] feat(sign-in): one ring button with a deep-link hint on
+ passkey failure
+
+---
+ .../organisms/SignIn/SignIn.test.tsx          | 136 +++++++++++++++++-
+ src/components/organisms/SignIn/SignIn.tsx    |  84 ++++++-----
+ .../usePasskeyAuth/usePasskeyAuth.test.tsx    | 128 +++++++++++++++--
+ src/hooks/usePasskeyAuth/usePasskeyAuth.tsx   |  59 +++++---
+ .../usePasskeyAuth/usePasskeyAuth.types.ts    |  15 +-
+ 5 files changed, 346 insertions(+), 76 deletions(-)
+
+diff --git a/src/components/organisms/SignIn/SignIn.test.tsx b/src/components/organisms/SignIn/SignIn.test.tsx
+index d75ffbcf..8043e1e3 100644
+--- a/src/components/organisms/SignIn/SignIn.test.tsx
++++ b/src/components/organisms/SignIn/SignIn.test.tsx
+@@ -1,8 +1,9 @@
+ import React from 'react';
+ import { Keypair } from '@synonymdev/pubky';
+ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { useMobileAuth } from '@/hooks/useMobileAuth/useMobileAuth';
++import type { PasskeyAttemptResult } from '@/hooks/usePasskeyAuth/usePasskeyAuth.types';
+ import type { PassportAttemptSettledEvent } from '@/hooks/usePassportAuth/usePassportAuth.types';
+ import { toast } from '@/molecules/Toaster/toast';
+ import type { PassportMethodCardProps } from '@/organisms/PassportMethodCard/PassportMethodCard.types';
+@@ -127,6 +128,38 @@ vi.mock('@/hooks/usePassportAuth/usePassportAuth', () => ({
+     return { startPassportAuth: passportMocks.startPassportAuth, isPending: passportMocks.isPending };
+   },
+ }));
++
++// Passkey: unsupported by default (the deep-link button); tests opt in per case.
++const passkeyMocks = vi.hoisted(() => ({
++  isSupported: false,
++  needsTap: false,
++  isPending: false,
++  startPasskeyAuth: vi.fn(),
++  continuePasskeyAuth: vi.fn(),
++  lastOptions: null as { onAttemptSettled?: (result: PasskeyAttemptResult) => void } | null,
++}));
++vi.mock('@/hooks/usePasskeyAuth/usePasskeyAuth', () => ({
++  usePasskeyAuth: (options: typeof passkeyMocks.lastOptions) => {
++    passkeyMocks.lastOptions = options;
++    return {
++      isSupported: passkeyMocks.isSupported,
++      needsTap: passkeyMocks.needsTap,
++      isPending: passkeyMocks.isPending,
++      startPasskeyAuth: passkeyMocks.startPasskeyAuth,
++      continuePasskeyAuth: passkeyMocks.continuePasskeyAuth,
++    };
++  },
++}));
++
++const resetPasskeyMocks = () => {
++  passkeyMocks.isSupported = false;
++  passkeyMocks.needsTap = false;
++  passkeyMocks.isPending = false;
++  passkeyMocks.lastOptions = null;
++  passkeyMocks.startPasskeyAuth.mockClear();
++  passkeyMocks.continuePasskeyAuth.mockClear();
++};
++
+ vi.mock('@/organisms/PassportMethodCard/PassportMethodCard', () => ({
+   PassportMethodCard: ({ onContinue, isPending }: PassportMethodCardProps) => (
+     <div data-testid="passport-method-card">
+@@ -620,6 +653,107 @@ describe('SignInContent', () => {
+     expect(mockFetchUrl).toHaveBeenCalledTimes(1);
+   });
+ });
++describe('SignInContent - Pubky Ring passkey', () => {
++  const settle = async (result: PasskeyAttemptResult) => {
++    await act(async () => {
++      passkeyMocks.lastOptions?.onAttemptSettled?.(result);
++    });
++  };
++
++  beforeEach(() => {
++    vi.clearAllMocks();
++    resetMockSignInState();
++    resetMobileAuthMock();
++    resetPassportMocks();
++    resetPasskeyMocks();
++    mockFetchUrl.mockResolvedValue(undefined);
++  });
++
++  afterEach(() => {
++    resetPasskeyMocks();
++    mockFetchUrl.mockReset();
++  });
++
++  it('opens the deep link directly when passkeys are unsupported', () => {
++    render(<SignInContent />);
++    expect(screen.queryByTestId('passkey-ring-button')).not.toBeInTheDocument();
++    fireEvent.click(screen.getByRole('button', { name: 'Continue with Pubky Ring' }));
++    expect(mockOnAuthorizeClick).toHaveBeenCalledTimes(1);
++    expect(passkeyMocks.startPasskeyAuth).not.toHaveBeenCalled();
++  });
++
++  it('shows one Ring button that starts the passkey on every tap', () => {
++    passkeyMocks.isSupported = true;
++    render(<SignInContent />);
++    expect(screen.queryByText('Open the Pubky Ring app instead')).not.toBeInTheDocument();
++    expect(screen.getAllByRole('button', { name: 'Continue with Pubky Ring' })).toHaveLength(1);
++    fireEvent.click(screen.getByTestId('passkey-ring-button'));
++    fireEvent.click(screen.getByTestId('passkey-ring-button'));
++    expect(passkeyMocks.startPasskeyAuth).toHaveBeenCalledTimes(2);
++    expect(mockOnAuthorizeClick).not.toHaveBeenCalled();
++  });
++
++  it('continues a prepared request on the second tap Safari asks for', () => {
++    passkeyMocks.isSupported = true;
++    passkeyMocks.needsTap = true;
++    passkeyMocks.isPending = true;
++    render(<SignInContent />);
++    fireEvent.click(screen.getByRole('button', { name: 'Tap to open passkeys' }));
++    expect(passkeyMocks.continuePasskeyAuth).toHaveBeenCalledTimes(1);
++    expect(passkeyMocks.startPasskeyAuth).not.toHaveBeenCalled();
++  });
++
++  it('offers the deep link through a hint toast when the passkey fails, without redirecting', async () => {
++    passkeyMocks.isSupported = true;
++    render(<SignInContent />);
++
++    await settle('passkey-failed');
++
++    expect(mockFetchUrl).toHaveBeenCalledTimes(1);
++    expect(mockOnAuthorizeClick).not.toHaveBeenCalled();
++    expect(toast).toHaveBeenCalledWith(
++      expect.objectContaining({
++        variant: 'info',
++        description: 'Passkey not working? Tap to open Pubky Ring',
++        action: expect.objectContaining({ label: 'Open' }),
++      }),
++    );
++
++    const [{ action }] = vi.mocked(toast).mock.calls[0];
++    action?.onClick();
++    expect(mockOnAuthorizeClick).toHaveBeenCalledTimes(1);
++  });
++
++  it('opens the deep link with the handler from the latest render', async () => {
++    passkeyMocks.isSupported = true;
++    const { rerender } = render(<SignInContent />);
++    await settle('passkey-failed');
++
++    const latestAuthorize = vi.fn();
++    vi.mocked(useMobileAuth).mockReturnValue({ ...useMobileAuth(), onAuthorizeClick: latestAuthorize });
++    rerender(<SignInContent />);
++
++    vi.mocked(toast).mock.calls[0][0].action?.onClick();
++    expect(latestAuthorize).toHaveBeenCalledTimes(1);
++    expect(mockOnAuthorizeClick).not.toHaveBeenCalled();
++  });
++
++  it('regenerates the request without the hint when a later step failed', async () => {
++    passkeyMocks.isSupported = true;
++    render(<SignInContent />);
++    await settle('failed');
++    expect(mockFetchUrl).toHaveBeenCalledTimes(1);
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it.each(['session', 'superseded'] as const)('leaves the page alone on %s', async (result) => {
++    passkeyMocks.isSupported = true;
++    render(<SignInContent />);
++    await settle(result);
++    expect(mockFetchUrl).not.toHaveBeenCalled();
++    expect(toast).not.toHaveBeenCalled();
++  });
++});
+ describe('SignInContent - Passport enabled', () => {
+   beforeEach(() => {
+     vi.clearAllMocks();
+diff --git a/src/components/organisms/SignIn/SignIn.tsx b/src/components/organisms/SignIn/SignIn.tsx
+index 67a9de92..3817e88e 100644
+--- a/src/components/organisms/SignIn/SignIn.tsx
++++ b/src/components/organisms/SignIn/SignIn.tsx
+@@ -1,6 +1,6 @@
+ 'use client';
+ 
+-import { useRef } from 'react';
++import { useEffect, useRef } from 'react';
+ import Image from 'next/image';
+ import { CheckCircle, Circle, Loader2, RefreshCw } from 'lucide-react';
+ import { Button, ButtonVariant } from '@/atoms/Button/Button';
+@@ -24,6 +24,7 @@ import { ContentCard } from '@/molecules/Content/Content';
+ import { IllustratedCard } from '@/molecules/IllustratedCard/IllustratedCard';
+ import { Logo } from '@/molecules/Logo/Logo';
+ import { PageTitle } from '@/molecules/Page/Page';
++import { toast } from '@/molecules/Toaster/toast';
+ import { PassportMethodCard, PassportMethodSection } from '@/organisms/PassportMethodCard/PassportMethodCard';
+ import { useSignInStore } from '@/stores/signIn/signIn.store';
+ import type { SignInState } from '@/stores/signIn/signIn.types';
+@@ -128,12 +129,26 @@ export const SignInContent = () => {
+   const { startPassportAuth, isPending: isPassportPending } = usePassportAuth({
+     onAttemptSettled: handlePassportAttemptSettled,
+   });
++  // The hint toast outlives the render that created it, so its action reads the latest deep-link handler.
++  const openRingRef = useRef(onAuthorizeClick);
++  useEffect(() => {
++    openRingRef.current = onAuthorizeClick;
++  });
++  const showPasskeyHint = () => {
++    toast({
++      variant: 'info',
++      description: 'Passkey not working? Tap to open Pubky Ring',
++      action: { label: 'Open', altText: 'Open the Pubky Ring app', onClick: () => openRingRef.current() },
++    });
++  };
+   // Starting a passkey attempt also cancels the pending Ring request. Regenerate it when the
+-  // attempt did not sign in, so the deep link and QR keep working.
++  // attempt did not sign in, so the deep link and QR keep working. When the passkey step itself
++  // failed, offer the deep link once the new request is ready; the tap on the toast is a fresh
++  // gesture, so the app opens without a redirect the user did not ask for.
+   const handlePasskeyAttemptSettled = (result: PasskeyAttemptResult) => {
+-    if (result !== 'failed' && result !== 'cancelled') return;
+-    if (isLoading) return;
+-    void fetchUrl();
++    if (result !== 'failed' && result !== 'passkey-failed') return;
++    const regenerated = isLoading ? Promise.resolve() : fetchUrl();
++    if (result === 'passkey-failed') void regenerated.then(showPasskeyHint);
+   };
+   const {
+     isSupported: isPasskeySupported,
+@@ -203,43 +218,34 @@ export const SignInContent = () => {
+ 
+   // Pubky Ring as the OS passkey provider (pubky-ring docs/passkey-provider/PLAN.md). The browser
+   // binds the request to this site, so Ring can show a verified requester instead of a self-asserted one.
++  // Every tap tries the passkey first; a failure offers the deep link through a hint toast.
+   const passkeyRingButton = (
+-    <Container className="gap-2">
+-      <Button
+-        className="w-full border-0 leading-5"
+-        variant={ButtonVariant.SECONDARY}
+-        size="lg"
+-        onClick={passkeyNeedsTap ? continuePasskeyAuth : startPasskeyAuth}
+-        disabled={isPasskeyWaiting || isRingLocked}
+-        aria-busy={isPasskeyWaiting}
+-        data-testid="passkey-ring-button"
+-      >
+-        {isPasskeyWaiting ? (
+-          <>
+-            <Loader2 className="size-5 animate-spin" />
+-            <Typography as="span" overrideDefaults aria-live="polite">
+-              {'Waiting for Pubky Ring...'}
+-            </Typography>
+-          </>
+-        ) : (
+-          <>
+-            <PubkyIcon className="size-5 text-foreground [&_path]:fill-current" aria-hidden="true" />
+-            {passkeyNeedsTap ? 'Tap to open passkeys' : 'Continue with Pubky Ring'}
+-          </>
+-        )}
+-      </Button>
+-      <button
+-        type="button"
+-        className="cursor-pointer text-sm text-muted-foreground underline underline-offset-4 disabled:cursor-default disabled:opacity-50"
+-        onClick={onAuthorizeClick}
+-        disabled={isPasskeyWaiting || isLoading || isOpeningRing || isRingLocked || (!url && !isExpired)}
+-        data-testid="button"
+-      >
+-        {isOpeningRing ? 'Opening Pubky Ring...' : 'Open the Pubky Ring app instead'}
+-      </button>
+-    </Container>
++    <Button
++      className="w-full border-0 leading-5"
++      variant={ButtonVariant.SECONDARY}
++      size="lg"
++      onClick={passkeyNeedsTap ? continuePasskeyAuth : startPasskeyAuth}
++      disabled={isPasskeyWaiting || isOpeningRing || isRingLocked}
++      aria-busy={isPasskeyWaiting || isOpeningRing}
++      data-testid="passkey-ring-button"
++    >
++      {isPasskeyWaiting || isOpeningRing ? (
++        <>
++          <Loader2 className="size-5 animate-spin" />
++          <Typography as="span" overrideDefaults aria-live="polite">
++            {isOpeningRing ? 'Opening Pubky Ring...' : 'Waiting for Pubky Ring...'}
++          </Typography>
++        </>
++      ) : (
++        <>
++          <PubkyIcon className="size-5 text-foreground [&_path]:fill-current" aria-hidden="true" />
++          {passkeyNeedsTap ? 'Tap to open passkeys' : 'Continue with Pubky Ring'}
++        </>
++      )}
++    </Button>
+   );
+ 
++  // Without passkey support the button opens the deep link directly, inside the tap.
+   const mobileRingButton = isPasskeySupported ? passkeyRingButton : deepLinkRingButton;
+ 
+   const mobileBitkitButton = (
+diff --git a/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx b/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
+index 6e5919e8..16104347 100644
+--- a/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
++++ b/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
+@@ -1,15 +1,17 @@
+ import { act, renderHook, waitFor } from '@testing-library/react';
+-import { beforeEach, describe, expect, it, vi } from 'vitest';
+-import { PasskeyCeremonyError } from '@/libs/passkey/passkey';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { PasskeyCeremonyError, type PasskeyClientCapabilities } from '@/libs/passkey/passkey';
+ import { toast } from '@/molecules/Toaster/toast';
+ import { mockRingSession } from '@/test-utils/pubky';
+-import { usePasskeyAuth } from './usePasskeyAuth';
++import { PASSKEY_APPROVAL_GRACE_MS, usePasskeyAuth } from './usePasskeyAuth';
+ 
+ const mockGetPasskeyAuthUrl = vi.fn();
+ const mockInitializeAuthenticatedSession = vi.fn();
+ const mockPrepare = vi.fn();
+ const mockGetAssertion = vi.fn();
+ const mockIsIos = vi.fn(() => false);
++const mockIsSupported = vi.fn((_capabilities?: PasskeyClientCapabilities) => true);
++const mockReadCapabilities = vi.fn(async (): Promise<PasskeyClientCapabilities> => ({}));
+ 
+ vi.mock('@/molecules/Toaster/toast');
+ vi.mock('@/config/network', () => ({ getDefaultHttpRelay: () => 'https://relay.example.com/inbox' }));
+@@ -24,7 +26,8 @@ vi.mock('@/libs/passkey/passkey', async () => {
+   const actual = await vi.importActual<typeof import('@/libs/passkey/passkey')>('@/libs/passkey/passkey');
+   return {
+     ...actual,
+-    isPasskeySignInSupported: () => true,
++    isPasskeySignInSupported: (capabilities?: PasskeyClientCapabilities) => mockIsSupported(capabilities),
++    readPasskeyClientCapabilities: () => mockReadCapabilities(),
+     preparePasskeyRequest: (...args: unknown[]) => mockPrepare(...args),
+     getPasskeyAssertion: (...args: unknown[]) => mockGetAssertion(...args),
+   };
+@@ -32,11 +35,14 @@ vi.mock('@/libs/passkey/passkey', async () => {
+ 
+ const PUBKY = 'o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo';
+ 
+-const startFlow = (session = mockRingSession(['/pub/pubky.app/:rw'], PUBKY)) => {
++const startFlow = (
++  session = mockRingSession(['/pub/pubky.app/:rw'], PUBKY),
++  awaitApproval: Promise<unknown> = Promise.resolve(session),
++) => {
+   const cancelAuthFlow = vi.fn();
+   mockGetPasskeyAuthUrl.mockResolvedValue({
+     authorizationUrl: 'pubkyauth://signin_grant?cid=demo.example',
+-    awaitApproval: Promise.resolve(session),
++    awaitApproval,
+     cancelAuthFlow,
+   });
+   return { cancelAuthFlow, session };
+@@ -45,10 +51,16 @@ const startFlow = (session = mockRingSession(['/pub/pubky.app/:rw'], PUBKY)) =>
+ describe('usePasskeyAuth', () => {
+   beforeEach(() => {
+     vi.clearAllMocks();
++    mockIsSupported.mockReturnValue(true);
++    mockReadCapabilities.mockResolvedValue({});
+     mockPrepare.mockResolvedValue({ options: {}, envelope: new Uint8Array() });
+     mockInitializeAuthenticatedSession.mockResolvedValue(undefined);
+   });
+ 
++  afterEach(() => {
++    vi.useRealTimers();
++  });
++
+   it('adopts the session when the passkey names the approving pubky', async () => {
+     const { session } = startFlow();
+     mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
+@@ -62,12 +74,37 @@ describe('usePasskeyAuth', () => {
+     expect(mockPrepare).toHaveBeenCalledWith({
+       authorizationUrl: 'pubkyauth://signin_grant?cid=demo.example',
+       relay: 'https://relay.example.com/inbox',
++      capabilities: {},
+     });
+     expect(mockInitializeAuthenticatedSession).toHaveBeenCalledWith({ session });
+     expect(result.current.isPending).toBe(false);
+   });
+ 
+-  it('refuses a session approved by a different pubky', async () => {
++  it('passes the client capabilities to the request so it can pick immediate mode', async () => {
++    const capabilities = { immediateGet: true };
++    mockReadCapabilities.mockResolvedValue(capabilities);
++    startFlow();
++    mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++    await waitFor(() => expect(mockIsSupported).toHaveBeenCalledWith(capabilities));
++
++    act(() => result.current.startPasskeyAuth());
++
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('session'));
++    expect(mockPrepare).toHaveBeenCalledWith(expect.objectContaining({ capabilities }));
++  });
++
++  it('turns support off when the client capabilities rule the passkey out', async () => {
++    mockReadCapabilities.mockResolvedValue({ passkeyPlatformAuthenticator: false });
++    mockIsSupported.mockImplementation((capabilities) => capabilities?.passkeyPlatformAuthenticator !== false);
++    const { result } = renderHook(() => usePasskeyAuth());
++
++    await waitFor(() => expect(mockReadCapabilities).toHaveBeenCalled());
++    await waitFor(() => expect(result.current.isSupported).toBe(false));
++  });
++
++  it('refuses a session approved by a different pubky and offers the deep link', async () => {
+     const { cancelAuthFlow } = startFlow(mockRingSession(['/pub/pubky.app/:rw'], 'attacker-pubky'));
+     mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
+     const onAttemptSettled = vi.fn();
+@@ -75,23 +112,90 @@ describe('usePasskeyAuth', () => {
+ 
+     act(() => result.current.startPasskeyAuth());
+ 
+-    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('failed'));
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('passkey-failed'));
+     expect(mockInitializeAuthenticatedSession).not.toHaveBeenCalled();
+     expect(cancelAuthFlow).toHaveBeenCalled();
+-    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'error' }));
++    expect(toast).not.toHaveBeenCalled();
+   });
+ 
+-  it('reports a cancelled sheet so the page can offer the deep link again', async () => {
++  it.each([
++    ['a cancelled or empty sheet', new PasskeyCeremonyError('cancelled', 'NotAllowedError')],
++    ['an assertion without a pubky', new PasskeyCeremonyError('no-user-handle', 'no userHandle')],
++    ['a failed ceremony', new PasskeyCeremonyError('failed', 'SecurityError')],
++  ])('reports %s as a passkey failure without a toast', async (_label, error) => {
+     const { cancelAuthFlow } = startFlow();
+-    mockGetAssertion.mockRejectedValue(new PasskeyCeremonyError('cancelled', 'NotAllowedError'));
++    mockGetAssertion.mockRejectedValue(error);
+     const onAttemptSettled = vi.fn();
+     const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
+ 
+     act(() => result.current.startPasskeyAuth());
+ 
+-    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('cancelled'));
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('passkey-failed'));
++    expect(onAttemptSettled).toHaveBeenCalledTimes(1);
+     expect(cancelAuthFlow).toHaveBeenCalled();
+     expect(mockInitializeAuthenticatedSession).not.toHaveBeenCalled();
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it('reports a missing approval after the passkey as a passkey failure', async () => {
++    vi.useFakeTimers();
++    const { cancelAuthFlow } = startFlow(undefined, new Promise(() => undefined));
++    mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(PASSKEY_APPROVAL_GRACE_MS);
++    });
++
++    expect(onAttemptSettled).toHaveBeenCalledWith('passkey-failed');
++    expect(cancelAuthFlow).toHaveBeenCalled();
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it('reports an unsupported request as a passkey failure', async () => {
++    const { cancelAuthFlow } = startFlow();
++    mockPrepare.mockRejectedValue(new PasskeyCeremonyError('unsupported', 'unsupported'));
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('passkey-failed'));
++    expect(cancelAuthFlow).toHaveBeenCalled();
++    expect(mockGetAssertion).not.toHaveBeenCalled();
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it('keeps the relay error toast when the mailbox cannot be posted', async () => {
++    startFlow();
++    mockPrepare.mockRejectedValue(new PasskeyCeremonyError('mailbox', 'relay down'));
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('failed'));
++    expect(toast).toHaveBeenCalledWith(
++      expect.objectContaining({
++        variant: 'error',
++        description: 'Could not reach the Pubky relay. Check your connection and try again.',
++      }),
++    );
++  });
++
++  it('keeps the error toast when the session cannot be set up', async () => {
++    startFlow();
++    mockGetAssertion.mockResolvedValue({ pubky: PUBKY, credentialId: 'abc' });
++    mockInitializeAuthenticatedSession.mockRejectedValue(new Error('bootstrap failed'));
++    const onAttemptSettled = vi.fn();
++    const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++    act(() => result.current.startPasskeyAuth());
++
++    await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('failed'));
++    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'error' }));
+   });
+ 
+   it('asks for a second tap when Safari refuses the call outside the gesture', async () => {
+diff --git a/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx b/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
+index 6b82a4f1..03f60cf2 100644
+--- a/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
++++ b/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
+@@ -11,8 +11,10 @@ import {
+   getPasskeyAssertion,
+   isPasskeySignInSupported,
+   PasskeyCeremonyError,
++  type PasskeyClientCapabilities,
+   type PasskeyRequest,
+   preparePasskeyRequest,
++  readPasskeyClientCapabilities,
+ } from '@/libs/passkey/passkey';
+ import { isIosDevice } from '@/libs/pwa/platform';
+ import { toast } from '@/molecules/Toaster/toast';
+@@ -31,7 +33,10 @@ type Attempt = {
+ 
+ const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
+   new Promise<T>((resolve, reject) => {
+-    const timer = setTimeout(() => reject(new Error('Timed out waiting for the Pubky Ring approval')), ms);
++    const timer = setTimeout(
++      () => reject(new PasskeyCeremonyError('timeout', 'Timed out waiting for the Pubky Ring approval')),
++      ms,
++    );
+     promise.then(
+       (value) => {
+         clearTimeout(timer);
+@@ -44,6 +49,10 @@ const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
+     );
+   });
+ 
++/** Every ceremony error except an unreachable relay means Ring never answered the passkey request. */
++const isPasskeyStepFailure = (error: unknown): boolean =>
++  error instanceof PasskeyCeremonyError && error.reason !== 'mailbox';
++
+ /**
+  * Sign in with Pubky Ring through the OS passkey sheet (pubky-ring docs/passkey-provider/PLAN.md).
+  * The WebAuthn ceremony only carries the request to Ring and proves which pubky the user picked;
+@@ -55,6 +64,7 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+   const [needsTap, setNeedsTap] = useState(false);
+   const attemptRef = useRef<Attempt | null>(null);
+   const nextIdRef = useRef(0);
++  const capabilitiesRef = useRef<PasskeyClientCapabilities>({});
+   const onAttemptSettledRef = useRef(options.onAttemptSettled);
+ 
+   useEffect(() => {
+@@ -62,8 +72,16 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+   }, [options.onAttemptSettled]);
+ 
+   useEffect(() => {
++    let active = true;
+     setIsSupported(isPasskeySignInSupported());
++    // Resolved before the tap, so the button can pick the deep link synchronously inside the gesture.
++    void readPasskeyClientCapabilities().then((capabilities) => {
++      if (!active) return;
++      capabilitiesRef.current = capabilities;
++      setIsSupported(isPasskeySignInSupported(capabilities));
++    });
+     return () => {
++      active = false;
+       attemptRef.current?.cancelAuthFlow();
+       attemptRef.current = null;
+     };
+@@ -76,7 +94,7 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+     attemptRef.current = null;
+     setNeedsTap(false);
+     setIsPending(false);
+-    if (result === 'failed' || result === 'cancelled') attempt.cancelAuthFlow();
++    if (result === 'failed' || result === 'passkey-failed') attempt.cancelAuthFlow();
+     onAttemptSettledRef.current?.(result);
+   };
+ 
+@@ -90,8 +108,7 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+       // A provider that saw the request could race a forged approval for its own key onto the relay.
+       // Only accept the session if the pubky that approved is the one the user picked in the OS sheet.
+       if (session.info.publicKey.z32() !== assertion.pubky) {
+-        toast({ variant: 'error', description: 'Pubky Ring approved with a different key. Try again.' });
+-        settle(attempt, 'failed');
++        settle(attempt, 'passkey-failed');
+         return;
+       }
+       await AuthController.initializeAuthenticatedSession({ session });
+@@ -111,12 +128,8 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+         settle(attempt, 'superseded');
+         return;
+       }
+-      if (error instanceof PasskeyCeremonyError && error.reason === 'cancelled') {
+-        toast({
+-          variant: 'info',
+-          description: 'Passkey sign-in was cancelled, or Pubky Ring is not set up as a passkey provider.',
+-        });
+-        settle(attempt, 'cancelled');
++      if (isPasskeyStepFailure(error)) {
++        settle(attempt, 'passkey-failed');
+         return;
+       }
+       if (!(error instanceof PasskeyCeremonyError) && !isAppError(error)) {
+@@ -150,6 +163,7 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+         const request = await preparePasskeyRequest({
+           authorizationUrl: flow.authorizationUrl,
+           relay: getDefaultHttpRelay(),
++          capabilities: capabilitiesRef.current,
+         });
+         if (!isLatest()) {
+           flow.cancelAuthFlow();
+@@ -162,17 +176,22 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+         if (!isLatest()) return;
+         flow?.cancelAuthFlow();
+         setIsPending(false);
+-        const superseded = isAuthFlowCanceledError(error);
+-        if (!superseded) {
+-          toast({
+-            variant: 'error',
+-            description:
+-              error instanceof PasskeyCeremonyError && error.reason === 'mailbox'
+-                ? 'Could not reach the Pubky relay. Check your connection and try again.'
+-                : 'Could not start passkey sign-in. Try again.',
+-          });
++        if (isAuthFlowCanceledError(error)) {
++          onAttemptSettledRef.current?.('superseded');
++          return;
+         }
+-        onAttemptSettledRef.current?.(superseded ? 'superseded' : 'failed');
++        if (isPasskeyStepFailure(error)) {
++          onAttemptSettledRef.current?.('passkey-failed');
++          return;
++        }
++        toast({
++          variant: 'error',
++          description:
++            error instanceof PasskeyCeremonyError && error.reason === 'mailbox'
++              ? 'Could not reach the Pubky relay. Check your connection and try again.'
++              : 'Could not start passkey sign-in. Try again.',
++        });
++        onAttemptSettledRef.current?.('failed');
+       }
+     })();
+   };
+diff --git a/src/hooks/usePasskeyAuth/usePasskeyAuth.types.ts b/src/hooks/usePasskeyAuth/usePasskeyAuth.types.ts
+index 2fbe456a..08934583 100644
+--- a/src/hooks/usePasskeyAuth/usePasskeyAuth.types.ts
++++ b/src/hooks/usePasskeyAuth/usePasskeyAuth.types.ts
+@@ -1,8 +1,12 @@
+ /**
+- * How one passkey attempt ended. Only `failed` and `cancelled` mean the user should be offered
+- * another way in (for example regenerating the Ring deep link on `/sign-in`).
++ * How one passkey attempt ended.
++ * - `passkey-failed`: the passkey step itself did not work (cancelled or empty sheet, no credential,
++ *   timeout, a pubky that does not match the approval). No toast is shown; the caller offers the
++ *   Ring deep link instead.
++ * - `failed`: something after or around the passkey failed (relay, homeserver, session); the hook
++ *   has already shown an error toast.
+  */
+-export type PasskeyAttemptResult = 'session' | 'failed' | 'cancelled' | 'superseded';
++export type PasskeyAttemptResult = 'session' | 'failed' | 'passkey-failed' | 'superseded';
+ 
+ export type UsePasskeyAuthOptions = {
+   /** Called once when an attempt settles. */
+@@ -10,7 +14,10 @@ export type UsePasskeyAuthOptions = {
+ };
+ 
+ export type UsePasskeyAuthReturn = {
+-  /** True when this browser can offer Pubky Ring through the OS passkey sheet. */
++  /**
++   * True when this browser can offer Pubky Ring through the OS passkey sheet. Starts from the
++   * synchronous checks and can turn false once the client capabilities resolve.
++   */
+   isSupported: boolean;
+   /** Start one attempt from a click handler. */
+   startPasskeyAuth: () => void;
+-- 
+2.43.0
+

@@ -140,6 +140,65 @@ let opened = try? PasskeyMailbox.open(body: unhex(mailbox["bodyHex"] as! String)
 check("mailbox opens to the envelope", opened == bytes)
 check("mailbox bound to rpId", (try? PasskeyMailbox.open(body: unhex(mailbox["bodyHex"] as! String), salt: salt, rpId: "evil.example")) == nil)
 
+// H012: Cap iOS mailbox and well-known response body sizes before parsing.
+check("mailbox maxBodyBytes equals envelope max + GCM overhead", PasskeyMailbox.maxBodyBytes == PasskeyEnvelope.headerLength + PasskeyEnvelope.maxUrlLength + 12 + 16)
+let maxSizeUrl = String(repeating: "a", count: PasskeyEnvelope.maxUrlLength)
+let maxSizeEnvelope = makeEnvelope(url: maxSizeUrl)
+let maxSizeNonce = try AES.GCM.Nonce(data: Data(repeating: 0x11, count: 12))
+let maxSizeSealed = try AES.GCM.seal(
+  maxSizeEnvelope, using: PasskeyMailbox.key(salt: salt), nonce: maxSizeNonce,
+  authenticating: Data((mailbox["rpId"] as! String).utf8))
+let maxSizeBody = Data(maxSizeNonce) + maxSizeSealed.ciphertext + maxSizeSealed.tag
+check("mailbox exact maxBodyBytes opens cleanly (H012)", maxSizeBody.count == PasskeyMailbox.maxBodyBytes && (try? PasskeyMailbox.open(body: maxSizeBody, salt: salt, rpId: mailbox["rpId"] as! String)) == maxSizeEnvelope)
+var oversizeMailboxRejected = false
+do {
+  _ = try PasskeyMailbox.open(body: Data(repeating: 0xAA, count: PasskeyMailbox.maxBodyBytes + 1), salt: salt, rpId: mailbox["rpId"] as! String)
+} catch PasskeyMailbox.Failure.responseTooLarge {
+  oversizeMailboxRejected = true
+}
+check("mailbox open rejects body > maxBodyBytes with responseTooLarge (H012)", oversizeMailboxRejected)
+
+var acc = PasskeyMailbox.BoundedAccumulator(maxBytes: 10)
+try acc.append(Data(repeating: 1, count: 6))
+try acc.append(Data(repeating: 2, count: 4))
+check("bounded accumulator accepts exact cap (H012)", acc.data.count == 10)
+var accOverflowed = false
+do {
+  try acc.append(Data([3]))
+} catch PasskeyMailbox.Failure.responseTooLarge {
+  accOverflowed = true
+}
+check("bounded accumulator rejects overflow without buffering (H012)", accOverflowed && acc.data.count == 10)
+
+let boundedTestSession = URLSession(configuration: .ephemeral)
+let boundedTestUrl = URL(string: "https://httprelay.staging.pubky.app/inbox/chan")!
+let boundedTestTask = boundedTestSession.dataTask(with: boundedTestUrl)
+let headerCapDelegate = PasskeyMailbox.BoundedDataDelegate(maxBytes: PasskeyMailbox.maxBodyBytes, requireStatus200: true)
+let oversizeHeaderResponse = HTTPURLResponse(
+  url: boundedTestUrl, statusCode: 200, httpVersion: "HTTP/1.1",
+  headerFields: ["Content-Length": "\(PasskeyMailbox.maxBodyBytes + 1)"])!
+var headerDisposition: URLSession.ResponseDisposition = .allow
+headerCapDelegate.urlSession(boundedTestSession, dataTask: boundedTestTask, didReceive: oversizeHeaderResponse) {
+  headerDisposition = $0
+}
+check("bounded delegate cancels oversize Content-Length before reading body (H012)", headerDisposition == .cancel && (headerCapDelegate.recordedFailure as? PasskeyMailbox.Failure) == .responseTooLarge)
+
+let streamCapDelegate = PasskeyMailbox.BoundedDataDelegate(maxBytes: 16, requireStatus200: true)
+let chunkedOkResponse = HTTPURLResponse(url: boundedTestUrl, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+var chunkedDisposition: URLSession.ResponseDisposition = .cancel
+streamCapDelegate.urlSession(boundedTestSession, dataTask: boundedTestTask, didReceive: chunkedOkResponse) {
+  chunkedDisposition = $0
+}
+streamCapDelegate.urlSession(boundedTestSession, dataTask: boundedTestTask, didReceive: Data(repeating: 0x01, count: 10))
+streamCapDelegate.urlSession(boundedTestSession, dataTask: boundedTestTask, didReceive: Data(repeating: 0x02, count: 7))
+check("bounded delegate rejects streamed body exceeding cap without buffering excess (H012)", chunkedDisposition == .allow && streamCapDelegate.bufferedData.count == 10 && (streamCapDelegate.recordedFailure as? PasskeyMailbox.Failure) == .responseTooLarge)
+boundedTestSession.invalidateAndCancel()
+
+check("well-known parser accepts valid allowed relay (H012)", PasskeyMailbox.parseWellKnownRelay(data: Data("{\"mailboxRelay\":\"https://httprelay.staging.pubky.app/inbox\"}".utf8)) == "https://httprelay.staging.pubky.app/inbox")
+check("well-known parser rejects disallowed relay (H012/H049)", PasskeyMailbox.parseWellKnownRelay(data: Data("{\"mailboxRelay\":\"https://127.0.0.1/inbox\"}".utf8)) == nil)
+let oversizeWellKnown = Data(("{\"mailboxRelay\":\"https://httprelay.staging.pubky.app/inbox\",\"pad\":\"" + String(repeating: "x", count: PasskeyMailbox.maxWellKnownBodyBytes) + "\"}").utf8)
+check("well-known parser rejects oversize JSON before parsing (H012)", oversizeWellKnown.count > PasskeyMailbox.maxWellKnownBodyBytes && PasskeyMailbox.parseWellKnownRelay(data: oversizeWellKnown) == nil)
+
 let cred = vectors["credentialId"] as! [String: Any]
 let report = vectors["report"] as! [String: Any]
 let reportNonce = unhex(report["nonceHex"] as! String)

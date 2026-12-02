@@ -28,12 +28,54 @@ final class PasskeyConsentModel: ObservableObject {
   @Published var rpId = ""
   @Published var relay: String?
   @Published var expectedSigner: String?
-  @Published var identity: ConsentIdentity?
+  @Published var identity: ConsentIdentity? {
+    didSet {
+      if identity?.pubky != oldValue?.pubky {
+        refreshSitePreference()
+      }
+    }
+  }
   /// As requested, before the user's encryption choice.
   @Published var capabilities: [AuthCapability] = []
+  /// Known rpIds from the validated sign-in snapshot; nil outside a validated sign-in request.
+  private var signInKnownRpIds: [String]?
+  /// Whether "Remember this site" is applicable and shown on the Details view.
+  @Published private(set) var canRememberSite = false
+  /// Whether the site was already remembered (registered and unexpired) for the selected pubky.
+  @Published private(set) var initiallyRememberedSite = false
+  /// Current state of the "Remember this site" checkbox.
+  @Published var rememberSite = false
 
   var approvedCapabilities: [AuthCapability] {
     AuthCapability.approved(capabilities, encryptionApproved: encryptionApproved)
+  }
+
+  /// Evaluates or clears "Remember this site" state for the current sign-in request.
+  /// Pass `nil` outside validated sign-in flows (picker, registration, configuration).
+  func configureSitePreference(
+    knownRpIds: [String]?,
+    now: TimeInterval = Date().timeIntervalSince1970,
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) {
+    signInKnownRpIds = knownRpIds
+    refreshSitePreference(now: now, defaults: defaults)
+  }
+
+  func refreshSitePreference(
+    now: TimeInterval = Date().timeIntervalSince1970,
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) {
+    guard let knownRpIds = signInKnownRpIds, let pubky = identity?.pubky else {
+      canRememberSite = false
+      initiallyRememberedSite = false
+      rememberSite = false
+      return
+    }
+    let state = PasskeySitePreference.initialState(
+      rpId: rpId, pubky: pubky, knownRpIds: knownRpIds, now: now, defaults: defaults)
+    canRememberSite = state.isVisible
+    initiallyRememberedSite = state.isRemembered
+    rememberSite = state.isChecked
   }
 }
 
@@ -135,7 +177,7 @@ struct PasskeyConsentView: View {
     VStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 16) {
         RingLabel(t("passkey.register.message", [:]), .baseM)
-        verifiedSiteCard
+        verifiedSiteCard()
         RingIdentityPill(identity: identity, fullWidth: true)
       }
       .frame(maxHeight: .infinity, alignment: .top)
@@ -163,7 +205,7 @@ struct PasskeyConsentView: View {
     VStack(alignment: .leading, spacing: 24) {
       RingLabel(t("pubky.selectPubkyMessage", [:]), .baseM)
       if !model.rpId.isEmpty {
-        verifiedSiteCard
+        verifiedSiteCard()
       }
       ScrollView {
         VStack(spacing: 12) {
@@ -237,7 +279,7 @@ struct PasskeyConsentView: View {
     }
   }
 
-  private var verifiedSiteCard: some View {
+  private func verifiedSiteCard(showRememberSite: Bool = false) -> some View {
     RingCard {
       sectionTitle(t("passkey.requestingSite", [:]))
       HStack(spacing: 8) {
@@ -248,6 +290,18 @@ struct PasskeyConsentView: View {
         RingIconView(icon: .shield, size: 16, colour: RingColour.pubkyApp)
       }
       RingLabel(t("passkey.verifiedByBrowser", [:]), .smM).padding(.top, 8)
+      if showRememberSite {
+        Rectangle()
+          .fill(RingColour.border)
+          .frame(height: 1)
+          .padding(.vertical, 12)
+        RingCheckboxRow(
+          isChecked: $model.rememberSite,
+          title: t("passkey.rememberSite", [:]),
+          hint: t("passkey.rememberSiteHint", [:])
+        )
+        .disabled(model.phase == .authorising)
+      }
     }
   }
 
@@ -257,7 +311,7 @@ struct PasskeyConsentView: View {
       switch view {
       case .basic:
         RingAuthSummary(capabilities: model.approvedCapabilities)
-        verifiedSiteCard.padding(.top, 16)
+        verifiedSiteCard().padding(.top, 16)
         ZStack {
           if let shield = UIImage(named: "shield") {
             Image(uiImage: shield).resizable().scaledToFit().accessibilityHidden(true)
@@ -283,7 +337,7 @@ struct PasskeyConsentView: View {
       ? "auth.identityVerificationWarning" : hasEncryption ? "auth.encryptionTrustWarning" : "auth.trustWarning"
     return VStack(alignment: .leading, spacing: 0) {
       VStack(spacing: 24) {
-        verifiedSiteCard
+        verifiedSiteCard(showRememberSite: model.canRememberSite)
         RingCard {
           if identityOnly {
             sectionTitle(t("auth.identityVerification", [:]))

@@ -362,6 +362,9 @@ for key in ["not_pubky_request", "no_pubkys", "request_not_found", "ios_too_old"
 for key in ["title", "message", "swipeToConfirm"] {
   check("iOS register \(key) in en and es", en.t("passkey.register.\(key)") != "passkey.register.\(key)" && es.t("passkey.register.\(key)") != en.t("passkey.register.\(key)"))
 }
+for key in ["rememberSite", "rememberSiteHint"] {
+  check("iOS \(key) in en and es", en.t("passkey.\(key)") != "passkey.\(key)" && es.t("passkey.\(key)") != en.t("passkey.\(key)"))
+}
 
 func summary(_ table: RingStringTable, _ caps: [AuthCapability], authorised: Bool = false) -> (text: String, bold: [String]) {
   let runs = AuthSummaryText.runs(capabilities: caps, authorised: authorised, t: table.t)
@@ -541,6 +544,102 @@ _ = PasskeyNonceCache.tryConsume(wipeNonce, until: 3000, now: 2900, defaults: rp
 PasskeyShared.clearRegisteredRpIds(defaults: rpDefaults)
 check("clearRegisteredRpIds removes all entries", PasskeyShared.registeredRpIds(now: pruneT2 + 1, defaults: rpDefaults).isEmpty)
 check("clearRegisteredRpIds keeps replay nonce denylist intact", PasskeyNonceCache.has(wipeNonce, now: 2900, defaults: rpDefaults))
+
+// "Remember this site" checkbox decision logic (iOS sign-in Details view, L7-safe)
+let prefSuiteName = "passkey.sitepref.\(UUID().uuidString)"
+let prefDefaults = UserDefaults(suiteName: prefSuiteName)!
+let knownBuiltIn = ["pubky.app", "staging.pubky.app"]
+let demoSite = "pubky-ring-demo.vercel.app"
+let otherSite = "notes.example.org"
+let prefT0: TimeInterval = 1_900_000_000
+
+// Show/hide rules
+check("site preference hidden for built-in pubky.app", !PasskeySitePreference.shouldShow(rpId: "pubky.app", knownRpIds: knownBuiltIn))
+check("site preference hidden for built-in staging.pubky.app", !PasskeySitePreference.shouldShow(rpId: "staging.pubky.app", knownRpIds: knownBuiltIn))
+check("site preference hidden for built-ins even with empty snapshot knownRpIds", !PasskeySitePreference.shouldShow(rpId: "pubky.app", knownRpIds: []) && !PasskeySitePreference.shouldShow(rpId: "staging.pubky.app", knownRpIds: []))
+check("site preference hidden for uppercase and trailing-dot built-ins", !PasskeySitePreference.shouldShow(rpId: "PUBKY.APP.", knownRpIds: knownBuiltIn) && !PasskeySitePreference.shouldShow(rpId: "Staging.Pubky.App", knownRpIds: knownBuiltIn))
+check("site preference hidden for extra configured knownRpIds", !PasskeySitePreference.shouldShow(rpId: demoSite, knownRpIds: knownBuiltIn + [demoSite]))
+check("site preference hidden for empty or oversize rpId", !PasskeySitePreference.shouldShow(rpId: "   ", knownRpIds: knownBuiltIn) && !PasskeySitePreference.shouldShow(rpId: String(repeating: "a", count: 254), knownRpIds: knownBuiltIn))
+check("site preference shown for non-known site", PasskeySitePreference.shouldShow(rpId: demoSite, knownRpIds: knownBuiltIn))
+
+// Default state: unticked when not remembered, ticked when remembered and unexpired, re-evaluated per pubky
+let unrememberedState = PasskeySitePreference.initialState(rpId: demoSite, pubky: testPubky, knownRpIds: knownBuiltIn, now: prefT0, defaults: prefDefaults)
+check("default state unticked when site is not remembered", unrememberedState == PasskeySitePreference.InitialState(isVisible: true, isRemembered: false, isChecked: false))
+let knownState = PasskeySitePreference.initialState(rpId: "pubky.app", pubky: testPubky, knownRpIds: knownBuiltIn, now: prefT0, defaults: prefDefaults)
+check("known rpId initial state is hidden and unticked", knownState == PasskeySitePreference.InitialState(isVisible: false, isRemembered: false, isChecked: false))
+
+// Apply-on-success-only & L7 decision matrix
+check("no-op when sign-in does not succeed (ticked)", PasskeySitePreference.action(isVisible: true, wasRemembered: false, isChecked: true, signInSucceeded: false) == .none)
+check("no-op when sign-in does not succeed (unticking remembered)", PasskeySitePreference.action(isVisible: true, wasRemembered: true, isChecked: false, signInSucceeded: false) == .none)
+check("no-op when consent was not shown (DEBUG autoAuth)", PasskeySitePreference.action(isVisible: true, wasRemembered: false, isChecked: true, signInSucceeded: true, consentShown: false) == .none)
+check("no-op when checkbox is hidden for known rpId", PasskeySitePreference.action(isVisible: false, wasRemembered: false, isChecked: true, signInSucceeded: true) == .none)
+check("no-op when unremembered site stays unticked on success", PasskeySitePreference.action(isVisible: true, wasRemembered: false, isChecked: false, signInSucceeded: true) == .none)
+check("remember when unremembered site is ticked on success", PasskeySitePreference.action(isVisible: true, wasRemembered: false, isChecked: true, signInSucceeded: true) == .remember)
+check("remember (refresh) when remembered site stays ticked on success", PasskeySitePreference.action(isVisible: true, wasRemembered: true, isChecked: true, signInSucceeded: true) == .remember)
+check("forget when remembered site is unticked on success", PasskeySitePreference.action(isVisible: true, wasRemembered: true, isChecked: false, signInSucceeded: true) == .forget)
+
+// H060/H061/H063 snapshot guard: refuse to write if identity no longer exists
+let blockedWrite = PasskeySitePreference.applyToStorage(
+  action: .remember, rpId: demoSite, pubky: testPubky, identityExists: { false }, now: prefT0, defaults: prefDefaults)
+check("applyToStorage refuses remember when identity is gone from snapshot", !blockedWrite && !PasskeyShared.isRegisteredRpId(demoSite, pubky: testPubky, now: prefT0, defaults: prefDefaults))
+
+// Remember persists for testPubky only; switching pubky re-evaluates state
+let rememberedOk = PasskeySitePreference.applyToStorage(
+  action: .remember, rpId: demoSite, pubky: testPubky, identityExists: { true }, now: prefT0, defaults: prefDefaults)
+check("applyToStorage remembers site when identity exists", rememberedOk && PasskeyShared.isRegisteredRpId(demoSite, pubky: testPubky, now: prefT0, defaults: prefDefaults))
+check("isRegisteredRpId matches case-insensitively and with pk: prefix", PasskeyShared.isRegisteredRpId("PUBKY-RING-DEMO.VERCEL.APP.", pubky: "pk:\(testPubky)", now: prefT0, defaults: prefDefaults))
+let rememberedStateA = PasskeySitePreference.initialState(rpId: demoSite, pubky: testPubky, knownRpIds: knownBuiltIn, now: prefT0 + 10, defaults: prefDefaults)
+let unrememberedStateB = PasskeySitePreference.initialState(rpId: demoSite, pubky: secondPubky, knownRpIds: knownBuiltIn, now: prefT0 + 10, defaults: prefDefaults)
+check("default state ticked for pubky A after remember", rememberedStateA == PasskeySitePreference.InitialState(isVisible: true, isRemembered: true, isChecked: true))
+check("re-evaluating for pubky B shows unticked", unrememberedStateB == PasskeySitePreference.InitialState(isVisible: true, isRemembered: false, isChecked: false))
+
+// Timestamp refresh extends 90-day expiry window
+let prefT60Days = prefT0 + 60 * 24 * 60 * 60
+let prefT95Days = prefT0 + 95 * 24 * 60 * 60
+PasskeyShared.addRegisteredRpId(otherSite, pubky: testPubky, now: prefT0, defaults: prefDefaults)
+_ = PasskeySitePreference.applyToStorage(
+  action: .remember, rpId: demoSite, pubky: testPubky, identityExists: { true }, now: prefT60Days, defaults: prefDefaults)
+check("re-remembering refreshes timestamp past original 90-day expiry", PasskeyShared.isRegisteredRpId(demoSite, pubky: testPubky, now: prefT95Days, defaults: prefDefaults))
+check("unrefreshed sibling expires after 90 days and defaults to unticked", !PasskeyShared.isRegisteredRpId(otherSite, pubky: testPubky, now: prefT95Days, defaults: prefDefaults) && PasskeySitePreference.initialState(rpId: otherSite, pubky: testPubky, knownRpIds: knownBuiltIn, now: prefT95Days, defaults: prefDefaults) == PasskeySitePreference.InitialState(isVisible: true, isRemembered: false, isChecked: false))
+
+// Forgetting removes only the targeted rpId for that pubky and preserves other sites/pubkys
+PasskeyShared.addRegisteredRpId(otherSite, pubky: testPubky, now: prefT60Days, defaults: prefDefaults)
+PasskeyShared.addRegisteredRpId(demoSite, pubky: secondPubky, now: prefT60Days, defaults: prefDefaults)
+let blockedForget = PasskeySitePreference.applyToStorage(
+  action: .forget, rpId: demoSite, pubky: testPubky, identityExists: { false }, now: prefT60Days + 1, defaults: prefDefaults)
+check("applyToStorage skips forget when identity is gone from snapshot", !blockedForget && PasskeyShared.isRegisteredRpId(demoSite, pubky: testPubky, now: prefT60Days + 1, defaults: prefDefaults))
+let forgotOk = PasskeySitePreference.applyToStorage(
+  action: .forget, rpId: demoSite, pubky: testPubky, identityExists: { true }, now: prefT60Days + 2, defaults: prefDefaults)
+check("forget removes targeted rpId for selected pubky", forgotOk && !PasskeyShared.isRegisteredRpId(demoSite, pubky: testPubky, now: prefT60Days + 2, defaults: prefDefaults))
+check("forget preserves other rpIds for same pubky", PasskeyShared.isRegisteredRpId(otherSite, pubky: testPubky, now: prefT60Days + 2, defaults: prefDefaults))
+check("forget preserves same rpId for other pubky", PasskeyShared.isRegisteredRpId(demoSite, pubky: secondPubky, now: prefT60Days + 2, defaults: prefDefaults))
+check("after forget initialState returns unticked for that pubky", PasskeySitePreference.initialState(rpId: demoSite, pubky: testPubky, knownRpIds: knownBuiltIn, now: prefT60Days + 2, defaults: prefDefaults) == PasskeySitePreference.InitialState(isVisible: true, isRemembered: false, isChecked: false))
+
+// 20-rpId cap + refresh LRU behaviour
+PasskeyShared.clearRegisteredRpIds(defaults: prefDefaults)
+for i in 1...20 {
+  PasskeyShared.addRegisteredRpId(
+    "cap-\(String(format: "%02d", i)).example", pubky: testPubky, now: prefT0 + Double(i), defaults: prefDefaults)
+}
+// Refresh oldest entry (cap-01) then add cap-21: cap-02 should be evicted, cap-01 kept
+_ = PasskeySitePreference.applyToStorage(
+  action: .remember, rpId: "cap-01.example", pubky: testPubky, identityExists: { true }, now: prefT0 + 25, defaults: prefDefaults)
+_ = PasskeySitePreference.applyToStorage(
+  action: .remember, rpId: "cap-21.example", pubky: testPubky, identityExists: { true }, now: prefT0 + 26, defaults: prefDefaults)
+check("cap stays at 20 after remember overflow", (PasskeyShared.registeredRpIds(now: prefT0 + 30, defaults: prefDefaults)[testPubky]?.count ?? 0) == PasskeyShared.maxRegisteredRpIdsPerPubky)
+check("refreshed oldest entry survives cap eviction whilst unrefreshed cap-02 is evicted", PasskeyShared.isRegisteredRpId("cap-01.example", pubky: testPubky, now: prefT0 + 30, defaults: prefDefaults) && !PasskeyShared.isRegisteredRpId("cap-02.example", pubky: testPubky, now: prefT0 + 30, defaults: prefDefaults) && PasskeyShared.isRegisteredRpId("cap-21.example", pubky: testPubky, now: prefT0 + 30, defaults: prefDefaults))
+
+// Legacy array forget
+prefDefaults.set([testPubky: ["legacy-a.example", "legacy-b.example"]], forKey: PasskeyShared.registeredRpIdsKey)
+PasskeyShared.removeRegisteredRpId("legacy-a.example", forPubky: testPubky, now: prefT0, defaults: prefDefaults)
+check("removeRegisteredRpId removes target from legacy array and keeps sibling", !PasskeyShared.isRegisteredRpId("legacy-a.example", pubky: testPubky, now: prefT0, defaults: prefDefaults) && PasskeyShared.isRegisteredRpId("legacy-b.example", pubky: testPubky, now: prefT0, defaults: prefDefaults))
+
+// Credential userName helper matches PubkyPasskey.m syncIdentities fallback
+let namedIdentity = PasskeySnapshot.Identity(pubky: testPubky, storeKey: testPubky, name: "Alice", displayName: "Alice", sourceApp: nil)
+let unnamedIdentity = PasskeySnapshot.Identity(pubky: testPubky, storeKey: testPubky, name: "", displayName: nil, sourceApp: nil)
+check("credentialUserName prefers identity name and falls back to shortPubky", PasskeyShared.credentialUserName(for: namedIdentity) == "Alice" && PasskeyShared.credentialUserName(for: unnamedIdentity) == PasskeyShared.shortPubky(testPubky))
+
+prefDefaults.removePersistentDomain(forName: prefSuiteName)
 rpDefaults.removePersistentDomain(forName: rpSuiteName)
 
 print(failures == 0 ? "all checks passed" : "\(failures) checks failed")

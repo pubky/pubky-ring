@@ -101,7 +101,8 @@ export const cancelPasskeyRequest = async (
 };
 
 /**
- * Seals an encrypted v2 refusal report natively using platform RFC 9180 HPKE (Android Conscrypt).
+ * Seals an encrypted v2 refusal report natively using platform RFC 9180 HPKE
+ * (Android Conscrypt / iOS CryptoKit).
  * Returns raw sealed bytes (`0x02 || enc || ct || tag`), or null on failure (fail closed).
  */
 export const sealPasskeyReport = async ({
@@ -118,9 +119,10 @@ export const sealPasskeyReport = async ({
 	if (!nativeModule?.sealRefusalReport || !isPasskeyProviderPlatformSupported()) return null;
 	try {
 		const base64 = await nativeModule.sealRefusalReport(epk, nonce, rpId, reason);
-		if (!base64) return null;
+		if (typeof base64 !== 'string' || base64.length === 0) return null;
 		const { Buffer } = require('buffer');
-		return new Uint8Array(Buffer.from(base64, 'base64'));
+		const bytes = new Uint8Array(Buffer.from(base64, 'base64'));
+		return bytes.length > 0 ? bytes : null;
 	} catch {
 		return null;
 	}

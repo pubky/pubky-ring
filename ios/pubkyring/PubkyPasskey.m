@@ -1,6 +1,7 @@
 #import <AuthenticationServices/AuthenticationServices.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <React/RCTBridgeModule.h>
+#import "pubkyring-Swift.h"
 
 // App side of the passkey provider (src/passkey/native.ts). Writes the non-secret snapshot to the
 // App Group for the extension (ios/PubkyRingCredentialProvider) and keeps the system's passkey
@@ -205,10 +206,33 @@ RCT_EXPORT_METHOD(completeRequest:(NSString *)requestId
 
 RCT_EXPORT_METHOD(cancelRequest:(NSString *)requestId
                   message:(NSString *)message
+                  refused:(BOOL)refused
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   resolve(@NO);
+}
+
+RCT_EXPORT_METHOD(sealRefusalReport:(NSString *)epkBase64Url
+                  nonceBase64Url:(NSString *)nonceBase64Url
+                  rpId:(NSString *)rpId
+                  reason:(NSString *)reason
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (![epkBase64Url isKindOfClass:[NSString class]] ||
+      ![nonceBase64Url isKindOfClass:[NSString class]] ||
+      ![rpId isKindOfClass:[NSString class]] ||
+      ![reason isKindOfClass:[NSString class]]) {
+    resolve([NSNull null]);
+    return;
+  }
+  NSString *sealed = [PubkyReportCryptoBridge sealRefusalReportWithEpkBase64Url:epkBase64Url
+                                                                 nonceBase64Url:nonceBase64Url
+                                                                           rpId:rpId
+                                                                         reason:reason];
+  // Fail closed: callers never fall back to sending plaintext reports.
+  resolve(sealed.length > 0 ? sealed : [NSNull null]);
 }
 
 @end

@@ -612,6 +612,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RING_PASSKEY_EXTENSION_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				REACT_NATIVE_PATH = "$(SRCROOT)/../node_modules/react-native";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				"SWIFT_INCLUDE_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../node_modules/@synonymdev/react-native-pubky/ios/Frameworks/PubkyCore.xcframework/ios-arm64/Headers";
@@ -822,6 +823,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(RING_PASSKEY_EXTENSION_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				REACT_NATIVE_PATH = "$(SRCROOT)/../node_modules/react-native";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
 				"SWIFT_INCLUDE_PATHS[sdk=iphoneos*]" = "$(SRCROOT)/../node_modules/@synonymdev/react-native-pubky/ios/Frameworks/PubkyCore.xcframework/ios-arm64/Headers";

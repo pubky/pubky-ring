@@ -475,4 +475,106 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		expect(abortedAfterAuth.isErr()).toBe(true);
 		expect(cache.has(prepared.value.envelope.nonce)).toBe(true);
 	});
+
+	it('refuses approval if the envelope expires while the consent sheet is open (H050)', async () => {
+		const url =
+			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
+			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
+		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
+
+		const cache = makeCache();
+		const prepared = await preparePasskeyRequest(
+			{
+				requestId: 'req-exp-1',
+				rpId: RP_ID,
+				originHost: RP_ID,
+				envelope: makeEnvelope64(url, 14),
+				pubky: PUBKY,
+			},
+			{ nowSeconds: NOW, cache },
+		);
+		expect(prepared.isOk()).toBe(true);
+		if (!prepared.isOk()) return;
+
+		// Past exp + ENVELOPE_CLOCK_SKEW_SECONDS (30s) at approve time -> refused without signing.
+		const expiredRes = await approvePasskeyRequest({
+			request: prepared.value,
+			dispatch: jest.fn(),
+			cache,
+			nowSeconds: EXP + 31,
+		});
+		expect(expiredRes.isErr()).toBe(true);
+		if (expiredRes.isErr()) {
+			expect(expiredRes.error).toBeInstanceOf(PasskeyRequestRejection);
+			expect((expiredRes.error as PasskeyRequestRejection).code).toBe('expired');
+		}
+		expect(mockPerformAuth).not.toHaveBeenCalled();
+		expect(mockComplete).not.toHaveBeenCalled();
+		expect(cache.has(prepared.value.envelope.nonce)).toBe(false);
+
+		// At the exact clock-skew boundary (exp + 30s) it is still allowed.
+		mockPerformAuth.mockResolvedValueOnce(ok('success'));
+		const atBoundaryRes = await approvePasskeyRequest({
+			request: prepared.value,
+			dispatch: jest.fn(),
+			cache,
+			nowSeconds: EXP + 30,
+		});
+		expect(atBoundaryRes.isOk()).toBe(true);
+		expect(mockPerformAuth).toHaveBeenCalledTimes(1);
+	});
+
+	it('refuses signing via beforeSign if the envelope expires during device authentication (H050)', async () => {
+		const url =
+			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
+			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
+		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
+
+		const cache = makeCache();
+		const prepared = await preparePasskeyRequest(
+			{
+				requestId: 'req-exp-2',
+				rpId: RP_ID,
+				originHost: RP_ID,
+				envelope: makeEnvelope64(url, 15),
+				pubky: PUBKY,
+			},
+			{ nowSeconds: NOW, cache },
+		);
+		expect(prepared.isOk()).toBe(true);
+		if (!prepared.isOk()) return;
+
+		let currentTime = EXP + 25;
+		mockPerformAuth.mockImplementationOnce(
+			async ({
+				onDeviceAuthResult,
+				beforeSign,
+			}: {
+				onDeviceAuthResult?: (v: boolean) => void;
+				beforeSign?: () => ReturnType<typeof ok> | ReturnType<typeof err>;
+			}) => {
+				onDeviceAuthResult?.(true);
+				// Simulate a slow biometric prompt pushing wall-clock past exp + 30s.
+				currentTime = EXP + 35;
+				const precheck = beforeSign?.();
+				if (precheck?.isErr()) {
+					return precheck;
+				}
+				return ok('success');
+			},
+		);
+
+		const res = await approvePasskeyRequest({
+			request: prepared.value,
+			dispatch: jest.fn(),
+			cache,
+			nowSeconds: () => currentTime,
+		});
+		expect(res.isErr()).toBe(true);
+		if (res.isErr()) {
+			expect(res.error).toBeInstanceOf(PasskeyRequestRejection);
+			expect((res.error as PasskeyRequestRejection).code).toBe('expired');
+		}
+		expect(mockComplete).not.toHaveBeenCalled();
+	});
 });

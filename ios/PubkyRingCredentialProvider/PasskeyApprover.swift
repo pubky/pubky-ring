@@ -8,12 +8,14 @@ enum PasskeyApprover {
   enum Failure: LocalizedError {
     case secretUnavailable
     case deviceAuthFailed
+    case expired
     case authFailed(String)
 
     var errorDescription: String? {
       switch self {
       case .secretUnavailable: return "Pubky Ring could not read this pubky's key. Open Pubky Ring and try again."
       case .deviceAuthFailed: return "Device authentication was cancelled."
+      case .expired: return "This sign-in request has expired."
       case .authFailed(let message): return message
       }
     }
@@ -33,8 +35,12 @@ enum PasskeyApprover {
 
   /// Returns whether the user was verified with device authentication (the UV flag).
   static func approve(
-    url: String, identity: PasskeySnapshot.Identity, capabilities: String, requireDeviceAuth: Bool
+    url: String, identity: PasskeySnapshot.Identity, capabilities: String, requireDeviceAuth: Bool,
+    expiresAt: UInt32, now: () -> UInt32 = { UInt32(max(0, Date().timeIntervalSince1970)) }
   ) async throws -> Bool {
+    guard !PasskeyPolicy.isEnvelopeExpired(exp: expiresAt, now: now()) else {
+      throw Failure.expired
+    }
     var userVerified = false
     if requireDeviceAuth {
       let context = LAContext()
@@ -44,6 +50,10 @@ enum PasskeyApprover {
       } catch {
         throw Failure.deviceAuthFailed
       }
+    }
+    // Re-check expiry after device authentication so a slow prompt cannot sign an expired request.
+    guard !PasskeyPolicy.isEnvelopeExpired(exp: expiresAt, now: now()) else {
+      throw Failure.expired
     }
     // Re-verify the identity in the latest snapshot after device authentication so a
     // concurrent delete or wipe in the main app cannot be bypassed by an open consent sheet.

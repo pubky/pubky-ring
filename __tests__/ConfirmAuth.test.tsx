@@ -321,6 +321,22 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(auth).not.toHaveBeenCalled();
 	});
 
+	it('aborts before signing when beforeSign returns an error (H050)', async () => {
+		mockRequireDeviceAuth = false;
+		const expiredError = new Error('expired');
+		const result = await performAuth({
+			pubky: 'test-pubky',
+			authUrl: 'pubkyauth://request',
+			dispatch: mockDispatch,
+			beforeSign: () => err(expiredError),
+		});
+		expect(result.isErr()).toBe(true);
+		if (result.isErr()) {
+			expect(result.error).toBe(expiredError);
+		}
+		expect(auth).not.toHaveBeenCalled();
+	});
+
 	it('cancels the native challenge on dismissal and ignores late success', async () => {
 		mockRequireDeviceAuth = true;
 		let resolve!: (success: boolean) => void;

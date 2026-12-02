@@ -14,6 +14,10 @@ enum PasskeyPolicy {
   static let maxLifetimeSeconds: UInt32 = 300
   static let clockSkewSeconds: UInt32 = 30
 
+  static func isEnvelopeExpired(exp: UInt32, now: UInt32) -> Bool {
+    UInt64(exp) + UInt64(clockSkewSeconds) < UInt64(now)
+  }
+
   enum Rejection: String, Error {
     case malformed, expired, lifetime, replayed
     case unsupportedLink = "unsupported_link"
@@ -273,7 +277,7 @@ enum PasskeyPolicy {
     policy: ClientIdPolicy = clientIdPolicy
   ) -> Result<Validated, Rejection> {
     guard let envelope = PasskeyEnvelope.decode(envelopeBytes) else { return .failure(.malformed) }
-    if UInt64(envelope.exp) + UInt64(clockSkewSeconds) < UInt64(now) { return .failure(.expired) }
+    if isEnvelopeExpired(exp: envelope.exp, now: now) { return .failure(.expired) }
     if UInt64(envelope.exp) > UInt64(now) + UInt64(maxLifetimeSeconds + clockSkewSeconds) {
       return .failure(.lifetime)
     }

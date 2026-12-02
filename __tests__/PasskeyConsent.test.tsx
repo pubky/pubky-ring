@@ -432,6 +432,17 @@ describe('PasskeyConsent', () => {
 		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 	});
 
+	it('refuses with expired when approvePasskeyRequest returns an expired rejection (H050)', async () => {
+		const { PasskeyRequestRejection } = jest.requireMock('../src/passkey/request');
+		jest
+			.mocked(approvePasskeyRequest)
+			.mockResolvedValueOnce(err(new PasskeyRequestRejection('expired')) as never);
+		await renderConsent();
+		await swipe();
+		expect(refusePasskeyRequest).toHaveBeenCalledWith(expect.objectContaining({ reason: 'expired' }));
+		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
+	});
+
 	it('skips consent with Auto Auth, as scanning does', async () => {
 		jest.mocked(getAutoAuthFromStore).mockReturnValue(true);
 		await renderConsent();

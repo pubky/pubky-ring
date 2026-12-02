@@ -12,6 +12,9 @@ export const CLIENT_ID_POLICY: ClientIdPolicy = 'exact';
 export const ENVELOPE_MAX_LIFETIME_SECONDS = 300;
 export const ENVELOPE_CLOCK_SKEW_SECONDS = 30;
 
+export const isEnvelopeExpired = (exp: number, nowSeconds: number): boolean =>
+	exp + ENVELOPE_CLOCK_SKEW_SECONDS < nowSeconds;
+
 const hasControlOrSpace = (value: string): boolean => {
 	for (let i = 0; i < value.length; i++) {
 		const code = value.charCodeAt(i);
@@ -228,7 +231,7 @@ export const validatePasskeyRequest = ({
 	} catch {
 		return { ok: false, reason: 'malformed' };
 	}
-	if (envelope.exp + ENVELOPE_CLOCK_SKEW_SECONDS < nowSeconds) {
+	if (isEnvelopeExpired(envelope.exp, nowSeconds)) {
 		return { ok: false, reason: 'expired' };
 	}
 	if (envelope.exp > nowSeconds + ENVELOPE_MAX_LIFETIME_SECONDS + ENVELOPE_CLOCK_SKEW_SECONDS) {

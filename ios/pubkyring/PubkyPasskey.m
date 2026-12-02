@@ -1,6 +1,7 @@
 #import <AuthenticationServices/AuthenticationServices.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <React/RCTBridgeModule.h>
+#import <Security/Security.h>
 #import "pubkyring-Swift.h"
 
 // App side of the passkey provider (src/passkey/native.ts). Writes the non-secret snapshot to the
@@ -9,6 +10,7 @@
 
 static NSString *const kSnapshotFileName = @"passkey_snapshot.json";
 static NSString *const kRegisteredRpIdsKey = @"passkey.registeredRpIds";
+static NSString *const kCeremonyKeyService = @"pubky-passkey-ceremony";
 static NSString *const kErrorDomain = @"pubky_passkey";
 static const NSUInteger kMaxRegisteredRpIdsPerPubky = 20;
 static const NSTimeInterval kRegisteredRpIdLifetimeSeconds = 90.0 * 24.0 * 60.0 * 60.0;
@@ -17,6 +19,23 @@ static NSString *AppGroup(void)
 {
   NSString *group = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"PubkyAppGroup"];
   return group.length > 0 ? group : nil;
+}
+
+static NSString *PasskeyKeychainGroup(void)
+{
+  NSString *prefix = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"AppIdentifierPrefix"];
+  if (![prefix isKindOfClass:[NSString class]]) {
+    prefix = @"";
+  }
+  return [prefix stringByAppendingString:@"app.pubkyring.passkey"];
+}
+
+static NSString *Base64UrlEncode(NSData *data)
+{
+  NSString *base64 = [data base64EncodedStringWithOptions:0];
+  NSString *urlSafe = [[base64 stringByReplacingOccurrencesOfString:@"+" withString:@"-"]
+      stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+  return [urlSafe stringByReplacingOccurrencesOfString:@"=" withString:@""];
 }
 
 // SHA-256("pubky-ring-credential-v1" || 0 || rpId || 0 || pubky), first 16 bytes.
@@ -42,12 +61,74 @@ static NSString *ShortPubky(NSString *pubky)
   return [NSString stringWithFormat:@"%@…%@", [pubky substringToIndex:6], [pubky substringFromIndex:pubky.length - 6]];
 }
 
+static NSString *CanonicalPubky(NSString *pubky)
+{
+  if ([pubky hasPrefix:@"pk:"]) {
+    return [pubky substringFromIndex:3];
+  }
+  return pubky;
+}
+
+static NSDictionary<NSString *, NSNumber *> *SanitizedRpIdMap(id rawRegistered, NSTimeInterval now)
+{
+  NSTimeInterval cutoff = now - kRegisteredRpIdLifetimeSeconds;
+  NSMutableDictionary<NSString *, NSNumber *> *valid = [NSMutableDictionary dictionary];
+  if ([rawRegistered isKindOfClass:[NSDictionary class]]) {
+    NSDictionary *dict = (NSDictionary *)rawRegistered;
+    for (id key in dict) {
+      id tsObj = dict[key];
+      if ([key isKindOfClass:[NSString class]] && [tsObj isKindOfClass:[NSNumber class]]) {
+        NSTimeInterval ts = [tsObj doubleValue];
+        if (ts >= cutoff && ts <= now + 86400.0) {
+          valid[(NSString *)key] = @(ts);
+        }
+      }
+    }
+  } else if ([rawRegistered isKindOfClass:[NSArray class]]) {
+    NSArray *legacy = (NSArray *)rawRegistered;
+    NSUInteger count = MIN(legacy.count, kMaxRegisteredRpIdsPerPubky);
+    for (NSUInteger i = 0; i < count; i++) {
+      id item = legacy[i];
+      if ([item isKindOfClass:[NSString class]]) {
+        valid[(NSString *)item] = @(now);
+      }
+    }
+  }
+  if (valid.count <= kMaxRegisteredRpIdsPerPubky) {
+    return valid;
+  }
+  NSArray<NSString *> *sortedKeys = [[valid allKeys] sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+    double ta = [valid[a] doubleValue];
+    double tb = [valid[b] doubleValue];
+    if (ta != tb) {
+      return ta > tb ? NSOrderedAscending : NSOrderedDescending;
+    }
+    return [a compare:b];
+  }];
+  NSMutableDictionary<NSString *, NSNumber *> *capped = [NSMutableDictionary dictionaryWithCapacity:kMaxRegisteredRpIdsPerPubky];
+  for (NSUInteger i = 0; i < kMaxRegisteredRpIdsPerPubky; i++) {
+    NSString *key = sortedKeys[i];
+    capped[key] = valid[key];
+  }
+  return capped;
+}
+
 @interface PubkyPasskey : NSObject <RCTBridgeModule>
 @end
 
-@implementation PubkyPasskey
+@implementation PubkyPasskey {
+  dispatch_queue_t _stateQueue;
+}
 
 RCT_EXPORT_MODULE();
+
+- (instancetype)init
+{
+  if ((self = [super init])) {
+    _stateQueue = dispatch_queue_create("app.pubkyring.passkey.state", DISPATCH_QUEUE_SERIAL);
+  }
+  return self;
+}
 
 + (BOOL)requiresMainQueueSetup
 {
@@ -66,28 +147,30 @@ RCT_EXPORT_METHOD(writeSnapshot:(NSString *)json
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  NSString *group = AppGroup();
-  NSURL *container = group ? [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:group] : nil;
-  if (!container) {
-    reject(kErrorDomain, @"App Group is not configured (RING_APP_GROUP in ios/Config/Signing.xcconfig)", nil);
-    return;
-  }
-  NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
-  NSError *error = nil;
-  NSDictionary *snapshot = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
-  if (![snapshot isKindOfClass:[NSDictionary class]]) {
-    reject(kErrorDomain, @"Snapshot is not a JSON object", error);
-    return;
-  }
-  NSURL *url = [container URLByAppendingPathComponent:kSnapshotFileName];
-  if (![data writeToURL:url options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:&error]) {
-    reject(kErrorDomain, @"Failed to write passkey snapshot", error);
-    return;
-  }
-  if (@available(iOS 17.0, *)) {
-    [self syncIdentities:snapshot group:group];
-  }
-  resolve(@YES);
+  dispatch_async(_stateQueue, ^{
+    NSString *group = AppGroup();
+    NSURL *container = group ? [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:group] : nil;
+    if (!container) {
+      reject(kErrorDomain, @"App Group is not configured (RING_APP_GROUP in ios/Config/Signing.xcconfig)", nil);
+      return;
+    }
+    NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSError *error = nil;
+    NSDictionary *snapshot = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
+    if (![snapshot isKindOfClass:[NSDictionary class]]) {
+      reject(kErrorDomain, @"Snapshot is not a JSON object", error);
+      return;
+    }
+    NSURL *url = [container URLByAppendingPathComponent:kSnapshotFileName];
+    if (![data writeToURL:url options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:&error]) {
+      reject(kErrorDomain, @"Failed to write passkey snapshot", error);
+      return;
+    }
+    if (@available(iOS 17.0, *)) {
+      [self syncIdentities:snapshot group:group];
+    }
+    resolve(@YES);
+  });
 }
 
 // One identity per pubky for every rpId Ring knows (PASSKEY_KNOWN_RP_IDS) plus every rpId the user
@@ -97,6 +180,7 @@ RCT_EXPORT_METHOD(writeSnapshot:(NSString *)json
   NSArray *knownRpIds = [snapshot[@"knownRpIds"] isKindOfClass:[NSArray class]] ? snapshot[@"knownRpIds"] : @[];
   NSArray *identities = [snapshot[@"identities"] isKindOfClass:[NSArray class]] ? snapshot[@"identities"] : @[];
   NSDictionary *registered = [[[NSUserDefaults alloc] initWithSuiteName:group] dictionaryForKey:kRegisteredRpIdsKey] ?: @{};
+  NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
 
   NSMutableArray<ASPasskeyCredentialIdentity *> *entries = [NSMutableArray array];
   for (NSDictionary *identity in identities) {
@@ -108,42 +192,17 @@ RCT_EXPORT_METHOD(writeSnapshot:(NSString *)json
       ? identity[@"name"]
       : ShortPubky(pubky);
     NSMutableOrderedSet<NSString *> *rpIds = [NSMutableOrderedSet orderedSetWithArray:knownRpIds];
-    id rawRegistered = registered[pubky];
-    if ([rawRegistered isKindOfClass:[NSDictionary class]]) {
-      NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-      NSTimeInterval cutoff = now - kRegisteredRpIdLifetimeSeconds;
-      NSDictionary *dict = (NSDictionary *)rawRegistered;
-      NSMutableArray<NSString *> *validKeys = [NSMutableArray array];
-      for (id key in dict) {
-        id tsObj = dict[key];
-        if ([key isKindOfClass:[NSString class]] && [tsObj isKindOfClass:[NSNumber class]]) {
-          NSTimeInterval ts = [tsObj doubleValue];
-          if (ts >= cutoff && ts <= now + 86400.0) {
-            [validKeys addObject:(NSString *)key];
-          }
-        }
+    NSDictionary<NSString *, NSNumber *> *sanitized = SanitizedRpIdMap(registered[pubky], now);
+    NSArray<NSString *> *sortedRpIds = [[sanitized allKeys] sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+      double ta = [sanitized[a] doubleValue];
+      double tb = [sanitized[b] doubleValue];
+      if (ta != tb) {
+        return ta > tb ? NSOrderedAscending : NSOrderedDescending;
       }
-      [validKeys sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        double ta = [dict[a] doubleValue];
-        double tb = [dict[b] doubleValue];
-        if (ta != tb) {
-          return ta > tb ? NSOrderedAscending : NSOrderedDescending;
-        }
-        return [a compare:b];
-      }];
-      NSUInteger count = MIN(validKeys.count, kMaxRegisteredRpIdsPerPubky);
-      for (NSUInteger i = 0; i < count; i++) {
-        [rpIds addObject:validKeys[i]];
-      }
-    } else if ([rawRegistered isKindOfClass:[NSArray class]]) {
-      NSArray *legacy = (NSArray *)rawRegistered;
-      NSUInteger count = MIN(legacy.count, kMaxRegisteredRpIdsPerPubky);
-      for (NSUInteger i = 0; i < count; i++) {
-        id item = legacy[i];
-        if ([item isKindOfClass:[NSString class]]) {
-          [rpIds addObject:(NSString *)item];
-        }
-      }
+      return [a compare:b];
+    }];
+    for (NSString *rpId in sortedRpIds) {
+      [rpIds addObject:rpId];
     }
     for (NSString *rpId in rpIds) {
       if (![rpId isKindOfClass:[NSString class]]) {
@@ -233,6 +292,189 @@ RCT_EXPORT_METHOD(sealRefusalReport:(NSString *)epkBase64Url
                                                                          reason:reason];
   // Fail closed: callers never fall back to sending plaintext reports.
   resolve(sealed.length > 0 ? sealed : [NSNull null]);
+}
+
+static void CollectRpIdsIntoSet(id rawRegistered, NSMutableSet<NSString *> *rpIds)
+{
+  if ([rawRegistered isKindOfClass:[NSDictionary class]]) {
+    for (id key in (NSDictionary *)rawRegistered) {
+      if ([key isKindOfClass:[NSString class]] && [(NSString *)key length] > 0) {
+        [rpIds addObject:(NSString *)key];
+      }
+    }
+  } else if ([rawRegistered isKindOfClass:[NSArray class]]) {
+    for (id item in (NSArray *)rawRegistered) {
+      if ([item isKindOfClass:[NSString class]] && [(NSString *)item length] > 0) {
+        [rpIds addObject:(NSString *)item];
+      }
+    }
+  }
+}
+
+static void DeleteCeremonyKeysForPubky(NSString *canonicalPubky, NSSet<NSString *> *rpIds)
+{
+  if (canonicalPubky.length == 0 || rpIds.count == 0) {
+    return;
+  }
+  NSString *accessGroup = PasskeyKeychainGroup();
+  for (NSString *rpId in rpIds) {
+    NSString *account = Base64UrlEncode(CredentialId(rpId, canonicalPubky));
+    NSDictionary *query = @{
+      (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+      (__bridge id)kSecAttrService: kCeremonyKeyService,
+      (__bridge id)kSecAttrAccount: account,
+      (__bridge id)kSecAttrAccessGroup: accessGroup,
+      (__bridge id)kSecAttrSynchronizable: @NO,
+    };
+    SecItemDelete((__bridge CFDictionaryRef)query);
+  }
+}
+
+static void DeleteAllCeremonyKeys(void)
+{
+  NSDictionary *query = @{
+    (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+    (__bridge id)kSecAttrService: kCeremonyKeyService,
+    (__bridge id)kSecAttrAccessGroup: PasskeyKeychainGroup(),
+    (__bridge id)kSecAttrSynchronizable: @NO,
+  };
+  SecItemDelete((__bridge CFDictionaryRef)query);
+}
+
+RCT_EXPORT_METHOD(pruneIdentity:(NSString *)pubky
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (![pubky isKindOfClass:[NSString class]] || pubky.length == 0) {
+    resolve(@NO);
+    return;
+  }
+  NSString *canonical = CanonicalPubky(pubky);
+  if (canonical.length == 0) {
+    resolve(@NO);
+    return;
+  }
+  NSString *prefixed = [@"pk:" stringByAppendingString:canonical];
+  dispatch_async(_stateQueue, ^{
+    NSString *group = AppGroup();
+    if (!group) {
+      resolve(@NO);
+      return;
+    }
+    NSMutableSet<NSString *> *rpIdsToDelete = [NSMutableSet set];
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:group];
+    NSDictionary *registered = [defaults dictionaryForKey:kRegisteredRpIdsKey];
+    if ([registered isKindOfClass:[NSDictionary class]]) {
+      NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+      NSMutableDictionary *cleaned = [NSMutableDictionary dictionary];
+      for (id key in registered) {
+        if (![key isKindOfClass:[NSString class]]) {
+          continue;
+        }
+        NSString *keyStr = (NSString *)key;
+        if ([keyStr isEqualToString:pubky] ||
+            [keyStr isEqualToString:canonical] ||
+            [keyStr isEqualToString:prefixed]) {
+          CollectRpIdsIntoSet(registered[keyStr], rpIdsToDelete);
+          continue;
+        }
+        NSDictionary<NSString *, NSNumber *> *sanitized = SanitizedRpIdMap(registered[keyStr], now);
+        if (sanitized.count > 0) {
+          cleaned[keyStr] = sanitized;
+        }
+      }
+      if (cleaned.count == 0) {
+        [defaults removeObjectForKey:kRegisteredRpIdsKey];
+      } else {
+        [defaults setObject:cleaned forKey:kRegisteredRpIdsKey];
+      }
+    }
+
+    NSURL *container = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:group];
+    NSURL *url = container ? [container URLByAppendingPathComponent:kSnapshotFileName] : nil;
+    NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
+    if (data) {
+      id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+      if ([parsed isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *updated = [(NSDictionary *)parsed mutableCopy];
+        CollectRpIdsIntoSet(updated[@"knownRpIds"], rpIdsToDelete);
+        NSArray *identities = [updated[@"identities"] isKindOfClass:[NSArray class]] ? updated[@"identities"] : @[];
+        NSMutableArray *filtered = [NSMutableArray arrayWithCapacity:identities.count];
+        for (id item in identities) {
+          if (![item isKindOfClass:[NSDictionary class]]) {
+            continue;
+          }
+          NSDictionary *entry = (NSDictionary *)item;
+          NSString *entryPubky = [entry[@"pubky"] isKindOfClass:[NSString class]] ? entry[@"pubky"] : @"";
+          NSString *entryStoreKey = [entry[@"storeKey"] isKindOfClass:[NSString class]] ? entry[@"storeKey"] : @"";
+          if ([entryPubky isEqualToString:canonical] ||
+              [entryStoreKey isEqualToString:pubky] ||
+              [entryStoreKey isEqualToString:canonical] ||
+              [entryStoreKey isEqualToString:prefixed]) {
+            continue;
+          }
+          [filtered addObject:entry];
+        }
+        updated[@"identities"] = filtered;
+        NSData *updatedData = [NSJSONSerialization dataWithJSONObject:updated options:0 error:nil];
+        if (updatedData) {
+          [updatedData writeToURL:url
+                          options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
+                            error:nil];
+        }
+        if (@available(iOS 17.0, *)) {
+          [self syncIdentities:updated group:group];
+        }
+      }
+    }
+    DeleteCeremonyKeysForPubky(canonical, rpIdsToDelete);
+    resolve(@YES);
+  });
+}
+
+RCT_EXPORT_METHOD(clearPasskeyState:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  dispatch_async(_stateQueue, ^{
+    NSString *group = AppGroup();
+    if (!group) {
+      DeleteAllCeremonyKeys();
+      resolve(@NO);
+      return;
+    }
+    // Remove per-identity registered rpIds and ceremony keys; keep passkey.seenNonces replay denylist intact.
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:group];
+    [defaults removeObjectForKey:kRegisteredRpIdsKey];
+    DeleteAllCeremonyKeys();
+
+    NSURL *container = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:group];
+    NSURL *url = container ? [container URLByAppendingPathComponent:kSnapshotFileName] : nil;
+    if (url && [[NSFileManager defaultManager] fileExistsAtPath:url.path]) {
+      NSData *data = [NSData dataWithContentsOfURL:url];
+      id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+      if ([parsed isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *updated = [(NSDictionary *)parsed mutableCopy];
+        updated[@"identities"] = @[];
+        NSData *updatedData = [NSJSONSerialization dataWithJSONObject:updated options:0 error:nil];
+        if (updatedData) {
+          [updatedData writeToURL:url
+                          options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
+                            error:nil];
+        }
+      } else {
+        [[NSFileManager defaultManager] removeItemAtURL:url error:nil];
+      }
+    }
+    if (@available(iOS 17.0, *)) {
+      [[ASCredentialIdentityStore sharedStore] replaceCredentialIdentityEntries:@[]
+                                                                    completion:^(BOOL success, NSError *error) {
+        if (!success) {
+          NSLog(@"[PubkyPasskey] Identity store clear failed: %@", error);
+        }
+      }];
+    }
+    resolve(@YES);
+  });
 }
 
 @end

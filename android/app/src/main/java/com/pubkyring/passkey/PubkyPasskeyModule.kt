@@ -126,4 +126,33 @@ class PubkyPasskeyModule(private val reactContext: ReactApplicationContext) :
       promise.resolve(null)
     }
   }
+
+  @ReactMethod
+  fun pruneIdentity(pubky: String, promise: Promise) {
+    try {
+      if (pubky.isBlank()) {
+        promise.resolve(false)
+        return
+      }
+      val snapshotStore = PasskeySnapshotStore(reactContext)
+      CeremonyKeyStore.deleteForPubky(reactContext, pubky, snapshotStore.knownRpIds())
+      PasskeyRequestCodeStore.remove(reactContext, pubky)
+      snapshotStore.removeIdentity(pubky)
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun clearPasskeyState(promise: Promise) {
+    try {
+      CeremonyKeyStore.deleteAll(reactContext)
+      PasskeyRequestCodeStore.clear(reactContext)
+      PasskeySnapshotStore(reactContext).clearIdentities()
+      promise.resolve(true)
+    } catch (e: Exception) {
+      promise.resolve(false)
+    }
+  }
 }

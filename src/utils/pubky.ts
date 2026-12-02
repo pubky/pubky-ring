@@ -27,6 +27,8 @@ import {
 } from '@synonymdev/react-native-pubky';
 import * as ReactNativePubky from '@synonymdev/react-native-pubky';
 import {
+	getKeychainWipeEpoch,
+	isKeychainWipeActiveOrCompleted,
 	savePubkySecrets,
 	resetPubkyKeychainData,
 	getPubkySigningSecret,
@@ -36,6 +38,7 @@ import {
 	resetSessionSecret,
 	resetPubkySessionSecrets,
 } from './keychain';
+import { prunePasskeyIdentity } from '../passkey/native';
 import { Dispatch } from 'redux';
 import {
 	addProcessing,
@@ -576,12 +579,19 @@ export const savePubky = async ({
 		// A stored default name keeps the label stable when pubkys are reordered or deleted.
 		const name = nextDefaultPubkyName(getAllPubkysFromStore());
 		dispatch(addPubky({ pubky, backupPreference, isBackedUp, signupToken, name }));
+		const startEpoch = typeof getKeychainWipeEpoch === 'function' ? getKeychainWipeEpoch() : 0;
 		// Don't await this, we don't want to block the UI for devices with slower Keychains.
 		savePubkySecrets({
 			pubky,
 			secretKey,
 			mnemonic,
 		}).then(response => {
+			if (
+				typeof isKeychainWipeActiveOrCompleted === 'function' &&
+				isKeychainWipeActiveOrCompleted(startEpoch)
+			) {
+				return;
+			}
 			if (response.isErr()) {
 				console.error('Failed to save keychain value');
 				showToast({
@@ -603,10 +613,10 @@ export const savePubky = async ({
 	}
 };
 
-/** The key belongs to another app, so only the reference and the Ring-owned session secrets are ours to clear. */
+/** The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear. */
 const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	dispatch(removePubky(pubky));
-	await resetPubkySessionSecrets({ pubky });
+	await Promise.all([resetPubkySessionSecrets({ pubky }), prunePasskeyIdentity(pubky)]);
 };
 
 export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Result<string>> => {
@@ -650,12 +660,19 @@ export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Re
  * Runs on every app start and is idempotent.
  */
 export const publishAllOwnedPubkys = async (pubkys: TPubkys): Promise<void> => {
+	const startEpoch = typeof getKeychainWipeEpoch === 'function' ? getKeychainWipeEpoch() : 0;
 	await Promise.all(
 		Object.entries(pubkys).map(async ([pubky, { sourceApp }]) => {
 			if (sourceApp) {
 				return;
 			}
 			const secretKeyRes = await getPubkySigningKey(pubky);
+			if (
+				typeof isKeychainWipeActiveOrCompleted === 'function' &&
+				isKeychainWipeActiveOrCompleted(startEpoch)
+			) {
+				return;
+			}
 			if (secretKeyRes.isOk()) {
 				await publishOwnedPubky(pubky, secretKeyRes.value);
 			}

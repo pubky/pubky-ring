@@ -150,9 +150,11 @@ class PasskeyConsentActivity : ReactActivity() {
   fun complete(requestId: String, pubky: String, userVerified: Boolean): Boolean {
     val request = pending ?: return false
     if (finished || refusal != null || request.requestId != requestId || request.pubky != pubky) return false
+    // Re-check the snapshot so a concurrently deleted or wiped identity cannot complete an assertion.
+    if (!PasskeySnapshotStore(this).hasIdentity(pubky)) return false
     val credentialId = PubkyWebAuthn.credentialId(request.rpId, pubky)
     val authenticatorData = PubkyWebAuthn.authenticatorData(request.rpId, userVerified)
-    val signature = CeremonyKeyStore.sign(credentialId, authenticatorData, request.clientDataHash)
+    val signature = CeremonyKeyStore.sign(this, pubky, credentialId, authenticatorData, request.clientDataHash)
     val json = PubkyWebAuthn.assertionJson(credentialId, authenticatorData, signature, pubky)
     val result = Intent()
     PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PublicKeyCredential(json)))

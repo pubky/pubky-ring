@@ -16,7 +16,11 @@ import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
 import { parseInput } from './src/utils/inputParser.ts';
 import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
-import { migrateAllPubkyKeychainEntries } from './src/utils/keychain.ts';
+import {
+	getKeychainWipeEpoch,
+	isKeychainWipeActiveOrCompleted,
+	migrateAllPubkyKeychainEntries,
+} from './src/utils/keychain.ts';
 import { getAllPubkysFromStore } from './src/utils/store-helpers.ts';
 import { usePasskeySnapshotSync } from './src/passkey/usePasskeySnapshotSync.ts';
 import './src/theme/toast';
@@ -72,8 +76,13 @@ function App(): React.JSX.Element {
 		let pendingRetry = false;
 
 		const runKeychainStartup = async (): Promise<void> => {
+			const startEpoch = typeof getKeychainWipeEpoch === 'function' ? getKeychainWipeEpoch() : 0;
 			const summary = await migrateAllPubkyKeychainEntries(getAllPubkysFromStore());
-			if (cancelled) {
+			if (
+				cancelled ||
+				(typeof isKeychainWipeActiveOrCompleted === 'function' &&
+					isKeychainWipeActiveOrCompleted(startEpoch))
+			) {
 				return;
 			}
 			pendingRetry = summary.deferred > 0;

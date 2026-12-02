@@ -45,7 +45,15 @@ enum PasskeyApprover {
         throw Failure.deviceAuthFailed
       }
     }
-    guard let secretKey = secretKey(for: identity) else { throw Failure.secretUnavailable }
+    // Re-verify the identity in the latest snapshot after device authentication so a
+    // concurrent delete or wipe in the main app cannot be bypassed by an open consent sheet.
+    guard
+      let currentSnapshot = PasskeySnapshot.load(),
+      let currentIdentity = currentSnapshot.identity(for: identity.pubky),
+      currentIdentity.storeKey == identity.storeKey,
+      currentIdentity.sourceApp == identity.sourceApp,
+      let secretKey = secretKey(for: currentIdentity)
+    else { throw Failure.secretUnavailable }
     let result = await Task.detached(priority: .userInitiated) {
       authWithCapabilities(url: url, secretKey: secretKey, approvedCapabilities: capabilities)
     }.value
@@ -74,7 +82,7 @@ enum PasskeyApprover {
       let raw = readKeychain(
         service: PasskeyShared.pubkySecretService(for: identity.storeKey), account: nil,
         group: PasskeyShared.passkeyKeychainGroup),
-      PasskeyShared.isValidSecretKey(raw)
+      PasskeyShared.isValidOwnedSecretKey(raw, expectedPubky: identity.pubky)
     else { return nil }
     return raw
   }

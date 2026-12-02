@@ -167,6 +167,30 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		expect(mockParseDeepLink).not.toHaveBeenCalled();
 	});
 
+	it('refuses host-less and disallowed relay URLs before invoking parseDeepLink (H049/H044)', async () => {
+		for (const badRelay of ['https://:443', 'https://:443/inbox', 'https://127.0.0.1/inbox', 'https://localhost/inbox']) {
+			const url =
+				`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
+				`&relay=${encodeURIComponent(badRelay)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
+			const res = await preparePasskeyRequest(
+				{
+					requestId: 'req-relay',
+					rpId: RP_ID,
+					originHost: RP_ID,
+					envelope: makeEnvelope64(url),
+					pubky: PUBKY,
+				},
+				{ nowSeconds: NOW, cache: makeCache() },
+			);
+			expect(res.isErr()).toBe(true);
+			if (res.isErr()) {
+				expect(res.error).toBeInstanceOf(PasskeyRequestRejection);
+				expect((res.error as PasskeyRequestRejection).code).toBe('insecure_relay');
+			}
+		}
+		expect(mockParseDeepLink).not.toHaveBeenCalled();
+	});
+
 	it('refuses if Rust parseDeepLink disagrees with validated client_id, relay, cpk, epk, or approval_format', async () => {
 		const url =
 			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
@@ -175,6 +199,9 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		for (const badDetails of [
 			matchingRustDetails({ client_id: 'pubky.app' }),
 			matchingRustDetails({ relay: 'https://evil.example/inbox' }),
+			matchingRustDetails({ relay: 'https://:443' }),
+			matchingRustDetails({ relay: 'https://127.0.0.1/inbox' }),
+			matchingRustDetails({ relay: 'https://localhost/inbox' }),
 			matchingRustDetails({ client_public_key: PUBKY }),
 			matchingRustDetails({ ephemeral_public_key: 'different-epk' }),
 			matchingRustDetails({ approval_format: 'bare_grant' }),

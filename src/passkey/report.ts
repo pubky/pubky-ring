@@ -2,8 +2,10 @@ import { Buffer } from 'buffer';
 import { sha256 } from '@noble/hashes/sha2';
 import { base64UrlDecode, base64UrlEncode, decodeEnvelope, hasEnvelopeBase64Prefix } from './envelope';
 import { cancelPasskeyRequest, sealPasskeyReport } from './native';
-import { parsePubkyAuthLink } from './policy';
+import { isAllowedRelayUrl, parsePubkyAuthLink } from './policy';
 import type { PasskeyRequestError } from './request';
+
+export { isAllowedRelayUrl };
 
 /**
  * Encrypted refusal reports. WebAuthn gives the page only NotAllowedError (Safari) or
@@ -34,78 +36,10 @@ export interface RefusalReportTarget {
 
 export type SealRefusalReportFn = typeof sealPasskeyReport;
 
-const DNS_HOST = /^[a-z0-9.-]+$/;
-const NUMERIC_LABEL = /^(?:[0-9]+|0x[0-9a-f]+)$/;
-
-const hasControlOrSpace = (value: string): boolean => {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x20 || code >= 0x7f) return true;
-	}
-	return false;
-};
-
 export const reportChannel = (nonce: Uint8Array): string =>
 	base64UrlEncode(
 		sha256(Buffer.concat([Buffer.from(`${REPORT_DOMAIN}/channel`, 'utf8'), Buffer.from(nonce)])),
 	);
-
-/**
- * Rejects non-https relays, queries/fragments, userinfo, localhost, and IP-literal hosts
- * (IPv4 dotted-quad, numeric/hex/octal shorthands, and IPv6 literals).
- */
-export const isAllowedRelayUrl = (relay: string): boolean => {
-	if (!relay || relay.includes('?') || relay.includes('#') || hasControlOrSpace(relay)) {
-		return false;
-	}
-	const schemeIdx = relay.indexOf('://');
-	if (schemeIdx === -1 || relay.slice(0, schemeIdx).toLowerCase() !== 'https') {
-		return false;
-	}
-	const afterScheme = relay.slice(schemeIdx + 3);
-	const slashIdx = afterScheme.indexOf('/');
-	const authority = slashIdx === -1 ? afterScheme : afterScheme.slice(0, slashIdx);
-	if (!authority || authority.includes('@')) {
-		return false;
-	}
-	// Check the raw host (before JS URL normalises IPv4 numeric/octal/hex shorthands).
-	const rawHost = authority.split(':')[0].toLowerCase();
-	if (authority.includes('[') || authority.includes(']') || (authority.match(/:/g)?.length ?? 0) > 1) {
-		return false;
-	}
-	let parsed: URL;
-	try {
-		parsed = new URL(relay);
-	} catch {
-		return false;
-	}
-	if (
-		parsed.protocol !== 'https:' ||
-		parsed.username !== '' ||
-		parsed.password !== '' ||
-		parsed.search !== '' ||
-		parsed.hash !== ''
-	) {
-		return false;
-	}
-	const checkHost = (candidate: string): boolean => {
-		const host = candidate.toLowerCase();
-		if (!host || host.includes(':') || host.includes('[') || host.includes(']') || !DNS_HOST.test(host)) {
-			return false;
-		}
-		if (host.startsWith('.') || host.startsWith('-') || host.endsWith('-')) return false;
-		const trimmed = host.endsWith('.') ? host.slice(0, -1) : host;
-		if (!trimmed || trimmed.endsWith('.') || trimmed.includes('..')) return false;
-		if (trimmed === 'localhost' || trimmed.endsWith('.localhost')) return false;
-		const labels = trimmed.split('.');
-		const last = labels[labels.length - 1];
-		if (!last || NUMERIC_LABEL.test(last) || labels.every(label => NUMERIC_LABEL.test(label))) {
-			return false;
-		}
-		return true;
-	};
-	return checkHost(rawHost) && checkHost(parsed.hostname);
-};
 
 /**
  * Extracts the validated relay channel URL and recipient X25519 `epk` from a base64url envelope.

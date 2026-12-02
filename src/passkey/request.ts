@@ -13,8 +13,8 @@ import type { ConfirmAuthPayload } from '../sheets/types';
 import { base64UrlDecode, hasEnvelopeBase64Prefix, PubkyEnvelope } from './envelope';
 import {
 	canonicaliseRelay,
+	isAllowedRelayUrl,
 	isClientIdAllowed,
-	isHttpsRelay,
 	PasskeyRejectReason,
 	PubkyAuthLinkFields,
 	validatePasskeyRequest,
@@ -81,8 +81,12 @@ const matchesValidatedLink = (
 	if (!isClientIdAllowed({ clientId: details.client_id, rpId })) return false;
 	if (!details.client_public_key || details.client_public_key !== link.clientPublicKey) return false;
 	if (!details.ephemeral_public_key || details.ephemeral_public_key !== link.ephemeralPublicKey) return false;
-	if (!details.relay || !isHttpsRelay(details.relay)) return false;
-	if (!link.relay || canonicaliseRelay(details.relay) !== canonicaliseRelay(link.relay)) return false;
+	if (!details.relay || !isAllowedRelayUrl(details.relay)) return false;
+	const canonicalDetailsRelay = canonicaliseRelay(details.relay);
+	const canonicalLinkRelay = link.relay ? canonicaliseRelay(link.relay) : null;
+	if (!canonicalDetailsRelay || !canonicalLinkRelay || canonicalDetailsRelay !== canonicalLinkRelay) {
+		return false;
+	}
 	return true;
 };
 

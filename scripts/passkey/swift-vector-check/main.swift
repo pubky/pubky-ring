@@ -112,6 +112,15 @@ let canonicalRelayLink = PasskeyPolicy.Link(
   ephemeralPublicKey: validLink.ephemeralPublicKey, clientPublicKey: validLink.clientPublicKey,
   hasSecret: false, expectedSigner: nil)
 check("verifyParsedDeepLink canonicalises relay scheme/host/:443", PasskeyPolicy.verifyParsedDeepLink(json: matchingRustJson, expected: canonicalRelayLink, rpId: rpId) != nil)
+let hostlessRelayLink = PasskeyPolicy.Link(
+  route: validLink.route, capabilities: validLink.capabilities, clientId: validLink.clientId,
+  relay: "https://:443", approvalFormat: validLink.approvalFormat,
+  ephemeralPublicKey: validLink.ephemeralPublicKey, clientPublicKey: validLink.clientPublicKey,
+  hasSecret: false, expectedSigner: nil)
+let hostlessRelayJson = matchingRustJson.replacingOccurrences(of: "https://httprelay.staging.pubky.app/inbox", with: "https://:443")
+check("verifyParsedDeepLink rejects host-less https://:443 even if both sides match (H049/H044)", PasskeyPolicy.verifyParsedDeepLink(json: hostlessRelayJson, expected: hostlessRelayLink, rpId: rpId) == nil)
+check("canonicaliseRelay rejects host-less https://:443", PasskeyPolicy.canonicaliseRelay("https://:443") == nil)
+check("isAllowedRelayURL rejects host-less and invalid ports", !PasskeyPolicy.isAllowedRelayURL("https://:443") && !PasskeyPolicy.isAllowedRelayURL("https://:443/inbox") && !PasskeyPolicy.isAllowedRelayURL("https://relay.example:/inbox") && !PasskeyPolicy.isAllowedRelayURL("https://relay.example:65536/inbox"))
 check("isValidExpectedSigner accepts canonical z32", PasskeyPolicy.isValidExpectedSigner("o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo"))
 check("isValidExpectedSigner rejects invalid z32", !PasskeyPolicy.isValidExpectedSigner("not-a-pubky"))
 

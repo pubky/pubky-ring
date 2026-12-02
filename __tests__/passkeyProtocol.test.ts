@@ -8,6 +8,8 @@ import {
 	hasEnvelopeMagic,
 } from '../src/passkey/envelope';
 import {
+	canonicaliseRelay,
+	isAllowedRelayUrl,
 	isClientIdAllowed,
 	parsePubkyAuthLink,
 	validatePasskeyRequest,
@@ -159,11 +161,43 @@ describe('validatePasskeyRequest', () => {
 		['unsupported_link', envelopeFor(linkFor({ epk: undefined }))],
 		['unsupported_link', envelopeFor(`${linkFor()}&secret=abc`)],
 		['insecure_relay', envelopeFor(linkFor({ relay: 'http://httprelay.pubky.app/inbox' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://:443' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://:443/inbox' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://relay.example:/inbox' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://relay.example:0/inbox' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://relay.example:65536/inbox' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://127.0.0.1/inbox' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://localhost/inbox' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://user@relay.example/inbox' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://relay.example/inbox?x=1' }))],
+		['insecure_relay', envelopeFor(linkFor({ relay: 'https://[::1]/inbox' }))],
 		['client_id_mismatch', envelopeFor(linkFor({ cid: 'pubky.app' }))],
 		['client_id_mismatch', envelopeFor(linkFor({ cid: undefined }))],
 		['malformed', new Uint8Array([1, 2, 3])],
 	])('rejects %s', (reason, bytes) => {
 		expect(validate(bytes)).toEqual({ ok: false, reason });
+	});
+
+	it('rejects host-less authorities and invalid ports in isAllowedRelayUrl and canonicaliseRelay (H049/H044)', () => {
+		expect(isAllowedRelayUrl('https://httprelay.staging.pubky.app:443/inbox')).toBe(true);
+		expect(canonicaliseRelay('HTTPS://HTTPRELAY.STAGING.PUBKY.APP:443/inbox')).toBe(
+			'https://httprelay.staging.pubky.app/inbox',
+		);
+		for (const bad of [
+			'https://:443',
+			'https://:443/inbox',
+			'https://relay.example:/inbox',
+			'https://relay.example:0/inbox',
+			'https://relay.example:65536/inbox',
+			'https://127.0.0.1/inbox',
+			'https://localhost/inbox',
+			'https://user@relay.example/inbox',
+			'https://relay.example/inbox?x=1',
+			'https://[::1]/inbox',
+		]) {
+			expect(isAllowedRelayUrl(bad)).toBe(false);
+			expect(canonicaliseRelay(bad)).toBeNull();
+		}
 	});
 
 	it('rejects a browser origin that does not match the rpId', () => {

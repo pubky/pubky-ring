@@ -46,7 +46,7 @@ enum PasskeyMailbox {
     guard let (data, response) = try? await URLSession.shared.data(for: request),
       (response as? HTTPURLResponse)?.statusCode == 200,
       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let relay = json["mailboxRelay"] as? String, relay.lowercased().hasPrefix("https://")
+      let relay = json["mailboxRelay"] as? String, PasskeyPolicy.isAllowedRelayURL(relay)
     else { return defaultRelay }
     return relay
   }

@@ -545,6 +545,55 @@ const linkParsing = [
 		parse: baseParsed({ relay: 'https:///inbox' }),
 		validate: 'insecure_relay',
 	},
+	{
+		name: 'reject_relay_hostless_port',
+		rpId: RP_ID,
+		url: buildUrl(basePairs({ relay: encodeURIComponent('https://:443') })),
+		parse: baseParsed({ relay: 'https://:443' }),
+		validate: 'insecure_relay',
+	},
+	{
+		name: 'reject_relay_hostless_port_with_path',
+		rpId: RP_ID,
+		url: buildUrl(basePairs({ relay: encodeURIComponent('https://:443/inbox') })),
+		parse: baseParsed({ relay: 'https://:443/inbox' }),
+		validate: 'insecure_relay',
+	},
+	{
+		name: 'reject_relay_empty_port',
+		rpId: RP_ID,
+		url: buildUrl(basePairs({ relay: encodeURIComponent('https://relay.example:/inbox') })),
+		parse: baseParsed({ relay: 'https://relay.example:/inbox' }),
+		validate: 'insecure_relay',
+	},
+	{
+		name: 'reject_relay_userinfo',
+		rpId: RP_ID,
+		url: buildUrl(basePairs({ relay: encodeURIComponent('https://user@relay.example/inbox') })),
+		parse: baseParsed({ relay: 'https://user@relay.example/inbox' }),
+		validate: 'insecure_relay',
+	},
+	{
+		name: 'reject_relay_ipv4_literal',
+		rpId: RP_ID,
+		url: buildUrl(basePairs({ relay: encodeURIComponent('https://127.0.0.1/inbox') })),
+		parse: baseParsed({ relay: 'https://127.0.0.1/inbox' }),
+		validate: 'insecure_relay',
+	},
+	{
+		name: 'reject_relay_localhost',
+		rpId: RP_ID,
+		url: buildUrl(basePairs({ relay: encodeURIComponent('https://localhost/inbox') })),
+		parse: baseParsed({ relay: 'https://localhost/inbox' }),
+		validate: 'insecure_relay',
+	},
+	{
+		name: 'reject_relay_with_query',
+		rpId: RP_ID,
+		url: buildUrl(basePairs({ relay: encodeURIComponent('https://relay.example/inbox?x=1') })),
+		parse: baseParsed({ relay: 'https://relay.example/inbox?x=1' }),
+		validate: 'insecure_relay',
+	},
 
 	// Expected signer (spk) validation: must be canonical 52-char z32 ending in y or o
 	{

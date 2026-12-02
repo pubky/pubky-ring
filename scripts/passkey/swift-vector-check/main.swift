@@ -397,6 +397,10 @@ check("isValidAdoptedSecretKey accepts matching lowercase secret", PasskeyShared
 check("isValidAdoptedSecretKey rejects uppercase hex (parity with sharedPubky.ts)", !PasskeyShared.isValidAdoptedSecretKey(rfc8032Secret.uppercased(), expectedPubky: rfc8032Pubky))
 check("isValidAdoptedSecretKey rejects secret for a different pubky", !PasskeyShared.isValidAdoptedSecretKey(rfc8032Secret, expectedPubky: "o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo"))
 check("isValidAdoptedSecretKey rejects malformed secret", !PasskeyShared.isValidAdoptedSecretKey("not-a-secret", expectedPubky: rfc8032Pubky))
+check("isValidOwnedSecretKey accepts matching lowercase secret", PasskeyShared.isValidOwnedSecretKey(rfc8032Secret, expectedPubky: rfc8032Pubky))
+check("isValidOwnedSecretKey accepts matching uppercase hex", PasskeyShared.isValidOwnedSecretKey(rfc8032Secret.uppercased(), expectedPubky: rfc8032Pubky))
+check("isValidOwnedSecretKey rejects secret for a different pubky", !PasskeyShared.isValidOwnedSecretKey(rfc8032Secret, expectedPubky: "o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo"))
+check("isValidOwnedSecretKey rejects legacy JSON", !PasskeyShared.isValidOwnedSecretKey("{\"secretKey\":\"\(rfc8032Secret)\"}", expectedPubky: rfc8032Pubky))
 
 // L3: Atomic nonce check-and-insert (tryConsume), replay rejection, expiry pruning, release
 let nonceSuiteName = "passkey.vectorcheck.\(UUID().uuidString)"
@@ -427,6 +431,27 @@ let afterExpiry = PasskeyShared.registeredRpIds(now: baseNow + PasskeyShared.reg
 check("registered rpIds expire after 90 days", afterExpiry.isEmpty)
 rpDefaults.set([testPubky: ["legacy.example"]], forKey: PasskeyShared.registeredRpIdsKey)
 check("registered rpIds reads legacy array entries", PasskeyShared.registeredRpIds(now: baseNow, defaults: rpDefaults)[testPubky] == ["legacy.example"])
+
+// H063: Pruning registeredRpIds on identity delete and wipe keeps 20-cap + 90-day expiry intact
+let secondPubky = "47pjoycnsrfmxikm95jh13y88e8qnhzu5kungjpxyepgt7a8krpy"
+PasskeyShared.clearRegisteredRpIds(defaults: rpDefaults)
+let pruneT0 = baseNow
+let pruneT1 = baseNow + PasskeyShared.registeredRpIdLifetimeSeconds - 10
+let pruneT2 = baseNow + PasskeyShared.registeredRpIdLifetimeSeconds + 10
+PasskeyShared.addRegisteredRpId("old.example", pubky: secondPubky, now: pruneT0, defaults: rpDefaults)
+PasskeyShared.addRegisteredRpId("one.example", pubky: testPubky, now: pruneT1, defaults: rpDefaults)
+PasskeyShared.addRegisteredRpId("two.example", pubky: secondPubky, now: pruneT1, defaults: rpDefaults)
+check("before prune secondPubky holds both old and recent rpIds", PasskeyShared.registeredRpIds(now: pruneT1, defaults: rpDefaults)[secondPubky] == ["old.example", "two.example"])
+PasskeyShared.removeRegisteredRpIds(forPubky: "pk:\(testPubky)", now: pruneT2, defaults: rpDefaults)
+let afterPrune = PasskeyShared.registeredRpIds(now: pruneT2, defaults: rpDefaults)
+check("removeRegisteredRpIds drops deleted pubky (with pk: prefix)", afterPrune[testPubky] == nil)
+check("removeRegisteredRpIds preserves other pubkys and enforces 90-day expiry", afterPrune[secondPubky] == ["two.example"])
+// Preserve replay nonces when clearing all registeredRpIds on wipe.
+let wipeNonce = Data(repeating: 0x99, count: 16)
+_ = PasskeyNonceCache.tryConsume(wipeNonce, until: 3000, now: 2900, defaults: rpDefaults)
+PasskeyShared.clearRegisteredRpIds(defaults: rpDefaults)
+check("clearRegisteredRpIds removes all entries", PasskeyShared.registeredRpIds(now: pruneT2 + 1, defaults: rpDefaults).isEmpty)
+check("clearRegisteredRpIds keeps replay nonce denylist intact", PasskeyNonceCache.has(wipeNonce, now: 2900, defaults: rpDefaults))
 rpDefaults.removePersistentDomain(forName: rpSuiteName)
 
 print(failures == 0 ? "all checks passed" : "\(failures) checks failed")

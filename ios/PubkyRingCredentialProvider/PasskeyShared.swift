@@ -101,6 +101,17 @@ enum PasskeyShared {
     return derivePubky(fromSecretKeyHex: value) == expectedPubky
   }
 
+  /// Confirms a Ring-owned signing secret is valid 64-char hex and derives `expectedPubky`.
+  /// Prevents the extension from signing with a mismatched or stale keychain item.
+  static func isValidOwnedSecretKey(_ value: String, expectedPubky: String) -> Bool {
+    guard isValidSecretKey(value) else { return false }
+    return derivePubky(fromSecretKeyHex: value) == expectedPubky
+  }
+
+  static func canonicalPubky(_ pubky: String) -> String {
+    pubky.hasPrefix("pk:") ? String(pubky.dropFirst(3)) : pubky
+  }
+
   /// Cross-app group shared with Bitkit (see SharedPubky.m).
   static var sharedKeychainGroup: String { "\(appIdentifierPrefix)pubky.shared" }
 
@@ -152,10 +163,11 @@ enum PasskeyShared {
     now: TimeInterval = Date().timeIntervalSince1970,
     defaults: UserDefaults? = PasskeyShared.defaults
   ) {
+    let canonical = canonicalPubky(pubky)
     let trimmed = rpId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard !trimmed.isEmpty, trimmed.count <= 253 else { return }
+    guard !canonical.isEmpty, !trimmed.isEmpty, trimmed.count <= 253 else { return }
     var all = registeredRpIdEntries(now: now, defaults: defaults)
-    var perPubky = all[pubky] ?? [:]
+    var perPubky = all[canonical] ?? [:]
     perPubky[trimmed] = now
     if perPubky.count > maxRegisteredRpIdsPerPubky {
       let kept = perPubky.sorted { lhs, rhs in
@@ -164,8 +176,33 @@ enum PasskeyShared {
       }.prefix(maxRegisteredRpIdsPerPubky)
       perPubky = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
     }
-    all[pubky] = perPubky
+    all[canonical] = perPubky
     defaults?.set(all, forKey: registeredRpIdsKey)
+  }
+
+  /// Prunes all registered rpIds for a deleted identity whilst preserving valid entries
+  /// (20-rpId cap and 90-day expiry) for every remaining identity.
+  static func removeRegisteredRpIds(
+    forPubky pubky: String,
+    now: TimeInterval = Date().timeIntervalSince1970,
+    defaults: UserDefaults? = PasskeyShared.defaults
+  ) {
+    let canonical = canonicalPubky(pubky)
+    guard !canonical.isEmpty else { return }
+    var all = registeredRpIdEntries(now: now, defaults: defaults)
+    all.removeValue(forKey: pubky)
+    all.removeValue(forKey: canonical)
+    all.removeValue(forKey: "pk:\(canonical)")
+    if all.isEmpty {
+      defaults?.removeObject(forKey: registeredRpIdsKey)
+    } else {
+      defaults?.set(all, forKey: registeredRpIdsKey)
+    }
+  }
+
+  /// Clears all per-identity registered rpIds on wipe whilst leaving replay nonces intact.
+  static func clearRegisteredRpIds(defaults: UserDefaults? = PasskeyShared.defaults) {
+    defaults?.removeObject(forKey: registeredRpIdsKey)
   }
 
   private static func registeredRpIdEntries(

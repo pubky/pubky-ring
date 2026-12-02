@@ -1,6 +1,7 @@
 package to.pubkyring.passkey
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -29,18 +30,18 @@ private const val KEY_PUBKY_PREFIX = "pubky:"
 private const val ACTION_CONSENT_PREFIX = "to.pubkyring.passkey.CONSENT."
 
 /**
- * Offers one passkey entry per pubky, but only for WebAuthn get() requests whose challenge
- * is a Pubky envelope. Everything else (ordinary passkeys, passwords, registration) gets an
- * empty response, so Ring never appears for sites that are not asking for a Pubky sign-in.
+ * Synchronised store for per-identity PendingIntent request codes, shared between
+ * `RingCredentialProviderService` and `PubkyPasskeyModule` so identity deletion and wipe
+ * prune request-code state cleanly across all Android API levels.
  */
-@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-class RingCredentialProviderService : CredentialProviderService() {
-  private val requestCodeLock = Any()
+internal object PasskeyRequestCodeStore {
+  private val lock = Any()
 
-  private fun requestCodeFor(pubky: String): Int =
-      synchronized(requestCodeLock) {
-        val prefs = getSharedPreferences(REQUEST_CODES_PREFS, MODE_PRIVATE)
-        val key = "$KEY_PUBKY_PREFIX$pubky"
+  fun requestCodeFor(context: Context, pubky: String): Int =
+      synchronized(lock) {
+        val prefs = context.getSharedPreferences(REQUEST_CODES_PREFS, Context.MODE_PRIVATE)
+        val canonical = PasskeySnapshotStore.canonicalPubky(pubky)
+        val key = "$KEY_PUBKY_PREFIX$canonical"
         val existing = prefs.getInt(key, 0)
         if (existing > 0) return existing
         val next = prefs.getInt(KEY_NEXT_CODE, 1).coerceAtLeast(1)
@@ -48,6 +49,36 @@ class RingCredentialProviderService : CredentialProviderService() {
         prefs.edit().putInt(key, next).putInt(KEY_NEXT_CODE, nextStored).apply()
         next
       }
+
+  fun remove(context: Context, pubky: String) {
+    val canonical = PasskeySnapshotStore.canonicalPubky(pubky)
+    if (canonical.isEmpty()) return
+    synchronized(lock) {
+      val prefs = context.getSharedPreferences(REQUEST_CODES_PREFS, Context.MODE_PRIVATE)
+      prefs
+          .edit()
+          .remove("$KEY_PUBKY_PREFIX$canonical")
+          .remove("$KEY_PUBKY_PREFIX$pubky")
+          .remove("${KEY_PUBKY_PREFIX}pk:$canonical")
+          .apply()
+    }
+  }
+
+  fun clear(context: Context) {
+    synchronized(lock) {
+      context.getSharedPreferences(REQUEST_CODES_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+  }
+}
+
+/**
+ * Offers one passkey entry per pubky, but only for WebAuthn get() requests whose challenge
+ * is a Pubky envelope. Everything else (ordinary passkeys, passwords, registration) gets an
+ * empty response, so Ring never appears for sites that are not asking for a Pubky sign-in.
+ */
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+class RingCredentialProviderService : CredentialProviderService() {
+  private fun requestCodeFor(pubky: String): Int = PasskeyRequestCodeStore.requestCodeFor(this, pubky)
 
   override fun onBeginGetCredentialRequest(
       request: BeginGetCredentialRequest,

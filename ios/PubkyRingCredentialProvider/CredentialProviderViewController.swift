@@ -339,6 +339,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
   private func approveRegistration() {
     guard let registration = pendingRegistration, model.phase == .registering, !isFinished else { return }
+    // Re-check the latest snapshot before creating ceremony keys or writing registeredRpIds
+    // so a concurrently deleted or wiped identity cannot repopulate passkey state.
+    guard PasskeySnapshot.load()?.identity(for: registration.pubky) != nil else {
+      isFinished = true
+      extensionContext.cancelRequest(withError: ASExtensionError(.failed))
+      return
+    }
     model.phase = .authorising
     let credentialId = PasskeyShared.credentialId(rpId: registration.rpId, pubky: registration.pubky)
     do {
@@ -347,11 +354,23 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         rpId: registration.rpId, userVerified: false,
         attestedCredentialData: WebAuthnEncoding.attestedCredentialData(
           credentialId: credentialId, publicKey: key.publicKey))
+      guard PasskeySnapshot.load()?.identity(for: registration.pubky) != nil else {
+        isFinished = true
+        extensionContext.cancelRequest(withError: ASExtensionError(.failed))
+        return
+      }
       PasskeyShared.addRegisteredRpId(registration.rpId, pubky: registration.pubky)
       let stored = ASPasskeyCredentialIdentity(
         relyingPartyIdentifier: registration.rpId, userName: registration.userName, credentialID: credentialId,
         userHandle: registration.userHandle, recordIdentifier: registration.pubky)
       Task { @MainActor in
+        guard PasskeySnapshot.load()?.identity(for: registration.pubky) != nil else {
+          PasskeyShared.removeRegisteredRpIds(forPubky: registration.pubky)
+          guard !isFinished else { return }
+          isFinished = true
+          extensionContext.cancelRequest(withError: ASExtensionError(.failed))
+          return
+        }
         try? await ASCredentialIdentityStore.shared.saveCredentialIdentities([stored])
         guard !isFinished else { return }
         isFinished = true

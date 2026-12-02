@@ -49,6 +49,8 @@ jest.mock('../src/utils/store-helpers', () => ({
 }));
 jest.mock('../src/utils/sharedPubky', () => ({ publishOwnedPubky: jest.fn() }));
 jest.mock('../src/utils/keychain', () => ({
+	getKeychainWipeEpoch: jest.fn(() => 0),
+	isKeychainWipeActiveOrCompleted: jest.fn(() => false),
 	getPubkySigningSecret: jest.fn(async () => {
 		const { ok: resultOk } = require('@synonymdev/result');
 		return resultOk('identity-secret');

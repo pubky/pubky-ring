@@ -54,6 +54,8 @@ jest.mock('../src/utils/pubky.ts', () => ({
 
 jest.mock('../src/utils/keychain.ts', () => ({
 	__esModule: true,
+	getKeychainWipeEpoch: jest.fn(() => 0),
+	isKeychainWipeActiveOrCompleted: jest.fn(() => false),
 	migrateAllPubkyKeychainEntries: jest.fn(async () => ({
 		migrated: 0,
 		alreadyMigrated: 0,

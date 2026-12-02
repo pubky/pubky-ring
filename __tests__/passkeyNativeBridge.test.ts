@@ -94,6 +94,8 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 			completeRequest: 3,
 			cancelRequest: 3,
 			sealRefusalReport: 4,
+			pruneIdentity: 1,
+			clearPasskeyState: 0,
 		};
 
 		expect(iosMethods).toEqual(expectedContract);
@@ -272,5 +274,29 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		});
 		expect(sealed).toBeNull();
 		expect(mockModule.sealRefusalReport).not.toHaveBeenCalled();
+	});
+
+	it('forwards prunePasskeyIdentity and clearPasskeyState to the native module and fails safely if absent', async () => {
+		const mockModule = {
+			pruneIdentity: jest.fn(async () => true),
+			clearPasskeyState: jest.fn(async () => true),
+		};
+		const { native } = loadNativeAndReport({
+			os: 'ios',
+			version: '17.4',
+			nativeModule: mockModule,
+		});
+		expect(await native.prunePasskeyIdentity('o1gg')).toBe(true);
+		expect(mockModule.pruneIdentity).toHaveBeenCalledWith('o1gg');
+		expect(await native.clearPasskeyState()).toBe(true);
+		expect(mockModule.clearPasskeyState).toHaveBeenCalledTimes(1);
+
+		const { native: missingNative } = loadNativeAndReport({
+			os: 'ios',
+			version: '17.4',
+			nativeModule: undefined,
+		});
+		expect(await missingNative.prunePasskeyIdentity('o1gg')).toBe(false);
+		expect(await missingNative.clearPasskeyState()).toBe(false);
 	});
 });

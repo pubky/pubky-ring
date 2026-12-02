@@ -10,6 +10,7 @@ import { err, ok, Result } from '@synonymdev/result';
 import { SHARED_PUBKY_SERVICE } from './constants';
 import { getAppIdentifierPrefix } from './appInfo';
 import { unpublishAllOwnedPubkys } from './sharedPubky';
+import { clearPasskeyState, prunePasskeyIdentity } from '../passkey/native';
 import type { IKeychainData, TPubkys } from '../types/pubky';
 import i18n from '../i18n';
 
@@ -55,6 +56,126 @@ type KeychainWriteOutcome =
 	| { status: 'error'; locked: boolean; message: string };
 
 const inFlightPubkyMigrations = new Map<string, Promise<PubkyMigrationResult>>();
+const pubkyLockTails = new Map<string, Promise<void>>();
+let keychainWipeEpoch = 0;
+let activePubkyOpCount = 0;
+let pendingWipeCount = 0;
+let wipeLockTail: Promise<void> = Promise.resolve();
+const idleWaiters: Array<() => void> = [];
+const wipeDoneWaiters: Array<() => void> = [];
+
+/** Monotonic counter incremented whenever `wipeKeychain()` completes its unpublish step. */
+export const getKeychainWipeEpoch = (): number => keychainWipeEpoch;
+
+/** True when a wipe is currently pending/running or has completed since `sinceEpoch`. */
+export const isKeychainWipeActiveOrCompleted = (sinceEpoch: number): boolean =>
+	pendingWipeCount > 0 || keychainWipeEpoch !== sinceEpoch;
+
+const waitForPendingWipes = async (): Promise<void> => {
+	while (pendingWipeCount > 0) {
+		await new Promise<void>(resolve => {
+			wipeDoneWaiters.push(resolve);
+		});
+	}
+};
+
+const notifyWipeDoneWaiters = (): void => {
+	if (pendingWipeCount > 0) return;
+	const waiters = wipeDoneWaiters.splice(0, wipeDoneWaiters.length);
+	for (const resolve of waiters) {
+		resolve();
+	}
+};
+
+const waitForActivePubkyOps = async (): Promise<void> => {
+	while (activePubkyOpCount > 0) {
+		await new Promise<void>(resolve => {
+			idleWaiters.push(resolve);
+		});
+	}
+};
+
+const notifyIdleWaiters = (): void => {
+	if (activePubkyOpCount > 0) return;
+	const waiters = idleWaiters.splice(0, idleWaiters.length);
+	for (const resolve of waiters) {
+		resolve();
+	}
+};
+
+/**
+ * Serialises lifecycle operations for a single pubky (migrate, save, read-with-migration,
+ * reset) and coordinates with `wipeKeychain()`:
+ * - Waits for any pending/active wipe before starting work.
+ * - Holds an exclusive FIFO lock per pubky so migrate, save, and reset cannot interleave.
+ * - Reports `wasWiped: true` when a wipe succeeded between invocation and lock acquisition
+ *   so stale pre-wipe operations abort without writing keys back.
+ */
+const withPubkyKeychainLock = <T>(
+	pubky: string,
+	fn: (context: { entryEpoch: number; wasWiped: boolean }) => Promise<T>,
+): Promise<T> => {
+	const entryEpoch = keychainWipeEpoch;
+	const prevTail = pubkyLockTails.get(pubky) ?? Promise.resolve();
+	let releaseLock!: () => void;
+	const currentLock = new Promise<void>(resolve => {
+		releaseLock = resolve;
+	});
+	const nextTail = prevTail.then(() => currentLock);
+	pubkyLockTails.set(pubky, nextTail);
+
+	const run = async (): Promise<T> => {
+		await prevTail;
+		try {
+			await waitForPendingWipes();
+			activePubkyOpCount += 1;
+			try {
+				return await fn({
+					entryEpoch,
+					wasWiped: keychainWipeEpoch !== entryEpoch,
+				});
+			} finally {
+				activePubkyOpCount -= 1;
+				notifyIdleWaiters();
+			}
+		} finally {
+			releaseLock();
+			if (pubkyLockTails.get(pubky) === nextTail) {
+				pubkyLockTails.delete(pubky);
+			}
+		}
+	};
+
+	return run();
+};
+
+/**
+ * Exclusive global barrier for `wipeKeychain()`: blocks new per-pubky operations from
+ * entering and drains every active per-pubky operation before unpublishing and wiping.
+ */
+const withGlobalWipeLock = <T>(fn: () => Promise<T>): Promise<T> => {
+	pendingWipeCount += 1;
+	const prevWipe = wipeLockTail;
+	let releaseWipe!: () => void;
+	const currentWipe = new Promise<void>(resolve => {
+		releaseWipe = resolve;
+	});
+	wipeLockTail = prevWipe.then(() => currentWipe);
+
+	const run = async (): Promise<T> => {
+		await prevWipe;
+		try {
+			await waitForActivePubkyOps();
+			return await fn();
+		} finally {
+			pendingWipeCount -= 1;
+			releaseWipe();
+			notifyWipeDoneWaiters();
+		}
+	};
+
+	return run();
+};
 
 export const getPubkySecretKeyName = (pubky: string): string => `${PUBKY_SECRET_KEY_PREFIX}:${pubky}`;
 
@@ -352,7 +473,16 @@ export const migratePubkyKeychainEntry = (pubky: string): Promise<PubkyMigration
 	if (pending) {
 		return pending;
 	}
-	const run = migratePubkyKeychainEntryOnce(pubky).finally(() => {
+	const run = withPubkyKeychainLock(pubky, async ({ wasWiped }) => {
+		if (wasWiped) {
+			return {
+				status: 'deferred' as const,
+				locked: false,
+				message: i18n.t('keychain.failedToGetValue'),
+			};
+		}
+		return migratePubkyKeychainEntryOnce(pubky);
+	}).finally(() => {
 		if (inFlightPubkyMigrations.get(pubky) === run) {
 			inFlightPubkyMigrations.delete(pubky);
 		}
@@ -401,7 +531,7 @@ export const migrateAllPubkyKeychainEntries = async (
  * Stores a pubky's signing secret and optional mnemonic in separate device-only keychain entries,
  * verifying each write by read-back before cleaning up any legacy entry.
  */
-export const savePubkySecrets = async ({
+export const savePubkySecrets = ({
 	pubky,
 	secretKey,
 	mnemonic = '',
@@ -411,142 +541,153 @@ export const savePubkySecrets = async ({
 	mnemonic?: string;
 }): Promise<Result<void>> => {
 	if (!secretKey) {
-		return err(i18n.t('keychain.failedToSetValue'));
+		return Promise.resolve(err(i18n.t('keychain.failedToSetValue')));
 	}
-	const pending = inFlightPubkyMigrations.get(pubky);
-	if (pending) {
-		await pending;
-	}
+	inFlightPubkyMigrations.delete(pubky);
+	return withPubkyKeychainLock(pubky, async ({ wasWiped }) => {
+		if (wasWiped) {
+			return err(i18n.t('keychain.failedToSetValue'));
+		}
 
-	const secretWrite = await writeAndVerifyKeychainValue({
-		key: getPubkySecretKeyName(pubky),
-		value: secretKey,
-		scope: 'passkey',
+		const secretWrite = await writeAndVerifyKeychainValue({
+			key: getPubkySecretKeyName(pubky),
+			value: secretKey,
+			scope: 'passkey',
+		});
+		if (secretWrite.status === 'error') {
+			return err(secretWrite.message);
+		}
+
+		if (mnemonic.length > 0) {
+			const mnemonicWrite = await writeAndVerifyKeychainValue({
+				key: getPubkyMnemonicKeyName(pubky),
+				value: mnemonic,
+				scope: 'private',
+			});
+			if (mnemonicWrite.status === 'error') {
+				return err(mnemonicWrite.message);
+			}
+		} else {
+			const clearMnemonicRes = await resetKeychainValue({
+				key: getPubkyMnemonicKeyName(pubky),
+				scope: 'private',
+			});
+			if (clearMnemonicRes.isErr()) {
+				return err(clearMnemonicRes.error);
+			}
+		}
+
+		await resetKeychainValue({ key: pubky, scope: 'private' });
+		return ok(undefined);
 	});
-	if (secretWrite.status === 'error') {
-		return err(secretWrite.message);
-	}
-
-	if (mnemonic.length > 0) {
-		const mnemonicWrite = await writeAndVerifyKeychainValue({
-			key: getPubkyMnemonicKeyName(pubky),
-			value: mnemonic,
-			scope: 'private',
-		});
-		if (mnemonicWrite.status === 'error') {
-			return err(mnemonicWrite.message);
-		}
-	} else {
-		const clearMnemonicRes = await resetKeychainValue({
-			key: getPubkyMnemonicKeyName(pubky),
-			scope: 'private',
-		});
-		if (clearMnemonicRes.isErr()) {
-			return err(clearMnemonicRes.error);
-		}
-	}
-
-	await resetKeychainValue({ key: pubky, scope: 'private' });
-	return ok(undefined);
 };
 
 /**
  * Reads only the signing secret key for a Ring-owned pubky without touching its mnemonic entry.
  * Transparently migrates legacy pre-split entries on demand.
  */
-export const getPubkySigningSecret = async (pubky: string): Promise<Result<string>> => {
-	const secretKeyName = getPubkySecretKeyName(pubky);
-	const secret = await readKeychainEntry({ key: secretKeyName, scope: 'passkey' });
-	if (secret.status === 'found') {
-		return ok(secret.value);
-	}
-	if (secret.status === 'error') {
-		return err(i18n.t('keychain.failedToGetValue'));
-	}
-
-	const migration = await migratePubkyKeychainEntry(pubky);
-	if (migration.status === 'migrated') {
-		return ok(migration.data.secretKey);
-	}
-	if (migration.status === 'already_migrated') {
-		const retry = await readKeychainEntry({ key: secretKeyName, scope: 'passkey' });
-		if (retry.status === 'found') {
-			return ok(retry.value);
+export const getPubkySigningSecret = (pubky: string): Promise<Result<string>> =>
+	withPubkyKeychainLock(pubky, async ({ wasWiped }) => {
+		if (wasWiped) {
+			return err(i18n.t('pubkyErrors.secretKeyNotFoundInKeychain'));
 		}
-		if (retry.status === 'error') {
+		const secretKeyName = getPubkySecretKeyName(pubky);
+		const secret = await readKeychainEntry({ key: secretKeyName, scope: 'passkey' });
+		if (secret.status === 'found') {
+			return ok(secret.value);
+		}
+		if (secret.status === 'error') {
 			return err(i18n.t('keychain.failedToGetValue'));
 		}
-		return err(i18n.t('pubkyErrors.secretKeyNotFoundInKeychain'));
-	}
-	return err(migration.message);
-};
+
+		const migration = await migratePubkyKeychainEntryOnce(pubky);
+		if (migration.status === 'migrated') {
+			return ok(migration.data.secretKey);
+		}
+		if (migration.status === 'already_migrated') {
+			const retry = await readKeychainEntry({ key: secretKeyName, scope: 'passkey' });
+			if (retry.status === 'found') {
+				return ok(retry.value);
+			}
+			if (retry.status === 'error') {
+				return err(i18n.t('keychain.failedToGetValue'));
+			}
+			return err(i18n.t('pubkyErrors.secretKeyNotFoundInKeychain'));
+		}
+		return err(migration.message);
+	});
 
 /**
  * Reads both the signing secret key and optional mnemonic for explicit backup/export flows.
  * Transparently finishes any pending or partial legacy migration so a mnemonic stored in an
  * intact legacy record is never missed after a mid-migration crash.
  */
-export const getPubkyKeychainData = async (pubky: string): Promise<Result<IKeychainData>> => {
-	const secretKeyName = getPubkySecretKeyName(pubky);
-	const mnemonicKeyName = getPubkyMnemonicKeyName(pubky);
-
-	const [secret, mnemonic] = await Promise.all([
-		readKeychainEntry({ key: secretKeyName, scope: 'passkey' }),
-		readKeychainEntry({ key: mnemonicKeyName, scope: 'private' }),
-	]);
-	if (secret.status === 'error' || mnemonic.status === 'error') {
-		return err(i18n.t('keychain.failedToGetValue'));
-	}
-	if (secret.status === 'found' && mnemonic.status === 'found') {
-		return ok({ secretKey: secret.value, mnemonic: mnemonic.value });
-	}
-
-	const migration = await migratePubkyKeychainEntry(pubky);
-	if (migration.status === 'migrated') {
-		return ok(migration.data);
-	}
-	if (migration.status === 'deferred' || migration.status === 'failed') {
-		return err(migration.message);
-	}
-
-	// Legacy entry is absent; re-read any missing entry once in case a concurrent migration just finished.
-	let resolvedSecret = secret.status === 'found' ? secret.value : undefined;
-	if (!resolvedSecret) {
-		const secretRetry = await readKeychainEntry({ key: secretKeyName, scope: 'passkey' });
-		if (secretRetry.status === 'error') {
-			return err(i18n.t('keychain.failedToGetValue'));
-		}
-		if (secretRetry.status !== 'found') {
+export const getPubkyKeychainData = (pubky: string): Promise<Result<IKeychainData>> =>
+	withPubkyKeychainLock(pubky, async ({ wasWiped }) => {
+		if (wasWiped) {
 			return err(i18n.t('pubkyErrors.secretKeyNotFoundInKeychain'));
 		}
-		resolvedSecret = secretRetry.value;
-	}
+		const secretKeyName = getPubkySecretKeyName(pubky);
+		const mnemonicKeyName = getPubkyMnemonicKeyName(pubky);
 
-	const mnemonicRetry = await readKeychainEntry({ key: mnemonicKeyName, scope: 'private' });
-	if (mnemonicRetry.status === 'error') {
-		return err(i18n.t('keychain.failedToGetValue'));
-	}
-	return ok({
-		secretKey: resolvedSecret,
-		mnemonic: mnemonicRetry.status === 'found' ? mnemonicRetry.value : '',
+		const [secret, mnemonic] = await Promise.all([
+			readKeychainEntry({ key: secretKeyName, scope: 'passkey' }),
+			readKeychainEntry({ key: mnemonicKeyName, scope: 'private' }),
+		]);
+		if (secret.status === 'error' || mnemonic.status === 'error') {
+			return err(i18n.t('keychain.failedToGetValue'));
+		}
+		if (secret.status === 'found' && mnemonic.status === 'found') {
+			return ok({ secretKey: secret.value, mnemonic: mnemonic.value });
+		}
+
+		const migration = await migratePubkyKeychainEntryOnce(pubky);
+		if (migration.status === 'migrated') {
+			return ok(migration.data);
+		}
+		if (migration.status === 'deferred' || migration.status === 'failed') {
+			return err(migration.message);
+		}
+
+		// Legacy entry is absent; re-read any missing entry once in case a concurrent migration just finished.
+		let resolvedSecret = secret.status === 'found' ? secret.value : undefined;
+		if (!resolvedSecret) {
+			const secretRetry = await readKeychainEntry({ key: secretKeyName, scope: 'passkey' });
+			if (secretRetry.status === 'error') {
+				return err(i18n.t('keychain.failedToGetValue'));
+			}
+			if (secretRetry.status !== 'found') {
+				return err(i18n.t('pubkyErrors.secretKeyNotFoundInKeychain'));
+			}
+			resolvedSecret = secretRetry.value;
+		}
+
+		const mnemonicRetry = await readKeychainEntry({ key: mnemonicKeyName, scope: 'private' });
+		if (mnemonicRetry.status === 'error') {
+			return err(i18n.t('keychain.failedToGetValue'));
+		}
+		return ok({
+			secretKey: resolvedSecret,
+			mnemonic: mnemonicRetry.status === 'found' ? mnemonicRetry.value : '',
+		});
 	});
-};
 
 /**
- * Removes all keychain entries for a pubky (split secret, split mnemonic, and any legacy record).
+ * Removes all keychain entries for a pubky (split secret, split mnemonic, and any legacy record)
+ * and prunes its per-identity native passkey state.
  */
-export const resetPubkyKeychainData = async (pubky: string): Promise<Result<boolean>> => {
-	const pending = inFlightPubkyMigrations.get(pubky);
-	if (pending) {
-		await pending;
-	}
-	const results = await Promise.all([
-		resetKeychainValue({ key: getPubkySecretKeyName(pubky), scope: 'passkey' }),
-		resetKeychainValue({ key: getPubkyMnemonicKeyName(pubky), scope: 'private' }),
-		resetKeychainValue({ key: pubky, scope: 'private' }),
-	]);
-	const error = results.find(result => result.isErr());
-	return error?.isErr() ? err(error.error) : ok(true);
+export const resetPubkyKeychainData = (pubky: string): Promise<Result<boolean>> => {
+	inFlightPubkyMigrations.delete(pubky);
+	return withPubkyKeychainLock(pubky, async () => {
+		const results = await Promise.all([
+			resetKeychainValue({ key: getPubkySecretKeyName(pubky), scope: 'passkey' }),
+			resetKeychainValue({ key: getPubkyMnemonicKeyName(pubky), scope: 'private' }),
+			resetKeychainValue({ key: pubky, scope: 'private' }),
+		]);
+		await prunePasskeyIdentity(pubky);
+		const error = results.find(result => result.isErr());
+		return error?.isErr() ? err(error.error) : ok(true);
+	});
 };
 
 export const setSessionSecret = async ({
@@ -617,33 +758,38 @@ export const resetPubkySessionSecrets = async ({
 };
 
 /**
- * Wipes all known device keychain data across both private and passkey access groups.
+ * Wipes all known device keychain data across both private and passkey access groups,
+ * draining any in-flight per-pubky operations first and clearing per-identity native passkey state.
  * The shared service is owned by every app that publishes to it, so only this app's records are removed.
  * They are removed first, so a failure leaves everything in place and the wipe can be retried.
  * @returns {Promise<Result<void>>}
  */
-export const wipeKeychain = async (): Promise<Result<void>> => {
-	const unpublishRes = await unpublishAllOwnedPubkys();
-	if (unpublishRes.isErr()) {
-		return unpublishRes;
-	}
-	const allServices = [...new Set(await getAllKeychainKeys())];
-	const results = await Promise.all(
-		allServices
-			.filter(key => key !== SHARED_PUBKY_SERVICE)
-			.flatMap(key => {
-				if (key.startsWith(`${PUBKY_SECRET_KEY_PREFIX}:`)) {
-					return [resetKeychainValue({ key, scope: 'passkey' })];
-				}
-				if (key === CEREMONY_KEY_SERVICE) {
-					return [
-						resetKeychainValue({ key, scope: 'passkey' }),
-						resetKeychainValue({ key, scope: 'private' }),
-					];
-				}
-				return [resetKeychainValue({ key, scope: 'private' })];
-			}),
-	);
-	const error = results.find(result => result.isErr());
-	return error?.isErr() ? err(error.error) : ok(undefined);
-};
+export const wipeKeychain = (): Promise<Result<void>> =>
+	withGlobalWipeLock(async () => {
+		const unpublishRes = await unpublishAllOwnedPubkys();
+		if (unpublishRes.isErr()) {
+			return unpublishRes;
+		}
+		keychainWipeEpoch += 1;
+		inFlightPubkyMigrations.clear();
+		const allServices = [...new Set(await getAllKeychainKeys())];
+		const results = await Promise.all(
+			allServices
+				.filter(key => key !== SHARED_PUBKY_SERVICE)
+				.flatMap(key => {
+					if (key.startsWith(`${PUBKY_SECRET_KEY_PREFIX}:`)) {
+						return [resetKeychainValue({ key, scope: 'passkey' })];
+					}
+					if (key === CEREMONY_KEY_SERVICE) {
+						return [
+							resetKeychainValue({ key, scope: 'passkey' }),
+							resetKeychainValue({ key, scope: 'private' }),
+						];
+					}
+					return [resetKeychainValue({ key, scope: 'private' })];
+				}),
+		);
+		await clearPasskeyState();
+		const error = results.find(result => result.isErr());
+		return error?.isErr() ? err(error.error) : ok(undefined);
+	});

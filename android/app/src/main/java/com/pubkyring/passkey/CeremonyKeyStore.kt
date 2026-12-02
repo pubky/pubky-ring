@@ -1,5 +1,6 @@
 package to.pubkyring.passkey
 
+import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -16,6 +17,9 @@ import java.security.spec.ECGenParameterSpec
 object CeremonyKeyStore {
   private const val PROVIDER = "AndroidKeyStore"
   private const val ALIAS_PREFIX = "pubky-passkey-"
+  private const val PREFS_NAME = "pubky_passkey_ceremony_aliases"
+  private const val PUBKY_PREFIX = "pubky:"
+  private val lock = Any()
 
   private fun alias(credentialId: ByteArray) = ALIAS_PREFIX + PubkyWebAuthn.encodeBase64Url(credentialId)
 
@@ -43,6 +47,31 @@ object CeremonyKeyStore {
           .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
           .setDigests(KeyProperties.DIGEST_SHA256)
 
+  private fun recordAlias(context: Context, pubky: String, alias: String) {
+    val canonical = PasskeySnapshotStore.canonicalPubky(pubky)
+    if (canonical.isEmpty()) return
+    synchronized(lock) {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val key = "$PUBKY_PREFIX$canonical"
+      val updated = (prefs.getStringSet(key, null) ?: emptySet()).toMutableSet()
+      if (updated.add(alias)) {
+        prefs.edit().putStringSet(key, updated).apply()
+      }
+    }
+  }
+
+  /** DER-encoded ECDSA P-256 signature over authenticatorData || clientDataHash. */
+  fun sign(
+      context: Context,
+      pubky: String,
+      credentialId: ByteArray,
+      authenticatorData: ByteArray,
+      clientDataHash: ByteArray,
+  ): ByteArray {
+    recordAlias(context, pubky, alias(credentialId))
+    return sign(credentialId, authenticatorData, clientDataHash)
+  }
+
   /** DER-encoded ECDSA P-256 signature over authenticatorData || clientDataHash. */
   fun sign(credentialId: ByteArray, authenticatorData: ByteArray, clientDataHash: ByteArray): ByteArray =
       Signature.getInstance("SHA256withECDSA").run {
@@ -51,4 +80,57 @@ object CeremonyKeyStore {
         update(clientDataHash)
         sign()
       }
+
+  /** Deletes all recorded and known-rpId ceremony keys associated with a deleted pubky. */
+  fun deleteForPubky(context: Context, pubky: String, knownRpIds: List<String> = emptyList()) {
+    val canonical = PasskeySnapshotStore.canonicalPubky(pubky)
+    if (canonical.isEmpty()) return
+    synchronized(lock) {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val key = "$PUBKY_PREFIX$canonical"
+      val aliasesToDelete = mutableSetOf<String>()
+      prefs.getStringSet(key, null)?.let { aliasesToDelete.addAll(it) }
+      for (rpId in knownRpIds) {
+        if (rpId.isNotEmpty()) {
+          aliasesToDelete.add(alias(PubkyWebAuthn.credentialId(rpId, canonical)))
+        }
+      }
+      if (aliasesToDelete.isNotEmpty()) {
+        try {
+          val keyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
+          for (entryAlias in aliasesToDelete) {
+            if (keyStore.containsAlias(entryAlias)) {
+              keyStore.deleteEntry(entryAlias)
+            }
+          }
+        } catch (_: Exception) {
+          // Best-effort cleanup of AndroidKeyStore entries.
+        }
+      }
+      prefs.edit().remove(key).apply()
+    }
+  }
+
+  /** Deletes every Ring passkey ceremony key from AndroidKeyStore on full wipe. */
+  fun deleteAll(context: Context) {
+    synchronized(lock) {
+      try {
+        val keyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
+        val aliases = keyStore.aliases()
+        val toDelete = mutableListOf<String>()
+        while (aliases.hasMoreElements()) {
+          val entryAlias = aliases.nextElement()
+          if (entryAlias.startsWith(ALIAS_PREFIX)) {
+            toDelete.add(entryAlias)
+          }
+        }
+        for (entryAlias in toDelete) {
+          keyStore.deleteEntry(entryAlias)
+        }
+      } catch (_: Exception) {
+        // Best-effort cleanup of AndroidKeyStore entries.
+      }
+      context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+  }
 }

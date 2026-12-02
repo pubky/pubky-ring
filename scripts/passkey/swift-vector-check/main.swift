@@ -52,6 +52,8 @@ check("valid envelope accepted", rejection(PasskeyPolicy.validate(envelopeBytes:
 check("caps parsed", (try? PasskeyPolicy.validate(envelopeBytes: bytes, rpId: rpId, now: exp - 60, hasSeenNonce: { _ in false }).get().link.capabilities) == "/pub/pubky.app/:rw")
 check("expired", rejection(PasskeyPolicy.validate(envelopeBytes: bytes, rpId: rpId, now: exp + 31, hasSeenNonce: { _ in false })) == "expired")
 check("within skew", rejection(PasskeyPolicy.validate(envelopeBytes: bytes, rpId: rpId, now: exp + 30, hasSeenNonce: { _ in false })) == "ok")
+check("isEnvelopeExpired false within skew (H050)", !PasskeyPolicy.isEnvelopeExpired(exp: exp, now: exp + 30))
+check("isEnvelopeExpired true past skew (H050)", PasskeyPolicy.isEnvelopeExpired(exp: exp, now: exp + 31))
 check("lifetime", rejection(PasskeyPolicy.validate(envelopeBytes: bytes, rpId: rpId, now: exp - 331, hasSeenNonce: { _ in false })) == "lifetime")
 check("replayed", rejection(PasskeyPolicy.validate(envelopeBytes: bytes, rpId: rpId, now: exp - 60, hasSeenNonce: { _ in true })) == "replayed")
 check("cid mismatch", rejection(PasskeyPolicy.validate(envelopeBytes: bytes, rpId: "evil.example", now: exp - 60, hasSeenNonce: { _ in false })) == "client_id_mismatch")

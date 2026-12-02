@@ -15,6 +15,7 @@ import {
 	canonicaliseRelay,
 	isAllowedRelayUrl,
 	isClientIdAllowed,
+	isEnvelopeExpired,
 	PasskeyRejectReason,
 	PubkyAuthLinkFields,
 	validatePasskeyRequest,
@@ -173,13 +174,20 @@ export const approvePasskeyRequest = async ({
 	approvedCapabilities,
 	signal,
 	cache = getNonceCache(),
+	nowSeconds,
 }: {
 	request: PreparedPasskeyRequest;
 	dispatch: Dispatch;
 	approvedCapabilities?: string;
 	signal?: AbortSignal;
 	cache?: NonceCache;
+	nowSeconds?: number | (() => number);
 }): Promise<Result<string>> => {
+	const currentNowSeconds = (): number =>
+		typeof nowSeconds === 'function' ? nowSeconds() : (nowSeconds ?? Math.floor(Date.now() / 1000));
+	if (isEnvelopeExpired(request.envelope.exp, currentNowSeconds())) {
+		return err(new PasskeyRequestRejection('expired'));
+	}
 	if (!cache.tryConsume(request.envelope.nonce, request.envelope.exp)) {
 		return err(new PasskeyRequestRejection('replayed'));
 	}
@@ -196,6 +204,10 @@ export const approvePasskeyRequest = async ({
 			deviceAuthCompleted = true;
 			userVerified = verified === true;
 		},
+		beforeSign: () =>
+			isEnvelopeExpired(request.envelope.exp, currentNowSeconds())
+				? err(new PasskeyRequestRejection('expired'))
+				: ok(undefined),
 	});
 	if (res.isErr()) {
 		// Release only if device auth was cancelled strictly before signing could begin.

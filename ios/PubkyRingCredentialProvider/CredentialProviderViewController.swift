@@ -244,6 +244,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
     guard let pending, model.phase == .consent || model.phase == .loading, !isFinished else { return }
     let envelope = pending.validated.envelope
+    // Re-check expiry at approval time so requests that expired while consent was open are refused.
+    let now = UInt32(max(0, Date().timeIntervalSince1970))
+    guard !PasskeyPolicy.isEnvelopeExpired(exp: envelope.exp, now: now) else {
+      return refuse("expired", envelope: pending.envelopeBytes, rpId: pending.rpId)
+    }
     // Record the nonce atomically before device auth or signing can run.
     guard PasskeyNonceCache.tryConsume(envelope.nonce, until: envelope.exp) else {
       return refuse("replayed", envelope: pending.envelopeBytes, rpId: pending.rpId)
@@ -255,7 +260,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       do {
         let userVerified = try await PasskeyApprover.approve(
           url: envelope.url, identity: pending.identity, capabilities: capabilities,
-          requireDeviceAuth: pending.snapshot.requireDeviceAuth)
+          requireDeviceAuth: pending.snapshot.requireDeviceAuth, expiresAt: envelope.exp)
         let credentialId = PasskeyShared.credentialId(rpId: pending.rpId, pubky: pending.identity.pubky)
         let key = try CeremonyKeys.loadOrCreate(credentialId: credentialId)
         let authenticatorData = WebAuthnEncoding.authenticatorData(rpId: pending.rpId, userVerified: userVerified)
@@ -271,6 +276,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         // Device auth failed strictly before signing; release so the user can retry on this sheet.
         PasskeyNonceCache.release(envelope.nonce)
         showConsent()
+      } catch PasskeyApprover.Failure.expired {
+        refuse("expired", envelope: pending.envelopeBytes, rpId: pending.rpId)
       } catch PasskeyApprover.Failure.secretUnavailable {
         refuse("secret_unavailable", envelope: pending.envelopeBytes, rpId: pending.rpId)
       } catch {

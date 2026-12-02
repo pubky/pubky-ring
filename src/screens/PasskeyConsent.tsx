@@ -97,10 +97,13 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 				setState({ status: 'consent', request });
 				return;
 			}
-			const isReplayed =
-				(res.error instanceof PasskeyRequestRejection && res.error.code === 'replayed') ||
-				res.error?.message === 'replayed';
-			refuse(isReplayed ? 'replayed' : 'approval_failed');
+			const reason: PasskeyRefusalReason =
+				res.error instanceof PasskeyRequestRejection
+					? res.error.code
+					: res.error?.message === 'replayed' || res.error?.message === 'expired'
+						? res.error.message
+						: 'approval_failed';
+			refuse(reason);
 		},
 		[dispatch, refuse],
 	);

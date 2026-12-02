@@ -1198,6 +1198,7 @@ export const performAuth = async ({
 	approvedCapabilities,
 	signal,
 	onDeviceAuthResult,
+	beforeSign,
 }: {
 	pubky?: string;
 	authUrl: string;
@@ -1205,6 +1206,7 @@ export const performAuth = async ({
 	approvedCapabilities?: string;
 	signal?: AbortSignal;
 	onDeviceAuthResult?: (verified: boolean) => void;
+	beforeSign?: () => Result<void> | void;
 }): Promise<Result<string>> => {
 	const request = new AbortController();
 	const abort = (): void => request.abort();
@@ -1275,12 +1277,21 @@ export const performAuth = async ({
 				republishedDuringSignup = signUpRes.isOk();
 			}
 			checkActive();
+			const preSignError = (): Result<string> | null => {
+				if (!beforeSign) return null;
+				const precheck = beforeSign();
+				return precheck?.isErr() ? err(precheck.error) : null;
+			};
 			const authorize = (): Promise<Result<string>> | Promise<Result<string[]>> => {
 				checkActive();
 				return approvedCapabilities === undefined
 					? auth(authUrl, secretKey)
 					: authWithCapabilities(authUrl, secretKey, approvedCapabilities);
 			};
+			const precheckErr = preSignError();
+			if (precheckErr) {
+				return precheckErr;
+			}
 			const authRes = await authorize();
 			checkActive();
 			if (authRes.isErr()) {
@@ -1293,6 +1304,10 @@ export const performAuth = async ({
 				checkActive();
 				if (signInRes.isErr()) {
 					return err(getErrorMessage(signInRes.error, i18n.t('errors.signInFailed')));
+				}
+				const retryPrecheckErr = preSignError();
+				if (retryPrecheckErr) {
+					return retryPrecheckErr;
 				}
 				const authRetryRes = await authorize();
 				checkActive();

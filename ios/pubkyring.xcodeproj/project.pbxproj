@@ -39,6 +39,7 @@
 		B10A00010000000000000002 /* PrivacyCover.m in Sources */ = {isa = PBXBuildFile; fileRef = B10A00020000000000000002 /* PrivacyCover.m */; };
 		B10A00010000000000000003 /* PubkyPasskey.m in Sources */ = {isa = PBXBuildFile; fileRef = B10A00020000000000000003 /* PubkyPasskey.m */; };
 		B10A00010000000000000004 /* PubkyReportCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10A00020000000000000004 /* PubkyReportCrypto.swift */; };
+		B10A00010000000000000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B10A00020000000000000005 /* PrivacyInfo.xcprivacy */; };
 		CCE50700B89A739AAB51DFA8 /* PasskeyShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD66BF3EC9F185C43A9F0693 /* PasskeyShared.swift */; };
 		F0655EF7A3A65FBF5A062CD1 /* RingGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD7E13820076C160A9BF62B8 /* RingGeometry.swift */; };
 		F0B0F0C33BFC0AA7CD867F18 /* libPods-pubkyring.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5F66FC2D5C5C4019367FA619 /* libPods-pubkyring.a */; };
@@ -105,6 +106,7 @@
 		B10A00020000000000000002 /* PrivacyCover.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PrivacyCover.m; path = pubkyring/PrivacyCover.m; sourceTree = "<group>"; };
 		B10A00020000000000000003 /* PubkyPasskey.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = PubkyPasskey.m; path = pubkyring/PubkyPasskey.m; sourceTree = "<group>"; };
 		B10A00020000000000000004 /* PubkyReportCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PubkyReportCrypto.swift; path = pubkyring/PubkyReportCrypto.swift; sourceTree = "<group>"; };
+		B10A00020000000000000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B10A00030000000000000001 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		B9A5BD1B40A29C0644C2FC4C /* InterTight-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "InterTight-Bold.ttf"; path = "../../assets/fonts/InterTight-Bold.ttf"; sourceTree = "<group>"; };
 		BD7E13820076C160A9BF62B8 /* RingGeometry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RingGeometry.swift; sourceTree = "<group>"; };
@@ -198,6 +200,7 @@
 				10FBAD3CF999FA907C1F8F13 /* WebAuthnEncoding.swift */,
 				C598EA415BD9179B3870E4EA /* Resources */,
 				6E241E207B94CBE22DEDD203 /* Info.plist */,
+				B10A00020000000000000005 /* PrivacyInfo.xcprivacy */,
 				0AB86494852B847B8E4D765F /* PubkyRingCredentialProvider.entitlements */,
 				6106F778602FC45499124454 /* PubkyCore */,
 			);
@@ -382,6 +385,7 @@
 				2268B3EBBBB3B49E9B1D53B9 /* InterTight-Regular.ttf in Resources */,
 				8FB241A235F46A6719F4AAD4 /* InterTight-SemiBold.ttf in Resources */,
 				73F3EDA58ECC85DB28E56389 /* shield.png in Resources */,
+				B10A00010000000000000005 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -111,6 +111,34 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		expect(pbxproj).toContain('path = pubkyring/PubkyReportCrypto.swift;');
 	});
 
+	it('bundles PrivacyInfo.xcprivacy with declared required-reason APIs in the iOS Credential Provider extension target (H040)', () => {
+		const manifestPath = path.join(REPO_ROOT, 'ios/PubkyRingCredentialProvider/PrivacyInfo.xcprivacy');
+		const manifest = fs.readFileSync(manifestPath, 'utf8');
+		expect(manifest).toContain('<key>NSPrivacyTracking</key>');
+		expect(manifest).toContain('<false/>');
+		expect(manifest).toContain('<key>NSPrivacyCollectedDataTypes</key>');
+		expect(manifest).toContain('NSPrivacyAccessedAPICategoryUserDefaults');
+		expect(manifest).toContain('<string>1C8F.1</string>');
+		expect(manifest).toContain('<string>CA92.1</string>');
+		expect(manifest).toContain('NSPrivacyAccessedAPICategoryFileTimestamp');
+		expect(manifest).toContain('<string>C617.1</string>');
+		expect(manifest).toContain('NSPrivacyAccessedAPICategorySystemBootTime');
+		expect(manifest).toContain('<string>35F9.1</string>');
+
+		const pbxproj = fs.readFileSync(IOS_PBXPROJ_PATH, 'utf8');
+		expect(pbxproj).toContain(
+			'B10A00010000000000000005 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B10A00020000000000000005 /* PrivacyInfo.xcprivacy */; };',
+		);
+		expect(pbxproj).toContain(
+			'B10A00020000000000000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };',
+		);
+		// Verify the extension's Resources build phase (50C779C7F0CD8C24218442E9) includes it.
+		const extResourcesMatch = /50C779C7F0CD8C24218442E9 \/\* Resources \*\/ = \{[\s\S]*?files = \(([\s\S]*?)\);/.exec(
+			pbxproj,
+		);
+		expect(extResourcesMatch?.[1]).toContain('B10A00010000000000000005 /* PrivacyInfo.xcprivacy in Resources */');
+	});
+
 	it.each([
 		{ os: 'ios' as const, version: '17.4' },
 		{ os: 'android' as const, version: 34 },

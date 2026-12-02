@@ -1,0 +1,293 @@
+From b00722866a44cfb95fc430959b90a51a1c99f34a Mon Sep 17 00:00:00 2001
+From: James <74595920+catch-21@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 13:20:49 +0000
+Subject: [PATCH 10/13] fix(auth): bind passkey Shop reauthorization to
+ expectedPubky and spk
+
+- Accept optional expectedPubky in AuthController.getPasskeyAuthUrl and forward both expectedPubky and expectedSigner so Ring receives spk and adoption refuses mismatched accounts
+- Pass getShopReauthorizationIdentity().expectedPubky from usePasskeyAuth and reject mismatched passkey identities immediately with AuthApprovalMismatch
+- Add unit tests (hook, controller, GrantFlowService) and a real-SDK signedApprovalV1 contract test proving spk is included and a mismatched signer is refused before token exchange
+---
+ .../controllers/auth/auth.migration.test.ts   | 17 +++++--
+ src/core/controllers/auth/auth.ts             |  4 +-
+ .../grant-flow.passkey.contract.test.ts       | 46 +++++++++++++++++++
+ .../services/homeserver/grant-flow.test.ts    |  9 ++++
+ .../usePasskeyAuth/usePasskeyAuth.test.tsx    | 45 ++++++++++++++++++
+ src/hooks/usePasskeyAuth/usePasskeyAuth.tsx   | 15 +++++-
+ 6 files changed, 130 insertions(+), 6 deletions(-)
+
+diff --git a/src/core/controllers/auth/auth.migration.test.ts b/src/core/controllers/auth/auth.migration.test.ts
+index d64e47cc..dc411c4b 100644
+--- a/src/core/controllers/auth/auth.migration.test.ts
++++ b/src/core/controllers/auth/auth.migration.test.ts
+@@ -366,12 +366,21 @@ describe('grant-only session lifecycle', () => {
+         expect.objectContaining({ purpose: 'signin', expectedPubky: PUBKY, expectedSigner: PUBKY }),
+       );
+     });
++    it('names the expected pubky when the Shop asks to reauthorize through a passkey', async () => {
++      startFlow();
++      await AuthController.getPasskeyAuthUrl(PUBKY);
++      expect(AuthApplication.startGrantFlow).toHaveBeenCalledWith(
++        expect.objectContaining({ purpose: 'signin', passkey: true, expectedPubky: PUBKY, expectedSigner: PUBKY }),
++      );
++    });
+     it('leaves first sign-in and signup to the signer picker', async () => {
+       startFlow();
+       await AuthController.getAuthUrl();
+       await AuthController.getSignupAuthUrl('invite');
++      await AuthController.getPasskeyAuthUrl();
+       expect(AuthApplication.startGrantFlow).toHaveBeenNthCalledWith(1, noHint);
+       expect(AuthApplication.startGrantFlow).toHaveBeenNthCalledWith(2, noHint);
++      expect(AuthApplication.startGrantFlow).toHaveBeenNthCalledWith(3, noHint);
+     });
+     it('never sends the hint to Pubky Passport, which rejects unknown link parameters', async () => {
+       startFlow();
+@@ -2187,7 +2196,7 @@ describe('final review session ownership regressions', () => {
+ });
+ 
+ describe('identity-bound Shop reauthorization', () => {
+-  it.each(['ring', 'passport'] as const)(
++  it.each(['ring', 'passport', 'passkey'] as const)(
+     'rejects a different identity from %s without losing the current recovery backup',
+     async (method) => {
+       useOnboardingStore.getState().setSecrets({ secretKey: 'pending-secret', mnemonic: 'pending phrase' });
+@@ -2197,9 +2206,11 @@ describe('identity-bound Shop reauthorization', () => {
+       const request =
+         method === 'ring'
+           ? await AuthController.getAuthUrl(false, PUBKY)
+-          : await AuthController.getPassportAuthUrl({ xCallback: { xSource: 'Pubky' }, expectedPubky: PUBKY });
++          : method === 'passport'
++            ? await AuthController.getPassportAuthUrl({ xCallback: { xSource: 'Pubky' }, expectedPubky: PUBKY })
++            : await AuthController.getPasskeyAuthUrl(PUBKY);
+       const adoption = request.awaitApproval.then((session) =>
+-        method === 'passport' ? AuthController.initializeAuthenticatedSession({ session }) : undefined,
++        method === 'ring' ? undefined : AuthController.initializeAuthenticatedSession({ session }),
+       );
+       flow.approval.resolve(replacement);
+       await expect(adoption).rejects.toMatchObject({ name: 'AuthApprovalMismatch', reason: 'identity' });
+diff --git a/src/core/controllers/auth/auth.ts b/src/core/controllers/auth/auth.ts
+index 8b6c11cc..284a4e49 100644
+--- a/src/core/controllers/auth/auth.ts
++++ b/src/core/controllers/auth/auth.ts
+@@ -1153,11 +1153,13 @@ export class AuthController {
+    * Adoption is deferred like Passport's: the caller first checks that the passkey's userHandle
+    * names the pubky that approved, then calls `initializeAuthenticatedSession`.
+    */
+-  static async getPasskeyAuthUrl(): Promise<TGenerateAuthUrlResult> {
++  static async getPasskeyAuthUrl(expectedPubky?: string): Promise<TGenerateAuthUrlResult> {
+     const state = useAuthStore.getState();
+     return this.wrapAuthFlow(
+       {
+         purpose: 'signin',
++        expectedPubky,
++        expectedSigner: expectedPubky,
+         capabilities: getHomeserverCapabilities(),
+         generation: state.generation,
+         fresh: true,
+diff --git a/src/core/services/homeserver/grant-flow.passkey.contract.test.ts b/src/core/services/homeserver/grant-flow.passkey.contract.test.ts
+index bb8609c3..80cfda6a 100644
+--- a/src/core/services/homeserver/grant-flow.passkey.contract.test.ts
++++ b/src/core/services/homeserver/grant-flow.passkey.contract.test.ts
+@@ -475,4 +475,50 @@ describe('passkey signedApprovalV1 grant verification (real SDK 0.18.0)', () =>
+       flow.cancelAuthFlow();
+     }
+   });
++
++  it('includes spk in passkey reauth URLs and refuses a mismatched signer before token exchange', async () => {
++    const relay = createRelayFixture();
++    vi.stubGlobal('fetch', relay.fetch);
++    const sdk = new Pubky();
++    const flow = await GrantFlowService.start(sdk, {
++      purpose: 'signin',
++      capabilities: APP_CAPABILITIES,
++      generation: '',
++      fresh: true,
++      passkey: true,
++      expectedSigner: USER,
++    });
++    try {
++      const url = new URL(flow.authorizationUrl);
++      expect(url.searchParams.get('af')).toBe('v1');
++      expect(url.searchParams.get('spk')).toBe(USER);
++
++      await vi.waitFor(() => expect(relay.requests.some(({ method }) => method === 'GET')).toBe(true));
++      const channelUrl = relay.requests.find(({ method }) => method === 'GET')!.url;
++
++      // Even if a signer ignores `spk` and delivers a validly signed approval for a different key,
++      // the SDK refuses it as an identity mismatch before exchanging the grant for a session.
++      const attackerKeypair = Keypair.fromSecret(ATTACKER_SEED);
++      let attackerPubky: string;
++      try {
++        attackerPubky = attackerKeypair.publicKey.z32();
++      } finally {
++        attackerKeypair.free();
++      }
++      const { approvalJws, epk } = buildSignedApprovalV1(flow.authorizationUrl, {
++        issuerPubky: attackerPubky,
++        grantSignerSeed: ATTACKER_SEED,
++        envelopeSignerSeed: ATTACKER_SEED,
++      });
++      relay.deliver(channelUrl, sealHpkeApproval(epk, approvalJws));
++
++      await expect(flow.awaitApproval).rejects.toMatchObject({
++        name: 'AuthApprovalMismatch',
++        reason: 'identity',
++      });
++      expect(relay.exchanges).toHaveLength(0);
++    } finally {
++      flow.cancelAuthFlow();
++    }
++  });
+ });
+diff --git a/src/core/services/homeserver/grant-flow.test.ts b/src/core/services/homeserver/grant-flow.test.ts
+index d5dfbf5b..f9ce80b1 100644
+--- a/src/core/services/homeserver/grant-flow.test.ts
++++ b/src/core/services/homeserver/grant-flow.test.ts
+@@ -132,6 +132,15 @@ describe('pending Ring grant flow', () => {
+       expect.objectContaining({ approvalFormat: 'signedApprovalV1' }),
+     );
+     expect(sessionStorage.getItem(savedKey)).toBeNull();
++
++    await GrantFlowService.start(sdk, { ...request, fresh: true, passkey: true, expectedSigner: 'expected-pubky' });
++
++    expect(sdk.startGrantAuthFlow).toHaveBeenLastCalledWith(
++      request.capabilities,
++      expect.anything(),
++      expect.objectContaining({ approvalFormat: 'signedApprovalV1', expectedSigner: 'expected-pubky' }),
++    );
++    expect(sessionStorage.getItem(savedKey)).toBeNull();
+   });
+   it('does not duplicate a plaintext invite in binding metadata', async () => {
+     const sdk = makeSdk();
+diff --git a/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx b/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
+index 43fb43a6..afa3aaa1 100644
+--- a/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
++++ b/src/hooks/usePasskeyAuth/usePasskeyAuth.test.tsx
+@@ -6,6 +6,7 @@ import { Err } from '@/libs/error/error.factories';
+ import { ErrorService } from '@/libs/error/error.types';
+ import { Logger } from '@/libs/logger/logger';
+ import { PasskeyCeremonyError, type PasskeyClientCapabilities } from '@/libs/passkey/passkey';
++import * as shopSignIn from '@/libs/shop-embed/sign-in';
+ import { toast } from '@/molecules/Toaster/toast';
+ import { mockRingSession } from '@/test-utils/pubky';
+ import { PASSKEY_APPROVAL_GRACE_MS, usePasskeyAuth } from './usePasskeyAuth';
+@@ -41,6 +42,7 @@ vi.mock('@/libs/passkey/passkey', async () => {
+ });
+ 
+ const PUBKY = 'o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo';
++const OTHER_PUBKY = 'pxnu33x7jtpx9ar1ytsi4yxbp6a5o36gwhffs8zoxmbuptici1jy';
+ 
+ const startFlow = (
+   session = mockRingSession(['/pub/pubky.app/:rw'], PUBKY),
+@@ -467,4 +469,47 @@ describe('usePasskeyAuth', () => {
+       expect(onAttemptSettled).toHaveBeenCalledTimes(1);
+     },
+   );
++
++  it('passes expectedPubky during Shop reauthorization and refuses a mismatched passkey identity', async () => {
++    const identity = vi.spyOn(shopSignIn, 'getShopReauthorizationIdentity').mockReturnValue({ expectedPubky: PUBKY });
++    try {
++      const { cancelAuthFlow } = startFlow(mockRingSession(['/pub/pubky.app/:rw'], OTHER_PUBKY));
++      mockGetAssertion.mockResolvedValueOnce({ pubky: OTHER_PUBKY, credentialId: 'abc' });
++      const onAttemptSettled = vi.fn();
++      const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++      act(() => result.current.startPasskeyAuth());
++
++      await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('failed'));
++      expect(mockGetPasskeyAuthUrl).toHaveBeenCalledExactlyOnceWith(PUBKY);
++      expect(cancelAuthFlow).toHaveBeenCalledOnce();
++      expect(mockInitializeAuthenticatedSession).not.toHaveBeenCalled();
++      expect(toast).toHaveBeenCalledWith(
++        expect.objectContaining({
++          variant: 'error',
++          description: 'Approve with the account you are signed in with.',
++        }),
++      );
++    } finally {
++      identity.mockRestore();
++    }
++  });
++
++  it('completes Shop reauthorization when passkey and session match expectedPubky', async () => {
++    const identity = vi.spyOn(shopSignIn, 'getShopReauthorizationIdentity').mockReturnValue({ expectedPubky: PUBKY });
++    try {
++      const { session } = startFlow(mockRingSession(['/pub/pubky.app/:rw'], PUBKY));
++      mockGetAssertion.mockResolvedValueOnce({ pubky: PUBKY, credentialId: 'abc' });
++      const onAttemptSettled = vi.fn();
++      const { result } = renderHook(() => usePasskeyAuth({ onAttemptSettled }));
++
++      act(() => result.current.startPasskeyAuth());
++
++      await waitFor(() => expect(onAttemptSettled).toHaveBeenCalledWith('session'));
++      expect(mockGetPasskeyAuthUrl).toHaveBeenCalledExactlyOnceWith(PUBKY);
++      expect(mockInitializeAuthenticatedSession).toHaveBeenCalledWith({ session });
++    } finally {
++      identity.mockRestore();
++    }
++  });
+ });
+diff --git a/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx b/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
+index 0e7d2996..eaa009b9 100644
+--- a/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
++++ b/src/hooks/usePasskeyAuth/usePasskeyAuth.tsx
+@@ -4,7 +4,11 @@ import { useEffect, useRef, useState } from 'react';
+ import type { Session } from '@synonymdev/pubky';
+ import { getDefaultHttpRelay } from '@/config/network';
+ import { AuthController } from '@/controllers/auth/auth';
+-import { isAuthApprovalMismatchError, isAuthFlowCanceledError } from '@/libs/error/auth-flow-canceled';
++import {
++  createAuthApprovalMismatchError,
++  isAuthApprovalMismatchError,
++  isAuthFlowCanceledError,
++} from '@/libs/error/auth-flow-canceled';
+ import { isAppError, isWrongEnvironmentHomeserverError } from '@/libs/error/error.utils';
+ import { Logger } from '@/libs/logger/logger';
+ import {
+@@ -17,6 +21,7 @@ import {
+   readPasskeyClientCapabilities,
+ } from '@/libs/passkey/passkey';
+ import { isIosDevice } from '@/libs/pwa/platform';
++import { getShopReauthorizationIdentity } from '@/libs/shop-embed/sign-in';
+ import { toast } from '@/molecules/Toaster/toast';
+ import type { PasskeyAttemptResult, UsePasskeyAuthOptions, UsePasskeyAuthReturn } from './usePasskeyAuth.types';
+ 
+@@ -30,6 +35,7 @@ type Attempt = {
+   awaitApproval: Promise<Session>;
+   cancelAuthFlow: () => void;
+   signal: AbortSignal;
++  expectedPubky?: string;
+ };
+ 
+ const withTimeout = <T,>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> =>
+@@ -126,6 +132,9 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+     try {
+       const assertion = await getPasskeyAssertion(attempt.request);
+       if (!isCurrent(attempt)) return;
++      if (attempt.expectedPubky && assertion.pubky !== attempt.expectedPubky) {
++        throw createAuthApprovalMismatchError('identity');
++      }
+       const session = await withTimeout(attempt.awaitApproval, PASSKEY_APPROVAL_GRACE_MS, attempt.signal);
+       if (!isCurrent(attempt)) {
+         void AuthController.retainUnusedSession({ session });
+@@ -192,7 +201,8 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+     void (async () => {
+       let flow: Awaited<ReturnType<typeof AuthController.getPasskeyAuthUrl>> | null = null;
+       try {
+-        flow = await AuthController.getPasskeyAuthUrl();
++        const { expectedPubky } = getShopReauthorizationIdentity();
++        flow = await AuthController.getPasskeyAuthUrl(expectedPubky);
+         void flow.awaitApproval.catch(() => undefined);
+         if (!isLatest()) {
+           flow.cancelAuthFlow();
+@@ -213,6 +223,7 @@ export function usePasskeyAuth(options: UsePasskeyAuthOptions = {}): UsePasskeyA
+           awaitApproval: flow.awaitApproval,
+           cancelAuthFlow: flow.cancelAuthFlow,
+           signal: controller.signal,
++          expectedPubky,
+         };
+         attemptRef.current = attempt;
+         await runCeremony(attempt, true);
+-- 
+2.43.0
+

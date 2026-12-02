@@ -1,8 +1,8 @@
-From 99e9b593e3e905c85c2fe4eed7270cbaed6a3ec7 Mon Sep 17 00:00:00 2001
+From 1e17cb208bb4f5e536c19fc3fa7f813173db24ca Mon Sep 17 00:00:00 2001
 From: Cursor Agent <cursoragent@cursor.com>
 Date: Wed, 11 Nov 2026 10:52:49 +0000
-Subject: [PATCH 4/6] feat(passkey): /passkey-spike device harness for staging
- deploys
+Subject: [PATCH 03/13] feat(passkey): /passkey-spike device harness for
+ staging deploys
 
 ---
  src/app/passkey-spike/page.tsx                |  14 ++
@@ -33,25 +33,25 @@ index 00000000..ffb47261
 +  return <PasskeySpike />;
 +}
 diff --git a/src/app/routes.ts b/src/app/routes.ts
-index e9658801..eabbdb57 100644
+index cb5df40e..0c39490b 100644
 --- a/src/app/routes.ts
 +++ b/src/app/routes.ts
-@@ -91,6 +91,8 @@ export enum LEGAL_ROUTES {
+@@ -109,6 +109,8 @@ export enum LEGAL_ROUTES {
  export enum DEV_ROUTES {
    /** Sentry verification harness — gated to non-production by the page itself. */
    SENTRY_TEST = '/sentry-test',
 +  /** Pubky Ring passkey provider device harness (pubky-ring docs/passkey-provider/PLAN.md). */
 +  PASSKEY_SPIKE = '/passkey-spike',
  }
-
+ 
  export const EXPLORE_ROUTES: string[] = [APP_ROUTES.HOME, APP_ROUTES.HOT, APP_ROUTES.SEARCH, APP_ROUTES.COLLECTIONS];
-@@ -113,6 +115,7 @@ export const PUBLIC_ROUTES: string[] = [
+@@ -131,6 +133,7 @@ export const PUBLIC_ROUTES: string[] = [
    // Sentry verification harness must be reachable without a session on preview deploys.
    // The page returns 404 in production via isSentryTestHarnessEnabled().
    DEV_ROUTES.SENTRY_TEST,
 +  DEV_ROUTES.PASSKEY_SPIKE,
  ];
-
+ 
  export const ALLOWED_ROUTES = [
 diff --git a/src/components/organisms/PasskeySpike/PasskeySpike.tsx b/src/components/organisms/PasskeySpike/PasskeySpike.tsx
 new file mode 100644
@@ -238,6 +238,6 @@ index 00000000..24c5b2e5
 +    </main>
 +  );
 +}
---
+-- 
 2.43.0
 

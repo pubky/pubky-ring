@@ -1,0 +1,620 @@
+From 465537b35b84af8121ae8e46491744f1b4b165c7 Mon Sep 17 00:00:00 2001
+From: James <74595920+catch-21@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 13:17:39 +0000
+Subject: [PATCH 09/13] fix(sign-in): coordinate passkey pending lock and
+ fallback hint toast
+
+- Lock Bitkit, Passport and QR controls while a passkey attempt is pending (including Safari tap-2) and keep Bitkit labelled 'Continue with Bitkit' instead of 'Click to reload'
+- Add an optional disabled prop to ContinueWithPassport and PassportMethodCard/Section so Passport can be locked without showing 'Waiting for Passport...'
+- Return a boolean readiness result from useAuthUrl.fetchUrl so SignInContent only shows the passkey fallback hint when regeneration succeeds while still mounted, always regenerates even if isLoading was true, and dismisses stale hint toasts
+- Document the intentional dependency-free ref sync effect for openRingRef
+---
+ .../ContinueWithPassport.test.tsx             |  14 ++
+ .../ContinueWithPassport.tsx                  |   9 +-
+ .../ContinueWithPassport.types.ts             |   4 +-
+ .../PassportMethodCard.test.tsx               |  10 ++
+ .../PassportMethodCard/PassportMethodCard.tsx |   8 +-
+ .../PassportMethodCard.types.ts               |   2 +-
+ .../organisms/SignIn/SignIn.test.tsx          | 158 +++++++++++++++++-
+ src/components/organisms/SignIn/SignIn.tsx    |  73 ++++++--
+ src/hooks/useAuthUrl/useAuthUrl.test.tsx      |  29 ++++
+ src/hooks/useAuthUrl/useAuthUrl.tsx           |  13 +-
+ src/hooks/useAuthUrl/useAuthUrl.types.ts      |   4 +-
+ src/hooks/useMobileAuth/useMobileAuth.tsx     |   2 +-
+ 12 files changed, 290 insertions(+), 36 deletions(-)
+
+diff --git a/src/components/molecules/ContinueWithPassport/ContinueWithPassport.test.tsx b/src/components/molecules/ContinueWithPassport/ContinueWithPassport.test.tsx
+index be83ad75..e85d0ffd 100644
+--- a/src/components/molecules/ContinueWithPassport/ContinueWithPassport.test.tsx
++++ b/src/components/molecules/ContinueWithPassport/ContinueWithPassport.test.tsx
+@@ -133,4 +133,18 @@ describe('ContinueWithPassport', () => {
+     fireEvent.click(button);
+     expect(onContinue).not.toHaveBeenCalled();
+   });
++
++  it('locks the button when disabled without switching to the Passport pending label', () => {
++    const onContinue = vi.fn();
++    render(<ContinueWithPassport onContinue={onContinue} isPending={false} disabled />);
++
++    const button = screen.getByTestId('continue-with-google');
++    expect(button).toBeDisabled();
++    expect(button).toHaveAttribute('aria-busy', 'false');
++    expect(button).toHaveTextContent('Continue with Google');
++    expect(screen.getByRole('button', { name: HELP_LABEL })).toBeEnabled();
++
++    fireEvent.click(button);
++    expect(onContinue).not.toHaveBeenCalled();
++  });
+ });
+diff --git a/src/components/molecules/ContinueWithPassport/ContinueWithPassport.tsx b/src/components/molecules/ContinueWithPassport/ContinueWithPassport.tsx
+index ecd7aaac..065889e0 100644
+--- a/src/components/molecules/ContinueWithPassport/ContinueWithPassport.tsx
++++ b/src/components/molecules/ContinueWithPassport/ContinueWithPassport.tsx
+@@ -21,7 +21,12 @@ import type { ContinueWithPassportProps } from './ContinueWithPassport.types';
+  * mirrors the icon, label and gaps (invisible, hidden from assistive tech, click-through) places
+  * the real mark on that slot. The overlay follows the pending label so the two never drift.
+  */
+-export function ContinueWithPassport({ onContinue, isPending, className }: ContinueWithPassportProps) {
++export function ContinueWithPassport({
++  onContinue,
++  isPending,
++  disabled = false,
++  className,
++}: ContinueWithPassportProps) {
+   const showProviderIcons = isPassportAppleEnabled() && !isPending;
+   const label = isPending ? 'Waiting for Passport...' : showProviderIcons ? 'Continue with' : 'Continue with Google';
+ 
+@@ -33,7 +38,7 @@ export function ContinueWithPassport({ onContinue, isPending, className }: Conti
+         size="lg"
+         className="h-15 w-full border-0 px-8 py-0 pr-6 leading-5"
+         onClick={onContinue}
+-        disabled={isPending}
++        disabled={isPending || disabled}
+         aria-busy={isPending}
+         aria-label={showProviderIcons ? 'Continue with Google or Apple' : undefined}
+         data-testid="continue-with-google"
+diff --git a/src/components/molecules/ContinueWithPassport/ContinueWithPassport.types.ts b/src/components/molecules/ContinueWithPassport/ContinueWithPassport.types.ts
+index 67bb64ed..15d8cede 100644
+--- a/src/components/molecules/ContinueWithPassport/ContinueWithPassport.types.ts
++++ b/src/components/molecules/ContinueWithPassport/ContinueWithPassport.types.ts
+@@ -1,7 +1,9 @@
+ export interface ContinueWithPassportProps {
+   /** Starts a Passport attempt. Must run synchronously from the click so the popup is not blocked. */
+   onContinue: () => void;
+-  /** True while an attempt is in flight (authorization or session initialization). */
++  /** True while a Passport attempt is in flight (authorization or session initialization). */
+   isPending: boolean;
++  /** Locks the button while another sign-in method (such as passkey) owns the active auth flow. */
++  disabled?: boolean;
+   className?: string;
+ }
+diff --git a/src/components/organisms/PassportMethodCard/PassportMethodCard.test.tsx b/src/components/organisms/PassportMethodCard/PassportMethodCard.test.tsx
+index 4d0a82fe..3b6e76e9 100644
+--- a/src/components/organisms/PassportMethodCard/PassportMethodCard.test.tsx
++++ b/src/components/organisms/PassportMethodCard/PassportMethodCard.test.tsx
+@@ -63,4 +63,14 @@ describe.each([PassportMethodCard, PassportMethodSection])('Passport method flag
+       enabled ? 'Continue with Google or Apple' : 'Continue with Google',
+     );
+   });
++
++  it('forwards disabled without showing the pending Passport label', () => {
++    const onContinue = vi.fn();
++    render(<Component onContinue={onContinue} isPending={false} disabled />);
++    const button = screen.getByTestId('continue-with-google');
++    expect(button).toBeDisabled();
++    expect(button).toHaveAccessibleName('Continue with Google');
++    fireEvent.click(button);
++    expect(onContinue).not.toHaveBeenCalled();
++  });
+ });
+diff --git a/src/components/organisms/PassportMethodCard/PassportMethodCard.tsx b/src/components/organisms/PassportMethodCard/PassportMethodCard.tsx
+index 3fbefb93..5d63a52c 100644
+--- a/src/components/organisms/PassportMethodCard/PassportMethodCard.tsx
++++ b/src/components/organisms/PassportMethodCard/PassportMethodCard.tsx
+@@ -16,7 +16,7 @@ export const PASSPORT_METHOD_DESCRIPTION = 'Use your existing sign-in methods.';
+  * "Continue with Google" button. Sits next to the sovereign (Pubky Ring / own keys) card on
+  * `/sign-in` and `/onboarding/join`. The parent owns the Passport attempt.
+  */
+-export function PassportMethodCard({ onContinue, isPending, className }: PassportMethodCardProps) {
++export function PassportMethodCard({ onContinue, isPending, disabled, className }: PassportMethodCardProps) {
+   return (
+     <IllustratedCard
+       data-testid="passport-method-card"
+@@ -40,7 +40,7 @@ export function PassportMethodCard({ onContinue, isPending, className }: Passpor
+           {PASSPORT_METHOD_DESCRIPTION}
+         </Typography>
+       </Container>
+-      <ContinueWithPassport onContinue={onContinue} isPending={isPending} />
++      <ContinueWithPassport onContinue={onContinue} isPending={isPending} disabled={disabled} />
+     </IllustratedCard>
+   );
+ }
+@@ -48,13 +48,13 @@ export function PassportMethodCard({ onContinue, isPending, className }: Passpor
+ /**
+  * Compact mobile Passport card shared by Join and sign-in.
+  */
+-export function PassportMethodSection({ onContinue, isPending, className }: PassportMethodCardProps) {
++export function PassportMethodSection({ onContinue, isPending, disabled, className }: PassportMethodCardProps) {
+   return (
+     <Container data-testid="passport-method-section" className={cn('gap-4 rounded-md bg-card p-6', className)}>
+       <Typography as="h3" className="text-xl leading-7 font-bold">
+         {PASSPORT_METHOD_TITLE}
+       </Typography>
+-      <ContinueWithPassport onContinue={onContinue} isPending={isPending} />
++      <ContinueWithPassport onContinue={onContinue} isPending={isPending} disabled={disabled} />
+     </Container>
+   );
+ }
+diff --git a/src/components/organisms/PassportMethodCard/PassportMethodCard.types.ts b/src/components/organisms/PassportMethodCard/PassportMethodCard.types.ts
+index 4b1869b7..f05523bb 100644
+--- a/src/components/organisms/PassportMethodCard/PassportMethodCard.types.ts
++++ b/src/components/organisms/PassportMethodCard/PassportMethodCard.types.ts
+@@ -1,5 +1,5 @@
+ import type { ContinueWithPassportProps } from '@/molecules/ContinueWithPassport/ContinueWithPassport.types';
+ 
+-export type PassportMethodCardProps = Pick<ContinueWithPassportProps, 'onContinue' | 'isPending'> & {
++export type PassportMethodCardProps = Pick<ContinueWithPassportProps, 'onContinue' | 'isPending' | 'disabled'> & {
+   className?: string;
+ };
+diff --git a/src/components/organisms/SignIn/SignIn.test.tsx b/src/components/organisms/SignIn/SignIn.test.tsx
+index 8043e1e3..e3c40f25 100644
+--- a/src/components/organisms/SignIn/SignIn.test.tsx
++++ b/src/components/organisms/SignIn/SignIn.test.tsx
+@@ -161,16 +161,16 @@ const resetPasskeyMocks = () => {
+ };
+ 
+ vi.mock('@/organisms/PassportMethodCard/PassportMethodCard', () => ({
+-  PassportMethodCard: ({ onContinue, isPending }: PassportMethodCardProps) => (
++  PassportMethodCard: ({ onContinue, isPending, disabled }: PassportMethodCardProps) => (
+     <div data-testid="passport-method-card">
+-      <button data-testid="continue-with-google" onClick={onContinue} disabled={isPending}>
++      <button data-testid="continue-with-google" onClick={onContinue} disabled={isPending || disabled}>
+         {'Continue with Google'}
+       </button>
+     </div>
+   ),
+-  PassportMethodSection: ({ onContinue, isPending }: PassportMethodCardProps) => (
++  PassportMethodSection: ({ onContinue, isPending, disabled }: PassportMethodCardProps) => (
+     <div data-testid="passport-method-section">
+-      <button data-testid="continue-with-google" onClick={onContinue} disabled={isPending}>
++      <button data-testid="continue-with-google" onClick={onContinue} disabled={isPending || disabled}>
+         {'Continue with Google'}
+       </button>
+     </div>
+@@ -666,7 +666,7 @@ describe('SignInContent - Pubky Ring passkey', () => {
+     resetMobileAuthMock();
+     resetPassportMocks();
+     resetPasskeyMocks();
+-    mockFetchUrl.mockResolvedValue(undefined);
++    mockFetchUrl.mockResolvedValue(true);
+   });
+ 
+   afterEach(() => {
+@@ -753,6 +753,154 @@ describe('SignInContent - Pubky Ring passkey', () => {
+     expect(mockFetchUrl).not.toHaveBeenCalled();
+     expect(toast).not.toHaveBeenCalled();
+   });
++
++  it.each([
++    { state: 'waiting', needsTap: false },
++    { state: 'awaiting the Safari second tap', needsTap: true },
++  ])('locks Bitkit, Passport and QR without showing Click to reload while passkey is $state', ({ needsTap }) => {
++    passkeyMocks.isSupported = true;
++    passkeyMocks.isPending = true;
++    passkeyMocks.needsTap = needsTap;
++    passportMocks.eligibility = 'enabled';
++    // Starting passkey cancels useAuthUrl's active flow, which flips url="" and isExpired=true.
++    vi.mocked(useMobileAuth).mockReturnValue({
++      ...useMobileAuth(),
++      url: '',
++      isLoading: false,
++      isExpired: true,
++    });
++
++    render(<SignInContent />);
++
++    const bitkitButton = screen.getByRole('button', { name: 'Continue with Bitkit' });
++    expect(bitkitButton).toBeDisabled();
++    expect(screen.queryByRole('button', { name: 'Click to reload' })).not.toBeInTheDocument();
++
++    fireEvent.click(bitkitButton);
++    expect(mockOnAuthorizeBitkitClick).not.toHaveBeenCalled();
++    expect(mockFetchUrl).not.toHaveBeenCalled();
++
++    const passportButtons = screen.getAllByTestId('continue-with-google');
++    expect(passportButtons).toHaveLength(2);
++    for (const button of passportButtons) {
++      expect(button).toBeDisabled();
++      fireEvent.click(button);
++    }
++    expect(passportMocks.startPassportAuth).not.toHaveBeenCalled();
++
++    expect(screen.getByRole('button', { name: 'Reload sign-in QR code' })).toBeDisabled();
++
++    const ringButton = screen.getByTestId('passkey-ring-button');
++    if (needsTap) {
++      expect(ringButton).toBeEnabled();
++      expect(ringButton).toHaveTextContent('Tap to open passkeys');
++    } else {
++      expect(ringButton).toBeDisabled();
++      expect(ringButton).toHaveTextContent('Waiting for Pubky Ring...');
++    }
++  });
++
++  it('does not show the hint toast when regenerating the Ring URL fails', async () => {
++    passkeyMocks.isSupported = true;
++    mockFetchUrl.mockResolvedValue(false);
++    render(<SignInContent />);
++
++    await settle('passkey-failed');
++
++    expect(mockFetchUrl).toHaveBeenCalledTimes(1);
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it('does not show the hint toast if the screen unmounts while regenerating the Ring URL', async () => {
++    passkeyMocks.isSupported = true;
++    let resolveFetch!: (ready: boolean) => void;
++    mockFetchUrl.mockReturnValue(
++      new Promise<boolean>((resolve) => {
++        resolveFetch = resolve;
++      }),
++    );
++
++    const { unmount } = render(<SignInContent />);
++    await settle('passkey-failed');
++    expect(mockFetchUrl).toHaveBeenCalledTimes(1);
++    expect(toast).not.toHaveBeenCalled();
++
++    unmount();
++    await act(async () => {
++      resolveFetch(true);
++    });
++
++    expect(toast).not.toHaveBeenCalled();
++  });
++
++  it('still regenerates and waits for a ready URL when passkey settles during initial loading', async () => {
++    passkeyMocks.isSupported = true;
++    let resolveFetch!: (ready: boolean) => void;
++    mockFetchUrl.mockReturnValue(
++      new Promise<boolean>((resolve) => {
++        resolveFetch = resolve;
++      }),
++    );
++    vi.mocked(useMobileAuth).mockReturnValue({
++      ...useMobileAuth(),
++      url: '',
++      isLoading: true,
++      isExpired: false,
++    });
++
++    render(<SignInContent />);
++    await settle('passkey-failed');
++
++    expect(mockFetchUrl).toHaveBeenCalledTimes(1);
++    expect(toast).not.toHaveBeenCalled();
++
++    await act(async () => {
++      resolveFetch(true);
++    });
++
++    expect(toast).toHaveBeenCalledTimes(1);
++  });
++
++  it('dismisses any prior hint toast on new passkey attempt, replacement hint, and unmount', async () => {
++    passkeyMocks.isSupported = true;
++    const firstDismiss = vi.fn();
++    const secondDismiss = vi.fn();
++    vi.mocked(toast).mockReturnValueOnce({ dismiss: firstDismiss }).mockReturnValueOnce({ dismiss: secondDismiss });
++
++    const { unmount } = render(<SignInContent />);
++    await settle('passkey-failed');
++    expect(firstDismiss).not.toHaveBeenCalled();
++
++    fireEvent.click(screen.getByTestId('passkey-ring-button'));
++    expect(firstDismiss).toHaveBeenCalledTimes(1);
++    expect(passkeyMocks.startPasskeyAuth).toHaveBeenCalledTimes(1);
++
++    await settle('passkey-failed');
++    expect(secondDismiss).not.toHaveBeenCalled();
++
++    unmount();
++    expect(secondDismiss).toHaveBeenCalledTimes(1);
++  });
++
++  it('cancels a pending hint toast if a new passkey attempt starts before regeneration resolves', async () => {
++    passkeyMocks.isSupported = true;
++    let resolveFetch!: (ready: boolean) => void;
++    mockFetchUrl.mockReturnValue(
++      new Promise<boolean>((resolve) => {
++        resolveFetch = resolve;
++      }),
++    );
++
++    render(<SignInContent />);
++    await settle('passkey-failed');
++
++    fireEvent.click(screen.getByTestId('passkey-ring-button'));
++    await act(async () => {
++      resolveFetch(true);
++    });
++
++    expect(toast).not.toHaveBeenCalled();
++  });
+ });
+ describe('SignInContent - Passport enabled', () => {
+   beforeEach(() => {
+diff --git a/src/components/organisms/SignIn/SignIn.tsx b/src/components/organisms/SignIn/SignIn.tsx
+index 3817e88e..9b4876d1 100644
+--- a/src/components/organisms/SignIn/SignIn.tsx
++++ b/src/components/organisms/SignIn/SignIn.tsx
+@@ -24,7 +24,7 @@ import { ContentCard } from '@/molecules/Content/Content';
+ import { IllustratedCard } from '@/molecules/IllustratedCard/IllustratedCard';
+ import { Logo } from '@/molecules/Logo/Logo';
+ import { PageTitle } from '@/molecules/Page/Page';
+-import { toast } from '@/molecules/Toaster/toast';
++import { toast, type ToastHandle } from '@/molecules/Toaster/toast';
+ import { PassportMethodCard, PassportMethodSection } from '@/organisms/PassportMethodCard/PassportMethodCard';
+ import { useSignInStore } from '@/stores/signIn/signIn.store';
+ import type { SignInState } from '@/stores/signIn/signIn.types';
+@@ -130,25 +130,54 @@ export const SignInContent = () => {
+     onAttemptSettled: handlePassportAttemptSettled,
+   });
+   // The hint toast outlives the render that created it, so its action reads the latest deep-link handler.
++  // Intentionally omit the dependency array: useMobileAuth returns a fresh onAuthorizeClick each render,
++  // so syncing after every commit keeps the ref current without mutating a ref during render.
+   const openRingRef = useRef(onAuthorizeClick);
+   useEffect(() => {
+     openRingRef.current = onAuthorizeClick;
+   });
++  const isMountedRef = useRef(true);
++  const passkeyHintAttemptRef = useRef(0);
++  const passkeyHintToastRef = useRef<ToastHandle | null>(null);
++  useEffect(() => {
++    isMountedRef.current = true;
++    return () => {
++      isMountedRef.current = false;
++      passkeyHintAttemptRef.current += 1;
++      passkeyHintToastRef.current?.dismiss();
++      passkeyHintToastRef.current = null;
++    };
++  }, []);
++  const dismissPasskeyHint = () => {
++    passkeyHintToastRef.current?.dismiss();
++    passkeyHintToastRef.current = null;
++  };
+   const showPasskeyHint = () => {
+-    toast({
++    dismissPasskeyHint();
++    passkeyHintToastRef.current = toast({
+       variant: 'info',
+       description: 'Passkey not working? Tap to open Pubky Ring',
+       action: { label: 'Open', altText: 'Open the Pubky Ring app', onClick: () => openRingRef.current() },
+     });
+   };
+-  // Starting a passkey attempt also cancels the pending Ring request. Regenerate it when the
+-  // attempt did not sign in, so the deep link and QR keep working. When the passkey step itself
+-  // failed, offer the deep link once the new request is ready; the tap on the toast is a fresh
+-  // gesture, so the app opens without a redirect the user did not ask for.
++  // Starting a passkey attempt also cancels the pending Ring request. Always regenerate it when the
++  // attempt did not sign in — even if the previous load was still flagged loading — so the deep link
++  // and QR keep working. When the passkey step itself failed, offer the deep link only after a fresh
++  // URL actually succeeded and this screen is still mounted; the tap on the toast is a fresh gesture,
++  // so the app opens without a redirect the user did not ask for.
+   const handlePasskeyAttemptSettled = (result: PasskeyAttemptResult) => {
++    const hintId = ++passkeyHintAttemptRef.current;
+     if (result !== 'failed' && result !== 'passkey-failed') return;
+-    const regenerated = isLoading ? Promise.resolve() : fetchUrl();
+-    if (result === 'passkey-failed') void regenerated.then(showPasskeyHint);
++    const regenerated = fetchUrl();
++    if (result === 'passkey-failed') {
++      void regenerated.then(
++        (ready) => {
++          if (!ready || !isMountedRef.current || passkeyHintAttemptRef.current !== hintId) return;
++          showPasskeyHint();
++        },
++        () => undefined,
++      );
++    }
+   };
+   const {
+     isSupported: isPasskeySupported,
+@@ -157,8 +186,14 @@ export const SignInContent = () => {
+     needsTap: passkeyNeedsTap,
+     isPending: isPasskeyPending,
+   } = usePasskeyAuth({ onAttemptSettled: handlePasskeyAttemptSettled });
++  const handleStartPasskeyAuth = () => {
++    passkeyHintAttemptRef.current += 1;
++    dismissPasskeyHint();
++    startPasskeyAuth();
++  };
+   const isPasskeyWaiting = isPasskeyPending && !passkeyNeedsTap;
+   const isRingLocked = isPassportPending;
++  const isCompetingMethodLocked = isPassportPending || isPasskeyPending;
+   const mobileAuthorizeContent =
+     isLoading || isOpeningRing ? (
+       <>
+@@ -198,7 +233,7 @@ export const SignInContent = () => {
+       onCopy={copyAuthUrl}
+       onReload={fetchUrl}
+       reloadAriaLabel={'Reload sign-in QR code'}
+-      disabled={isRingLocked}
++      disabled={isCompetingMethodLocked}
+     />
+   );
+ 
+@@ -208,7 +243,7 @@ export const SignInContent = () => {
+       variant={ButtonVariant.SECONDARY}
+       size="lg"
+       onClick={onAuthorizeClick}
+-      disabled={isLoading || isOpeningRing || isRingLocked || (!url && !isExpired)}
++      disabled={isLoading || isOpeningRing || isCompetingMethodLocked || (!url && !isExpired)}
+       aria-busy={isLoading || isOpeningRing}
+       data-testid="button"
+     >
+@@ -224,7 +259,7 @@ export const SignInContent = () => {
+       className="w-full border-0 leading-5"
+       variant={ButtonVariant.SECONDARY}
+       size="lg"
+-      onClick={passkeyNeedsTap ? continuePasskeyAuth : startPasskeyAuth}
++      onClick={passkeyNeedsTap ? continuePasskeyAuth : handleStartPasskeyAuth}
+       disabled={isPasskeyWaiting || isOpeningRing || isRingLocked}
+       aria-busy={isPasskeyWaiting || isOpeningRing}
+       data-testid="passkey-ring-button"
+@@ -254,7 +289,7 @@ export const SignInContent = () => {
+       variant={ButtonVariant.SECONDARY}
+       size="lg"
+       onClick={onAuthorizeBitkitClick}
+-      disabled={isLoading || isOpeningBitkit || isRingLocked || (!url && !isExpired)}
++      disabled={isLoading || isOpeningBitkit || isCompetingMethodLocked || (!url && !isExpired)}
+       aria-busy={isLoading || isOpeningBitkit}
+     >
+       {isLoading || isOpeningBitkit ? (
+@@ -264,7 +299,7 @@ export const SignInContent = () => {
+             {isOpeningBitkit ? 'Opening Bitkit...' : 'Generating...'}
+           </Typography>
+         </>
+-      ) : isExpired ? (
++      ) : isExpired && !isPasskeyPending ? (
+         <>
+           <RefreshCw className="size-5" />
+           {'Click to reload'}
+@@ -312,7 +347,11 @@ export const SignInContent = () => {
+               </Container>
+               {qrButton}
+             </IllustratedCard>
+-            <PassportMethodCard onContinue={startPassportAuth} isPending={isPassportPending} />
++            <PassportMethodCard
++              onContinue={startPassportAuth}
++              isPending={isPassportPending}
++              disabled={isPasskeyPending}
++            />
+           </Container>
+         ) : (
+           <BalancedQrCard
+@@ -345,7 +384,11 @@ export const SignInContent = () => {
+               {mobileRingButton}
+               {mobileBitkitButton}
+             </Container>
+-            <PassportMethodSection onContinue={startPassportAuth} isPending={isPassportPending} />
++            <PassportMethodSection
++              onContinue={startPassportAuth}
++              isPending={isPassportPending}
++              disabled={isPasskeyPending}
++            />
+           </Container>
+         ) : (
+           <ContentCard layout="column">
+diff --git a/src/hooks/useAuthUrl/useAuthUrl.test.tsx b/src/hooks/useAuthUrl/useAuthUrl.test.tsx
+index 807ee698..cffcf940 100644
+--- a/src/hooks/useAuthUrl/useAuthUrl.test.tsx
++++ b/src/hooks/useAuthUrl/useAuthUrl.test.tsx
+@@ -171,6 +171,35 @@ describe('useAuthUrl', () => {
+     await result.current.copyAuthUrl();
+     expect(copyToClipboard).toHaveBeenCalledWith({ text: 'pubkyauth://grant' });
+   });
++  it('resolves fetchUrl with true on success and false on failure, cancellation, or unmount', async () => {
++    vi.mocked(AuthController.getAuthUrl).mockResolvedValueOnce(flow().value);
++    const { result, unmount } = renderHook(() => useAuthUrl({ autoFetch: false }));
++    let ready = false;
++    await act(async () => {
++      ready = await result.current.fetchUrl();
++    });
++    expect(ready).toBe(true);
++
++    vi.mocked(AuthController.getAuthUrl).mockRejectedValueOnce(new Error('offline'));
++    await act(async () => {
++      ready = await result.current.fetchUrl();
++    });
++    expect(ready).toBe(false);
++
++    let resolvePending!: (value: TGenerateAuthUrlResult) => void;
++    vi.mocked(AuthController.getAuthUrl).mockReturnValueOnce(
++      new Promise<TGenerateAuthUrlResult>((resolve) => {
++        resolvePending = resolve;
++      }),
++    );
++    let pendingPromise!: Promise<boolean>;
++    act(() => {
++      pendingPromise = result.current.fetchUrl();
++    });
++    unmount();
++    resolvePending(flow().value);
++    await expect(pendingPromise).resolves.toBe(false);
++  });
+ });
+ 
+ it.each(['signin', 'upgrade'] as const)('expires an idle %s QR without a misleading error toast', async (type) => {
+diff --git a/src/hooks/useAuthUrl/useAuthUrl.tsx b/src/hooks/useAuthUrl/useAuthUrl.tsx
+index 88db4922..6135b856 100644
+--- a/src/hooks/useAuthUrl/useAuthUrl.tsx
++++ b/src/hooks/useAuthUrl/useAuthUrl.tsx
+@@ -27,7 +27,7 @@ export function useAuthUrl(options: UseAuthUrlOptions = {}): UseAuthUrlReturn {
+   const [isExpired, setIsExpired] = useState(false);
+   const requestId = useRef(0);
+ 
+-  async function load(fresh: boolean): Promise<void> {
++  async function load(fresh: boolean): Promise<boolean> {
+     const id = ++requestId.current;
+     const current = () => id === requestId.current;
+     setIsLoading(true);
+@@ -43,7 +43,7 @@ export function useAuthUrl(options: UseAuthUrlOptions = {}): UseAuthUrlReturn {
+               ? await AuthController.requestCapabilities(requiredCapabilities, fresh)
+               : await AuthController.getUpgradeAuthUrl(fresh)
+             : await AuthController.getAuthUrl(fresh, expectedPubky);
+-      if (!flow) return;
++      if (!flow) return false;
+       void flow.awaitApproval.catch((error: unknown) => {
+         if (current()) {
+           setUrl('');
+@@ -68,12 +68,15 @@ export function useAuthUrl(options: UseAuthUrlOptions = {}): UseAuthUrlReturn {
+                 : 'Authorization failed. Try again.',
+         });
+       });
+-      if (current()) setUrl(flow.authorizationUrl);
++      if (!current() || !flow.authorizationUrl) return false;
++      setUrl(flow.authorizationUrl);
++      return true;
+     } catch (error) {
+-      if (!current()) return;
++      if (!current()) return false;
+       setIsExpired(true);
+-      if (isAuthFlowCanceledError(error)) return;
++      if (isAuthFlowCanceledError(error)) return false;
+       toast({ variant: 'error', description: 'Could not generate QR. Refresh and try again.' });
++      return false;
+     } finally {
+       if (current()) setIsLoading(false);
+     }
+diff --git a/src/hooks/useAuthUrl/useAuthUrl.types.ts b/src/hooks/useAuthUrl/useAuthUrl.types.ts
+index 7d057834..c2996e27 100644
+--- a/src/hooks/useAuthUrl/useAuthUrl.types.ts
++++ b/src/hooks/useAuthUrl/useAuthUrl.types.ts
+@@ -33,8 +33,8 @@ export interface UseAuthUrlReturn {
+   isLoading: boolean;
+   /** Whether the relay connection has expired (polls exhausted or rejected) */
+   isExpired: boolean;
+-  /** Manually trigger auth URL generation */
+-  fetchUrl: () => Promise<void>;
++  /** Manually trigger auth URL generation; resolves true only if this request produced a live URL. */
++  fetchUrl: () => Promise<boolean>;
+   /** Copy the auth URL to clipboard */
+   copyAuthUrl: () => Promise<void>;
+ }
+diff --git a/src/hooks/useMobileAuth/useMobileAuth.tsx b/src/hooks/useMobileAuth/useMobileAuth.tsx
+index 33173ed9..2e1247a2 100644
+--- a/src/hooks/useMobileAuth/useMobileAuth.tsx
++++ b/src/hooks/useMobileAuth/useMobileAuth.tsx
+@@ -10,7 +10,7 @@ type UseMobileAuthReturn = {
+   url: string;
+   isLoading: boolean;
+   isExpired: boolean;
+-  fetchUrl: () => Promise<void>;
++  fetchUrl: () => Promise<boolean>;
+   copyAuthUrl: () => Promise<void>;
+   isOpeningRing: boolean;
+   onAuthorizeClick: () => void;
+-- 
+2.43.0
+

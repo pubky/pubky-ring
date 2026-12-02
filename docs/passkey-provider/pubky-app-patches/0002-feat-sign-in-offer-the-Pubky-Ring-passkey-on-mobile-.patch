@@ -1,7 +1,7 @@
-From 3fcacea7bdf57cda179ba82a85acd498450784df Mon Sep 17 00:00:00 2001
+From a5e21893abef31f1ba3a12d9db98094cbcd25417 Mon Sep 17 00:00:00 2001
 From: Cursor Agent <cursoragent@cursor.com>
 Date: Wed, 11 Nov 2026 10:52:49 +0000
-Subject: [PATCH 3/6] feat(sign-in): offer the Pubky Ring passkey on mobile,
+Subject: [PATCH 02/13] feat(sign-in): offer the Pubky Ring passkey on mobile,
  keeping the deep link as fallback
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 3/6] feat(sign-in): offer the Pubky Ring passkey on mobile,
  1 file changed, 59 insertions(+), 1 deletion(-)
 
 diff --git a/src/components/organisms/SignIn/SignIn.tsx b/src/components/organisms/SignIn/SignIn.tsx
-index 489bec54..54fa7b19 100644
+index 8f213ff9..67a9de92 100644
 --- a/src/components/organisms/SignIn/SignIn.tsx
 +++ b/src/components/organisms/SignIn/SignIn.tsx
 @@ -11,6 +11,8 @@ import { PageHeader } from '@/atoms/PageHeader/PageHeader';
@@ -21,7 +21,7 @@ index 489bec54..54fa7b19 100644
  import { usePassportAuth } from '@/hooks/usePassportAuth/usePassportAuth';
  import type { PassportAttemptSettledEvent } from '@/hooks/usePassportAuth/usePassportAuth.types';
  import { usePassportEligibility } from '@/hooks/usePassportEligibility/usePassportEligibility';
-@@ -128,6 +130,21 @@ export const SignInContent = () => {
+@@ -126,6 +128,21 @@ export const SignInContent = () => {
    const { startPassportAuth, isPending: isPassportPending } = usePassportAuth({
      onAttemptSettled: handlePassportAttemptSettled,
    });
@@ -40,22 +40,22 @@ index 489bec54..54fa7b19 100644
 +    isPending: isPasskeyPending,
 +  } = usePasskeyAuth({ onAttemptSettled: handlePasskeyAttemptSettled });
 +  const isPasskeyWaiting = isPasskeyPending && !passkeyNeedsTap;
-   const handleQRClick = async () => {
-     if (!url) return;
-     try {
-@@ -195,7 +212,7 @@ export const SignInContent = () => {
-     </button>
+   const isRingLocked = isPassportPending;
+   const mobileAuthorizeContent =
+     isLoading || isOpeningRing ? (
+@@ -170,7 +187,7 @@ export const SignInContent = () => {
+     />
    );
-
+ 
 -  const mobileRingButton = (
 +  const deepLinkRingButton = (
      <Button
        className="w-full border-0 leading-5"
        variant={ButtonVariant.SECONDARY}
-@@ -209,6 +226,47 @@ export const SignInContent = () => {
+@@ -184,6 +201,47 @@ export const SignInContent = () => {
      </Button>
    );
-
+ 
 +  // Pubky Ring as the OS passkey provider (pubky-ring docs/passkey-provider/PLAN.md). The browser
 +  // binds the request to this site, so Ring can show a verified requester instead of a self-asserted one.
 +  const passkeyRingButton = (
@@ -100,6 +100,6 @@ index 489bec54..54fa7b19 100644
    const mobileBitkitButton = (
      <Button
        className="w-full border-0 leading-5"
---
+-- 
 2.43.0
 

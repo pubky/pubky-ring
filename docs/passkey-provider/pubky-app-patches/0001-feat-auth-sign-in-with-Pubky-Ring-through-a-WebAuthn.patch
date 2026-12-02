@@ -1,7 +1,7 @@
-From 8c6a1c1c8d30c6cb7c6f45bb604345ed776d0277 Mon Sep 17 00:00:00 2001
+From 112e9636d9db30430037805a1d6cad8f8f07a342 Mon Sep 17 00:00:00 2001
 From: Cursor Agent <cursoragent@cursor.com>
 Date: Wed, 11 Nov 2026 10:52:49 +0000
-Subject: [PATCH 2/6] feat(auth): sign in with Pubky Ring through a WebAuthn
+Subject: [PATCH 01/13] feat(auth): sign in with Pubky Ring through a WebAuthn
  passkey request
 
 The page hands Ring a signin_grant request inside a WebAuthn challenge (or an
@@ -64,13 +64,13 @@ index 00000000..a2b6c7ba
 +export const getPasskeyRpId = (): string => window.location.hostname;
 +export const getPasskeyClientId = (): string => getPasskeyRpId();
 diff --git a/src/core/controllers/auth/auth.ts b/src/core/controllers/auth/auth.ts
-index d299dbd1..3453b8bd 100644
+index 204c0853..554ba3e5 100644
 --- a/src/core/controllers/auth/auth.ts
 +++ b/src/core/controllers/auth/auth.ts
-@@ -1205,7 +1205,26 @@ export class AuthController {
+@@ -1148,7 +1148,26 @@ export class AuthController {
      );
    }
-
+ 
 -  /** Completes the specific Passport approval after its hook has stopped the popup timers. */
 +  /**
 +   * Generates the sign-in request handed to Pubky Ring through a WebAuthn passkey request.
@@ -96,7 +96,7 @@ index d299dbd1..3453b8bd 100644
      const adopt = this.pendingSessionAdoptions.get(session);
      this.pendingSessionAdoptions.delete(session);
 diff --git a/src/core/services/homeserver/grant-flow.ts b/src/core/services/homeserver/grant-flow.ts
-index 1be8c901..1070530e 100644
+index 0ef2be98..40b304ae 100644
 --- a/src/core/services/homeserver/grant-flow.ts
 +++ b/src/core/services/homeserver/grant-flow.ts
 @@ -10,6 +10,7 @@ import {
@@ -104,10 +104,10 @@ index 1be8c901..1070530e 100644
  import { getAuthClientId } from '@/config/auth';
  import { getDefaultHttpRelay, getDeployEnv, getHomeserver, getTestnet } from '@/config/network';
 +import { getPasskeyClientId } from '@/config/passkey';
- import { createCanceledError } from '@/libs/error/auth-flow-canceled';
+ import { createCanceledError, isAuthApprovalMismatchError } from '@/libs/error/auth-flow-canceled';
  import { isIosDevice } from '@/libs/pwa/platform';
  import { isPubkyErrorLike } from './error.utils';
-@@ -37,6 +38,12 @@ export interface GrantFlowRequest {
+@@ -42,6 +43,12 @@ export interface GrantFlowRequest {
    inviteCode?: string;
    fresh?: boolean;
    xCallback?: XCallbackParams;
@@ -118,9 +118,9 @@ index 1be8c901..1070530e 100644
 +   */
 +  passkey?: boolean;
  }
-
+ 
  type PendingRecord = z.infer<typeof pendingSchema>;
-@@ -131,13 +138,15 @@ export class GrantFlowService {
+@@ -136,6 +143,7 @@ export class GrantFlowService {
      const inviteHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', inviteBytes)), (b) =>
        b.toString(16).padStart(2, '0'),
      ).join('');
@@ -128,8 +128,9 @@ index 1be8c901..1070530e 100644
      const context = JSON.stringify({
        purpose: request.purpose,
        xCallback: request.xCallback,
-       capabilities: request.capabilities,
+@@ -143,7 +151,8 @@ export class GrantFlowService {
        expectedPubky: request.expectedPubky,
+       expectedSigner: request.expectedSigner,
        generation: request.generation,
 -      clientId: getAuthClientId(),
 +      clientId,
@@ -137,7 +138,7 @@ index 1be8c901..1070530e 100644
        homeserver: getHomeserver(),
        environment: getDeployEnv(),
        testnet: getTestnet(),
-@@ -164,7 +173,8 @@ export class GrantFlowService {
+@@ -170,7 +179,8 @@ export class GrantFlowService {
        const tabRecord = this.read();
        // Only delegated sign-in can recover across a process restart. Local keys and popup/signup/upgrade
        // attempts retain their existing tab-scoped lifetime and binding.
@@ -147,7 +148,7 @@ index 1be8c901..1070530e 100644
        let saved = !request.fresh && canResume(tabRecord, context) ? tabRecord : null;
        if (durable) {
          const candidates = await PendingGrantStore.getCandidates(context, previous?.id ?? tabRecord?.id);
-@@ -277,9 +287,10 @@ export class GrantFlowService {
+@@ -283,10 +293,11 @@ export class GrantFlowService {
              ? AuthFlowKind.signup(PublicKey.from(getHomeserver()), request.inviteCode)
              : AuthFlowKind.signin();
          flow = await sdk.startGrantAuthFlow(request.capabilities, kind, {
@@ -155,6 +156,7 @@ index 1be8c901..1070530e 100644
 +          clientId,
            relay: getDefaultHttpRelay(),
            xCallback: request.xCallback,
+           expectedSigner: request.expectedSigner,
 +          ...(request.passkey ? { approvalFormat: 'signedApprovalV1' as const } : {}),
          });
          assertCurrent();
@@ -1068,6 +1070,6 @@ index 00000000..4a5cd871
 +    credentialId: base64UrlEncode(new Uint8Array(assertion.rawId)),
 +  };
 +}
---
+-- 
 2.43.0
 

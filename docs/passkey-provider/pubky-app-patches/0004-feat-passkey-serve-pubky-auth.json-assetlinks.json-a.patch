@@ -1,8 +1,8 @@
-From 48c632678524ab084169511a0759d2633ed99424 Mon Sep 17 00:00:00 2001
+From 2c8036acb0524a724025b40b28800bf54bfc02d0 Mon Sep 17 00:00:00 2001
 From: Cursor Agent <cursoragent@cursor.com>
 Date: Wed, 11 Nov 2026 10:52:49 +0000
-Subject: [PATCH 5/6] feat(passkey): serve pubky-auth.json, assetlinks.json and
- apple-app-site-association
+Subject: [PATCH 04/13] feat(passkey): serve pubky-auth.json, assetlinks.json
+ and apple-app-site-association
 
 ---
  .../apple-app-site-association/route.ts           | 15 +++++++++++++++
@@ -73,6 +73,6 @@ index 00000000..fd128353
 +    { headers: { 'Cache-Control': 'public, max-age=300', 'Access-Control-Allow-Origin': '*' } },
 +  );
 +}
---
+-- 
 2.43.0
 

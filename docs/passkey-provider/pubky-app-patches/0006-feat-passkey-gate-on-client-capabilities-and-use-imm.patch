@@ -1,0 +1,404 @@
+From 38eca9b2c51ed189d90d1a3fcc082dd1b90fe182 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Thu, 12 Nov 2026 12:23:10 +0000
+Subject: [PATCH 06/13] feat(passkey): gate on client capabilities and use
+ immediate ui mode
+
+---
+ src/config/passkey.ts            |   3 +
+ src/libs/passkey/passkey.test.ts | 163 ++++++++++++++++++++++++++++++-
+ src/libs/passkey/passkey.ts      | 113 ++++++++++++++++++---
+ 3 files changed, 262 insertions(+), 17 deletions(-)
+
+diff --git a/src/config/passkey.ts b/src/config/passkey.ts
+index e8b033cb..6a0572a4 100644
+--- a/src/config/passkey.ts
++++ b/src/config/passkey.ts
+@@ -18,6 +18,9 @@ export const PASSKEY_ROUTE_QUERY = 'ringTransport';
+ export const PASSKEY_DISABLE_QUERY = 'ringPasskey';
+ export const PASSKEY_DISABLE_STORAGE_KEY = 'pubky-ring-passkey-disabled';
+ 
++/** Query parameter that turns off immediate UI mode (`uiMode: 'immediate'`) for device testing. */
++export const PASSKEY_IMMEDIATE_QUERY = 'ringImmediate';
++
+ /** WebAuthn rpId for the passkey path: the page's own host. */
+ export const getPasskeyRpId = (): string => window.location.hostname;
+ 
+diff --git a/src/libs/passkey/passkey.test.ts b/src/libs/passkey/passkey.test.ts
+index 2930e155..ab1b9d43 100644
+--- a/src/libs/passkey/passkey.test.ts
++++ b/src/libs/passkey/passkey.test.ts
+@@ -1,9 +1,18 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { isIosDevice } from '@/libs/pwa/platform';
+ import vectors from './__fixtures__/vectors.json';
+ import { getAppleAppSiteAssociation, getPasskeyAssetLinks } from './association';
+ import { base64UrlDecode, base64UrlEncode, encodeEnvelope } from './envelope';
+ import { mailboxChannel, mailboxKeyBytes, prfSalt, sealMailbox } from './mailbox';
+-import { buildPasskeyRequest, getPasskeyAssertion, isPasskeySignInSupported, PasskeyCeremonyError } from './passkey';
++import {
++  buildPasskeyRequest,
++  getPasskeyAssertion,
++  isPasskeySignInSupported,
++  PasskeyCeremonyError,
++  preparePasskeyRequest,
++  readPasskeyClientCapabilities,
++  shouldUsePasskeyImmediateMode,
++} from './passkey';
+ 
+ vi.mock('@/libs/pwa/platform', () => ({
+   isIosDevice: vi.fn(() => false),
+@@ -88,6 +97,90 @@ describe('buildPasskeyRequest', () => {
+     });
+     expect(options.publicKey!.allowCredentials).toEqual([{ type: 'public-key', id: envelope }]);
+   });
++
++  it('asks for immediate UI mode on the challenge route when told to', async () => {
++    const { options } = await buildPasskeyRequest({
++      authorizationUrl,
++      rpId: RP_ID,
++      route: 'challenge',
++      immediate: true,
++    });
++    expect(options.uiMode).toBe('immediate');
++    expect(options).not.toHaveProperty('mediation');
++  });
++
++  it('keeps the normal sheet by default and on routes immediate mode cannot serve', async () => {
++    const normal = await buildPasskeyRequest({ authorizationUrl, rpId: RP_ID, route: 'challenge' });
++    expect(normal.options).not.toHaveProperty('uiMode');
++    const allowList = await buildPasskeyRequest({
++      authorizationUrl,
++      rpId: RP_ID,
++      route: 'allowCredentials',
++      immediate: true,
++    });
++    expect(allowList.options).not.toHaveProperty('uiMode');
++    const mailbox = await buildPasskeyRequest({ authorizationUrl, rpId: RP_ID, route: 'mailbox', immediate: true });
++    expect(mailbox.options).not.toHaveProperty('uiMode');
++  });
++});
++
++describe('shouldUsePasskeyImmediateMode', () => {
++  afterEach(() => {
++    vi.mocked(isIosDevice).mockReturnValue(false);
++    window.history.replaceState(null, '', '/');
++  });
++
++  it('is on only when the browser reports immediateGet', () => {
++    expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'challenge')).toBe(true);
++    expect(shouldUsePasskeyImmediateMode({ immediateGet: false }, 'challenge')).toBe(false);
++    expect(shouldUsePasskeyImmediateMode({}, 'challenge')).toBe(false);
++  });
++
++  it('keeps the iOS routes on the normal sheet', () => {
++    expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'mailbox')).toBe(false);
++    expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'allowCredentials')).toBe(false);
++    vi.mocked(isIosDevice).mockReturnValue(true);
++    expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'challenge')).toBe(false);
++    expect(shouldUsePasskeyImmediateMode({ immediateGet: true })).toBe(false);
++  });
++
++  it('can be turned off with a query parameter', () => {
++    window.history.replaceState(null, '', '/?ringImmediate=0');
++    expect(shouldUsePasskeyImmediateMode({ immediateGet: true }, 'challenge')).toBe(false);
++  });
++});
++
++describe('readPasskeyClientCapabilities', () => {
++  const setPublicKeyCredential = (value: unknown) => {
++    Object.defineProperty(window, 'PublicKeyCredential', { value, configurable: true });
++  };
++
++  afterEach(() => {
++    setPublicKeyCredential(undefined);
++  });
++
++  it('returns what the browser reports', async () => {
++    const capabilities = { immediateGet: true, passkeyPlatformAuthenticator: true };
++    setPublicKeyCredential(
++      Object.assign(function PublicKeyCredential() {}, { getClientCapabilities: async () => capabilities }),
++    );
++    await expect(readPasskeyClientCapabilities()).resolves.toEqual(capabilities);
++  });
++
++  it('returns nothing where WebAuthn or getClientCapabilities is missing, or it throws', async () => {
++    setPublicKeyCredential(undefined);
++    await expect(readPasskeyClientCapabilities()).resolves.toEqual({});
++    setPublicKeyCredential(function PublicKeyCredential() {});
++    await expect(readPasskeyClientCapabilities()).resolves.toEqual({});
++    setPublicKeyCredential(
++      Object.assign(function PublicKeyCredential() {}, {
++        getClientCapabilities: async () => {
++          throw new DOMException('nope', 'NotSupportedError');
++        },
++      }),
++    );
++    await expect(readPasskeyClientCapabilities()).resolves.toEqual({});
++  });
+ });
+ 
+ describe('getPasskeyAssertion', () => {
+@@ -160,6 +253,74 @@ describe('isPasskeySignInSupported', () => {
+     window.localStorage.setItem('pubky-ring-passkey-disabled', 'true');
+     expect(isPasskeySignInSupported()).toBe(false);
+   });
++
++  it('is off outside a secure context or without WebAuthn', () => {
++    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
++    expect(isPasskeySignInSupported()).toBe(false);
++    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
++    Object.defineProperty(window, 'PublicKeyCredential', { value: undefined, configurable: true });
++    expect(isPasskeySignInSupported()).toBe(false);
++  });
++
++  it('stays on when the client capabilities are silent or positive', () => {
++    expect(isPasskeySignInSupported({})).toBe(true);
++    expect(isPasskeySignInSupported({ passkeyPlatformAuthenticator: true, immediateGet: false })).toBe(true);
++    expect(isPasskeySignInSupported({ passkeyPlatformAuthenticator: false })).toBe(true);
++  });
++
++  it('is off when the client capabilities report no platform passkeys at all', () => {
++    expect(
++      isPasskeySignInSupported({ passkeyPlatformAuthenticator: false, userVerifyingPlatformAuthenticator: false }),
++    ).toBe(false);
++  });
++
++  it('is off on the iOS mailbox route without the PRF extension', () => {
++    vi.mocked(isIosDevice).mockReturnValue(true);
++    try {
++      expect(isPasskeySignInSupported({ 'extension:prf': true })).toBe(true);
++      expect(isPasskeySignInSupported({ 'extension:prf': false })).toBe(false);
++    } finally {
++      vi.mocked(isIosDevice).mockReturnValue(false);
++    }
++  });
++});
++
++describe('preparePasskeyRequest', () => {
++  beforeEach(() => {
++    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
++    Object.defineProperty(window, 'PublicKeyCredential', {
++      value: function PublicKeyCredential() {},
++      configurable: true,
++    });
++    Object.defineProperty(navigator, 'credentials', { value: { get: vi.fn() }, configurable: true });
++  });
++
++  it('uses immediate UI mode where the capabilities allow it', async () => {
++    const { options } = await preparePasskeyRequest({
++      authorizationUrl: 'pubkyauth://x',
++      relay: 'https://relay.example.com/inbox',
++      capabilities: { immediateGet: true },
++    });
++    expect(options.uiMode).toBe('immediate');
++  });
++
++  it('uses the normal sheet without immediateGet', async () => {
++    const { options } = await preparePasskeyRequest({
++      authorizationUrl: 'pubkyauth://x',
++      relay: 'https://relay.example.com/inbox',
++    });
++    expect(options).not.toHaveProperty('uiMode');
++  });
++
++  it('refuses to build a request the capabilities rule out', async () => {
++    await expect(
++      preparePasskeyRequest({
++        authorizationUrl: 'pubkyauth://x',
++        relay: 'https://relay.example.com/inbox',
++        capabilities: { passkeyPlatformAuthenticator: false, userVerifyingPlatformAuthenticator: false },
++      }),
++    ).rejects.toMatchObject({ reason: 'unsupported' });
++  });
+ });
+ 
+ describe('association files', () => {
+diff --git a/src/libs/passkey/passkey.ts b/src/libs/passkey/passkey.ts
+index 659e4b5b..56f87dd8 100644
+--- a/src/libs/passkey/passkey.ts
++++ b/src/libs/passkey/passkey.ts
+@@ -5,6 +5,7 @@ import {
+   PASSKEY_DISABLE_QUERY,
+   PASSKEY_DISABLE_STORAGE_KEY,
+   PASSKEY_ENVELOPE_LIFETIME_S,
++  PASSKEY_IMMEDIATE_QUERY,
+   PASSKEY_ROUTE_QUERY,
+ } from '@/config/passkey';
+ import { isAndroidIntentDevice, isIosDevice } from '@/libs/pwa/platform';
+@@ -27,7 +28,7 @@ export interface PasskeyAssertion {
+ 
+ export class PasskeyCeremonyError extends Error {
+   constructor(
+-    readonly reason: 'unsupported' | 'cancelled' | 'mailbox' | 'no-user-handle' | 'failed',
++    readonly reason: 'unsupported' | 'cancelled' | 'mailbox' | 'no-user-handle' | 'timeout' | 'failed',
+     message: string,
+     readonly cause?: unknown,
+   ) {
+@@ -44,31 +45,92 @@ const readFlag = (name: string): string | null => {
+   }
+ };
+ 
++const isFlagOff = (name: string): boolean => {
++  const value = readFlag(name);
++  return value === '0' || value === 'false';
++};
++
++/**
++ * The `PublicKeyCredential.getClientCapabilities()` keys this flow reads. A missing key means the
++ * browser did not say, which is treated as "maybe": only an explicit `false` turns something off.
++ */
++export type PasskeyClientCapabilities = Partial<
++  Record<
++    'immediateGet' | 'passkeyPlatformAuthenticator' | 'userVerifyingPlatformAuthenticator' | 'extension:prf',
++    boolean
++  >
++>;
++
++type PublicKeyCredentialWithCapabilities = typeof PublicKeyCredential & {
++  getClientCapabilities?: () => Promise<Record<string, boolean | undefined>>;
++};
++
++/** Resolves to `{}` where `getClientCapabilities` is missing or throws. */
++export async function readPasskeyClientCapabilities(): Promise<PasskeyClientCapabilities> {
++  if (typeof window === 'undefined' || typeof window.PublicKeyCredential === 'undefined') return {};
++  const credential = window.PublicKeyCredential as PublicKeyCredentialWithCapabilities;
++  if (typeof credential.getClientCapabilities !== 'function') return {};
++  try {
++    return (await credential.getClientCapabilities()) ?? {};
++  } catch {
++    return {};
++  }
++}
++
++export function defaultPasskeyRoute(): PasskeyRoute {
++  if (!isIosDevice()) return 'challenge';
++  return readFlag(PASSKEY_ROUTE_QUERY) === 'allowCredentials' ? 'allowCredentials' : 'mailbox';
++}
++
+ /**
+- * Mobile browsers with WebAuthn on a host whose client ID Ring accepts, unless turned off with
+- * `?ringPasskey=0` or the localStorage switch.
++ * Mobile browsers with WebAuthn in a secure context, on a host whose client ID Ring accepts,
++ * unless turned off with `?ringPasskey=0` or the localStorage switch. Client capabilities, where
++ * the browser reports them, can only rule the passkey out:
++ * - no platform passkey support at all (both platform authenticator capabilities `false`);
++ * - on the iOS mailbox route, no PRF extension, which that route needs to reach Ring.
+  */
+-export function isPasskeySignInSupported(): boolean {
++export function isPasskeySignInSupported(capabilities: PasskeyClientCapabilities = {}): boolean {
+   if (typeof window === 'undefined' || !window.isSecureContext) return false;
+   if (!isPasskeyClientIdUsable()) return false;
+   if (typeof window.PublicKeyCredential === 'undefined' || !navigator.credentials?.get) return false;
+-  const queryFlag = readFlag(PASSKEY_DISABLE_QUERY);
+-  if (queryFlag === '0' || queryFlag === 'false') return false;
++  if (isFlagOff(PASSKEY_DISABLE_QUERY)) return false;
+   try {
+     if (window.localStorage.getItem(PASSKEY_DISABLE_STORAGE_KEY) === 'true') return false;
+   } catch {
+     // Storage can be unavailable in private modes; the passkey path stays on.
+   }
+-  return isIosDevice() || isAndroidIntentDevice();
++  if (
++    capabilities.passkeyPlatformAuthenticator === false &&
++    capabilities.userVerifyingPlatformAuthenticator === false
++  ) {
++    return false;
++  }
++  if (!isIosDevice() && !isAndroidIntentDevice()) return false;
++  if (defaultPasskeyRoute() === 'mailbox' && capabilities['extension:prf'] === false) return false;
++  return true;
+ }
+ 
+-export function defaultPasskeyRoute(): PasskeyRoute {
+-  if (!isIosDevice()) return 'challenge';
+-  return readFlag(PASSKEY_ROUTE_QUERY) === 'allowCredentials' ? 'allowCredentials' : 'mailbox';
++/**
++ * Immediate UI mode (`uiMode: 'immediate'`, Chrome 149+) rejects at once when no passkey is
++ * available on the device, instead of opening an empty sheet. It is used only where:
++ * - the browser reports `immediateGet: true`; browsers that do not know `uiMode` ignore it and
++ *   open the normal modal sheet, and the origin-trial `mediation: 'immediate'` spelling is not
++ *   used because an unknown `mediation` value throws a TypeError;
++ * - the request goes in the challenge (Android): immediate mode refuses a non-empty allow list,
++ *   and iOS lists Ring only for registered rpIds, so the working iOS routes keep the normal sheet;
++ * - `?ringImmediate=0` is not set.
++ */
++export function shouldUsePasskeyImmediateMode(
++  capabilities: PasskeyClientCapabilities,
++  route: PasskeyRoute = defaultPasskeyRoute(),
++): boolean {
++  if (capabilities.immediateGet !== true) return false;
++  if (route !== 'challenge' || isIosDevice()) return false;
++  return !isFlagOff(PASSKEY_IMMEDIATE_QUERY);
+ }
+ 
+ export interface PasskeyRequest {
+-  options: CredentialRequestOptions;
++  options: CredentialRequestOptions & { uiMode?: 'immediate' };
+   envelope: Uint8Array<ArrayBuffer>;
+   mailbox?: { channel: string; body: Uint8Array<ArrayBuffer> };
+ }
+@@ -78,12 +140,15 @@ export async function buildPasskeyRequest({
+   rpId = getPasskeyRpId(),
+   route = defaultPasskeyRoute(),
+   nowSeconds = Math.floor(Date.now() / 1000),
++  immediate = false,
+   signal,
+ }: {
+   authorizationUrl: string;
+   rpId?: string;
+   route?: PasskeyRoute;
+   nowSeconds?: number;
++  /** Only honoured on the challenge route; see `shouldUsePasskeyImmediateMode`. */
++  immediate?: boolean;
+   signal?: AbortSignal;
+ }): Promise<PasskeyRequest> {
+   const envelope = encodeEnvelope({
+@@ -103,23 +168,39 @@ export async function buildPasskeyRequest({
+     hints: ['client-device'],
+     extensions: { prf: { eval: { first: prfInput } } } as AuthenticationExtensionsClientInputs,
+   };
+-  return { options: { publicKey, ...(signal ? { signal } : {}) }, envelope, mailbox };
++  return {
++    options: {
++      publicKey,
++      ...(immediate && route === 'challenge' ? { uiMode: 'immediate' as const } : {}),
++      ...(signal ? { signal } : {}),
++    },
++    envelope,
++    mailbox,
++  };
+ }
+ 
+-/** Builds the request and, on the mailbox route, leaves the sealed envelope on the relay. */
++/**
++ * Builds the request and, on the mailbox route, leaves the sealed envelope on the relay.
++ * `capabilities` come from `readPasskeyClientCapabilities` and decide support and immediate mode.
++ */
+ export async function preparePasskeyRequest({
+   authorizationUrl,
+   relay,
+-  route,
++  route = defaultPasskeyRoute(),
++  capabilities = {},
+   signal,
+ }: {
+   authorizationUrl: string;
+   relay: string;
+   route?: PasskeyRoute;
++  capabilities?: PasskeyClientCapabilities;
+   signal?: AbortSignal;
+ }): Promise<PasskeyRequest> {
+-  if (!isPasskeySignInSupported()) throw new PasskeyCeremonyError('unsupported', 'Passkey sign-in is not supported');
+-  const request = await buildPasskeyRequest({ authorizationUrl, route, signal });
++  if (!isPasskeySignInSupported(capabilities)) {
++    throw new PasskeyCeremonyError('unsupported', 'Passkey sign-in is not supported');
++  }
++  const immediate = shouldUsePasskeyImmediateMode(capabilities, route);
++  const request = await buildPasskeyRequest({ authorizationUrl, route, immediate, signal });
+   if (request.mailbox) {
+     try {
+       await postMailbox({ relay, ...request.mailbox, signal });
+-- 
+2.43.0
+

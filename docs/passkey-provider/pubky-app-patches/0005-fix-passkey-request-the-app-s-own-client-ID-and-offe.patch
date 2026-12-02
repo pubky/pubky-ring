@@ -1,7 +1,7 @@
-From 0f39fed13e0306e6df854cf901d8e9249e189ab9 Mon Sep 17 00:00:00 2001
+From cea54e35e75240df7da6ae7313cc6df308c72007 Mon Sep 17 00:00:00 2001
 From: Cursor Agent <cursoragent@cursor.com>
 Date: Wed, 11 Nov 2026 11:37:23 +0000
-Subject: [PATCH 6/6] fix(passkey): request the app's own client ID and offer
+Subject: [PATCH 05/13] fix(passkey): request the app's own client ID and offer
  the passkey only where it is the page's host
 
 saveSession rejects grants for any other client ID, and Ring rejects a cid that is not the rpId,
@@ -19,7 +19,7 @@ index 24c5b2e5..76e8c972 100644
 --- a/src/components/organisms/PasskeySpike/PasskeySpike.tsx
 +++ b/src/components/organisms/PasskeySpike/PasskeySpike.tsx
 @@ -2,7 +2,7 @@
-
+ 
  import { useEffect, useState } from 'react';
  import { getDefaultHttpRelay } from '@/config/network';
 -import { getPasskeyClientId, getPasskeyRpId } from '@/config/passkey';
@@ -48,7 +48,7 @@ index a2b6c7ba..e8b033cb 100644
 @@ -16,9 +18,14 @@ export const PASSKEY_ROUTE_QUERY = 'ringTransport';
  export const PASSKEY_DISABLE_QUERY = 'ringPasskey';
  export const PASSKEY_DISABLE_STORAGE_KEY = 'pubky-ring-passkey-disabled';
-
+ 
 +/** WebAuthn rpId for the passkey path: the page's own host. */
 +export const getPasskeyRpId = (): string => window.location.hostname;
 +
@@ -65,7 +65,7 @@ index a2b6c7ba..e8b033cb 100644
 -export const getPasskeyClientId = (): string => getPasskeyRpId();
 +export const isPasskeyClientIdUsable = (): boolean => getPasskeyClientId() === getPasskeyRpId();
 diff --git a/src/core/services/homeserver/grant-flow.ts b/src/core/services/homeserver/grant-flow.ts
-index 1070530e..01addd0b 100644
+index 40b304ae..ae240dbe 100644
 --- a/src/core/services/homeserver/grant-flow.ts
 +++ b/src/core/services/homeserver/grant-flow.ts
 @@ -10,7 +10,6 @@ import {
@@ -73,10 +73,10 @@ index 1070530e..01addd0b 100644
  import { getAuthClientId } from '@/config/auth';
  import { getDefaultHttpRelay, getDeployEnv, getHomeserver, getTestnet } from '@/config/network';
 -import { getPasskeyClientId } from '@/config/passkey';
- import { createCanceledError } from '@/libs/error/auth-flow-canceled';
+ import { createCanceledError, isAuthApprovalMismatchError } from '@/libs/error/auth-flow-canceled';
  import { isIosDevice } from '@/libs/pwa/platform';
  import { isPubkyErrorLike } from './error.utils';
-@@ -138,7 +137,7 @@ export class GrantFlowService {
+@@ -143,7 +142,7 @@ export class GrantFlowService {
      const inviteHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', inviteBytes)), (b) =>
        b.toString(16).padStart(2, '0'),
      ).join('');
@@ -92,7 +92,7 @@ index 5b4d0a63..2930e155 100644
 @@ -10,6 +10,12 @@ vi.mock('@/libs/pwa/platform', () => ({
    isAndroidIntentDevice: vi.fn(() => true),
  }));
-
+ 
 +const authClientId = vi.hoisted(() => ({ value: 'localhost' }));
 +vi.mock('@/config/auth', async (importOriginal) => ({
 +  ...(await importOriginal<typeof import('@/config/auth')>()),
@@ -108,11 +108,11 @@ index 5b4d0a63..2930e155 100644
      window.history.replaceState(null, '', '/');
 +    authClientId.value = 'localhost';
    });
-
+ 
    it('is on for mobile browsers with WebAuthn', () => {
      expect(isPasskeySignInSupported()).toBe(true);
    });
-
+ 
 +  it('is off when the client ID is not this host, since Ring would refuse it', () => {
 +    authClientId.value = 'staging.pubky.app';
 +    expect(isPasskeySignInSupported()).toBe(false);
@@ -135,7 +135,7 @@ index 4a5cd871..659e4b5b 100644
 @@ -43,9 +44,13 @@ const readFlag = (name: string): string | null => {
    }
  };
-
+ 
 -/** Mobile browsers with WebAuthn, unless turned off with `?ringPasskey=0` or the localStorage switch. */
 +/**
 + * Mobile browsers with WebAuthn on a host whose client ID Ring accepts, unless turned off with
@@ -147,6 +147,6 @@ index 4a5cd871..659e4b5b 100644
    if (typeof window.PublicKeyCredential === 'undefined' || !navigator.credentials?.get) return false;
    const queryFlag = readFlag(PASSKEY_DISABLE_QUERY);
    if (queryFlag === '0' || queryFlag === 'false') return false;
---
+-- 
 2.43.0
 

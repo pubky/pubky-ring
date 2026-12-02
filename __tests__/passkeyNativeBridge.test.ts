@@ -1,0 +1,276 @@
+import fs from 'fs';
+import path from 'path';
+import { Buffer } from 'buffer';
+import vectors from './fixtures/passkey/vectors.json';
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+const IOS_BRIDGE_PATH = path.join(REPO_ROOT, 'ios/pubkyring/PubkyPasskey.m');
+const IOS_PBXPROJ_PATH = path.join(REPO_ROOT, 'ios/pubkyring.xcodeproj/project.pbxproj');
+const ANDROID_BRIDGE_PATH = path.join(
+	REPO_ROOT,
+	'android/app/src/main/java/com/pubkyring/passkey/PubkyPasskeyModule.kt',
+);
+
+/**
+ * Extracts exported React Native method names and JS parameter counts from Objective-C
+ * `RCT_EXPORT_METHOD(...)` declarations (excluding trailing resolver/rejecter promise blocks).
+ */
+const parseObjcBridgeMethods = (source: string): Record<string, number> => {
+	const methods: Record<string, number> = {};
+	const regex = /RCT_EXPORT_METHOD\(\s*([A-Za-z_][A-Za-z0-9_]*)([\s\S]*?)\)\s*\{/g;
+	let match: RegExpExecArray | null;
+	while ((match = regex.exec(source)) !== null) {
+		const name = match[1];
+		const signature = match[2];
+		const withoutPromise = signature
+			.replace(/(?:\bresolver)?\s*:\s*\(\s*RCTPromiseResolveBlock\s*\)\s*[A-Za-z_][A-Za-z0-9_]*/g, '')
+			.replace(/(?:\brejecter)?\s*:\s*\(\s*RCTPromiseRejectBlock\s*\)\s*[A-Za-z_][A-Za-z0-9_]*/g, '');
+		const colonMatches = withoutPromise.match(/:/g);
+		methods[name] = colonMatches ? colonMatches.length : 0;
+	}
+	return methods;
+};
+
+/**
+ * Extracts exported React Native method names and JS parameter counts from Kotlin
+ * `@ReactMethod fun name(...)` declarations (excluding the trailing `Promise` parameter).
+ */
+const parseKotlinBridgeMethods = (source: string): Record<string, number> => {
+	const methods: Record<string, number> = {};
+	const regex = /@ReactMethod\s+fun\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([\s\S]*?)\)/g;
+	let match: RegExpExecArray | null;
+	while ((match = regex.exec(source)) !== null) {
+		const name = match[1];
+		const paramsRaw = match[2].trim();
+		if (!paramsRaw) {
+			methods[name] = 0;
+			continue;
+		}
+		const params = paramsRaw
+			.split(',')
+			.map(p => p.trim())
+			.filter(Boolean)
+			.filter(p => !/:\s*Promise\b/.test(p));
+		methods[name] = params.length;
+	}
+	return methods;
+};
+
+const loadNativeAndReport = ({
+	os,
+	version,
+	nativeModule,
+}: {
+	os: 'ios' | 'android';
+	version: number | string;
+	nativeModule: Record<string, jest.Mock> | undefined;
+}) => {
+	jest.resetModules();
+	jest.doMock('react-native', () => ({
+		NativeModules: nativeModule ? { PubkyPasskey: nativeModule } : {},
+		Platform: { OS: os, Version: version },
+	}));
+	const native = require('../src/passkey/native') as typeof import('../src/passkey/native');
+	const report = require('../src/passkey/report') as typeof import('../src/passkey/report');
+	return { native, report };
+};
+
+describe('PubkyPasskey native bridge contract (H028)', () => {
+	afterEach(() => {
+		jest.dontMock('react-native');
+		jest.resetModules();
+	});
+
+	it('keeps iOS and Android exported bridge method names and JS arities in exact parity', () => {
+		const iosSource = fs.readFileSync(IOS_BRIDGE_PATH, 'utf8');
+		const androidSource = fs.readFileSync(ANDROID_BRIDGE_PATH, 'utf8');
+		const iosMethods = parseObjcBridgeMethods(iosSource);
+		const androidMethods = parseKotlinBridgeMethods(androidSource);
+
+		const expectedContract: Record<string, number> = {
+			writeSnapshot: 1,
+			getProviderStatus: 0,
+			openProviderSettings: 0,
+			completeRequest: 3,
+			cancelRequest: 3,
+			sealRefusalReport: 4,
+		};
+
+		expect(iosMethods).toEqual(expectedContract);
+		expect(androidMethods).toEqual(expectedContract);
+		expect(iosSource).toContain('#import "pubkyring-Swift.h"');
+		expect(iosSource).toContain('PubkyReportCryptoBridge');
+		expect(iosSource).toContain('[NSNull null]');
+	});
+
+	it('wires PubkyReportCrypto.swift into the pubkyring iOS app target in project.pbxproj', () => {
+		const pbxproj = fs.readFileSync(IOS_PBXPROJ_PATH, 'utf8');
+		expect(pbxproj).toContain('/* PubkyReportCrypto.swift in Sources */');
+		expect(pbxproj).toContain('path = pubkyring/PubkyReportCrypto.swift;');
+	});
+
+	it.each([
+		{ os: 'ios' as const, version: '17.4' },
+		{ os: 'android' as const, version: 34 },
+	])(
+		'calls cancelRequest with 3 arguments and sealRefusalReport with 4 arguments on $os',
+		async ({ os, version }) => {
+			const sealedBytes = Buffer.from(vectors.report.bodyHex, 'hex');
+			const sealedBase64 = sealedBytes.toString('base64');
+			const mockModule = {
+				cancelRequest: jest.fn(async () => true),
+				completeRequest: jest.fn(async () => true),
+				sealRefusalReport: jest.fn(async () => sealedBase64),
+			};
+			const { native } = loadNativeAndReport({ os, version, nativeModule: mockModule });
+
+			expect(
+				await native.cancelPasskeyRequest('req-1', 'Client ID mismatch', { refused: true }),
+			).toBe(true);
+			expect(mockModule.cancelRequest).toHaveBeenCalledWith(
+				'req-1',
+				'Client ID mismatch',
+				true,
+			);
+
+			expect(await native.cancelPasskeyRequest('req-2', 'Cancelled')).toBe(true);
+			expect(mockModule.cancelRequest).toHaveBeenCalledWith('req-2', 'Cancelled', false);
+
+			expect(
+				await native.completePasskeyRequest({
+					requestId: 'req-3',
+					pubky: 'o1gg',
+					userVerified: true,
+				}),
+			).toBe(true);
+			expect(mockModule.completeRequest).toHaveBeenCalledWith('req-3', 'o1gg', true);
+
+			const nonceB64Url = Buffer.from(vectors.report.nonceHex, 'hex').toString('base64url');
+			const sealed = await native.sealPasskeyReport({
+				epk: vectors.report.epk,
+				nonce: nonceB64Url,
+				rpId: vectors.report.rpId,
+				reason: vectors.report.reason,
+			});
+			expect(mockModule.sealRefusalReport).toHaveBeenCalledWith(
+				vectors.report.epk,
+				nonceB64Url,
+				vectors.report.rpId,
+				vectors.report.reason,
+			);
+			expect(sealed).not.toBeNull();
+			expect(Buffer.from(sealed!).toString('hex')).toBe(vectors.report.bodyHex);
+		},
+	);
+
+	it.each<{ label: string; impl: () => Promise<string | null> }>([
+		{ label: 'returns null', impl: async () => null },
+		{ label: 'returns empty string', impl: async () => '' },
+		{
+			label: 'rejects',
+			impl: async () => {
+				throw new Error('HPKE failure');
+			},
+		},
+	])(
+		'fails closed on iOS and never sends a plaintext report when sealRefusalReport $label',
+		async ({ impl }) => {
+			const fetchMock = jest.fn(async () => ({ ok: true }));
+
+			const mockModule = {
+				cancelRequest: jest.fn(async () => true),
+				sealRefusalReport: jest.fn(impl),
+			};
+			const { native, report } = loadNativeAndReport({
+				os: 'ios',
+				version: '18.0',
+				nativeModule: mockModule,
+			});
+
+			const nonceB64Url = Buffer.from(vectors.report.nonceHex, 'hex').toString('base64url');
+			const sealed = await native.sealPasskeyReport({
+				epk: vectors.report.epk,
+				nonce: nonceB64Url,
+				rpId: vectors.report.rpId,
+				reason: vectors.report.reason,
+			});
+			expect(sealed).toBeNull();
+
+			await report.refusePasskeyRequest({
+				requestId: 'req-fail-closed',
+				envelope: vectors.envelope.base64url,
+				rpId: vectors.report.rpId,
+				reason: 'client_id_mismatch',
+				fetchImpl: fetchMock as unknown as typeof fetch,
+			});
+			await new Promise(resolve => setImmediate(resolve));
+
+			expect(mockModule.cancelRequest).toHaveBeenCalledWith(
+				'req-fail-closed',
+				'client_id_mismatch',
+				true,
+			);
+			expect(fetchMock).not.toHaveBeenCalled();
+		},
+	);
+
+	it('posts only encrypted HPKE bytes on iOS refusal and cancels with refused=true', async () => {
+		const sealedBytes = Buffer.from(vectors.report.bodyHex, 'hex');
+		const fetchMock = jest.fn(async () => ({ ok: true }));
+
+		const mockModule = {
+			cancelRequest: jest.fn(async () => true),
+			sealRefusalReport: jest.fn(async () => sealedBytes.toString('base64')),
+		};
+		const { report } = loadNativeAndReport({
+			os: 'ios',
+			version: '17.4',
+			nativeModule: mockModule,
+		});
+
+		await report.refusePasskeyRequest({
+			requestId: 'req-ok',
+			envelope: vectors.envelope.base64url,
+			rpId: vectors.report.rpId,
+			reason: 'client_id_mismatch',
+			fetchImpl: fetchMock as unknown as typeof fetch,
+		});
+		await new Promise(resolve => setImmediate(resolve));
+
+		expect(mockModule.cancelRequest).toHaveBeenCalledWith('req-ok', 'client_id_mismatch', true);
+		expect(mockModule.sealRefusalReport).toHaveBeenCalledWith(
+			'kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ',
+			Buffer.from(vectors.envelope.input.nonce, 'hex').toString('base64url'),
+			vectors.report.rpId,
+			'client_id_mismatch',
+		);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe(vectors.report.url);
+		expect(init.method).toBe('POST');
+		expect((init.headers as Record<string, string>)['Content-Type']).toBe(
+			'application/octet-stream',
+		);
+		expect(Buffer.from(init.body as Uint8Array).toString('hex')).toBe(vectors.report.bodyHex);
+	});
+
+	it('does not attempt sealing on unsupported OS versions', async () => {
+		const mockModule = {
+			cancelRequest: jest.fn(async () => true),
+			sealRefusalReport: jest.fn(async () => 'AAAA'),
+		};
+		const { native } = loadNativeAndReport({
+			os: 'ios',
+			version: '16.6',
+			nativeModule: mockModule,
+		});
+		const sealed = await native.sealPasskeyReport({
+			epk: vectors.report.epk,
+			nonce: Buffer.from(vectors.report.nonceHex, 'hex').toString('base64url'),
+			rpId: vectors.report.rpId,
+			reason: vectors.report.reason,
+		});
+		expect(sealed).toBeNull();
+		expect(mockModule.sealRefusalReport).not.toHaveBeenCalled();
+	});
+});

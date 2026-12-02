@@ -19,5 +19,7 @@ for name in PasskeyEnvelope PasskeyPolicy PasskeyMailbox PasskeyReport PasskeySh
       "$src/$name.swift"
   } > "$work/Sources/VectorCheck/$name.swift"
 done
+sed -e 's/^import CryptoKit$/import Crypto/' \
+  "$root/ios/pubkyring/PubkyReportCrypto.swift" > "$work/Sources/VectorCheck/PubkyReportCrypto.swift"
 cd "$work"
 swift run -c debug VectorCheck "$root/__tests__/fixtures/passkey/vectors.json"

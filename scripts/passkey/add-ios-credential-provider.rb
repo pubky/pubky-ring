@@ -66,6 +66,7 @@ extension.build_configurations.each do |config|
   settings = config.build_settings
   settings['PRODUCT_NAME'] = '$(TARGET_NAME)'
   settings['PRODUCT_BUNDLE_IDENTIFIER'] = '$(RING_PASSKEY_EXTENSION_ID)'
+  settings['REACT_NATIVE_PATH'] = '$(SRCROOT)/../node_modules/react-native'
   settings['DEVELOPMENT_TEAM'] = '$(RING_DEVELOPMENT_TEAM)'
   settings['CODE_SIGN_STYLE'] = 'Automatic'
   settings['CODE_SIGN_ENTITLEMENTS'] = "#{TARGET_NAME}/#{TARGET_NAME}.entitlements"

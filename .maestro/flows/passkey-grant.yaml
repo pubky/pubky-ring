@@ -1,0 +1,88 @@
+appId: ${APP_ID}
+name: passkey-grant
+tags:
+  - passkey
+---
+- launchApp:
+    clearState: true
+- runFlow: ../shared/onboarding.yaml
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: pubkyring://${SEEDED_SECRET_KEY}
+- extendedWaitUntil:
+    visible:
+      id: import-success-title
+    timeout: 60000
+- tapOn:
+    id: ImportSuccessButton
+- extendedWaitUntil:
+    visible: Authorize
+    timeout: 60000
+- waitForAnimationToEnd
+# Step 1: open PasskeyConsent, verify localhost, cancel with back, and verify NotAllowedError.
+- runFlow:
+    file: ../shared/open-passkey-rp.yaml
+    env:
+      RP_URL: ${RP_URL}
+- extendedWaitUntil:
+    visible: 'Sign in \(cid = this host\)'
+    timeout: 30000
+- tapOn: 'Sign in \(cid = this host\)'
+- runFlow: ../shared/pick-ring-passkey.yaml
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentTitle
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentVerifiedSite
+      containsDescendants:
+        - text: '^localhost$'
+    timeout: 30000
+- assertVisible:
+    id: PasskeyConsentAuthorizeButton
+- back
+- extendedWaitUntil:
+    visible:
+      id: com.android.chrome:id/url_bar
+      text: '.*result/NotAllowedError.*'
+    timeout: 30000
+- assertNotVisible:
+    id: PasskeyConsentTitle
+# Step 2: reopen Chrome for a fresh WebView accessibility tree, start sign-in again, and approve.
+- stopApp: com.android.chrome
+- openLink: ${RP_URL}
+- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: 'Sign in \(cid = this host\)'
+    timeout: 30000
+- tapOn: 'Sign in \(cid = this host\)'
+- runFlow: ../shared/pick-ring-passkey.yaml
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentTitle
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentVerifiedSite
+      containsDescendants:
+        - text: '^localhost$'
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentAuthorizeButton-Handle
+    timeout: 30000
+- swipe:
+    start: '15%, 92%'
+    end: '95%, 92%'
+    duration: 800
+- extendedWaitUntil:
+    notVisible:
+      id: PasskeyConsentTitle
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: com.android.chrome:id/url_bar
+      text: '.*result/assertion/${EXPECTED_PUBKY}.*'
+    timeout: 30000

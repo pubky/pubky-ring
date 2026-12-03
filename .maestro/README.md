@@ -50,10 +50,23 @@ HOMESERVER_ADMIN_PASSWORD=... yarn e2e:android
 
 The local `yarn e2e:*` scripts prepare the target simulator/emulator for reduced motion before Maestro runs. The app respects that platform accessibility setting, so sheet and navigation animations are disabled without requiring a special e2e build.
 
+## Android passkey flows
+
+Two Android-only flows are tagged `passkey` and excluded from iOS CI and default local runs:
+
+- `passkey-refusal.yaml`: verifies Ring refuses a passkey request when `cid` does not match `rpId` (`NotReadableError`).
+- `passkey-grant.yaml`: imports a staging pubky seeded via `.maestro/scripts/seed-staging-pubky.mjs`, opens `PasskeyConsent` for `localhost`, checks cancellation (`NotAllowedError`), then reopens Chrome, approves the grant, and asserts the signed assertion (`EXPECTED_PUBKY`).
+
+To run `passkey-grant` locally against a prepared emulator (with `scripts/passkey/e2e-server.py` running on `localhost:8080` and `adb reverse tcp:8080 tcp:8080`):
+
+```sh
+HOMESERVER_ADMIN_PASSWORD=... yarn e2e:android passkey-grant
+```
+
 ## Continuous Integration
 
-`.github/workflows/ios-e2e.yml` builds the iOS simulator app, installs Maestro, boots an iPhone 17 simulator, installs the app, and runs all flows in `.maestro`.
+`.github/workflows/ios-e2e.yml` builds the iOS simulator app, installs Maestro, boots an iPhone 17 simulator, installs the app, and runs the non-passkey flows in `.maestro`.
 
-`.github/workflows/android-e2e.yml` builds the Android APK inside an emulator job, installs Maestro, installs the app, and runs the same flows in `.maestro`.
+`.github/workflows/android-e2e.yml` builds the Android APK inside an emulator job, installs Maestro, installs the app, runs the non-passkey flows in `.maestro`, and then runs the two Android passkey flows (`passkey-refusal` and `passkey-grant`) plus staging relay verification via `.github/scripts/android-e2e.sh`.
 
-CI requests the staging invite code before invoking Maestro, so the homeserver admin password is not written into Maestro output. Uploaded Maestro results can include the generated single-run invite code.
+CI requests the staging invite code (and seeds the throwaway passkey test account) before invoking Maestro, so the homeserver admin password is not written into Maestro output. Uploaded Maestro results can include the generated single-run invite code.

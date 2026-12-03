@@ -50,6 +50,8 @@ export const useEditPubkyForm = (
 		setSelectedHomeserver,
 		signupTokensByHomeserver,
 		setSignupTokenForHomeserver,
+		existingAccountHomeserver,
+		setExistingAccountHomeserver,
 		error,
 		setError,
 		errorHomeserver,
@@ -80,8 +82,6 @@ export const useEditPubkyForm = (
 	const [newPubkyName, setNewPubkyName] = useState(fieldName);
 	const [expandedHomeserver, setExpandedHomeserver] = useState('');
 	const [requiredHomeserver, setRequiredHomeserver] = useState('');
-	// The homeserver the user said they already have an account on, so Submit signs in there instead of signing up.
-	const [existingAccountHomeserver, setExistingAccountHomeserver] = useState('');
 	// A homeserver that answered sign-in with "no account". A record naming it is no proof of an account there.
 	const [noAccountHomeserver, setNoAccountHomeserver] = useState('');
 	const submittingRef = useRef(false);
@@ -204,6 +204,8 @@ export const useEditPubkyForm = (
 					setSelectedHomeserver(homeserver);
 					setBaselineHomeserver(homeserver);
 					setSignupTokenForHomeserver(homeserver, '');
+					setNoAccountHomeserver('');
+					setExistingAccountHomeserver('');
 					showToast({ type: 'info', title: t('homeservers.changedNotice') });
 					return;
 				}
@@ -226,7 +228,12 @@ export const useEditPubkyForm = (
 						setNoAccountHomeserver(homeServer);
 						setExpandedHomeserver(homeServer);
 						setError(t('editPubkySheet.noAccountOnHomeserver'));
-					} else setError(t('editPubkySheet.unableToSignInElsewhere', { error: result.message }));
+					} else
+						setError(
+							t('editPubkySheet.unableToSignInElsewhere', {
+								error: result.message?.replace(/\.+$/, '') ?? '',
+							}),
+						);
 				} else if (result.type === 'signin' && result.noAccount) {
 					// The record names this homeserver, but there is no account: offer signup there instead.
 					setNoAccountHomeserver(homeServer);
@@ -269,6 +276,7 @@ export const useEditPubkyForm = (
 		setInviteRejected,
 		setSelectedHomeserver,
 		setSignupTokenForHomeserver,
+		setExistingAccountHomeserver,
 	]);
 
 	const handleSignOut = async (): Promise<void> => {
@@ -290,6 +298,8 @@ export const useEditPubkyForm = (
 			setSelectedHomeserver(homeserver);
 			setBaselineHomeserver(homeserver);
 			setSignupTokenForHomeserver(homeserver, '');
+			setNoAccountHomeserver('');
+			setExistingAccountHomeserver('');
 			if (homeserver !== storedHomeserver || result.value.cleanupPending) {
 				showToast({
 					type: 'info',

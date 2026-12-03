@@ -900,26 +900,34 @@ export const signInToOtherHomeserver = async ({
 	if (getPubkyDataFromStore(pubky)?.sourceApp) {
 		return err(i18n.t('sharedPubky.homeserverUnsupported'));
 	}
+	const targetHomeserver = normalizeHomeserver(homeserver);
+	if (!targetHomeserver) {
+		return err(i18n.t('pubkyErrors.homeserverNotFound'));
+	}
 	// The public mapping, not Ring's stored homeserver: another client may have moved the key.
 	const currentRes = await resolveHomeserver(pubky);
 	if (currentRes.isErr()) {
 		return err(getErrorMessage(currentRes.error, i18n.t('errors.signInFailed')));
 	}
 	const previousHomeserver = currentRes.value;
+	const needsRepublish = previousHomeserver !== targetHomeserver;
 	const failWithRestore = async (error: Error): Promise<Result<SessionInfo>> => {
-		if (!previousHomeserver) return err(error);
+		if (!needsRepublish || !previousHomeserver) return err(error);
 		const restored = await _republishHomeserver(secretKey, previousHomeserver);
 		if (restored.isOk()) return err(error);
 		console.error(
 			`[signin] Failed to restore ${pubky}'s record to ${previousHomeserver}:`,
 			restored.error.message,
 		);
-		return err(new Error(`${error.message} ${i18n.t('homeservers.recordNotRestored')}`));
+		const separator = /[.!?]$/.test(error.message) ? ' ' : '. ';
+		return err(new Error(`${error.message}${separator}${i18n.t('homeservers.recordNotRestored')}`));
 	};
-	const publishRes = await _republishHomeserver(secretKey, homeserver);
-	if (publishRes.isErr()) {
-		// Publishing may have reached some relays before failing.
-		return failWithRestore(new Error(getErrorMessage(publishRes.error, i18n.t('errors.signInFailed'))));
+	if (needsRepublish) {
+		const publishRes = await _republishHomeserver(secretKey, targetHomeserver);
+		if (publishRes.isErr()) {
+			// Publishing may have reached some relays before failing.
+			return failWithRestore(new Error(getErrorMessage(publishRes.error, i18n.t('errors.signInFailed'))));
+		}
 	}
 	const signInRes = await signIn(secretKey, appApplicationId);
 	if (signInRes.isErr()) {
@@ -927,12 +935,18 @@ export const signInToOtherHomeserver = async ({
 		return failWithRestore(isNoAccountResponse(message) ? new NoAccountError(message) : new Error(message));
 	}
 	const response = signInRes.value;
-	if (normalizeHomeserver(response.homeserver) !== normalizeHomeserver(homeserver)) {
+	const actualHomeserver = normalizeHomeserver(response.homeserver);
+	if (actualHomeserver !== targetHomeserver) {
 		const cleanup = await revokeUnsavedHomeserverSession(response.grant_secret);
 		if (cleanup.isErr()) {
 			await saveHomeserverSession({ pubky, sessionInfo: response, dispatch, cleanupOnly: true });
 		}
-		return failWithRestore(new Error(i18n.t('homeservers.accountChanged')));
+		const changedError = new Error(i18n.t('homeservers.accountChanged'));
+		// Never overwrite a concurrent move to a third homeserver with the stale previous record.
+		if (actualHomeserver && actualHomeserver !== previousHomeserver) {
+			return err(changedError);
+		}
+		return failWithRestore(changedError);
 	}
 	const saveSessionRes = await saveHomeserverSession({ pubky, sessionInfo: response, dispatch });
 	if (saveSessionRes.isErr()) {
@@ -941,7 +955,7 @@ export const signInToOtherHomeserver = async ({
 			new Error(getErrorMessage(saveSessionRes.error, i18n.t('keychain.failedToSetValue'))),
 		);
 	}
-	dispatch(setHomeserver({ pubky, homeserver }));
+	dispatch(setHomeserver({ pubky, homeserver: targetHomeserver }));
 	dispatch(setSignedUp({ pubky, signedUp: true }));
 	return ok(response);
 };

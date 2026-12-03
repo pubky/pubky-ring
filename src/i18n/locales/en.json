@@ -294,7 +294,7 @@
 		"unableToSignUp": "Unable to sign up with the homeserver. Please update the homeserver and/or invite code and try again.",
 		"unableToSignIn": "Unable to sign in to homeserver: {{error}}",
 		"noAccountOnHomeserver": "You don’t have an account on this homeserver yet. Enter an invite code to sign up.",
-		"unableToSignInElsewhere": "Unable to sign in to this homeserver: {{error}}. If you don’t have an account there yet, enter an invite code to sign up.",
+		"unableToSignInElsewhere": "Unable to sign in to this homeserver: {{error}}. If you don’t have an account there yet, select “Sign up instead”.",
 		"homeserverLabel": "Homeserver",
 		"serverButtonSelect": "Select homeserver",
 		"serverButtonChange": "Change homeserver"

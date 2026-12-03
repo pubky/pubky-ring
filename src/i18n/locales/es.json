@@ -295,7 +295,7 @@
 		"unableToSignUp": "No es posible registrarse con el servidor doméstico. Por favor, actualice el servidor doméstico y/o el código de invitación e inténtelo de nuevo.",
 		"unableToSignIn": "No se puede iniciar sesión en el servidor doméstico: {{error}}",
 		"noAccountOnHomeserver": "Aún no tiene una cuenta en este servidor doméstico. Introduzca un código de invitación para registrarse.",
-		"unableToSignInElsewhere": "No se puede iniciar sesión en este servidor doméstico: {{error}}. Si aún no tiene una cuenta allí, introduzca un código de invitación para registrarse.",
+		"unableToSignInElsewhere": "No se puede iniciar sesión en este servidor doméstico: {{error}}. Si aún no tiene una cuenta allí, seleccione «Registrarse en su lugar».",
 		"homeserverLabel": "Homeserver",
 		"serverButtonSelect": "Seleccionar homeserver",
 		"serverButtonChange": "Cambiar homeserver"

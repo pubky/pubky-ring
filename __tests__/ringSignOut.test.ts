@@ -898,15 +898,47 @@ describe('signing in to an existing account on another homeserver', () => {
 			.mockResolvedValueOnce(ok('published'))
 			.mockResolvedValueOnce(err('relay down'));
 		const result = await signInToOtherHomeserver(moveArgs(store.dispatch));
-		expect(result.isErr() && result.error.message).toBe('Offline homeservers.recordNotRestored');
+		expect(result.isErr() && result.error.message).toBe('Offline. homeservers.recordNotRestored');
 		expect(user(store).homeserver).toBe(STAGING_HOMESERVER);
 	});
 
 	it('marks only a 404 from sign-in as a missing account', async () => {
 		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
 		native.signIn.mockResolvedValue(err('Server responded with an error: 404 Not Found'));
+		const signIn404 = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(signIn404.isErr() && signIn404.error).toBeInstanceOf(NoAccountError);
+
+		native.republishHomeserver
+			.mockResolvedValueOnce(err('Server responded with an error: 404 Not Found'))
+			.mockResolvedValueOnce(ok('restored'));
+		const publish404 = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(publish404.isErr()).toBe(true);
+		expect(publish404.isErr() && publish404.error).not.toBeInstanceOf(NoAccountError);
+	});
+
+	it('skips republish and restore when the live record already points to the destination', async () => {
+		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
+		native.getHomeserver.mockResolvedValue(ok(PRODUCTION_HOMESERVER));
+		const success = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(success.isOk()).toBe(true);
+		expect(native.republishHomeserver).not.toHaveBeenCalled();
+		expect(user(store).homeserver).toBe(PRODUCTION_HOMESERVER);
+
+		native.signIn.mockResolvedValue(err('Offline'));
+		const failure = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(failure.isErr() && failure.error.message).toBe('Offline');
+		expect(native.republishHomeserver).not.toHaveBeenCalled();
+	});
+
+	it('does not overwrite a concurrent move to a third homeserver on sign-in mismatch', async () => {
+		const thirdServer = 'y'.repeat(52);
+		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
+		native.signIn.mockResolvedValue(ok({ ...temporary, homeserver: thirdServer }));
 		const result = await signInToOtherHomeserver(moveArgs(store.dispatch));
-		expect(result.isErr() && result.error).toBeInstanceOf(NoAccountError);
+		expect(result.isErr()).toBe(true);
+		expect(native.signOut).toHaveBeenCalledWith('temporary-secret');
+		expect(native.republishHomeserver.mock.calls).toEqual([['identity-secret', PRODUCTION_HOMESERVER]]);
+		expect(user(store).homeserver).toBe(STAGING_HOMESERVER);
 	});
 
 	it('does not repoint anything when the live mapping cannot be read', async () => {

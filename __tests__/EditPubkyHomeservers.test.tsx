@@ -864,6 +864,28 @@ describe('Pubky homeserver UI', () => {
 		expect(signup).toHaveBeenCalledWith(expect.objectContaining({ signupToken: 'ABCD-1234-WXYZ' }));
 		expect(signinOther).not.toHaveBeenCalled();
 	});
+	it('stays in signup mode when clearing an invite accepted after choosing sign-in', () => {
+		setup({ homeserver: CUSTOM, signedUp: true });
+		fireEvent.press(screen.getByTestId('chooseDefault'));
+		fireEvent.press(screen.getByTestId('EditPubkyExistingAccountButton'));
+		fireEvent.press(screen.getByTestId('acceptDefaultInvite'));
+		fireEvent.changeText(screen.getByTestId('EditPubkyInviteCodeInput'), '');
+		expect(screen.getByTestId('EditPubkyInviteCodeInput')).toBeTruthy();
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signUp');
+	});
+	it('clears a prior no-account fallback when homeserverChanged moves to that homeserver', async () => {
+		signinOther.mockResolvedValueOnce(err(new NoAccountError('404 Not Found')));
+		signin.mockResolvedValueOnce(err(new HomeserverChangedError(defaultHomeserver.publicKey, 'Changed')));
+		setup({ homeserver: CUSTOM, lastKnownHomeserver: CUSTOM, signedUp: false });
+		fireEvent.press(screen.getByTestId('chooseDefault'));
+		fireEvent.press(screen.getByTestId('EditPubkyExistingAccountButton'));
+		await act(async () => fireEvent.press(screen.getByTestId('EditPubkySaveButton')));
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signUp');
+		fireEvent.press(screen.getByTestId('chooseCustom'));
+		await act(async () => fireEvent.press(screen.getByTestId('EditPubkySaveButton')));
+		expect(screen.getByTestId('selected').props.children).toBe(defaultHomeserver.publicKey);
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
+	});
 	it('drops a typed invite when switching to sign-in', async () => {
 		setup({ homeserver: CUSTOM, signedUp: true });
 		fireEvent.press(screen.getByTestId('chooseDefault'));

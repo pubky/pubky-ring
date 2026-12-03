@@ -141,9 +141,79 @@ adb shell am force-stop com.android.chrome || true
 echo "--- Passkey Step 2: cancel (consent sheet opened and dismissed) ---"
 maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey-cancel -e APP_ID=to.pubky.ring -e INVITE_CODE="$PASSKEY_INVITE_CODE" .maestro/flows/passkey-cancel.yaml || PASSKEY_STATUS=$?
 
-echo "Synced passkey snapshot:"
-adb shell cat /data/data/to.pubky.ring/no_backup/passkey_snapshot.json 2>/dev/null || true
-echo ""
+SNAPSHOT_JSON="$(adb shell cat /data/data/to.pubky.ring/no_backup/passkey_snapshot.json 2>/dev/null | tr -d '\r' || true)"
+echo "Synced passkey snapshot: $SNAPSHOT_JSON"
+
+EXPECTED_PUBKY="$(node -e "
+const s = JSON.parse(process.argv[1] || '{}');
+const id = Array.isArray(s.identities) && s.identities[0] && s.identities[0].pubky;
+if (!id) process.exit(1);
+process.stdout.write(id);
+" "$SNAPSHOT_JSON" || true)"
+
+if [[ -z "$EXPECTED_PUBKY" ]]; then
+  echo "ERROR: Could not read signed-up pubky from passkey_snapshot.json for Step 3" >&2
+  PASSKEY_STATUS=1
+else
+  echo "Expected grant userHandle (pubky): $EXPECTED_PUBKY"
+  GRANT_KEY_INFO="$(node -e "
+const crypto = require('crypto');
+let blake3;
+try { ({ blake3 } = require('@noble/hashes/blake3.js')); } catch { ({ blake3 } = require('@noble/hashes/blake3')); }
+const { publicKey } = crypto.generateKeyPairSync('x25519');
+const spki = publicKey.export({ type: 'spki', format: 'der' });
+const epkRaw = spki.subarray(spki.length - 32);
+const domain = Buffer.concat([Buffer.from('pubky-grant-relay-channel-v1', 'utf8'), Buffer.from([0])]);
+const channelRaw = Buffer.from(blake3(Buffer.concat([domain, epkRaw])));
+console.log(epkRaw.toString('base64url') + ' ' + channelRaw.toString('base64url'));
+")"
+  read -r GRANT_EPK GRANT_CHANNEL <<< "$GRANT_KEY_INFO"
+  echo "Derived staging grant relay channel: $GRANT_CHANNEL"
+
+  adb shell am force-stop com.android.chrome || true
+
+  echo "--- Passkey Step 3: full grant (cid = localhost) + staging relay check ---"
+  GRANT_STATUS=0
+  maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey-grant \
+    -e APP_ID=to.pubky.ring \
+    -e EXPECTED_PUBKY="$EXPECTED_PUBKY" \
+    -e RP_URL="http://localhost:8080/emulator-check.html?epk=${GRANT_EPK}" \
+    .maestro/flows/passkey-grant.yaml || GRANT_STATUS=$?
+
+  if [[ "$GRANT_STATUS" -ne 0 ]]; then
+    PASSKEY_STATUS=$GRANT_STATUS
+  fi
+
+  RELAY_URL="https://httprelay.staging.pubky.app/inbox/${GRANT_CHANNEL}"
+  RELAY_BODY_FILE="/tmp/passkey-grant-relay-payload.bin"
+  rm -f "$RELAY_BODY_FILE"
+  RELAY_HTTP_CODE="$(curl --silent --show-error --max-time 20 -o "$RELAY_BODY_FILE" -w '%{http_code}' "$RELAY_URL" || echo "000")"
+  RELAY_BYTES="$(wc -c < "$RELAY_BODY_FILE" 2>/dev/null | tr -d ' ' || echo "0")"
+  echo "Staging relay GET $RELAY_URL -> HTTP $RELAY_HTTP_CODE ($RELAY_BYTES bytes)"
+  curl --silent --max-time 10 -X DELETE "$RELAY_URL" >/dev/null 2>&1 || true
+
+  if [[ "$RELAY_HTTP_CODE" != "200" || "$RELAY_BYTES" -le 0 ]]; then
+    echo "ERROR: Expected non-empty payload from staging relay channel (got HTTP $RELAY_HTTP_CODE, $RELAY_BYTES bytes)" >&2
+    PASSKEY_STATUS=1
+  fi
+fi
+
+if [[ "$PASSKEY_STATUS" -eq 0 ]]; then
+  echo "=== Verifying recorded local RP results ==="
+  node -e "
+const fs = require('fs');
+const expectedPubky = process.argv[1];
+const lines = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+const hasRefusal = lines.some(r => r.cid === 'evil.example' && r.outcome === 'error' && r.errorName === 'NotReadableError');
+const hasCancel = lines.some(r => r.cid === 'localhost' && r.outcome === 'error' && r.errorName === 'NotAllowedError');
+const hasGrant = lines.some(r => r.cid === 'localhost' && r.outcome === 'assertion' && r.userHandle === expectedPubky && typeof r.credentialId === 'string' && r.credentialId.length > 0);
+if (!hasRefusal || !hasCancel || !hasGrant) {
+  console.error('Missing expected passkey RP result:', { hasRefusal, hasCancel, hasGrant, lines });
+  process.exit(1);
+}
+console.log('Verified all 3 passkey RP results (refusal, cancel, assertion for ' + expectedPubky + ')');
+" "$EXPECTED_PUBKY" "$PASSKEY_RESULT_LOG" || PASSKEY_STATUS=1
+fi
 
 if [[ "$EXISTING_STATUS" -ne 0 || "$PASSKEY_STATUS" -ne 0 ]]; then
   echo "Maestro exit codes: existing=$EXISTING_STATUS passkey=$PASSKEY_STATUS" >&2

@@ -1,0 +1,42 @@
+appId: ${APP_ID}
+name: passkey-grant
+tags:
+  - passkey
+env:
+  RP_URL: http://localhost:8080/emulator-check.html
+---
+- runFlow:
+    file: ../shared/open-passkey-rp.yaml
+    env:
+      RP_URL: ${RP_URL}
+- extendedWaitUntil:
+    visible: 'Sign in \(cid = this host\)'
+    timeout: 30000
+- tapOn: 'Sign in \(cid = this host\)'
+- runFlow: ../shared/pick-ring-passkey.yaml
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentTitle
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentVerifiedSite
+      containsDescendants:
+        - text: '^localhost$'
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentAuthorizeButton-Handle
+    timeout: 30000
+- swipe:
+    from:
+      id: PasskeyConsentAuthorizeButton-Handle
+    direction: RIGHT
+    duration: 800
+- extendedWaitUntil:
+    visible:
+      id: com.android.chrome:id/url_bar
+      text: '.*result/assertion/${EXPECTED_PUBKY}.*'
+    timeout: 60000
+- assertNotVisible:
+    id: PasskeyConsentTitle

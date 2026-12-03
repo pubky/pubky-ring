@@ -162,9 +162,13 @@ export const cancelPasskeyRequest = async (
 };
 
 /**
- * Seals an encrypted v2 refusal report natively using platform RFC 9180 HPKE
- * (Android Conscrypt / iOS CryptoKit).
- * Returns raw sealed bytes (`0x02 || enc || ct || tag`), or null on failure (fail closed).
+ * Seals an encrypted v2 refusal report natively on Android using platform RFC 9180 HPKE
+ * (Android Conscrypt). Returns raw sealed bytes (`0x02 || enc || ct || tag`), or null on
+ * failure or on iOS (fail closed).
+ *
+ * On iOS, passkey consent and refusal reporting run natively inside the Credential Provider
+ * extension (`ios/PubkyRingCredentialProvider/PasskeyReport.swift` using `CryptoKit.HPKE`);
+ * the JS consent surface is Android-only by design.
  */
 export const sealPasskeyReport = async ({
 	epk,
@@ -177,6 +181,7 @@ export const sealPasskeyReport = async ({
 	rpId: string;
 	reason: string;
 }): Promise<Uint8Array | null> => {
+	if (Platform.OS !== 'android') return null;
 	const nativeModule = getNativeModule();
 	if (!nativeModule?.sealRefusalReport || !isPasskeyProviderPlatformSupported()) return null;
 	try {

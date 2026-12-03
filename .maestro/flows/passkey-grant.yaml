@@ -2,8 +2,6 @@ appId: ${APP_ID}
 name: passkey-grant
 tags:
   - passkey
-env:
-  RP_URL: http://localhost:8080/emulator-check.html
 ---
 - runFlow:
     file: ../shared/open-passkey-rp.yaml
@@ -29,14 +27,15 @@ env:
       id: PasskeyConsentAuthorizeButton-Handle
     timeout: 30000
 - swipe:
-    from:
-      id: PasskeyConsentAuthorizeButton-Handle
-    direction: RIGHT
+    start: '15%, 92%'
+    end: '95%, 92%'
     duration: 800
+- extendedWaitUntil:
+    notVisible:
+      id: PasskeyConsentTitle
+    timeout: 30000
 - extendedWaitUntil:
     visible:
       id: com.android.chrome:id/url_bar
       text: '.*result/assertion/${EXPECTED_PUBKY}.*'
-    timeout: 60000
-- assertNotVisible:
-    id: PasskeyConsentTitle
+    timeout: 30000

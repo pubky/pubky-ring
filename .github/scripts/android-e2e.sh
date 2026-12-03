@@ -187,7 +187,8 @@ console.log(epkRaw.toString('base64url') + ' ' + channelRaw.toString('base64url'
   RELAY_URL="https://httprelay.staging.pubky.app/inbox/${GRANT_CHANNEL}"
   RELAY_BODY_FILE="/tmp/passkey-grant-relay-payload.bin"
   rm -f "$RELAY_BODY_FILE"
-  RELAY_HTTP_CODE="$(curl --silent --show-error --max-time 20 -o "$RELAY_BODY_FILE" -w '%{http_code}' "$RELAY_URL" || echo "000")"
+  RELAY_HTTP_CODE="$(curl --silent --show-error --max-time 20 -o "$RELAY_BODY_FILE" -w '%{http_code}' "$RELAY_URL" || true)"
+  RELAY_HTTP_CODE="${RELAY_HTTP_CODE:-000}"
   RELAY_BYTES="$(wc -c < "$RELAY_BODY_FILE" 2>/dev/null | tr -d ' ' || echo "0")"
   echo "Staging relay GET $RELAY_URL -> HTTP $RELAY_HTTP_CODE ($RELAY_BYTES bytes)"
   curl --silent --max-time 10 -X DELETE "$RELAY_URL" >/dev/null 2>&1 || true

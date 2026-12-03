@@ -14,8 +14,8 @@ pre { white-space: pre-wrap; word-break: break-all; font-size: 14px; background:
 <h2>Ring passkey emulator check</h2>
 <button id="ok" type="button">Sign in (cid = this host)</button>
 <button id="bad" type="button">Sign in (cid = evil.example)</button>
-<div id="result" class="status" role="status">RESULT: ready</div>
-<div id="user-handle" class="status">USER_HANDLE: none</div>
+<div id="result" class="status" role="status" aria-live="assertive" tabindex="0">RESULT: ready</div>
+<div id="user-handle" class="status" role="status" tabindex="0">USER_HANDLE: none</div>
 <div id="error-detail"></div>
 <pre id="out">ready</pre>
 <script>
@@ -80,6 +80,7 @@ async function run(cid) {
     const clientDataJSON = new TextDecoder().decode(r.clientDataJSON);
     resultEl.textContent = 'RESULT: assertion';
     userHandleEl.textContent = 'USER_HANDLE: ' + userHandle;
+    resultEl.focus();
     log('RESULT: assertion');
     log('credentialId=' + credentialId);
     log('userHandle=' + userHandle);
@@ -96,6 +97,7 @@ async function run(cid) {
   } catch (e) {
     resultEl.textContent = 'RESULT: ' + e.name;
     errorDetailEl.textContent = e.name + ': ' + e.message;
+    resultEl.focus();
     log('RESULT: ' + e.name + ': ' + e.message);
     reportResult({
       cid,

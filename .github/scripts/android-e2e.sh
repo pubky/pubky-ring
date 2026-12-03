@@ -86,7 +86,7 @@ adb shell locksettings set-pin 1234 || true
 adb shell wm dismiss-keyguard || true
 adb shell dumpsys window | grep -E "mShowingLockscreen|isStatusBarKeyguard|mDreamingLockscreen" || true
 
-adb shell "printf '_ --disable-fre --no-default-browser-check --no-first-run --disable-search-engine-choice-screen --disable-notifications --no-service-autorun\n' > /data/local/tmp/chrome-command-line && chmod 644 /data/local/tmp/chrome-command-line"
+adb shell "printf '_ --disable-fre --no-default-browser-check --no-first-run --disable-search-engine-choice-screen --disable-notifications --no-service-autorun --force-renderer-accessibility --disable-features=AutoDisableAccessibilityV2\n' > /data/local/tmp/chrome-command-line && chmod 644 /data/local/tmp/chrome-command-line"
 adb shell am force-stop com.android.chrome || true
 
 echo "=== Enabling Pubky Ring as Android credential provider ==="

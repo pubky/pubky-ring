@@ -565,6 +565,7 @@
 			"androidHint": "Elige Pubky Ring en Contraseñas, llaves de acceso y cuentas.",
 			"iosHint": "Activa Pubky Ring en Autorrelleno y contraseñas.",
 			"iosPrfMissing": "El inicio de sesión con passkey funciona mejor en iOS 18 o posterior.",
+			"enable": "Activar inicio de sesión con passkey",
 			"open": "Abrir ajustes de passkeys"
 		}
 	}

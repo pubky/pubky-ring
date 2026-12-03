@@ -101,6 +101,7 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 			completeRequest: 3,
 			cancelRequest: 3,
 			sealRefusalReport: 4,
+			sealPasskeyReadyHint: 2,
 			pruneIdentity: 1,
 			clearPasskeyState: 0,
 		};
@@ -324,6 +325,9 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		const mockModule = {
 			cancelRequest: jest.fn(async () => true),
 			sealRefusalReport: jest.fn(async () => 'AAAA'),
+			sealPasskeyReadyHint: jest.fn(async () =>
+				Buffer.from(vectors.readyHint.ready.bodyHex, 'hex').toString('base64'),
+			),
 		};
 		const { native } = loadNativeAndReport({
 			os: 'ios',
@@ -338,7 +342,86 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		});
 		expect(sealed).toBeNull();
 		expect(mockModule.sealRefusalReport).not.toHaveBeenCalled();
+
+		// iOS 17 lacks WebAuthn PRF, so passkey-ready hint sealing must stay disabled there too.
+		const { native: ios17 } = loadNativeAndReport({
+			os: 'ios',
+			version: '17.4',
+			nativeModule: mockModule,
+		});
+		expect(ios17.isPasskeyPrfPlatformSupported()).toBe(false);
+		expect(
+			await ios17.sealPasskeyReadyHint({
+				secret: vectors.readyHint.secretBase64Url,
+				passkeyReady: true,
+			}),
+		).toBeNull();
+		expect(mockModule.sealPasskeyReadyHint).not.toHaveBeenCalled();
+
+		const { native: android33 } = loadNativeAndReport({
+			os: 'android',
+			version: 33,
+			nativeModule: mockModule,
+		});
+		expect(android33.isPasskeyPrfPlatformSupported()).toBe(false);
+		expect(
+			await android33.sealPasskeyReadyHint({
+				secret: vectors.readyHint.secretBase64Url,
+				passkeyReady: true,
+			}),
+		).toBeNull();
+		expect(mockModule.sealPasskeyReadyHint).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		{ os: 'ios' as const, version: '18.0' },
+		{ os: 'android' as const, version: 34 },
+	])(
+		'calls sealPasskeyReadyHint with 2 arguments on $os and fails closed on invalid output',
+		async ({ os, version }) => {
+			const readyBytes = Buffer.from(vectors.readyHint.ready.bodyHex, 'hex');
+			const mockModule = {
+				sealPasskeyReadyHint: jest.fn(async () => readyBytes.toString('base64')),
+			};
+			const { native } = loadNativeAndReport({ os, version, nativeModule: mockModule });
+
+			expect(native.isPasskeyPrfPlatformSupported()).toBe(true);
+			const sealed = await native.sealPasskeyReadyHint({
+				secret: vectors.readyHint.secretBase64Url,
+				passkeyReady: true,
+			});
+			expect(mockModule.sealPasskeyReadyHint).toHaveBeenCalledWith(
+				vectors.readyHint.secretBase64Url,
+				true,
+			);
+			expect(sealed).not.toBeNull();
+			expect(Buffer.from(sealed!).toString('hex')).toBe(vectors.readyHint.ready.bodyHex);
+
+			mockModule.sealPasskeyReadyHint.mockResolvedValueOnce(null as unknown as string);
+			expect(
+				await native.sealPasskeyReadyHint({
+					secret: vectors.readyHint.secretBase64Url,
+					passkeyReady: false,
+				}),
+			).toBeNull();
+
+			mockModule.sealPasskeyReadyHint.mockResolvedValueOnce(Buffer.alloc(16).toString('base64'));
+			expect(
+				await native.sealPasskeyReadyHint({
+					secret: vectors.readyHint.secretBase64Url,
+					passkeyReady: false,
+				}),
+			).toBeNull();
+
+			mockModule.sealPasskeyReadyHint.mockRejectedValueOnce(new Error('crypto failure'));
+			expect(
+				await native.sealPasskeyReadyHint({
+					secret: vectors.readyHint.secretBase64Url,
+					passkeyReady: false,
+				}),
+			).toBeNull();
+		},
+	);
 
 	it('forwards prunePasskeyIdentity and clearPasskeyState to the native module and fails safely if absent', async () => {
 		const mockModule = {

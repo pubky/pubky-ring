@@ -10,6 +10,7 @@ import { performAuth } from '../src/utils/pubky';
 import { showSheet } from '../src/sheets/sheetNavigation';
 import { showToast } from '@synonymdev/react-native-toast';
 import { syncAuthorizedGrantsAfterAuth } from '../src/utils/authorizedGrants';
+import { publishPasskeyReadyHint } from '../src/passkey/readyHint';
 import type { RootState } from '../src/types';
 
 // React Native's export condition selects Immer's untransformed ESM build in Jest.
@@ -57,6 +58,11 @@ jest.mock('../src/utils/xCallback', () => ({
 	__esModule: true,
 	openXSuccess: jest.fn(),
 	openXError: jest.fn(),
+}));
+
+jest.mock('../src/passkey/readyHint.ts', () => ({
+	__esModule: true,
+	publishPasskeyReadyHint: jest.fn(async () => false),
 }));
 
 const parseDeepLinkMock = parseDeepLink as jest.MockedFunction<typeof parseDeepLink>;
@@ -356,11 +362,30 @@ describe('expected signer (spk)', () => {
 
 	it('passes the validated pubky to the approval screen', async () => {
 		jest.mocked(getAutoAuthFromStore).mockReturnValue(false);
-		await handleAuthAction(data, { pubky: USER, dispatch: jest.fn() });
+		await handleAuthAction(data, { pubky: USER, dispatch: jest.fn(), isDeeplink: true });
 
 		expect(showSheet).toHaveBeenCalledWith('auth', {
 			screen: 'ConfirmAuth',
-			params: expect.objectContaining({ pubky: USER }),
+			params: expect.objectContaining({ pubky: USER, isDeeplink: true }),
+		});
+	});
+
+	it('publishes the passkey-ready hint after Auto Auth succeeds without blocking on hint failure', async () => {
+		jest.mocked(getAutoAuthFromStore).mockReturnValue(true);
+		jest.mocked(performAuth).mockResolvedValueOnce(ok('success'));
+		jest.mocked(syncAuthorizedGrantsAfterAuth).mockResolvedValueOnce(undefined);
+		jest.mocked(publishPasskeyReadyHint).mockRejectedValueOnce(new Error('hint timeout'));
+
+		const result = await handleAuthAction(data, {
+			pubky: USER,
+			dispatch: jest.fn(),
+			isDeeplink: true,
+		});
+
+		expect(result.isOk()).toBe(true);
+		expect(publishPasskeyReadyHint).toHaveBeenCalledWith({
+			authUrl: rawUrl,
+			isDeeplink: true,
 		});
 	});
 

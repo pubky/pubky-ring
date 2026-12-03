@@ -647,9 +647,23 @@ const reportSealedBody = ref.sealReport({
 	ephemeralSecret: reportEphemeralSecret,
 });
 
+const hintSecret = fill(32, 0x50);
+const hintGcmNonceReady = fill(12, 0x60);
+const hintGcmNonceNotReady = fill(12, 0x70);
+const hintReadyBody = ref.sealHint({
+	secret: hintSecret,
+	passkeyReady: true,
+	gcmNonce: hintGcmNonceReady,
+});
+const hintNotReadyBody = ref.sealHint({
+	secret: hintSecret,
+	passkeyReady: false,
+	gcmNonce: hintGcmNonceNotReady,
+});
+
 const vectors = {
 	description:
-		'Pubky WebAuthn envelope, iOS PRF mailbox, refusal report and link parsing vectors. Regenerate with node scripts/passkey/generate-vectors.js.',
+		'Pubky WebAuthn envelope, iOS PRF mailbox, refusal report, passkey-ready hint and link parsing vectors. Regenerate with node scripts/passkey/generate-vectors.js.',
 	envelope: {
 		input: { ...envelopeInput, nonce: hex(envelopeInput.nonce) },
 		hex: hex(envelope),
@@ -679,6 +693,33 @@ const vectors = {
 		aadHex: hex(ref.reportAad(envelopeInput.nonce, RP_ID)),
 		plaintext: ref.reportPlaintext(reportReason, envelopeInput.nonce),
 		bodyHex: hex(reportSealedBody),
+	},
+	readyHint: {
+		version: ref.HINT_VERSION,
+		flagParam: 'pkh',
+		flagValue: '1',
+		relay: 'https://httprelay.staging.pubky.app/inbox/',
+		secretHex: hex(hintSecret),
+		secretBase64Url: hintSecret.toString('base64url'),
+		channel: ref.hintChannel(hintSecret),
+		url: ref.hintUrl('https://httprelay.staging.pubky.app/inbox/', hintSecret),
+		keyInfo: ref.HINT_KEY_INFO.toString('utf8'),
+		keyHex: hex(ref.hintKey(hintSecret)),
+		aad: ref.HINT_AAD.toString('utf8'),
+		aadHex: hex(ref.HINT_AAD),
+		bodyLength: ref.HINT_BODY_LENGTH,
+		ready: {
+			passkeyReady: true,
+			gcmNonceHex: hex(hintGcmNonceReady),
+			plaintextHex: hex(ref.hintPlaintext(true)),
+			bodyHex: hex(hintReadyBody),
+		},
+		notReady: {
+			passkeyReady: false,
+			gcmNonceHex: hex(hintGcmNonceNotReady),
+			plaintextHex: hex(ref.hintPlaintext(false)),
+			bodyHex: hex(hintNotReadyBody),
+		},
 	},
 	credentialId: {
 		rpId: RP_ID,

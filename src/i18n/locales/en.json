@@ -494,6 +494,7 @@
 		"signInFailed": "Unable to sign in. Please try again.",
 		"signInRequired": "Sign in to view authorized apps.",
 		"accountChanged": "This pubky’s homeserver has changed. Check its homeserver and try again.",
+		"recordNotRestored": "Its public record could not be restored and may still point to this homeserver.",
 		"changedNotice": "Homeserver changed. Please sign in again.",
 		"usedBy_one": "Used by {{count}} Pubky",
 		"usedBy_other": "Used by {{count}} Pubkys",

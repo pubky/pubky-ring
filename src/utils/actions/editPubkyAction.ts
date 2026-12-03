@@ -4,6 +4,8 @@ import { setPubkyData } from '../../store/slices/pubkysSlice';
 import { getPubkySecretKey, signInToHomeserver, signInToOtherHomeserver, signUpToHomeserver } from '../pubky';
 import { normalizeHomeserver } from '../homeservers';
 import { HomeserverChangedError } from '../homeserverChangedError';
+import { NoAccountError, isNoAccountResponse } from '../noAccountError';
+import { resolveHomeserver } from '../resolveHomeserver';
 
 interface SubmitEditPubkyArgs {
 	pubky: string;
@@ -22,7 +24,13 @@ interface SubmitEditPubkyArgs {
 type SubmitEditPubkyResult =
 	| { success: true }
 	| { success: false; type: 'homeserverChanged'; homeserver: string }
-	| { success: false; type: 'secretKey' | 'signup' | 'signin' | 'otherSignin'; message?: string };
+	| {
+			success: false;
+			type: 'secretKey' | 'signup' | 'signin' | 'otherSignin';
+			message?: string;
+			/** The selected homeserver answered sign-in with "no account" for this key. */
+			noAccount?: boolean;
+	  };
 
 export const submitEditPubky = async ({
 	pubky,
@@ -70,11 +78,17 @@ export const submitEditPubky = async ({
 		const signInRes = await signInToOtherHomeserver({
 			pubky,
 			homeserver: selectedHomeserver,
-			previousHomeserver,
 			secretKey,
 			dispatch,
 		});
-		if (signInRes.isErr()) return { success: false, type: 'otherSignin', message: signInRes.error.message };
+		if (signInRes.isErr()) {
+			return {
+				success: false,
+				type: 'otherSignin',
+				message: signInRes.error.message,
+				noAccount: signInRes.error instanceof NoAccountError,
+			};
+		}
 		dispatch(
 			setPubkyData({ pubky, data: { name: finalName(), homeserver: selectedHomeserver, signupToken: '' } }),
 		);
@@ -99,7 +113,21 @@ export const submitEditPubky = async ({
 		if (reconnecting && connectionRes.error instanceof HomeserverChangedError) {
 			return { success: false, type: 'homeserverChanged', homeserver: connectionRes.error.homeserver };
 		}
-		return { success: false, type: reconnecting ? 'signin' : 'signup', message: connectionRes.error.message };
+		const message = connectionRes.error.message;
+		if (reconnecting && isNoAccountResponse(message)) {
+			// Sign-in follows the live record. Only blame the selected homeserver if the record still names it.
+			const current = await resolveHomeserver(pubky);
+			if (current.isOk() && current.value && current.value !== selectedHomeserver) {
+				return { success: false, type: 'homeserverChanged', homeserver: current.value };
+			}
+			return {
+				success: false,
+				type: 'signin',
+				message,
+				noAccount: current.isOk() && current.value === selectedHomeserver,
+			};
+		}
+		return { success: false, type: reconnecting ? 'signin' : 'signup', message };
 	}
 	// Both operations store their management session. Never retry signup after a sign-in failure.
 	dispatch(

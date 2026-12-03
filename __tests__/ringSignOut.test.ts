@@ -5,6 +5,7 @@ import {
 	importPubky,
 	listAuthorizedGrants,
 	signInToHomeserver,
+	signInToOtherHomeserver,
 	signOutRingFromHomeserver,
 	signUpToHomeserver,
 } from '../src/utils/pubky';
@@ -19,6 +20,7 @@ import {
 import { defaultPubkyState, initialState } from '../src/store/shapes/pubky';
 import { PRODUCTION_HOMESERVER, STAGING_HOMESERVER } from '../src/utils/constants';
 import { HomeserverChangedError } from '../src/utils/homeserverChangedError';
+import { NoAccountError } from '../src/utils/noAccountError';
 import { sanitizePubkySessions } from '../src/store/transforms/pubkyPersistence';
 import type { Pubky } from '../src/types/pubky';
 import type { Dispatch } from 'redux';
@@ -838,5 +840,89 @@ describe('default names for new keys', () => {
 			expect(await importWithProfileName(rejected)).toEqual([]);
 		}
 		(getAllPubkysFromStore as jest.Mock).mockReturnValue({});
+	});
+});
+
+describe('signing in to an existing account on another homeserver', () => {
+	// The key is mapped to staging; the user signs in to production (`temporary` is a production session).
+	const moveArgs = (dispatch: Dispatch) => ({
+		pubky: 'user',
+		homeserver: PRODUCTION_HOMESERVER,
+		secretKey: 'identity-secret',
+		dispatch,
+	});
+	const user = (store: ReturnType<typeof createStore>) =>
+		(store.getState() as typeof initialState).pubkys.user;
+	beforeEach(() => {
+		native.getHomeserver.mockResolvedValue(ok(STAGING_HOMESERVER));
+	});
+
+	it('repoints the record, saves the session, and only then updates Ring', async () => {
+		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
+		const result = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(result.isOk()).toBe(true);
+		expect(native.republishHomeserver.mock.calls).toEqual([['identity-secret', PRODUCTION_HOMESERVER]]);
+		expect(user(store).homeserver).toBe(PRODUCTION_HOMESERVER);
+		expect(user(store).sessions.map(session => session.id)).toEqual(['temporary-session']);
+	});
+
+	it("restores the live mapping, not Ring's stored one, when sign-in fails", async () => {
+		// Ring's stored homeserver is stale (production); the live record, set by another client, names staging.
+		const store = createStore({ homeserver: PRODUCTION_HOMESERVER, sessions: [] });
+		native.signIn.mockResolvedValue(err('Offline'));
+		const result = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(result.isErr() && result.error.message).toBe('Offline');
+		expect(native.republishHomeserver.mock.calls).toEqual([
+			['identity-secret', PRODUCTION_HOMESERVER],
+			['identity-secret', STAGING_HOMESERVER],
+		]);
+		expect(user(store).homeserver).toBe(PRODUCTION_HOMESERVER);
+		expect(user(store).sessions).toEqual([]);
+	});
+
+	it('restores the record and leaves Ring unchanged when the session secret cannot be saved', async () => {
+		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
+		saveSecret.mockResolvedValue(err('Keychain unavailable'));
+		const result = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(result.isErr()).toBe(true);
+		expect(native.signOut).toHaveBeenCalledWith('temporary-secret');
+		expect(native.republishHomeserver.mock.calls.at(-1)).toEqual(['identity-secret', STAGING_HOMESERVER]);
+		expect(user(store).homeserver).toBe(STAGING_HOMESERVER);
+		expect(user(store).sessions).toEqual([]);
+	});
+
+	it('reports a failed restore instead of hiding it', async () => {
+		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
+		native.signIn.mockResolvedValue(err('Offline'));
+		native.republishHomeserver
+			.mockResolvedValueOnce(ok('published'))
+			.mockResolvedValueOnce(err('relay down'));
+		const result = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(result.isErr() && result.error.message).toBe('Offline homeservers.recordNotRestored');
+		expect(user(store).homeserver).toBe(STAGING_HOMESERVER);
+	});
+
+	it('marks only a 404 from sign-in as a missing account', async () => {
+		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
+		native.signIn.mockResolvedValue(err('Server responded with an error: 404 Not Found'));
+		const result = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(result.isErr() && result.error).toBeInstanceOf(NoAccountError);
+	});
+
+	it('does not repoint anything when the live mapping cannot be read', async () => {
+		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
+		native.getHomeserver.mockResolvedValue(err('Failed to get homeserver: timeout'));
+		const result = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(result.isErr()).toBe(true);
+		expect(native.republishHomeserver).not.toHaveBeenCalled();
+		expect(native.signIn).not.toHaveBeenCalled();
+	});
+
+	it('has nothing to restore for a key without a record', async () => {
+		const store = createStore({ homeserver: '', signedUp: false, sessions: [] });
+		native.getHomeserver.mockResolvedValue(err('No homeserver found for this public key'));
+		native.signIn.mockResolvedValue(err('Offline'));
+		await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(native.republishHomeserver.mock.calls).toEqual([['identity-secret', PRODUCTION_HOMESERVER]]);
 	});
 });

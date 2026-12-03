@@ -31,6 +31,7 @@ import type { Pubky } from '../src/types/pubky';
 import { PRODUCTION_HOMESERVER, STAGING_HOMESERVER } from '../src/utils/constants';
 import { sanitizePubkySessions } from '../src/store/transforms/pubkyPersistence';
 import { HomeserverChangedError } from '../src/utils/homeserverChangedError';
+import { NoAccountError } from '../src/utils/noAccountError';
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('react-redux', () => jest.requireActual('../node_modules/react-redux/dist/cjs/index.js'));
@@ -232,6 +233,13 @@ const Probe = () => {
 			<Pressable
 				testID="chooseDefault"
 				onPress={() => flow.setSelectedHomeserver(defaultHomeserver.publicKey)}
+			/>
+			<Pressable
+				testID="acceptDefaultInvite"
+				onPress={() => {
+					flow.setSelectedHomeserver(defaultHomeserver.publicKey);
+					flow.setSignupTokenForHomeserver(defaultHomeserver.publicKey, 'ABCD-1234-WXYZ');
+				}}
 			/>
 		</>
 	);
@@ -766,17 +774,21 @@ describe('Pubky homeserver UI', () => {
 		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
 		expect(screen.getByTestId('EditPubkySaveButton')).toBeEnabled();
 		expect(screen.queryByTestId('EditPubkyInviteCodeInput')).toBeNull();
-		expect(screen.getByTestId('EditPubkyExistingAccountButton')).toHaveTextContent('homeservers.signUpInstead');
+		expect(screen.getByTestId('EditPubkyExistingAccountButton')).toHaveTextContent(
+			'homeservers.signUpInstead',
+		);
 		await act(async () => fireEvent.press(screen.getByTestId('EditPubkySaveButton')));
 		expect(signinOther).toHaveBeenCalledWith(
-			expect.objectContaining({ homeserver: defaultHomeserver.publicKey, previousHomeserver: CUSTOM }),
+			expect.objectContaining({ homeserver: defaultHomeserver.publicKey }),
 		);
 		expect(signup).not.toHaveBeenCalled();
 		expect(store.getState().pubky.pubkys['existing-key'].homeserver).toBe(defaultHomeserver.publicKey);
 		expect(hideSheet).toHaveBeenCalled();
 	});
 	it('returns to signup with the invite field when there is no account on the other homeserver', async () => {
-		signinOther.mockResolvedValueOnce(err('Server responded with an error: 404 Not Found'));
+		signinOther.mockResolvedValueOnce(
+			err(new NoAccountError('Server responded with an error: 404 Not Found')),
+		);
 		setup({ homeserver: CUSTOM, signedUp: true });
 		fireEvent.press(screen.getByTestId('chooseDefault'));
 		fireEvent.press(screen.getByTestId('EditPubkyExistingAccountButton'));
@@ -801,8 +813,9 @@ describe('Pubky homeserver UI', () => {
 		expect(store.getState().pubky.pubkys['existing-key'].homeserver).toBe(defaultHomeserver.publicKey);
 		expect(store.getState().pubky.pubkys['existing-key'].signedUp).toBe(true);
 	});
-	it('offers signup on the record\'s homeserver when it has no account for the key', async () => {
-		resolveServer.mockResolvedValueOnce(ok(CUSTOM));
+	it("offers signup on the record's homeserver when it has no account for the key", async () => {
+		// The live record names CUSTOM both when the sheet opens and when the 404 is checked.
+		resolveServer.mockResolvedValue(ok(CUSTOM));
 		signin.mockResolvedValueOnce(err('Server responded with an error: 404 Not Found'));
 		setup({ homeserver: '', signedUp: false }, '');
 		await act(async () => {});
@@ -827,9 +840,37 @@ describe('Pubky homeserver UI', () => {
 		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
 		await act(async () => fireEvent.press(screen.getByTestId('EditPubkySaveButton')));
 		expect(signinOther).toHaveBeenCalledWith(
-			expect.objectContaining({ homeserver: defaultHomeserver.publicKey, previousHomeserver: undefined }),
+			expect.objectContaining({ homeserver: defaultHomeserver.publicKey }),
 		);
 		expect(signup).not.toHaveBeenCalled();
+	});
+	it('keeps the sign-in choice when the name is edited too', async () => {
+		setup({ homeserver: '', signedUp: false }, '');
+		await act(async () => {});
+		fireEvent.press(screen.getByTestId('EditPubkyExistingAccountButton'));
+		fireEvent.changeText(screen.getByTestId('EditPubkyNameInput'), 'Renamed');
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
+		await act(async () => fireEvent.press(screen.getByTestId('EditPubkySaveButton')));
+		expect(signinOther).toHaveBeenCalledTimes(1);
+	});
+	it('signs up when an invite for the same homeserver is accepted after choosing sign-in', async () => {
+		setup({ homeserver: CUSTOM, signedUp: true });
+		fireEvent.press(screen.getByTestId('chooseDefault'));
+		fireEvent.press(screen.getByTestId('EditPubkyExistingAccountButton'));
+		fireEvent.press(screen.getByTestId('acceptDefaultInvite'));
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signUp');
+		expect(screen.getByTestId('EditPubkyInviteCodeInput').props.value).toBe('ABCD-1234-WXYZ');
+		await act(async () => fireEvent.press(screen.getByTestId('EditPubkySaveButton')));
+		expect(signup).toHaveBeenCalledWith(expect.objectContaining({ signupToken: 'ABCD-1234-WXYZ' }));
+		expect(signinOther).not.toHaveBeenCalled();
+	});
+	it('drops a typed invite when switching to sign-in', async () => {
+		setup({ homeserver: CUSTOM, signedUp: true });
+		fireEvent.press(screen.getByTestId('chooseDefault'));
+		fireEvent.changeText(screen.getByTestId('EditPubkyInviteCodeInput'), 'ABCD-1234-WXYZ');
+		fireEvent.press(screen.getByTestId('EditPubkyExistingAccountButton'));
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
+		expect(screen.queryByTestId('EditPubkyInviteCodeInput')).toBeNull();
 	});
 	it('discovers an existing account before preselecting the default and offers sign-in without an invite', async () => {
 		resolveServer.mockResolvedValueOnce(ok(CUSTOM));

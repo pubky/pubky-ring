@@ -137,9 +137,9 @@ export const useEditPubkyForm = (
 	// or none (e.g. moving back, or an imported key whose record lapsed). Signing in there repoints the
 	// key's public record, so it only happens when the user says so. A key created just now has no account.
 	const canSignInElsewhere = needsSignup && !justCreated && !knownNoAccount;
-	const signsInElsewhere = canSignInElsewhere && existingAccountHomeserver === homeServer;
-	const inviteRequired =
-		needsSignup && !signsInElsewhere && (isSynonym || requiredHomeserver === homeServer);
+	// An invite accepted for this homeserver (typed, pasted or scanned) always means signup.
+	const signsInElsewhere = canSignInElsewhere && existingAccountHomeserver === homeServer && !signupToken;
+	const inviteRequired = needsSignup && !signsInElsewhere && (isSynonym || requiredHomeserver === homeServer);
 	const isSignupTokenValid =
 		!needsSignup ||
 		signsInElsewhere ||
@@ -158,7 +158,8 @@ export const useEditPubkyForm = (
 		() => nextDefaultPubkyName(store.getState().pubky.pubkys, pubky),
 		[store, pubky],
 	);
-	const connectionFieldsChanged = homeServer !== baselineHomeserver || Boolean(signupToken);
+	const connectionFieldsChanged =
+		homeServer !== baselineHomeserver || Boolean(signupToken) || signsInElsewhere;
 	const saveNameOnly = nameChanged && (!connectionFieldsChanged || (!needsSignup && !needsSignin));
 	const canConnect =
 		!loading && lookupStatus === 'ready' && isSignupTokenValid && (needsSignup || needsSignin);
@@ -219,14 +220,14 @@ export const useEditPubkyForm = (
 							t('editPubkySheet.unableToSignUp'),
 					);
 				} else if (result.type === 'otherSignin') {
-					if (result.message?.includes('404')) {
+					if (result.noAccount) {
 						// No account there: back to signup, with the invite field ready.
 						setExistingAccountHomeserver('');
 						setNoAccountHomeserver(homeServer);
 						setExpandedHomeserver(homeServer);
 						setError(t('editPubkySheet.noAccountOnHomeserver'));
 					} else setError(t('editPubkySheet.unableToSignInElsewhere', { error: result.message }));
-				} else if (result.type === 'signin' && result.message?.includes('404')) {
+				} else if (result.type === 'signin' && result.noAccount) {
 					// The record names this homeserver, but there is no account: offer signup there instead.
 					setNoAccountHomeserver(homeServer);
 					setExpandedHomeserver(homeServer);
@@ -239,7 +240,9 @@ export const useEditPubkyForm = (
 			onClose();
 		} catch {
 			setErrorHomeserver(homeServer);
-			setError(t(needsSignin || signsInElsewhere ? 'homeservers.signInFailed' : 'editPubkySheet.unableToSignUp'));
+			setError(
+				t(needsSignin || signsInElsewhere ? 'homeservers.signInFailed' : 'editPubkySheet.unableToSignUp'),
+			);
 		} finally {
 			submittingRef.current = false;
 			setLoading(false);
@@ -417,6 +420,7 @@ export const useEditPubkyForm = (
 		toggleExistingAccount: () => {
 			setError('');
 			setInviteRejected(false);
+			if (!signsInElsewhere) setSignupTokenForHomeserver(homeServer, '');
 			setExistingAccountHomeserver(signsInElsewhere ? '' : homeServer);
 		},
 		handleSignOutPress,

@@ -495,6 +495,7 @@
 		"signInFailed": "No se pudo iniciar sesión. Inténtelo de nuevo.",
 		"signInRequired": "Inicie sesión para ver las aplicaciones autorizadas.",
 		"accountChanged": "El homeserver de este pubky ha cambiado. Compruébelo e inténtelo de nuevo.",
+		"recordNotRestored": "No se pudo restaurar su registro público, que puede seguir apuntando a este homeserver.",
 		"changedNotice": "El homeserver ha cambiado. Inicie sesión de nuevo.",
 		"usedBy_one": "Utilizado por {{count}} pubky",
 		"usedBy_other": "Utilizado por {{count}} pubkys",

@@ -1,5 +1,6 @@
 import { normalizeHomeserver } from './homeservers';
 import { HomeserverChangedError } from './homeserverChangedError';
+import { NoAccountError, isNoAccountResponse } from './noAccountError';
 import { resolveHomeserver } from './resolveHomeserver';
 import { AppState, Platform } from 'react-native';
 import {
@@ -880,42 +881,50 @@ export const signInToHomeserver = async ({
 };
 
 /**
- * Signs in to an existing account on a homeserver other than the one the pubky's
- * record currently names, e.g. moving back to a homeserver used before.
- * Sign-in follows the published record, so the record is pointed at `homeserver`
- * first and restored to `previousHomeserver` if signing in there fails.
+ * Signs in to an existing account on a homeserver other than the one the pubky's record
+ * currently names, or for a key without a record. Sign-in follows the published record, so
+ * the record is pointed at `homeserver` first. On any failure it is restored to the mapping
+ * read from the network just before, and Ring's stored homeserver only changes on success.
  */
 export const signInToOtherHomeserver = async ({
 	pubky,
 	homeserver,
-	previousHomeserver,
 	secretKey,
 	dispatch,
 }: {
 	pubky: string;
 	homeserver: string;
-	previousHomeserver?: string;
 	secretKey: string;
 	dispatch: Dispatch;
 }): Promise<Result<SessionInfo>> => {
 	if (getPubkyDataFromStore(pubky)?.sourceApp) {
 		return err(i18n.t('sharedPubky.homeserverUnsupported'));
 	}
-	const restoreRecord = async (): Promise<void> => {
-		if (!previousHomeserver) return;
-		const restored = await republishHomeserver({ pubky, secretKey, homeserver: previousHomeserver, dispatch });
-		if (restored.isErr()) {
-			console.error(`[signin] Failed to restore ${pubky}'s record to ${previousHomeserver}:`, restored.error.message);
-		}
+	// The public mapping, not Ring's stored homeserver: another client may have moved the key.
+	const currentRes = await resolveHomeserver(pubky);
+	if (currentRes.isErr()) {
+		return err(getErrorMessage(currentRes.error, i18n.t('errors.signInFailed')));
+	}
+	const previousHomeserver = currentRes.value;
+	const failWithRestore = async (error: Error): Promise<Result<SessionInfo>> => {
+		if (!previousHomeserver) return err(error);
+		const restored = await _republishHomeserver(secretKey, previousHomeserver);
+		if (restored.isOk()) return err(error);
+		console.error(
+			`[signin] Failed to restore ${pubky}'s record to ${previousHomeserver}:`,
+			restored.error.message,
+		);
+		return err(new Error(`${error.message} ${i18n.t('homeservers.recordNotRestored')}`));
 	};
-	const republishRes = await republishHomeserver({ pubky, secretKey, homeserver, dispatch });
-	if (republishRes.isErr()) {
-		return err(getErrorMessage(republishRes.error, i18n.t('errors.signInFailed')));
+	const publishRes = await _republishHomeserver(secretKey, homeserver);
+	if (publishRes.isErr()) {
+		// Publishing may have reached some relays before failing.
+		return failWithRestore(new Error(getErrorMessage(publishRes.error, i18n.t('errors.signInFailed'))));
 	}
 	const signInRes = await signIn(secretKey, appApplicationId);
 	if (signInRes.isErr()) {
-		await restoreRecord();
-		return err(getErrorMessage(signInRes.error, i18n.t('errors.signInFailed')));
+		const message = getErrorMessage(signInRes.error, i18n.t('errors.signInFailed'));
+		return failWithRestore(isNoAccountResponse(message) ? new NoAccountError(message) : new Error(message));
 	}
 	const response = signInRes.value;
 	if (normalizeHomeserver(response.homeserver) !== normalizeHomeserver(homeserver)) {
@@ -923,13 +932,16 @@ export const signInToOtherHomeserver = async ({
 		if (cleanup.isErr()) {
 			await saveHomeserverSession({ pubky, sessionInfo: response, dispatch, cleanupOnly: true });
 		}
-		await restoreRecord();
-		return err(i18n.t('homeservers.accountChanged'));
+		return failWithRestore(new Error(i18n.t('homeservers.accountChanged')));
 	}
 	const saveSessionRes = await saveHomeserverSession({ pubky, sessionInfo: response, dispatch });
 	if (saveSessionRes.isErr()) {
-		return err(getErrorMessage(saveSessionRes.error, i18n.t('keychain.failedToSetValue')));
+		// The unsaved session was revoked, so the key is not connected there.
+		return failWithRestore(
+			new Error(getErrorMessage(saveSessionRes.error, i18n.t('keychain.failedToSetValue'))),
+		);
 	}
+	dispatch(setHomeserver({ pubky, homeserver }));
 	dispatch(setSignedUp({ pubky, signedUp: true }));
 	return ok(response);
 };

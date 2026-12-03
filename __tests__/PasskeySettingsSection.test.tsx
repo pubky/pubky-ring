@@ -41,6 +41,44 @@ describe('PasskeySettingsSection', () => {
 		}
 	};
 
+	type ProviderStatus = {
+		supported: boolean;
+		enabled: boolean | null;
+		prfSupported: boolean;
+	};
+
+	const setupSection = ({
+		os,
+		version,
+		statuses,
+		requestEnableProvider = jest.fn(async () => ({ enabled: false, openedSettings: false })),
+		includeRequestEnable = true,
+	}: {
+		os: 'ios' | 'android';
+		version: string | number;
+		statuses: ProviderStatus[];
+		requestEnableProvider?: jest.Mock;
+		includeRequestEnable?: boolean;
+	}) => {
+		setPlatform(os, version);
+		const getProviderStatus = jest.fn(async () => statuses[statuses.length - 1]);
+		statuses.slice(0, -1).forEach(status => getProviderStatus.mockResolvedValueOnce(status));
+		const openProviderSettings = jest.fn(async () => true);
+		NativeModules.PubkyPasskey = {
+			getProviderStatus,
+			...(includeRequestEnable ? { requestEnableProvider } : {}),
+			openProviderSettings,
+		};
+		render(<PasskeySettingsSection />);
+		return { getProviderStatus, requestEnableProvider, openProviderSettings };
+	};
+
+	const pressSettingsButton = async () => {
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
+		});
+	};
+
 	beforeEach(() => {
 		appStateListeners = [];
 		addEventListenerSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
@@ -62,29 +100,22 @@ describe('PasskeySettingsSection', () => {
 	});
 
 	it('uses the in-app enable prompt on iOS 18+ when disabled and refreshes the enabled state', async () => {
-		setPlatform('ios', '18.2');
-		const getProviderStatus = jest
-			.fn()
-			.mockResolvedValueOnce({ supported: true, enabled: false, prfSupported: true })
-			.mockResolvedValueOnce({ supported: true, enabled: true, prfSupported: true });
-		const requestEnableProvider = jest.fn(async () => ({ enabled: true, openedSettings: false }));
-		const openProviderSettings = jest.fn(async () => true);
-		NativeModules.PubkyPasskey = {
-			getProviderStatus,
-			requestEnableProvider,
-			openProviderSettings,
-		};
-
-		render(<PasskeySettingsSection />);
+		const { getProviderStatus, requestEnableProvider, openProviderSettings } = setupSection({
+			os: 'ios',
+			version: '18.2',
+			statuses: [
+				{ supported: true, enabled: false, prfSupported: true },
+				{ supported: true, enabled: true, prfSupported: true },
+			],
+			requestEnableProvider: jest.fn(async () => ({ enabled: true, openedSettings: false })),
+		});
 
 		await waitFor(() => {
 			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
 		});
 		expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
 
-		await act(async () => {
-			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
-		});
+		await pressSettingsButton();
 
 		expect(requestEnableProvider).toHaveBeenCalledTimes(1);
 		expect(openProviderSettings).not.toHaveBeenCalled();
@@ -93,147 +124,93 @@ describe('PasskeySettingsSection', () => {
 		expect(screen.getByText('passkey.settings.open')).toBeTruthy();
 	});
 
-	it('does not double-open Settings on iOS 18+ when native already fell back to Settings', async () => {
-		setPlatform('ios', '26.5');
-		const getProviderStatus = jest.fn(async () => ({
-			supported: true,
-			enabled: false,
-			prfSupported: true,
-		}));
-		const requestEnableProvider = jest.fn(async () => ({ enabled: false, openedSettings: true }));
-		const openProviderSettings = jest.fn(async () => true);
-		NativeModules.PubkyPasskey = {
-			getProviderStatus,
-			requestEnableProvider,
-			openProviderSettings,
-		};
+	it.each<{
+		scenario: string;
+		version: string;
+		requestEnableImpl: () => Promise<{ enabled: boolean; openedSettings: boolean }>;
+		expectedOpenCalls: number;
+		expectWarn: boolean;
+	}>([
+		{
+			scenario: 'does not double-open Settings when native already fell back to Settings',
+			version: '26.5',
+			requestEnableImpl: async () => ({ enabled: false, openedSettings: true }),
+			expectedOpenCalls: 0,
+			expectWarn: false,
+		},
+		{
+			scenario: 'falls back to opening Settings when in-app request returns false without opening Settings',
+			version: '26.5',
+			requestEnableImpl: async () => ({ enabled: false, openedSettings: false }),
+			expectedOpenCalls: 1,
+			expectWarn: true,
+		},
+		{
+			scenario: 'falls back to opening Settings when in-app request rejects',
+			version: '18.0',
+			requestEnableImpl: async () => {
+				throw new Error('prompt failed');
+			},
+			expectedOpenCalls: 1,
+			expectWarn: true,
+		},
+	])(
+		'on iOS 18+ when disabled, $scenario',
+		async ({ version, requestEnableImpl, expectedOpenCalls, expectWarn }) => {
+			const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+			const { requestEnableProvider, openProviderSettings } = setupSection({
+				os: 'ios',
+				version,
+				statuses: [{ supported: true, enabled: false, prfSupported: true }],
+				requestEnableProvider: jest.fn(requestEnableImpl),
+			});
 
-		render(<PasskeySettingsSection />);
+			await waitFor(() => {
+				expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
+			});
 
-		await waitFor(() => {
+			await pressSettingsButton();
+
+			expect(requestEnableProvider).toHaveBeenCalledTimes(1);
+			expect(openProviderSettings).toHaveBeenCalledTimes(expectedOpenCalls);
+			if (expectWarn) {
+				expect(warnSpy).toHaveBeenCalled();
+			} else {
+				expect(warnSpy).not.toHaveBeenCalled();
+			}
+			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
 			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
-		});
-
-		await act(async () => {
-			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
-		});
-
-		expect(requestEnableProvider).toHaveBeenCalledTimes(1);
-		expect(openProviderSettings).not.toHaveBeenCalled();
-		expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
-		expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
-	});
-
-	it('falls back to opening Settings on iOS 18+ if the in-app request returns false without opening Settings', async () => {
-		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-		setPlatform('ios', '26.5');
-		const getProviderStatus = jest.fn(async () => ({
-			supported: true,
-			enabled: false,
-			prfSupported: true,
-		}));
-		const requestEnableProvider = jest.fn(async () => ({ enabled: false, openedSettings: false }));
-		const openProviderSettings = jest.fn(async () => true);
-		NativeModules.PubkyPasskey = {
-			getProviderStatus,
-			requestEnableProvider,
-			openProviderSettings,
-		};
-
-		render(<PasskeySettingsSection />);
-
-		await waitFor(() => {
-			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
-		});
-
-		await act(async () => {
-			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
-		});
-
-		expect(requestEnableProvider).toHaveBeenCalledTimes(1);
-		expect(openProviderSettings).toHaveBeenCalledTimes(1);
-		expect(warnSpy).toHaveBeenCalled();
-		expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
-		expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
-	});
-
-	it('falls back to opening Settings on iOS 18+ if the in-app request rejects', async () => {
-		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
-		setPlatform('ios', '18.0');
-		const getProviderStatus = jest.fn(async () => ({
-			supported: true,
-			enabled: false,
-			prfSupported: true,
-		}));
-		const requestEnableProvider = jest.fn(async () => {
-			throw new Error('prompt failed');
-		});
-		const openProviderSettings = jest.fn(async () => true);
-		NativeModules.PubkyPasskey = {
-			getProviderStatus,
-			requestEnableProvider,
-			openProviderSettings,
-		};
-
-		render(<PasskeySettingsSection />);
-
-		await waitFor(() => {
-			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
-		});
-
-		await act(async () => {
-			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
-		});
-
-		expect(requestEnableProvider).toHaveBeenCalledTimes(1);
-		expect(openProviderSettings).toHaveBeenCalledTimes(1);
-		expect(warnSpy).toHaveBeenCalled();
-		expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
-	});
+		},
+	);
 
 	it('opens iOS Settings on iOS 18+ when Ring is already enabled', async () => {
-		setPlatform('ios', '18.4');
-		const getProviderStatus = jest.fn(async () => ({
-			supported: true,
-			enabled: true,
-			prfSupported: true,
-		}));
-		const requestEnableProvider = jest.fn(async () => ({ enabled: true, openedSettings: false }));
-		const openProviderSettings = jest.fn(async () => true);
-		NativeModules.PubkyPasskey = {
-			getProviderStatus,
-			requestEnableProvider,
-			openProviderSettings,
-		};
-
-		render(<PasskeySettingsSection />);
+		const { requestEnableProvider, openProviderSettings } = setupSection({
+			os: 'ios',
+			version: '18.4',
+			statuses: [{ supported: true, enabled: true, prfSupported: true }],
+			requestEnableProvider: jest.fn(async () => ({ enabled: true, openedSettings: false })),
+		});
 
 		await waitFor(() => {
 			expect(screen.getByText('passkey.settings.enabled')).toBeTruthy();
 		});
 		expect(screen.getByText('passkey.settings.open')).toBeTruthy();
 
-		await act(async () => {
-			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
-		});
+		await pressSettingsButton();
 
 		expect(openProviderSettings).toHaveBeenCalledTimes(1);
 		expect(requestEnableProvider).not.toHaveBeenCalled();
 	});
 
 	it('refreshes enabled status when the app becomes active', async () => {
-		setPlatform('ios', '18.1');
-		const getProviderStatus = jest
-			.fn()
-			.mockResolvedValueOnce({ supported: true, enabled: false, prfSupported: true })
-			.mockResolvedValueOnce({ supported: true, enabled: true, prfSupported: true });
-		NativeModules.PubkyPasskey = {
-			getProviderStatus,
-			requestEnableProvider: jest.fn(async () => ({ enabled: false, openedSettings: false })),
-			openProviderSettings: jest.fn(async () => true),
-		};
-
-		render(<PasskeySettingsSection />);
+		const { getProviderStatus } = setupSection({
+			os: 'ios',
+			version: '18.1',
+			statuses: [
+				{ supported: true, enabled: false, prfSupported: true },
+				{ supported: true, enabled: true, prfSupported: true },
+			],
+		});
 
 		await waitFor(() => {
 			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
@@ -254,49 +231,31 @@ describe('PasskeySettingsSection', () => {
 	});
 
 	it('shows the Settings copy and PRF hint on iOS 17', async () => {
-		setPlatform('ios', '17.5');
-		const getProviderStatus = jest.fn(async () => ({
-			supported: true,
-			enabled: false,
-			prfSupported: false,
-		}));
-		const requestEnableProvider = jest.fn(async () => ({ enabled: null, openedSettings: true }));
-		const openProviderSettings = jest.fn(async () => true);
-		NativeModules.PubkyPasskey = {
-			getProviderStatus,
-			requestEnableProvider,
-			openProviderSettings,
-		};
-
-		render(<PasskeySettingsSection />);
+		const { requestEnableProvider, openProviderSettings } = setupSection({
+			os: 'ios',
+			version: '17.5',
+			statuses: [{ supported: true, enabled: false, prfSupported: false }],
+			requestEnableProvider: jest.fn(async () => ({ enabled: null, openedSettings: true })),
+		});
 
 		await waitFor(() => {
 			expect(screen.getByText('passkey.settings.open')).toBeTruthy();
 		});
 		expect(screen.getByText('passkey.settings.iosPrfMissing')).toBeTruthy();
 
-		await act(async () => {
-			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
-		});
+		await pressSettingsButton();
 
 		expect(requestEnableProvider).toHaveBeenCalledTimes(1);
 		expect(openProviderSettings).not.toHaveBeenCalled();
 	});
 
 	it('keeps the existing Android Settings flow unchanged', async () => {
-		setPlatform('android', 34);
-		const getProviderStatus = jest.fn(async () => ({
-			supported: true,
-			enabled: false,
-			prfSupported: true,
-		}));
-		const openProviderSettings = jest.fn(async () => true);
-		NativeModules.PubkyPasskey = {
-			getProviderStatus,
-			openProviderSettings,
-		};
-
-		render(<PasskeySettingsSection />);
+		const { getProviderStatus, openProviderSettings } = setupSection({
+			os: 'android',
+			version: 34,
+			statuses: [{ supported: true, enabled: false, prfSupported: true }],
+			includeRequestEnable: false,
+		});
 
 		await waitFor(() => {
 			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
@@ -304,26 +263,19 @@ describe('PasskeySettingsSection', () => {
 		expect(screen.getByText('passkey.settings.open')).toBeTruthy();
 		expect(screen.queryByText('passkey.settings.iosPrfMissing')).toBeNull();
 
-		await act(async () => {
-			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
-		});
+		await pressSettingsButton();
 
 		expect(openProviderSettings).toHaveBeenCalledTimes(1);
 		expect(getProviderStatus).toHaveBeenCalledTimes(2);
 	});
 
 	it('renders nothing on unsupported OS versions', async () => {
-		setPlatform('ios', '16.6');
-		NativeModules.PubkyPasskey = {
-			getProviderStatus: jest.fn(async () => ({
-				supported: false,
-				enabled: null,
-				prfSupported: false,
-			})),
-			openProviderSettings: jest.fn(async () => true),
-		};
-
-		render(<PasskeySettingsSection />);
+		setupSection({
+			os: 'ios',
+			version: '16.6',
+			statuses: [{ supported: false, enabled: null, prfSupported: false }],
+			includeRequestEnable: false,
+		});
 
 		await act(async () => {
 			await Promise.resolve();

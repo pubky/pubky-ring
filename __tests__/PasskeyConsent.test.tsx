@@ -30,9 +30,6 @@ jest.mock('../src/passkey/request', () => ({
 jest.mock('../src/passkey/report', () => ({ refusePasskeyRequest: jest.fn(async () => true) }));
 jest.mock('../src/passkey/native', () => ({ cancelPasskeyRequest: jest.fn(async () => true) }));
 jest.mock('../src/utils/store-helpers.ts', () => ({ getAutoAuthFromStore: jest.fn(() => false) }));
-jest.mock('../src/utils/pubky', () => ({
-	truncatePubky: (pubky: string) => (pubky.startsWith('pk:') ? pubky.slice(3) : pubky),
-}));
 jest.mock('../src/utils/deviceAuth', () => ({
 	DeviceAuthError: class MockDeviceAuthError extends Error {
 		code: string;
@@ -299,9 +296,12 @@ describe('PasskeyConsent', () => {
 		expect(cancelPasskeyRequest).toHaveBeenCalledWith('request-1', 'User cancelled');
 	});
 
-	it('cancels on a quick downward fling', async () => {
+	it.each([
+		['the sheet is flung downward', () => drag(60, 1500)],
+		['the backdrop is tapped', () => fireEvent.press(screen.getByTestId('SheetBackdrop'))],
+	])('cancels when %s', async (_label, trigger) => {
 		await renderConsent();
-		drag(60, 1500);
+		trigger();
 		expect(cancelPasskeyRequest).toHaveBeenCalledWith('request-1', 'User cancelled');
 	});
 
@@ -315,12 +315,6 @@ describe('PasskeyConsent', () => {
 		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 		fireEvent.scroll(details, { nativeEvent: { contentOffset: { x: 0, y: 0 } } });
 		drag(400);
-		expect(cancelPasskeyRequest).toHaveBeenCalledWith('request-1', 'User cancelled');
-	});
-
-	it('cancels when the backdrop is tapped', async () => {
-		await renderConsent();
-		fireEvent.press(screen.getByTestId('SheetBackdrop'));
 		expect(cancelPasskeyRequest).toHaveBeenCalledWith('request-1', 'User cancelled');
 	});
 
@@ -406,33 +400,34 @@ describe('PasskeyConsent', () => {
 		},
 	);
 
-	it('refuses when approval fails after the swipe', async () => {
-		jest.mocked(approvePasskeyRequest).mockResolvedValueOnce(err('relay unreachable'));
-		await renderConsent();
-		await swipe();
-		expect(refusePasskeyRequest).toHaveBeenCalledWith(expect.objectContaining({ reason: 'approval_failed' }));
-		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
-	});
-
-	it('refuses with replayed when approvePasskeyRequest returns a replayed rejection (L4)', async () => {
+	it.each<{
+		scenario: string;
+		makeError: (Rejection: new (reason: string) => Error) => string | Error;
+		expectedReason: string;
+	}>([
+		{
+			scenario: 'approval fails after the swipe',
+			makeError: () => 'relay unreachable',
+			expectedReason: 'approval_failed',
+		},
+		{
+			scenario: 'approvePasskeyRequest returns a replayed rejection (L4)',
+			makeError: Rejection => new Rejection('replayed'),
+			expectedReason: 'replayed',
+		},
+		{
+			scenario: 'approvePasskeyRequest returns an expired rejection (H050)',
+			makeError: Rejection => new Rejection('expired'),
+			expectedReason: 'expired',
+		},
+	])('refuses with $expectedReason when $scenario', async ({ makeError, expectedReason }) => {
 		const { PasskeyRequestRejection } = jest.requireMock('../src/passkey/request');
 		jest
 			.mocked(approvePasskeyRequest)
-			.mockResolvedValueOnce(err(new PasskeyRequestRejection('replayed')) as never);
+			.mockResolvedValueOnce(err(makeError(PasskeyRequestRejection)) as never);
 		await renderConsent();
 		await swipe();
-		expect(refusePasskeyRequest).toHaveBeenCalledWith(expect.objectContaining({ reason: 'replayed' }));
-		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
-	});
-
-	it('refuses with expired when approvePasskeyRequest returns an expired rejection (H050)', async () => {
-		const { PasskeyRequestRejection } = jest.requireMock('../src/passkey/request');
-		jest
-			.mocked(approvePasskeyRequest)
-			.mockResolvedValueOnce(err(new PasskeyRequestRejection('expired')) as never);
-		await renderConsent();
-		await swipe();
-		expect(refusePasskeyRequest).toHaveBeenCalledWith(expect.objectContaining({ reason: 'expired' }));
+		expect(refusePasskeyRequest).toHaveBeenCalledWith(expect.objectContaining({ reason: expectedReason }));
 		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 	});
 

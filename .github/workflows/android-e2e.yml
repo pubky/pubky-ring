@@ -2,7 +2,7 @@ name: Android E2E Tests
 
 on:
   pull_request:
-    branches: [ main ]
+    branches: [ main, cursor/passkey-mvp-d16a ]
   workflow_dispatch:
     inputs:
       commit-sha:
@@ -49,6 +49,7 @@ jobs:
         HOMESERVER_ADMIN_PASSWORD: ${{ secrets.HOMESERVER_ADMIN_PASSWORD }}
       with:
         api-level: 36
+        target: google_apis
         arch: x86_64
         profile: pixel_7
         ndk: 27.1.12297006

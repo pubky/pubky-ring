@@ -14,4 +14,5 @@ executionOrder:
     - deeplink-replaces-backup-sheet
     # Keep the native file-picker flow last to avoid simulator issues in CI right after
     - backup-and-import-file
+    - passkey-refusal
 testOutputDir: .maestro/results

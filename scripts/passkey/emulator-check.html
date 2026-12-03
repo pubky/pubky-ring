@@ -6,18 +6,40 @@
 <style>
 body { font-family: sans-serif; padding: 16px; }
 button { font-size: 20px; padding: 14px; margin: 8px 0; width: 100%; }
-pre { white-space: pre-wrap; word-break: break-all; font-size: 15px; background: #eee; padding: 8px; }
+.status { font-size: 16px; font-weight: bold; margin: 8px 0; padding: 8px; background: #eef; }
+pre { white-space: pre-wrap; word-break: break-all; font-size: 14px; background: #eee; padding: 8px; }
 </style>
 </head>
 <body>
 <h2>Ring passkey emulator check</h2>
-<button id="ok">Sign in (cid = this host)</button>
-<button id="bad">Sign in (cid = evil.example)</button>
+<button id="ok" type="button">Sign in (cid = this host)</button>
+<button id="bad" type="button">Sign in (cid = evil.example)</button>
+<div id="result" class="status" role="status">RESULT: ready</div>
+<div id="user-handle" class="status">USER_HANDLE: none</div>
+<div id="error-detail"></div>
 <pre id="out">ready</pre>
 <script>
+const params = new URLSearchParams(location.search);
+const relayBase = params.get('relay') || 'https://httprelay.staging.pubky.app/inbox';
+const epk = params.get('epk') || 'kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ';
+const cpk = params.get('cpk') || 'qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy';
+const caps = params.get('caps') || '/pub/pubky.app/:rw';
+
+const resultEl = document.getElementById('result');
+const userHandleEl = document.getElementById('user-handle');
+const errorDetailEl = document.getElementById('error-detail');
 const out = document.getElementById('out');
 const log = (t) => { out.textContent += '\n' + t; };
 const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+function reportResult(payload) {
+  fetch('/result', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
 function envelope(url, exp) {
   const urlBytes = new TextEncoder().encode(url);
   const buf = new Uint8Array(6 + 1 + 1 + 4 + 16 + 2 + urlBytes.length);
@@ -30,28 +52,61 @@ function envelope(url, exp) {
   buf.set(urlBytes, 30);
   return buf;
 }
+
 async function run(cid) {
-  out.textContent = 'cid=' + cid + ' rpId=' + location.hostname;
-  const channel = b64u(crypto.getRandomValues(new Uint8Array(16)));
-  const url = 'pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw'
-    + '&relay=' + encodeURIComponent('https://httprelay.staging.pubky.app/inbox/' + channel)
+  resultEl.textContent = 'RESULT: pending';
+  userHandleEl.textContent = 'USER_HANDLE: none';
+  errorDetailEl.textContent = '';
+  out.textContent = 'cid=' + cid + ' rpId=' + location.hostname + ' relay=' + relayBase;
+  const url = 'pubkyauth://signin_grant?caps=' + encodeURIComponent(caps)
+    + '&relay=' + encodeURIComponent(relayBase)
     + '&cid=' + encodeURIComponent(cid)
-    + '&cpk=qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy&af=v1&epk=kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ';
+    + '&cpk=' + encodeURIComponent(cpk)
+    + '&af=v1&epk=' + encodeURIComponent(epk);
   const challenge = envelope(url, Math.floor(Date.now() / 1000) + 120);
   try {
     const cred = await navigator.credentials.get({
-      publicKey: { challenge, rpId: location.hostname, allowCredentials: [], userVerification: 'preferred', timeout: 120000 },
+      publicKey: {
+        challenge,
+        rpId: location.hostname,
+        allowCredentials: [],
+        userVerification: 'preferred',
+        timeout: 120000,
+      },
     });
     const r = cred.response;
+    const credentialId = b64u(new Uint8Array(cred.rawId));
+    const userHandle = r.userHandle ? new TextDecoder().decode(r.userHandle) : 'null';
+    const clientDataJSON = new TextDecoder().decode(r.clientDataJSON);
+    resultEl.textContent = 'RESULT: assertion';
+    userHandleEl.textContent = 'USER_HANDLE: ' + userHandle;
     log('RESULT: assertion');
-    log('credentialId=' + b64u(new Uint8Array(cred.rawId)));
-    log('userHandle=' + (r.userHandle ? new TextDecoder().decode(r.userHandle) : 'null'));
-    log('clientDataJSON=' + new TextDecoder().decode(r.clientDataJSON));
+    log('credentialId=' + credentialId);
+    log('userHandle=' + userHandle);
+    log('clientDataJSON=' + clientDataJSON);
     log('authenticatorData bytes=' + r.authenticatorData.byteLength + ' sig bytes=' + r.signature.byteLength);
+    reportResult({
+      cid,
+      rpId: location.hostname,
+      outcome: 'assertion',
+      credentialId,
+      userHandle,
+      clientDataJSON,
+    });
   } catch (e) {
+    resultEl.textContent = 'RESULT: ' + e.name;
+    errorDetailEl.textContent = e.name + ': ' + e.message;
     log('RESULT: ' + e.name + ': ' + e.message);
+    reportResult({
+      cid,
+      rpId: location.hostname,
+      outcome: 'error',
+      errorName: e.name,
+      errorMessage: e.message,
+    });
   }
 }
+
 document.getElementById('ok').onclick = () => run(location.hostname);
 document.getElementById('bad').onclick = () => run('evil.example');
 </script>

@@ -1,0 +1,63 @@
+appId: ${APP_ID}
+name: passkey-refusal
+tags:
+  - passkey
+env:
+  RP_URL: http://localhost:8080/emulator-check.html
+---
+- openLink: ${RP_URL}
+- waitForAnimationToEnd
+# Dismiss any first-run or notification dialogs Chrome may show on a fresh emulator.
+- runFlow:
+    when:
+      visible: 'Use without an account'
+    commands:
+      - tapOn: 'Use without an account'
+      - waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: 'Accept & continue'
+    commands:
+      - tapOn: 'Accept & continue'
+      - waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: 'No thanks'
+    commands:
+      - tapOn: 'No thanks'
+      - waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: 'Got it'
+    commands:
+      - tapOn: 'Got it'
+      - waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: "Don't allow"
+    commands:
+      - tapOn: "Don't allow"
+      - waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: 'Sign in \(cid = evil\.example\)'
+    timeout: 30000
+- tapOn: 'Sign in \(cid = evil\.example\)'
+- extendedWaitUntil:
+    visible: '.*Pubky Ring.*'
+    timeout: 30000
+- runFlow:
+    when:
+      visible: '^Continue$'
+    commands:
+      - tapOn: '^Continue$'
+- runFlow:
+    when:
+      notVisible: '^Continue$'
+      visible: '.*Pubky Ring.*'
+    commands:
+      - tapOn: '.*Pubky Ring.*'
+- extendedWaitUntil:
+    visible: 'RESULT: NotReadableError'
+    timeout: 30000
+- assertNotVisible:
+    id: PasskeyConsentTitle

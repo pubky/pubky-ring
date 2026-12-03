@@ -71,9 +71,15 @@ fi
 
 bash .maestro/scripts/prepare-device-motion.sh "$platform"
 
+extra_args=()
+if [ "$platform" = "ios" ] && [ "$flow_target" = ".maestro" ]; then
+  extra_args+=(--exclude-tags=passkey)
+fi
+
 MAESTRO_CLI_NO_ANALYTICS=true \
 MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true \
 maestro --platform="$platform" test \
+  "${extra_args[@]}" \
   -e APP_ID="$app_id" \
   -e HOMESERVER_ADMIN_PASSWORD="${HOMESERVER_ADMIN_PASSWORD:-}" \
   "$flow_target"

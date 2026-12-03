@@ -72,7 +72,7 @@ fi
 bash .maestro/scripts/prepare-device-motion.sh "$platform"
 
 extra_args=()
-if [ "$platform" = "ios" ] && [ "$flow_target" = ".maestro" ]; then
+if [ "$flow_target" = ".maestro" ]; then
   extra_args+=(--exclude-tags=passkey)
 fi
 

@@ -1,0 +1,43 @@
+appId: ${APP_ID}
+name: passkey-cancel
+tags:
+  - passkey
+env:
+  RP_URL: http://localhost:8080/emulator-check.html
+---
+- launchApp:
+    clearState: true
+- runFlow: ../shared/onboarding.yaml
+- runFlow: ../shared/create-pubky.yaml
+- runFlow: ../shared/close-sheet.yaml
+- runFlow: ../shared/signup.yaml
+- waitForAnimationToEnd
+- runFlow:
+    file: ../shared/open-passkey-rp.yaml
+    env:
+      RP_URL: ${RP_URL}
+- extendedWaitUntil:
+    visible: 'Sign in \(cid = this host\)'
+    timeout: 30000
+- tapOn: 'Sign in \(cid = this host\)'
+- runFlow: ../shared/pick-ring-passkey.yaml
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentTitle
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentVerifiedSite
+      containsDescendants:
+        - text: '^localhost$'
+    timeout: 30000
+- assertVisible:
+    id: PasskeyConsentAuthorizeButton
+- back
+- extendedWaitUntil:
+    visible:
+      id: com.android.chrome:id/url_bar
+      text: '.*result/NotAllowedError.*'
+    timeout: 30000
+- assertNotVisible:
+    id: PasskeyConsentTitle

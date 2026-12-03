@@ -121,7 +121,29 @@ adb reverse tcp:8080 tcp:8080
 
 echo "=== Running Android passkey Maestro flows ==="
 PASSKEY_STATUS=0
-maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey -e APP_ID=to.pubky.ring .maestro/flows/passkey-refusal.yaml || PASSKEY_STATUS=$?
+
+echo "--- Passkey Step 1: refusal (cid != rpId, no signup) ---"
+maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey-refusal -e APP_ID=to.pubky.ring .maestro/flows/passkey-refusal.yaml || PASSKEY_STATUS=$?
+
+PASSKEY_INVITE_CODE="$(
+  curl --fail --silent --show-error \
+    -H "X-Admin-Password: $HOMESERVER_ADMIN_PASSWORD" \
+    -H "Content-Type: application/json" \
+    https://admin.homeserver.staging.pubky.app/generate_signup_token
+)"
+PASSKEY_INVITE_CODE_COMPACT="${PASSKEY_INVITE_CODE//-/}"
+echo "::add-mask::$PASSKEY_INVITE_CODE"
+echo "::add-mask::$PASSKEY_INVITE_CODE_COMPACT"
+
+# Force-stop Chrome between flows so its initial WebView accessibility tree is active.
+adb shell am force-stop com.android.chrome || true
+
+echo "--- Passkey Step 2: cancel (consent sheet opened and dismissed) ---"
+maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey-cancel -e APP_ID=to.pubky.ring -e INVITE_CODE="$PASSKEY_INVITE_CODE" .maestro/flows/passkey-cancel.yaml || PASSKEY_STATUS=$?
+
+echo "Synced passkey snapshot:"
+adb shell cat /data/data/to.pubky.ring/no_backup/passkey_snapshot.json 2>/dev/null || true
+echo ""
 
 if [[ "$EXISTING_STATUS" -ne 0 || "$PASSKEY_STATUS" -ne 0 ]]; then
   echo "Maestro exit codes: existing=$EXISTING_STATUS passkey=$PASSKEY_STATUS" >&2

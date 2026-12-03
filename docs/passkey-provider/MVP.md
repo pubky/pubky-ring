@@ -9,43 +9,31 @@ This is the companion to [PLAN.md](PLAN.md). It records what was built, how far 
 | Shared protocol (envelope, `cid` policy, iOS mailbox, refusal report, credential IDs) | Built in TypeScript (Ring and pubky-app), Kotlin and Swift. All three agree with the shared vectors in `__tests__/fixtures/passkey/vectors.json`. |
 | Android provider | Built and run on an emulator. Ring appears in Chrome's passkey sheet, shows the consent screen, refuses a wrong `cid`, and returns `NotAllowedError` on cancel. That run predates drag to dismiss and the refusal report. Final approval through the relay has not been run (see [What has not been verified](#what-has-not-been-verified)). |
 | iOS provider extension | Source and project script written. Not compiled against the iOS SDK, because there is no Mac here. The protocol code compiles and passes the vectors on Linux. |
-| pubky-app sign-in | Built on the fork branch with SDK 0.18.0. The mobile Ring button runs the passkey flow, and the deep link remains the fallback. The pubky-app unit tests pass. Not yet pushed to the fork: see [pubky-app branch](#pubky-app-branch). |
+| pubky-app sign-in | Built on branch `cursor/ring-passkey-signin-d16a` ([pubky/pubky-app#3311](https://github.com/pubky/pubky-app/pull/3311)) with SDK 0.18.0. The mobile Ring button runs the passkey flow, and the deep link remains the fallback. See [pubky-app branch](#pubky-app-branch). |
 | Vercel demo | Not deployed. The steps are in [Demo on Vercel Hobby](#demo-on-vercel-hobby). |
 
 No homeserver or Pubky SDK changes were needed.
 
 ## Branches
 
-- **Ring:** `cursor/passkey-mvp-d16a` in `catch-21/pubky-ring`, cut from upstream `main` at `b1f9157`.
-- **pubky-app:** `cursor/ring-passkey-signin-d16a` in `catch-21/pubky-app` at `b20fce33`, cut from its merge-base with upstream `pubky/pubky-app` `dev` at `03cbf22f`. The full patch series is mirrored in [`pubky-app-patches/`](pubky-app-patches).
+- **Ring:** `cursor/passkey-mvp-d16a` ([pubky/pubky-ring#419](https://github.com/pubky/pubky-ring/pull/419)), cut from upstream `main`.
+- **pubky-app:** `cursor/ring-passkey-signin-d16a` ([pubky/pubky-app#3311](https://github.com/pubky/pubky-app/pull/3311)), targeting upstream `pubky/pubky-app` `dev`.
 
 ### pubky-app branch
 
-The 13 patches apply cleanly to `03cbf22f` and reproduce `catch-21/pubky-app` branch `cursor/ring-passkey-signin-d16a` at `b20fce33` exactly:
+The companion `pubky-app` changes live in [pubky/pubky-app#3311](https://github.com/pubky/pubky-app/pull/3311) on branch `cursor/ring-passkey-signin-d16a` (rather than mirrored as patch files in this repository):
 
 ```bash
-git clone https://github.com/catch-21/pubky-app.git && cd pubky-app
-git fetch https://github.com/pubky/pubky-app.git dev
-git checkout -b cursor/ring-passkey-signin-d16a 03cbf22f
-git am /path/to/pubky-ring/docs/passkey-provider/pubky-app-patches/*.patch
-git push -u origin cursor/ring-passkey-signin-d16a
+git clone https://github.com/pubky/pubky-app.git && cd pubky-app
+git checkout cursor/ring-passkey-signin-d16a
 ```
 
-The 13 commits are:
+Key areas covered in [pubky/pubky-app#3311](https://github.com/pubky/pubky-app/pull/3311):
 
-1. `0001`: Passkey sign-in (`src/libs/passkey/` envelope, mailbox, WebAuthn request, `AuthController.getPasskeyAuthUrl()`, `af=v1` grant flow, and `usePasskeyAuth`).
-2. `0002`: `SignIn` mobile Pubky Ring passkey button with deep-link fallback.
-3. `0003`: `/passkey-spike` device harness for staging deploys (later removed in `0012`).
-4. `0004`: `/.well-known/pubky-auth.json`, `/.well-known/assetlinks.json`, and `/.well-known/apple-app-site-association` route handlers.
-5. `0005`: Request the app's own client ID and offer the passkey only where it equals the page's host.
-6. `0006`: Gate on client capabilities and use `immediate` UI mode.
-7. `0007`: Single Ring button with a deep-link hint on passkey failure.
-8. `0008`: Harden hook lifecycle, relay timeout, and grant checks.
-9. `0009`: Coordinate passkey pending lock and fallback hint toast.
-10. `0010`: Bind passkey Shop reauthorisation to `expectedPubky` and `spk`.
-11. `0011`: Harden association environment parsing, relay HTTPS checks, and debug flags.
-12. `0012`: Remove the temporary `/passkey-spike` harness and tidy passkey helpers.
-13. `0013`: Encrypted refusal reports (`src/libs/passkey/report.ts`, `GrantFlowService`, `usePasskeyAuth`): extracts `approval_key_secret` in memory from the grant flow (zeroed on every exit path, never persisted), decrypts v2 HPKE refusal reports via WebCrypto, rejects plaintext or tampered payloads, and treats decrypted refusal reasons strictly as untrusted UX hints (static toast copy only, never as an authentication or authorisation signal).
+- Passkey sign-in (`src/libs/passkey/` envelope, mailbox, WebAuthn request, `AuthController.getPasskeyAuthUrl()`, `af=v1` grant flow, and `usePasskeyAuth`), gated on client capabilities and `getAuthClientId() === window.location.hostname`.
+- `SignIn` mobile Pubky Ring passkey button with deep-link fallback, Shop reauthorisation bound to `expectedPubky`/`spk`, and `/.well-known/{pubky-auth.json,assetlinks.json,apple-app-site-association}` routes.
+- Encrypted refusal reports (`src/libs/passkey/report.ts`, `GrantFlowService`, `usePasskeyAuth`): extracts `approval_key_secret` in memory from the grant flow (zeroed on every exit path, never persisted), decrypts v2 HPKE refusal reports via WebCrypto, rejects plaintext or tampered payloads, and treats decrypted refusal reasons strictly as untrusted UX hints (static toast copy only, never as an authentication or authorisation signal).
+- Encrypted passkey-ready hint (`src/libs/passkey/hint.ts`, `pkh=1`) and per-device passkey state gating (see [`docs/passkey-ready-hint.md`](../passkey-ready-hint.md)).
 
 ## How a sign-in runs
 
@@ -125,7 +113,7 @@ To give the user a clear explanation without leaking refusal reasons to the rela
 - **Fail-closed relay & key validation:** Ring only posts when a readable envelope provides a valid 32-byte `epk` and an `https` relay URL with no userinfo (`@`), no query or fragment, no `localhost`/`*.localhost`, and no IP-literal host (IPv4 dotted-quad, numeric/hex/octal shorthands, or IPv6 literals). Ring never falls back to plaintext.
 - **Cancel first, short timeout:** Both platforms cancel the WebAuthn request before sending the report with a `1.5 s` timeout, so a slow or attacker-controlled relay never delays the sheet. (On iOS, the OS may suspend the Credential Provider extension shortly after cancellation, making the post-cancel upload strictly best-effort.)
 - **When no report is sent:** Requests with no readable envelope (`malformed`, `not_pubky_request`, iOS `request_not_found`, `ios_too_old`, or `no_pubkys` without an `allowCredentials` envelope) are refused without a report. On iOS, if `no_pubkys` occurs on the `allowCredentials` route with a readable envelope carrying an allowed relay and `epk`, an encrypted report is still attempted.
-- **pubky-app handling (patch `0013`):** `GrantFlowService` exposes the request's `approval_key_secret` in memory (zeroed on every exit path, never persisted), `readRefusalReport` decrypts v2 HPKE reports via WebCrypto and rejects plaintext or tampered payloads, and `usePasskeyAuth` checks for a report before the iOS quick-`NotAllowedError` heuristic and maps the decrypted reason strictly to static toast copy (UX hint only, never authorisation).
+- **pubky-app handling ([pubky/pubky-app#3311](https://github.com/pubky/pubky-app/pull/3311)):** `GrantFlowService` exposes the request's `approval_key_secret` in memory (zeroed on every exit path, never persisted), `readRefusalReport` decrypts v2 HPKE reports via WebCrypto and rejects plaintext or tampered payloads, and `usePasskeyAuth` checks for a report before the iOS quick-`NotAllowedError` heuristic and maps the decrypted reason strictly to static toast copy (UX hint only, never authorisation).
 
 ## Threat model and platform assumptions
 
@@ -284,18 +272,17 @@ Notes:
 
 ## Demo on Vercel Hobby
 
-I could not deploy this myself: the pubky-app branch is not pushed yet, and this environment has no Vercel account. The steps are:
+The companion `pubky-app` branch lives at [pubky/pubky-app#3311](https://github.com/pubky/pubky-app/pull/3311) (`cursor/ring-passkey-signin-d16a`). To deploy a demo on Vercel:
 
-1. **Push the branch.** Push the pubky-app branch to `catch-21/pubky-app` (see [pubky-app branch](#pubky-app-branch)).
-2. **Import the project.** In Vercel, choose Add New > Project, then import `catch-21/pubky-app`.
+1. **Import the project.** In Vercel, choose Add New > Project, then import `pubky/pubky-app` (or a fork carrying branch `cursor/ring-passkey-signin-d16a`).
    - Framework preset: Next.js.
    - Build command: the default (`npm run build`).
    - Node version: 24 (the repository's `.nvmrc`).
-3. **Pick the deployment.** Either set the Production Branch (Settings > Git) to `cursor/ring-passkey-signin-d16a`, or use that branch's preview deployment.
+2. **Pick the deployment.** Either set the Production Branch (Settings > Git) to `cursor/ring-passkey-signin-d16a`, or use that branch's preview deployment.
    - The host is the rpId and the `cid`, so choose one stable host, such as `pubky-ring-demo.vercel.app` (Settings > Domains), and use it everywhere below.
    - Hobby preview URLs change with each deployment, but the branch alias (`<project>-git-<branch>-<team>.vercel.app`) stays the same.
    - Vercel Authentication (Deployment Protection) is on for previews by default. Turn it off for this project, or the phone will see a Vercel login page.
-4. **Environment variables.** Under Settings > Environment Variables, set these for the environment you deploy:
+3. **Environment variables.** Under Settings > Environment Variables, set these for the environment you deploy:
 
    | Variable | Value |
    |---|---|
@@ -314,10 +301,10 @@ I could not deploy this myself: the pubky-app branch is not pushed yet, and this
 
    - The first nine are pubky-app's staging values from `.env.example`. The server refuses to start without all of them.
    - `PUBKY_RUNTIME_AUTH_CLIENT_ID` is essential. pubky-app saves only grants issued to its own client ID, and Ring accepts only a `cid` equal to the host. If they differ, the page does not offer the passkey and keeps the deep link. `/passkey-spike` reports this as `clientIdMatchesHost: false`.
-5. **Deploy and check:**
+4. **Deploy and check:**
    - `https://<host>/.well-known/pubky-auth.json` returns `{"mailboxRelay":"https://httprelay.staging.pubky.app/inbox"}`;
    - `https://<host>/passkey-spike` loads.
-6. **Tell Ring about the host (iOS only).** Add the host to `PASSKEY_KNOWN_RP_IDS` in Ring's `src/passkey/config.ts` and rebuild. Android needs nothing.
+5. **Tell Ring about the host (iOS only).** Add the host to `PASSKEY_KNOWN_RP_IDS` in Ring's `src/passkey/config.ts` and rebuild. Android needs nothing.
 
 About the association files:
 

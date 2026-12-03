@@ -716,7 +716,7 @@ User instructions, for the README and a pubky-app help link:
 
 ## 10. pubky-app demo changes
 
-The demo is to be implemented later on a branch in [catch-21/pubky-app](https://github.com/catch-21/pubky-app), cut from `dev`, for example `feat/ring-passkey-signin`. The file names below are the plan; [MVP.md](MVP.md) lists what was built.
+The companion implementation lives on branch `cursor/ring-passkey-signin-d16a` in [pubky/pubky-app#3311](https://github.com/pubky/pubky-app/pull/3311). The file names below are the original plan; [MVP.md](MVP.md) summarises what was built.
 
 ### 10.1 Prerequisite: grant flow
 

@@ -107,8 +107,18 @@ jobs:
 
     - name: Build iOS simulator app
       run: |
+        cat <<'EOF' > ios/Config/Signing.local.xcconfig
+        RING_APP_BUNDLE_ID = app.pubkyring
+        RING_APP_GROUP = group.app.pubkyring
+        EOF
         cd ios
         xcodebuild -workspace pubkyring.xcworkspace -scheme pubkyring -configuration Release -destination "id=$SIM_UDID" -derivedDataPath ./build ONLY_ACTIVE_ARCH=YES build
+        BUNDLE_ID="$(plutil -extract CFBundleIdentifier raw build/Build/Products/Release-iphonesimulator/pubkyring.app/Info.plist)"
+        echo "Built CFBundleIdentifier: $BUNDLE_ID"
+        if [ "$BUNDLE_ID" != "app.pubkyring" ]; then
+          echo "Expected CFBundleIdentifier app.pubkyring, got: $BUNDLE_ID"
+          exit 1
+        fi
 
     - name: Show ccache statistics
       run: ccache --show-stats

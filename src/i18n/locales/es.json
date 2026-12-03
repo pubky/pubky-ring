@@ -521,5 +521,52 @@
 		"signOutAction": "Cerrar sesión",
 		"signedOut": "Sesión cerrada",
 		"cleanupPending": "No se pudo revocar parte del acceso anterior de Ring."
+	},
+	"passkey": {
+		"consentTitle": "Iniciar sesión con Pubky Ring",
+		"requestingSite": "SITIO SOLICITANTE",
+		"verifiedByBrowser": "Tu navegador confirmó que esta solicitud viene de este sitio.",
+		"rememberSite": "Recordar este sitio",
+		"rememberSiteHint": "Mostrar este pubky en la hoja de passkeys la próxima vez",
+		"errorTitle": "Solicitud de inicio de sesión rechazada",
+		"errors": {
+			"generic": "Pubky Ring no pudo completar este inicio de sesión.",
+			"malformed": "La solicitud de inicio de sesión no es válida.",
+			"expired": "La solicitud ha caducado. Vuelve a intentarlo desde el sitio web.",
+			"lifetime": "La solicitud de inicio de sesión dura demasiado.",
+			"replayed": "Esta solicitud de inicio de sesión ya se ha usado.",
+			"unsupported_link": "Este tipo de solicitud no es compatible con el inicio de sesión con passkey.",
+			"insecure_relay": "La solicitud usa un relay inseguro.",
+			"client_id_mismatch": "La app indicada en la solicitud no coincide con el sitio web.",
+			"origin_mismatch": "El origen del navegador no coincide con el sitio web.",
+			"unknown_pubky": "Este pubky no está disponible en Pubky Ring.",
+			"expected_signer_mismatch": "Esta solicitud de inicio de sesión es para otro pubky.",
+			"invalid_link": "Pubky Ring no pudo leer la solicitud de inicio de sesión.",
+			"not_pubky_request": "Esta solicitud no es un inicio de sesión de Pubky.",
+			"no_pubkys": "Abre Pubky Ring y añade un pubky primero.",
+			"request_not_found": "Pubky Ring no encontró la solicitud de inicio de sesión. Vuelve al sitio web e inténtalo de nuevo.",
+			"ios_too_old": "Esta versión de iOS no pasó la solicitud de inicio de sesión a Pubky Ring. Se necesita iOS 18 o posterior.",
+			"secret_unavailable": "Pubky Ring no pudo leer la clave de este pubky. Abre Pubky Ring e inténtalo de nuevo."
+		},
+		"setup": {
+			"title": "Passkeys de Pubky Ring",
+			"message": "Pubky Ring ya puede iniciar sesión en sitios Pubky desde la hoja de passkeys. Abre Pubky Ring una vez para que pueda mostrar tus pubkys aquí."
+		},
+		"register": {
+			"title": "Añadir sitio a Pubky Ring",
+			"message": "¿Permitir que este sitio muestre tu identidad de Pubky Ring en la hoja de passkeys?",
+			"swipeToConfirm": "Desliza para añadir sitio"
+		},
+		"settings": {
+			"title": "INICIO DE SESIÓN CON PASSKEY",
+			"description": "Inicia sesión en sitios Pubky desde la hoja de passkeys del navegador. Activa Pubky Ring como proveedor de passkeys.",
+			"enabled": "Pubky Ring está activado como proveedor de passkeys.",
+			"disabled": "Pubky Ring está desactivado como proveedor de passkeys.",
+			"androidHint": "Elige Pubky Ring en Contraseñas, llaves de acceso y cuentas.",
+			"iosHint": "Activa Pubky Ring en Autorrelleno y contraseñas.",
+			"iosPrfMissing": "El inicio de sesión con passkey funciona mejor en iOS 18 o posterior.",
+			"enable": "Activar inicio de sesión con passkey",
+			"open": "Abrir ajustes de passkeys"
+		}
 	}
 }

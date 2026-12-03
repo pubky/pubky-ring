@@ -1,7 +1,7 @@
 import type { Dispatch } from 'redux';
 import type { Pubky } from '../../types/pubky';
 import { setPubkyData } from '../../store/slices/pubkysSlice';
-import { getPubkySecretKey, signInToHomeserver, signUpToHomeserver } from '../pubky';
+import { getPubkySecretKey, signInToHomeserver, signInToOtherHomeserver, signUpToHomeserver } from '../pubky';
 import { normalizeHomeserver } from '../homeservers';
 import { HomeserverChangedError } from '../homeserverChangedError';
 
@@ -13,6 +13,8 @@ interface SubmitEditPubkyArgs {
 	getDefaultName?: () => string;
 	homeserver: string;
 	signupToken: string;
+	/** Sign in to an existing account on `homeserver` instead of signing up. Repoints the key's record. */
+	signInExisting?: boolean;
 	linkedHomeserver?: string;
 	dispatch: Dispatch;
 }
@@ -20,7 +22,7 @@ interface SubmitEditPubkyArgs {
 type SubmitEditPubkyResult =
 	| { success: true }
 	| { success: false; type: 'homeserverChanged'; homeserver: string }
-	| { success: false; type: 'secretKey' | 'signup' | 'signin'; message?: string };
+	| { success: false; type: 'secretKey' | 'signup' | 'signin' | 'otherSignin'; message?: string };
 
 export const submitEditPubky = async ({
 	pubky,
@@ -29,6 +31,7 @@ export const submitEditPubky = async ({
 	getDefaultName,
 	homeserver,
 	signupToken,
+	signInExisting = false,
 	linkedHomeserver,
 	dispatch,
 }: SubmitEditPubkyArgs): Promise<SubmitEditPubkyResult> => {
@@ -61,7 +64,22 @@ export const submitEditPubky = async ({
 	const secretKeyRes = await getPubkySecretKey(pubky);
 	if (secretKeyRes.isErr()) return { success: false, type: 'secretKey', message: secretKeyRes.error.message };
 	const secretKey = secretKeyRes.value.secretKey;
-	const reconnecting = normalizeHomeserver(linkedHomeserver) === selectedHomeserver;
+	const previousHomeserver = normalizeHomeserver(linkedHomeserver);
+	const reconnecting = previousHomeserver === selectedHomeserver;
+	if (signInExisting && !reconnecting) {
+		const signInRes = await signInToOtherHomeserver({
+			pubky,
+			homeserver: selectedHomeserver,
+			previousHomeserver,
+			secretKey,
+			dispatch,
+		});
+		if (signInRes.isErr()) return { success: false, type: 'otherSignin', message: signInRes.error.message };
+		dispatch(
+			setPubkyData({ pubky, data: { name: finalName(), homeserver: selectedHomeserver, signupToken: '' } }),
+		);
+		return { success: true };
+	}
 	const connectionRes = reconnecting
 		? await signInToHomeserver({
 				pubky,

@@ -22,53 +22,27 @@ name: import-pubky-mnemonic
 - tapOn:
     id: MnemonicWordInput-1
 - inputText: abandon
-- tapOn:
-    id: MnemonicWordInput-2
+- pressKey: Enter
 - inputText: abandon
-- tapOn:
-    id: MnemonicWordInput-3
+- pressKey: Enter
 - inputText: abandon
-- tapOn:
-    id: MnemonicWordInput-4
+- pressKey: Enter
 - inputText: abandon
-- tapOn:
-    id: MnemonicWordInput-5
+- pressKey: Enter
 - inputText: abandon
-# Gboard on google_apis images includes a suggestion bar that can cover row 6.
-- runFlow:
-    when:
-      platform: Android
-      notVisible:
-        id: MnemonicWordInput-6
-    commands:
-      - hideKeyboard
-- tapOn:
-    id: MnemonicWordInput-6
+- pressKey: Enter
 - inputText: abandon
-- tapOn:
-    id: MnemonicWordInput-7
+- pressKey: Enter
 - inputText: abandon
-- tapOn:
-    id: MnemonicWordInput-8
+- pressKey: Enter
 - inputText: abandon
-- tapOn:
-    id: MnemonicWordInput-9
+- pressKey: Enter
 - inputText: abandon
-- tapOn:
-    id: MnemonicWordInput-10
+- pressKey: Enter
 - inputText: abandon
-- tapOn:
-    id: MnemonicWordInput-11
+- pressKey: Enter
 - inputText: abandon
-- runFlow:
-    when:
-      platform: Android
-      notVisible:
-        id: MnemonicWordInput-12
-    commands:
-      - hideKeyboard
-- tapOn:
-    id: MnemonicWordInput-12
+- pressKey: Enter
 - inputText: about
 - pressKey: Enter
 - extendedWaitUntil:

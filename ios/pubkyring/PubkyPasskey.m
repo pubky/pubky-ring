@@ -224,6 +224,23 @@ RCT_EXPORT_METHOD(writeSnapshot:(NSString *)json
   }];
 }
 
+- (void)resyncStoredIdentitiesIfAvailable API_AVAILABLE(ios(17.0))
+{
+  dispatch_async(_stateQueue, ^{
+    NSString *group = AppGroup();
+    NSURL *container = group ? [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:group] : nil;
+    NSURL *url = container ? [container URLByAppendingPathComponent:kSnapshotFileName] : nil;
+    NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
+    if (!data) {
+      return;
+    }
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if ([parsed isKindOfClass:[NSDictionary class]]) {
+      [self syncIdentities:(NSDictionary *)parsed group:group];
+    }
+  });
+}
+
 RCT_EXPORT_METHOD(getProviderStatus:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
@@ -241,16 +258,28 @@ RCT_EXPORT_METHOD(getProviderStatus:(RCTPromiseResolveBlock)resolve
   }];
 }
 
+RCT_EXPORT_METHOD(requestEnableProvider:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  [PubkyPasskeySettingsBridge requestEnableProviderWithCompletion:^(NSNumber * _Nullable enabled, BOOL openedSettings) {
+    if (enabled.boolValue) {
+      if (@available(iOS 17.0, *)) {
+        [self resyncStoredIdentitiesIfAvailable];
+      }
+    }
+    resolve(@{
+      @"enabled": enabled ?: [NSNull null],
+      @"openedSettings": @(openedSettings),
+    });
+  }];
+}
+
 RCT_EXPORT_METHOD(openProviderSettings:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  if (@available(iOS 17.0, *)) {
-    [ASSettingsHelper openCredentialProviderAppSettingsWithCompletionHandler:^(NSError *error) {
-      resolve(@(error == nil));
-    }];
-    return;
-  }
-  resolve(@NO);
+  [PubkyPasskeySettingsBridge openProviderSettingsWithCompletion:^(BOOL opened) {
+    resolve(@(opened));
+  }];
 }
 
 // Android-only: the iOS consent screen is native, inside the extension.

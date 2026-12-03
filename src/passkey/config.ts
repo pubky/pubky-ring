@@ -13,8 +13,8 @@
  */
 const extraPasskeyKnownRpIds = (process.env.PASSKEY_KNOWN_RP_IDS ?? '')
 	.split(',')
-	.map((rpId) => rpId.trim())
-	.filter((rpId) => rpId.length > 0);
+	.map(rpId => rpId.trim())
+	.filter(rpId => rpId.length > 0);
 
 export const PASSKEY_KNOWN_RP_IDS: string[] = [
 	...new Set(['pubky.app', 'staging.pubky.app', ...extraPasskeyKnownRpIds]),
@@ -26,9 +26,10 @@ export const DEFAULT_MAILBOX_RELAY = 'https://httprelay.pubky.app/inbox';
 /** Snapshot schema shared with the native providers (Kotlin and Swift). */
 export const PASSKEY_SNAPSHOT_VERSION = 1;
 
-/** iOS releases that ship third-party passkey providers, and PRF inputs for them (decision 1). */
+/** iOS releases that ship third-party passkey providers, PRF inputs, and in-app enable prompts (decision 1). */
 export const IOS_PASSKEY_PROVIDER_MIN_VERSION = 17;
 export const IOS_PASSKEY_PRF_MIN_VERSION = 18;
+export const IOS_PASSKEY_IN_APP_ENABLE_MIN_VERSION = 18;
 
 /** Android Credential Manager provider services need API 34 (Android 14). */
 export const ANDROID_PASSKEY_PROVIDER_MIN_API = 34;

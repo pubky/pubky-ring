@@ -5,6 +5,13 @@ import vectors from './fixtures/passkey/vectors.json';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const IOS_BRIDGE_PATH = path.join(REPO_ROOT, 'ios/pubkyring/PubkyPasskey.m');
+const IOS_SETTINGS_SWIFT_PATH = path.join(REPO_ROOT, 'ios/pubkyring/PubkyPasskeySettings.swift');
+const IOS_APP_ENTITLEMENTS_PATH = path.join(REPO_ROOT, 'ios/pubkyring/pubkyring.entitlements');
+const IOS_EXT_ENTITLEMENTS_PATH = path.join(
+	REPO_ROOT,
+	'ios/PubkyRingCredentialProvider/PubkyRingCredentialProvider.entitlements',
+);
+const IOS_EXT_INFO_PLIST_PATH = path.join(REPO_ROOT, 'ios/PubkyRingCredentialProvider/Info.plist');
 const IOS_PBXPROJ_PATH = path.join(REPO_ROOT, 'ios/pubkyring.xcodeproj/project.pbxproj');
 const ANDROID_BRIDGE_PATH = path.join(
 	REPO_ROOT,
@@ -81,13 +88,13 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		jest.resetModules();
 	});
 
-	it('keeps iOS and Android exported bridge method names and JS arities in exact parity', () => {
+	it('keeps iOS and Android exported bridge method names and JS arities in exact parity (with iOS-only requestEnableProvider)', () => {
 		const iosSource = fs.readFileSync(IOS_BRIDGE_PATH, 'utf8');
 		const androidSource = fs.readFileSync(ANDROID_BRIDGE_PATH, 'utf8');
 		const iosMethods = parseObjcBridgeMethods(iosSource);
 		const androidMethods = parseKotlinBridgeMethods(androidSource);
 
-		const expectedContract: Record<string, number> = {
+		const sharedContract: Record<string, number> = {
 			writeSnapshot: 1,
 			getProviderStatus: 0,
 			openProviderSettings: 0,
@@ -97,18 +104,54 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 			pruneIdentity: 1,
 			clearPasskeyState: 0,
 		};
+		const iosContract: Record<string, number> = {
+			...sharedContract,
+			requestEnableProvider: 0,
+		};
 
-		expect(iosMethods).toEqual(expectedContract);
-		expect(androidMethods).toEqual(expectedContract);
+		expect(iosMethods).toEqual(iosContract);
+		expect(androidMethods).toEqual(sharedContract);
 		expect(iosSource).toContain('#import "pubkyring-Swift.h"');
 		expect(iosSource).toContain('PubkyReportCryptoBridge');
+		expect(iosSource).toContain('PubkyPasskeySettingsBridge');
+		expect(iosSource).toContain('resyncStoredIdentitiesIfAvailable');
 		expect(iosSource).toContain('[NSNull null]');
 	});
 
-	it('wires PubkyReportCrypto.swift into the pubkyring iOS app target in project.pbxproj', () => {
+	it('wires PubkyReportCrypto.swift and PubkyPasskeySettings.swift into the pubkyring iOS app target in project.pbxproj', () => {
 		const pbxproj = fs.readFileSync(IOS_PBXPROJ_PATH, 'utf8');
 		expect(pbxproj).toContain('/* PubkyReportCrypto.swift in Sources */');
 		expect(pbxproj).toContain('path = pubkyring/PubkyReportCrypto.swift;');
+		expect(pbxproj).toContain('/* PubkyPasskeySettings.swift in Sources */');
+		expect(pbxproj).toContain('path = pubkyring/PubkyPasskeySettings.swift;');
+
+		// PubkyPasskeySettings.swift uses UIApplication.shared and must only compile in the app target.
+		const extSourcesMatch =
+			/63EB4FED45A91F6C94D6FB8D \/\* Sources \*\/ = \{[\s\S]*?files = \(([\s\S]*?)\);/.exec(pbxproj);
+		expect(extSourcesMatch?.[1]).not.toContain('PubkyPasskeySettings.swift');
+	});
+
+	it('handles iOS 18+, iOS 17, and older iOS settings fallbacks in PubkyPasskeySettings.swift and declares matching entitlements', () => {
+		const settingsSwift = fs.readFileSync(IOS_SETTINGS_SWIFT_PATH, 'utf8');
+		expect(settingsSwift).toContain('@objc(PubkyPasskeySettingsBridge)');
+		expect(settingsSwift).toContain('#available(iOS 18.0, *)');
+		expect(settingsSwift).toContain('ASSettingsHelper.requestToTurnOnCredentialProviderExtension()');
+		expect(settingsSwift).toContain('#available(iOS 17.0, *)');
+		expect(settingsSwift).toContain('ASSettingsHelper.openCredentialProviderAppSettings()');
+		expect(settingsSwift).toContain('UIApplication.openSettingsURLString');
+		expect(settingsSwift).toContain('UIApplication.shared.open');
+
+		const appEntitlements = fs.readFileSync(IOS_APP_ENTITLEMENTS_PATH, 'utf8');
+		const extEntitlements = fs.readFileSync(IOS_EXT_ENTITLEMENTS_PATH, 'utf8');
+		const extInfoPlist = fs.readFileSync(IOS_EXT_INFO_PLIST_PATH, 'utf8');
+		expect(appEntitlements).toContain(
+			'com.apple.developer.authentication-services.autofill-credential-provider',
+		);
+		expect(extEntitlements).toContain(
+			'com.apple.developer.authentication-services.autofill-credential-provider',
+		);
+		expect(extInfoPlist).toContain('com.apple.authentication-services-credential-provider-ui');
+		expect(extInfoPlist).toContain('<key>ProvidesPasskeys</key>');
 	});
 
 	it('bundles PrivacyInfo.xcprivacy with declared required-reason APIs in the iOS Credential Provider extension target (H040)', () => {
@@ -133,10 +176,11 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 			'B10A00020000000000000005 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };',
 		);
 		// Verify the extension's Resources build phase (50C779C7F0CD8C24218442E9) includes it.
-		const extResourcesMatch = /50C779C7F0CD8C24218442E9 \/\* Resources \*\/ = \{[\s\S]*?files = \(([\s\S]*?)\);/.exec(
-			pbxproj,
+		const extResourcesMatch =
+			/50C779C7F0CD8C24218442E9 \/\* Resources \*\/ = \{[\s\S]*?files = \(([\s\S]*?)\);/.exec(pbxproj);
+		expect(extResourcesMatch?.[1]).toContain(
+			'B10A00010000000000000005 /* PrivacyInfo.xcprivacy in Resources */',
 		);
-		expect(extResourcesMatch?.[1]).toContain('B10A00010000000000000005 /* PrivacyInfo.xcprivacy in Resources */');
 	});
 
 	it.each([
@@ -154,14 +198,8 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 			};
 			const { native } = loadNativeAndReport({ os, version, nativeModule: mockModule });
 
-			expect(
-				await native.cancelPasskeyRequest('req-1', 'Client ID mismatch', { refused: true }),
-			).toBe(true);
-			expect(mockModule.cancelRequest).toHaveBeenCalledWith(
-				'req-1',
-				'Client ID mismatch',
-				true,
-			);
+			expect(await native.cancelPasskeyRequest('req-1', 'Client ID mismatch', { refused: true })).toBe(true);
+			expect(mockModule.cancelRequest).toHaveBeenCalledWith('req-1', 'Client ID mismatch', true);
 
 			expect(await native.cancelPasskeyRequest('req-2', 'Cancelled')).toBe(true);
 			expect(mockModule.cancelRequest).toHaveBeenCalledWith('req-2', 'Cancelled', false);
@@ -235,11 +273,7 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 			});
 			await new Promise(resolve => setImmediate(resolve));
 
-			expect(mockModule.cancelRequest).toHaveBeenCalledWith(
-				'req-fail-closed',
-				'client_id_mismatch',
-				true,
-			);
+			expect(mockModule.cancelRequest).toHaveBeenCalledWith('req-fail-closed', 'client_id_mismatch', true);
 			expect(fetchMock).not.toHaveBeenCalled();
 		},
 	);
@@ -279,9 +313,7 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		expect(url).toBe(vectors.report.url);
 		expect(init.method).toBe('POST');
 		expect(init.redirect).toBe('error');
-		expect((init.headers as Record<string, string>)['Content-Type']).toBe(
-			'application/octet-stream',
-		);
+		expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/octet-stream');
 		expect(Buffer.from(init.body as Uint8Array).toString('hex')).toBe(vectors.report.bodyHex);
 	});
 
@@ -327,5 +359,66 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		});
 		expect(await missingNative.prunePasskeyIdentity('o1gg')).toBe(false);
 		expect(await missingNative.clearPasskeyState()).toBe(false);
+	});
+
+	it('routes requestEnablePasskeyProvider through iOS requestEnableProvider and falls back cleanly on Android', async () => {
+		const ios18Module = {
+			requestEnableProvider: jest.fn(async () => ({ enabled: true, openedSettings: false })),
+			openProviderSettings: jest.fn(async () => true),
+		};
+		const { native: ios18 } = loadNativeAndReport({
+			os: 'ios',
+			version: '18.2',
+			nativeModule: ios18Module,
+		});
+		expect(ios18.isPasskeyInAppEnableSupported()).toBe(true);
+		expect(await ios18.requestEnablePasskeyProvider()).toEqual({
+			enabled: true,
+			openedSettings: false,
+		});
+		expect(ios18Module.requestEnableProvider).toHaveBeenCalledTimes(1);
+		expect(ios18Module.openProviderSettings).not.toHaveBeenCalled();
+
+		const ios17Module = {
+			requestEnableProvider: jest.fn(async () => ({ enabled: null, openedSettings: true })),
+			openProviderSettings: jest.fn(async () => true),
+		};
+		const { native: ios17 } = loadNativeAndReport({
+			os: 'ios',
+			version: '17.5',
+			nativeModule: ios17Module,
+		});
+		expect(ios17.isPasskeyInAppEnableSupported()).toBe(false);
+		expect(await ios17.requestEnablePasskeyProvider()).toEqual({
+			enabled: null,
+			openedSettings: true,
+		});
+		expect(ios17Module.requestEnableProvider).toHaveBeenCalledTimes(1);
+
+		const androidModule = {
+			openProviderSettings: jest.fn(async () => true),
+		};
+		const { native: android } = loadNativeAndReport({
+			os: 'android',
+			version: 34,
+			nativeModule: androidModule,
+		});
+		expect(android.isPasskeyInAppEnableSupported()).toBe(false);
+		expect(await android.requestEnablePasskeyProvider()).toEqual({
+			enabled: null,
+			openedSettings: true,
+		});
+		expect(androidModule.openProviderSettings).toHaveBeenCalledTimes(1);
+
+		const { native: missing } = loadNativeAndReport({
+			os: 'ios',
+			version: '18.0',
+			nativeModule: undefined,
+		});
+		expect(missing.isPasskeyInAppEnableSupported()).toBe(false);
+		expect(await missing.requestEnablePasskeyProvider()).toEqual({
+			enabled: null,
+			openedSettings: false,
+		});
 	});
 });

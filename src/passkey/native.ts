@@ -1,6 +1,7 @@
 import { NativeModules, Platform } from 'react-native';
 import {
 	ANDROID_PASSKEY_PROVIDER_MIN_API,
+	IOS_PASSKEY_IN_APP_ENABLE_MIN_VERSION,
 	IOS_PASSKEY_PRF_MIN_VERSION,
 	IOS_PASSKEY_PROVIDER_MIN_VERSION,
 } from './config';
@@ -14,10 +15,18 @@ export interface PasskeyProviderStatus {
 	prfSupported: boolean;
 }
 
+export interface PasskeyProviderEnableResult {
+	/** Enabled state returned directly by an in-app OS prompt (iOS 18+), or null when Settings was opened instead. */
+	enabled: boolean | null;
+	/** Whether the OS settings screen was opened as a fallback (iOS 17, older iOS, Android). */
+	openedSettings: boolean;
+}
+
 interface PubkyPasskeyNativeModule {
 	writeSnapshot: (json: string) => Promise<boolean>;
 	getProviderStatus: () => Promise<PasskeyProviderStatus>;
 	openProviderSettings: () => Promise<boolean>;
+	requestEnableProvider?: () => Promise<PasskeyProviderEnableResult>;
 	completeRequest: (requestId: string, pubky: string, userVerified: boolean) => Promise<boolean>;
 	cancelRequest: (requestId: string, message: string, refused: boolean) => Promise<boolean>;
 	sealRefusalReport?: (
@@ -47,7 +56,14 @@ export const isPasskeyProviderPlatformSupported = (): boolean => {
 };
 
 export const isPasskeyPrfPlatformSupported = (): boolean =>
-	Platform.OS === 'ios' ? osMajorVersion() >= IOS_PASSKEY_PRF_MIN_VERSION : isPasskeyProviderPlatformSupported();
+	Platform.OS === 'ios'
+		? osMajorVersion() >= IOS_PASSKEY_PRF_MIN_VERSION
+		: isPasskeyProviderPlatformSupported();
+
+export const isPasskeyInAppEnableSupported = (): boolean =>
+	Platform.OS === 'ios' &&
+	osMajorVersion() >= IOS_PASSKEY_IN_APP_ENABLE_MIN_VERSION &&
+	typeof getNativeModule()?.requestEnableProvider === 'function';
 
 export const writePasskeySnapshot = async (json: string): Promise<boolean> => {
 	const nativeModule = getNativeModule();
@@ -79,6 +95,28 @@ export const openPasskeyProviderSettings = async (): Promise<boolean> => {
 		return await nativeModule.openProviderSettings();
 	} catch {
 		return false;
+	}
+};
+
+/**
+ * Prompts to enable Ring as a passkey provider in place on iOS 18+, falling back to
+ * credential provider settings on iOS 17 / older iOS and to Android's existing settings flow.
+ */
+export const requestEnablePasskeyProvider = async (): Promise<PasskeyProviderEnableResult> => {
+	const nativeModule = getNativeModule();
+	if (!nativeModule) return { enabled: null, openedSettings: false };
+	try {
+		if (typeof nativeModule.requestEnableProvider === 'function') {
+			const res = await nativeModule.requestEnableProvider();
+			return {
+				enabled: typeof res?.enabled === 'boolean' ? res.enabled : null,
+				openedSettings: Boolean(res?.openedSettings),
+			};
+		}
+		const opened = await nativeModule.openProviderSettings();
+		return { enabled: null, openedSettings: Boolean(opened) };
+	} catch {
+		return { enabled: null, openedSettings: false };
 	}
 };
 

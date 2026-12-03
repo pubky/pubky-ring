@@ -2,8 +2,6 @@ appId: ${APP_ID}
 name: passkey-grant
 tags:
   - passkey
-env:
-  RP_URL: http://localhost:8080/emulator-check.html
 ---
 - launchApp:
     clearState: true

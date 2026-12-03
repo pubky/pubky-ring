@@ -801,6 +801,36 @@ describe('Pubky homeserver UI', () => {
 		expect(store.getState().pubky.pubkys['existing-key'].homeserver).toBe(defaultHomeserver.publicKey);
 		expect(store.getState().pubky.pubkys['existing-key'].signedUp).toBe(true);
 	});
+	it('offers signup on the record\'s homeserver when it has no account for the key', async () => {
+		resolveServer.mockResolvedValueOnce(ok(CUSTOM));
+		signin.mockResolvedValueOnce(err('Server responded with an error: 404 Not Found'));
+		setup({ homeserver: '', signedUp: false }, '');
+		await act(async () => {});
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
+		await act(async () => fireEvent.press(screen.getByTestId('EditPubkySaveButton')));
+		expect(screen.getByText('editPubkySheet.noAccountOnHomeserver')).toBeTruthy();
+		expect(screen.getByTestId('EditPubkyInviteCodeInput')).toBeTruthy();
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signUp');
+		expect(screen.queryByTestId('EditPubkyExistingAccountButton')).toBeNull();
+		fireEvent.changeText(screen.getByTestId('EditPubkyInviteCodeInput'), 'CODE');
+		await act(async () => fireEvent.press(screen.getByTestId('EditPubkySaveButton')));
+		expect(signup).toHaveBeenCalledWith(expect.objectContaining({ homeserver: CUSTOM, signupToken: 'CODE' }));
+		expect(signin).toHaveBeenCalledTimes(1);
+		expect(signinOther).not.toHaveBeenCalled();
+	});
+	it('lets an imported key without a record sign in to an existing account', async () => {
+		setup({ homeserver: '', signedUp: false }, '');
+		await act(async () => {});
+		expect(screen.getByTestId('selected').props.children).toBe(defaultHomeserver.publicKey);
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signUp');
+		fireEvent.press(screen.getByTestId('EditPubkyExistingAccountButton'));
+		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
+		await act(async () => fireEvent.press(screen.getByTestId('EditPubkySaveButton')));
+		expect(signinOther).toHaveBeenCalledWith(
+			expect.objectContaining({ homeserver: defaultHomeserver.publicKey, previousHomeserver: undefined }),
+		);
+		expect(signup).not.toHaveBeenCalled();
+	});
 	it('discovers an existing account before preselecting the default and offers sign-in without an invite', async () => {
 		resolveServer.mockResolvedValueOnce(ok(CUSTOM));
 		const store = setup({ homeserver: '', signedUp: false }, '');

@@ -82,6 +82,8 @@ export const useEditPubkyForm = (
 	const [requiredHomeserver, setRequiredHomeserver] = useState('');
 	// The homeserver the user said they already have an account on, so Submit signs in there instead of signing up.
 	const [existingAccountHomeserver, setExistingAccountHomeserver] = useState('');
+	// A homeserver that answered sign-in with "no account". A record naming it is no proof of an account there.
+	const [noAccountHomeserver, setNoAccountHomeserver] = useState('');
 	const submittingRef = useRef(false);
 	const confirmationOpenRef = useRef(false);
 	const isSelectedConfiguredServer = isConfigured && homeServer === storedHomeserver;
@@ -117,18 +119,24 @@ export const useEditPubkyForm = (
 		preferredHomeserver,
 	]);
 
+	const knownNoAccount = Boolean(homeServer) && homeServer === noAccountHomeserver;
 	const needsSignup =
-		lookupStatus === 'ready' && !isExternal && Boolean(homeServer) && homeServer !== linkedHomeserver;
+		lookupStatus === 'ready' &&
+		!isExternal &&
+		Boolean(homeServer) &&
+		(homeServer !== linkedHomeserver || knownNoAccount);
 	const needsSignin =
 		lookupStatus === 'ready' &&
 		!isExternal &&
 		Boolean(homeServer) &&
 		homeServer === linkedHomeserver &&
+		!knownNoAccount &&
 		!isConfigured;
 	const isSynonym = isSynonymHomeserver(homeServer);
-	// A key that already has a homeserver may also have an account on the selected one (e.g. moving back).
-	// Signing in there repoints the key's public record, so it only happens when the user says so.
-	const canSignInElsewhere = needsSignup && Boolean(linkedHomeserver);
+	// An existing key may have an account on the selected homeserver even when its record names another one,
+	// or none (e.g. moving back, or an imported key whose record lapsed). Signing in there repoints the
+	// key's public record, so it only happens when the user says so. A key created just now has no account.
+	const canSignInElsewhere = needsSignup && !justCreated && !knownNoAccount;
 	const signsInElsewhere = canSignInElsewhere && existingAccountHomeserver === homeServer;
 	const inviteRequired =
 		needsSignup && !signsInElsewhere && (isSynonym || requiredHomeserver === homeServer);
@@ -181,7 +189,8 @@ export const useEditPubkyForm = (
 				homeserver: homeServer,
 				signupToken: signsInElsewhere ? '' : signupToken,
 				signInExisting: signsInElsewhere,
-				linkedHomeserver,
+				// After "no account" on the record's own homeserver, connecting there is a signup.
+				linkedHomeserver: knownNoAccount ? '' : linkedHomeserver,
 				dispatch,
 			});
 			if (!result.success) {
@@ -213,9 +222,15 @@ export const useEditPubkyForm = (
 					if (result.message?.includes('404')) {
 						// No account there: back to signup, with the invite field ready.
 						setExistingAccountHomeserver('');
+						setNoAccountHomeserver(homeServer);
 						setExpandedHomeserver(homeServer);
 						setError(t('editPubkySheet.noAccountOnHomeserver'));
 					} else setError(t('editPubkySheet.unableToSignInElsewhere', { error: result.message }));
+				} else if (result.type === 'signin' && result.message?.includes('404')) {
+					// The record names this homeserver, but there is no account: offer signup there instead.
+					setNoAccountHomeserver(homeServer);
+					setExpandedHomeserver(homeServer);
+					setError(t('editPubkySheet.noAccountOnHomeserver'));
 				} else if (result.type === 'signin') {
 					setError(t('editPubkySheet.unableToSignIn', { error: result.message }));
 				} else setError(result.message ?? t('pubkyErrors.unableToGetSecretKey'));
@@ -241,6 +256,7 @@ export const useEditPubkyForm = (
 		linkedHomeserver,
 		needsSignin,
 		signsInElsewhere,
+		knownNoAccount,
 		dispatch,
 		onClose,
 		t,

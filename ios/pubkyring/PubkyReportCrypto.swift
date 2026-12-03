@@ -47,12 +47,29 @@ enum PubkyReportCrypto {
   }
 
   /// Seals the fixed-size `passkeyReady` hint payload under a key derived from the 32-byte
-  /// relay `secret` using CryptoKit HKDF-SHA256 + AES-256-GCM.
+  /// relay `secret` using CryptoKit HKDF-SHA256 + AES-256-GCM with a fresh random 12-byte GCM nonce.
   /// Wire format: `0x01` (version) || `nonce` (12 bytes) || `ciphertext` (2 bytes) || `tag` (16 bytes) = 31 bytes.
   static func sealPasskeyReadyHint(
     secretRaw: Data,
+    passkeyReady: Bool
+  ) -> Data? {
+    sealPasskeyReadyHint(secretRaw: secretRaw, passkeyReady: passkeyReady, nonce: AES.GCM.Nonce())
+  }
+
+  static func sealPasskeyReadyHintBase64(
+    secretBase64Url: String,
+    passkeyReady: Bool
+  ) -> String? {
+    guard let secretRaw = decodeBase64Url(secretBase64Url),
+      let sealed = sealPasskeyReadyHint(secretRaw: secretRaw, passkeyReady: passkeyReady)
+    else { return nil }
+    return sealed.base64EncodedString()
+  }
+
+  private static func sealPasskeyReadyHint(
+    secretRaw: Data,
     passkeyReady: Bool,
-    gcmNonce: Data? = nil
+    nonce: AES.GCM.Nonce
   ) -> Data? {
     guard secretRaw.count == hintSecretLength else { return nil }
     do {
@@ -61,13 +78,6 @@ enum PubkyReportCrypto {
         salt: Data(),
         info: hintKeyInfo,
         outputByteCount: 32)
-      let nonce: AES.GCM.Nonce
-      if let gcmNonce {
-        guard gcmNonce.count == hintGcmNonceLength else { return nil }
-        nonce = try AES.GCM.Nonce(data: gcmNonce)
-      } else {
-        nonce = AES.GCM.Nonce()
-      }
       let plaintext = Data([hintVersion, passkeyReady ? 0x01 : 0x00])
       let sealedBox = try AES.GCM.seal(
         plaintext, using: key, nonce: nonce, authenticating: hintAad)
@@ -83,17 +93,32 @@ enum PubkyReportCrypto {
     }
   }
 
-  static func sealPasskeyReadyHintBase64(
+  #if DEBUG
+  /// Deterministic test-only entry point for cross-platform vector verification.
+  /// Compiled out of release builds so production callers can never choose a GCM nonce.
+  static func sealPasskeyReadyHintForTesting(
+    secretRaw: Data,
+    passkeyReady: Bool,
+    gcmNonce: Data
+  ) -> Data? {
+    guard gcmNonce.count == hintGcmNonceLength,
+      let nonce = try? AES.GCM.Nonce(data: gcmNonce)
+    else { return nil }
+    return sealPasskeyReadyHint(secretRaw: secretRaw, passkeyReady: passkeyReady, nonce: nonce)
+  }
+
+  static func sealPasskeyReadyHintBase64ForTesting(
     secretBase64Url: String,
     passkeyReady: Bool,
-    gcmNonce: Data? = nil
+    gcmNonce: Data
   ) -> String? {
     guard let secretRaw = decodeBase64Url(secretBase64Url),
-      let sealed = sealPasskeyReadyHint(
+      let sealed = sealPasskeyReadyHintForTesting(
         secretRaw: secretRaw, passkeyReady: passkeyReady, gcmNonce: gcmNonce)
     else { return nil }
     return sealed.base64EncodedString()
   }
+  #endif
 }
 
 #if canImport(ObjectiveC)

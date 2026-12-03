@@ -258,11 +258,11 @@ let hintKey = SymmetricKey(data: unhex(readyHint["keyHex"] as! String))
 let hintAad = Data((readyHint["aad"] as! String).utf8)
 let readyVec = readyHint["ready"] as! [String: Any]
 let notReadyVec = readyHint["notReady"] as! [String: Any]
-let detReadyB64 = PubkyReportCrypto.sealPasskeyReadyHintBase64(
+let detReadyB64 = PubkyReportCrypto.sealPasskeyReadyHintBase64ForTesting(
   secretBase64Url: hintSecretB64Url,
   passkeyReady: true,
   gcmNonce: unhex(readyVec["gcmNonceHex"] as! String))
-let detNotReadyB64 = PubkyReportCrypto.sealPasskeyReadyHintBase64(
+let detNotReadyB64 = PubkyReportCrypto.sealPasskeyReadyHintBase64ForTesting(
   secretBase64Url: hintSecretB64Url,
   passkeyReady: false,
   gcmNonce: unhex(notReadyVec["gcmNonceHex"] as! String))

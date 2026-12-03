@@ -1,5 +1,6 @@
 package to.pubkyring.passkey
 
+import androidx.annotation.VisibleForTesting
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
@@ -11,6 +12,7 @@ import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import to.pubkyring.BuildConfig
 
 /**
  * RFC 9180 HPKE Base mode (DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-256-GCM) sealing for
@@ -73,7 +75,7 @@ object PubkyReportCrypto {
   }
 
   /**
-   * Seals the refusal payload to the request's 32-byte X25519 `epk`.
+   * Seals the refusal payload to the request's 32-byte X25519 `epk` using a fresh ephemeral key pair.
    * Returns `0x02 || enc (32) || ct || tag (16)`.
    */
   fun seal(
@@ -81,7 +83,47 @@ object PubkyReportCrypto {
       nonce: ByteArray,
       rpId: String,
       reason: String,
-      ephemeralSecret: ByteArray? = null,
+  ): ByteArray {
+    require(epkRaw.size == X25519_KEY_LENGTH) { "Invalid epk length" }
+    require(nonce.size == NONCE_LENGTH) { "Invalid nonce length" }
+    require(isValidReason(reason)) { "Invalid refusal reason" }
+    val kp = KeyPairGenerator.getInstance("X25519").generateKeyPair()
+    val spki = kp.public.encoded
+    require(spki.size >= X25519_KEY_LENGTH) { "Unexpected X25519 SPKI length" }
+    val enc = spki.copyOfRange(spki.size - X25519_KEY_LENGTH, spki.size)
+    return sealWithEphemeral(epkRaw, nonce, rpId, reason, kp.private, enc)
+  }
+
+  /**
+   * Deterministic test-only entry point for cross-platform vector verification.
+   * Guarded by [BuildConfig.DEBUG] so release builds can never accept a caller-chosen ephemeral key.
+   */
+  @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+  internal fun sealForTesting(
+      epkRaw: ByteArray,
+      nonce: ByteArray,
+      rpId: String,
+      reason: String,
+      ephemeralSecret: ByteArray,
+  ): ByteArray {
+    check(BuildConfig.DEBUG) { "Deterministic sealing is only permitted in debug/test builds" }
+    require(ephemeralSecret.size == X25519_KEY_LENGTH) { "Invalid ephemeral secret length" }
+    val keyFactory = KeyFactory.getInstance("X25519")
+    val ephemeralPriv =
+        keyFactory.generatePrivate(PKCS8EncodedKeySpec(X25519_PKCS8_PREFIX + ephemeralSecret))
+    val basePub =
+        keyFactory.generatePublic(X509EncodedKeySpec(X25519_SPKI_PREFIX + X25519_BASEPOINT))
+    val enc = x25519Agreement(ephemeralPriv, basePub)
+    return sealWithEphemeral(epkRaw, nonce, rpId, reason, ephemeralPriv, enc)
+  }
+
+  private fun sealWithEphemeral(
+      epkRaw: ByteArray,
+      nonce: ByteArray,
+      rpId: String,
+      reason: String,
+      ephemeralPriv: PrivateKey,
+      enc: ByteArray,
   ): ByteArray {
     require(epkRaw.size == X25519_KEY_LENGTH) { "Invalid epk length" }
     require(nonce.size == NONCE_LENGTH) { "Invalid nonce length" }
@@ -89,23 +131,6 @@ object PubkyReportCrypto {
 
     val keyFactory = KeyFactory.getInstance("X25519")
     val recipientPub = keyFactory.generatePublic(X509EncodedKeySpec(X25519_SPKI_PREFIX + epkRaw))
-
-    val ephemeralPriv: PrivateKey
-    val enc: ByteArray
-    if (ephemeralSecret != null) {
-      require(ephemeralSecret.size == X25519_KEY_LENGTH) { "Invalid ephemeral secret length" }
-      ephemeralPriv =
-          keyFactory.generatePrivate(PKCS8EncodedKeySpec(X25519_PKCS8_PREFIX + ephemeralSecret))
-      val basePub =
-          keyFactory.generatePublic(X509EncodedKeySpec(X25519_SPKI_PREFIX + X25519_BASEPOINT))
-      enc = x25519Agreement(ephemeralPriv, basePub)
-    } else {
-      val kp = KeyPairGenerator.getInstance("X25519").generateKeyPair()
-      ephemeralPriv = kp.private
-      val spki = kp.public.encoded
-      require(spki.size >= X25519_KEY_LENGTH) { "Unexpected X25519 SPKI length" }
-      enc = spki.copyOfRange(spki.size - X25519_KEY_LENGTH, spki.size)
-    }
 
     val dh = x25519Agreement(ephemeralPriv, recipientPub)
     require(dh.size == X25519_KEY_LENGTH && dh.any { it != 0.toByte() }) {
@@ -137,22 +162,39 @@ object PubkyReportCrypto {
 
   /**
    * Seals the fixed-size `passkeyReady` hint payload under a key derived from the 32-byte
-   * relay `secret` using RFC 5869 HKDF-SHA256 + AES-256-GCM.
+   * relay `secret` using RFC 5869 HKDF-SHA256 + AES-256-GCM with a fresh random 12-byte GCM nonce.
    * Returns `0x01 || nonce (12) || ciphertext (2) || tag (16)` (always 31 bytes).
    */
   fun sealPasskeyReadyHint(
       secretRaw: ByteArray,
       passkeyReady: Boolean,
-      gcmNonce: ByteArray? = null,
+  ): ByteArray {
+    val nonce = ByteArray(HINT_GCM_NONCE_LENGTH).also { SecureRandom().nextBytes(it) }
+    return sealPasskeyReadyHintWithNonce(secretRaw, passkeyReady, nonce)
+  }
+
+  /**
+   * Deterministic test-only entry point for cross-platform vector verification.
+   * Guarded by [BuildConfig.DEBUG] so release builds can never accept a caller-chosen GCM nonce.
+   */
+  @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+  internal fun sealPasskeyReadyHintForTesting(
+      secretRaw: ByteArray,
+      passkeyReady: Boolean,
+      gcmNonce: ByteArray,
+  ): ByteArray {
+    check(BuildConfig.DEBUG) { "Deterministic sealing is only permitted in debug/test builds" }
+    require(gcmNonce.size == HINT_GCM_NONCE_LENGTH) { "Invalid GCM nonce length" }
+    return sealPasskeyReadyHintWithNonce(secretRaw, passkeyReady, gcmNonce)
+  }
+
+  private fun sealPasskeyReadyHintWithNonce(
+      secretRaw: ByteArray,
+      passkeyReady: Boolean,
+      nonce: ByteArray,
   ): ByteArray {
     require(secretRaw.size == HINT_SECRET_LENGTH) { "Invalid secret length" }
-    val nonce =
-        if (gcmNonce != null) {
-          require(gcmNonce.size == HINT_GCM_NONCE_LENGTH) { "Invalid GCM nonce length" }
-          gcmNonce
-        } else {
-          ByteArray(HINT_GCM_NONCE_LENGTH).also { SecureRandom().nextBytes(it) }
-        }
+    require(nonce.size == HINT_GCM_NONCE_LENGTH) { "Invalid GCM nonce length" }
     // RFC 5869 HKDF-SHA256 with empty salt and 32-byte output (single HMAC block).
     val prk = hmacSha256(ByteArray(0), secretRaw)
     val key = hmacSha256(prk, HINT_KEY_INFO + byteArrayOf(0x01))

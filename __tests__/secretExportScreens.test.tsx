@@ -10,6 +10,7 @@ import { createRecoveryFile } from '@synonymdev/react-native-pubky';
 import { backupPubky } from '../src/utils/rnfs';
 import { usePrivacyCover } from '../src/hooks/usePrivacyCover';
 import AddPubkyImportMnemonic from '../src/screens/AddPubkyImportMnemonic';
+import { copyToClipboard } from '../src/utils/clipboard';
 
 jest.mock('../src/utils/store-helpers', () => ({
 	getStore: () => ({
@@ -73,6 +74,8 @@ jest.mock('../src/theme/typography', () => {
 	};
 });
 jest.mock('../src/components/PubkyCard', () => () => null);
+jest.mock('../src/utils/clipboard', () => ({ copyToClipboard: jest.fn() }));
+jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/components/BlurView', () => require('react-native').View);
 jest.mock('../src/components/Button', () => {
 	const ReactMock = require('react');
@@ -235,6 +238,32 @@ it('allows the inactive transition caused by the OS authentication prompt', asyn
 		fireEvent.press(screen.getByTestId('RecoveryPhraseRevealButton'));
 	});
 	expect(screen.getByText('one')).toBeTruthy();
+});
+
+it('copies the revealed recovery phrase on long press in debug builds only', async () => {
+	const { unmount } = render(sensitiveScreens[0][1]);
+	fireEvent(screen.getByTestId('RecoveryPhraseWords'), 'longPress');
+	expect(copyToClipboard).not.toHaveBeenCalled();
+	await act(async () => {
+		fireEvent.press(screen.getByTestId('RecoveryPhraseRevealButton'));
+	});
+	fireEvent(screen.getByTestId('RecoveryPhraseWords'), 'longPress');
+	expect(copyToClipboard).toHaveBeenCalledWith(expect.stringMatching(/^one /));
+	unmount();
+
+	(copyToClipboard as jest.Mock).mockClear();
+	const prevDev = (globalThis as { __DEV__?: boolean }).__DEV__;
+	(globalThis as { __DEV__?: boolean }).__DEV__ = false;
+	try {
+		render(sensitiveScreens[0][1]);
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('RecoveryPhraseRevealButton'));
+		});
+		fireEvent(screen.getByTestId('RecoveryPhraseWords'), 'longPress');
+		expect(copyToClipboard).not.toHaveBeenCalled();
+	} finally {
+		(globalThis as { __DEV__?: boolean }).__DEV__ = prevDev;
+	}
 });
 
 it('loads a recovery phrase only after the reveal challenge, and hides it on background', async () => {

@@ -195,6 +195,7 @@
 		"recoveryPhrase": "Recovery phrase",
 		"recoveryPhraseMessage": "Write down these 12 words in the right order and store them in a safe place.",
 		"recoveryPhraseUnavailable": "This identity has no recovery phrase. Create an encrypted file backup instead.",
+		"recoveryPhraseCopied": "Recovery phrase copied to clipboard.",
 		"tapToReveal": "Tap to reveal",
 		"recoveryWarning": "Never share your recovery phrase with anyone as this may result in the loss of access to your profile, data, and online identity.",
 		"finishBackup": "Finish backup",

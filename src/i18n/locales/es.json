@@ -195,6 +195,7 @@
 		"recoveryPhrase": "Frase de recuperación",
 		"recoveryPhraseMessage": "Escriba estas 12 palabras en el orden correcto y guárdelas en un lugar seguro.",
 		"recoveryPhraseUnavailable": "Esta identidad no tiene frase de recuperación. Cree una copia de seguridad en un archivo cifrado.",
+		"recoveryPhraseCopied": "Frase de recuperación copiada al portapapeles.",
 		"tapToReveal": "Toque para revelar",
 		"recoveryWarning": "Nunca comparta su frase de recuperación con nadie, ya que podría perder el acceso a su perfil, datos e identidad en línea.",
 		"finishBackup": "Finalizar la copia de seguridad",

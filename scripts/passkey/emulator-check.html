@@ -40,6 +40,13 @@ function reportResult(payload) {
   }).catch(() => {});
 }
 
+// Chrome Android can drop WebView accessibility children after Credential Manager returns;
+// updating the same-origin path exposes the result reliably in Chrome's native url_bar.
+function publishResult(tag, payload) {
+  history.replaceState(null, '', '/emulator-check.html/result/' + tag);
+  reportResult(payload);
+}
+
 function envelope(url, exp) {
   const urlBytes = new TextEncoder().encode(url);
   const buf = new Uint8Array(6 + 1 + 1 + 4 + 16 + 2 + urlBytes.length);
@@ -86,7 +93,7 @@ async function run(cid) {
     log('userHandle=' + userHandle);
     log('clientDataJSON=' + clientDataJSON);
     log('authenticatorData bytes=' + r.authenticatorData.byteLength + ' sig bytes=' + r.signature.byteLength);
-    reportResult({
+    publishResult('assertion/' + encodeURIComponent(userHandle), {
       cid,
       rpId: location.hostname,
       outcome: 'assertion',
@@ -99,7 +106,7 @@ async function run(cid) {
     errorDetailEl.textContent = e.name + ': ' + e.message;
     resultEl.focus();
     log('RESULT: ' + e.name + ': ' + e.message);
-    reportResult({
+    publishResult(encodeURIComponent(e.name), {
       cid,
       rpId: location.hostname,
       outcome: 'error',

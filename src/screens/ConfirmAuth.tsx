@@ -21,6 +21,7 @@ import type { AuthStackParamList } from '../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { buildApprovedCapabilities, hasEncryptionCapabilities } from '../utils/authCapabilities.ts';
+import { publishPasskeyReadyHint } from '../passkey/readyHint.ts';
 
 const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 
@@ -28,7 +29,7 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
 
 const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const { t } = useTranslation();
-	const { pubky, authUrl, authDetails, xCallback } = route.params;
+	const { pubky, authUrl, authDetails, xCallback, isDeeplink } = route.params;
 	const dispatch = useDispatch();
 	const alwaysShowDetails = useSelector(getAlwaysShowAuthDetails);
 	const [showDetails, setShowDetails] = useState(alwaysShowDetails);
@@ -125,6 +126,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			}
 			request.current.finished = true;
 			setIsAuthorized(true);
+			publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
 			syncAuthorizedGrantsAfterAuth({
 				pubky,
 				dispatch,
@@ -163,6 +165,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		authUrl,
 		authorizedGrantCount,
 		hasEncryption,
+		isDeeplink,
 		xCallback,
 		dispatch,
 		handleClose,

@@ -161,7 +161,9 @@ export const canonicaliseRelay = (relay: string): string | null => {
 	return `https://${authority}${rest}`;
 };
 
-export const parsePubkyAuthLink = (url: string): PubkyAuthLinkFields | null => {
+export const parsePubkyAuthQuery = (
+	url: string,
+): { route: string; params: Map<string, string> } | null => {
 	if (hasControlOrSpace(url) || url.includes('#')) return null;
 	const match = /^pubkyauth:\/\/([a-z_]*)\/?\?(.*)$/.exec(url);
 	if (!match) return null;
@@ -180,8 +182,15 @@ export const parsePubkyAuthLink = (url: string): PubkyAuthLinkFields | null => {
 		seenKeys.add(canonicalKey);
 		params.set(key, value);
 	}
+	return { route: match[1], params };
+};
+
+export const parsePubkyAuthLink = (url: string): PubkyAuthLinkFields | null => {
+	const parsed = parsePubkyAuthQuery(url);
+	if (!parsed) return null;
+	const { route, params } = parsed;
 	return {
-		route: match[1],
+		route,
 		capabilities: params.get('caps'),
 		clientId: params.get('cid'),
 		relay: params.get('relay'),

@@ -20,6 +20,7 @@ import { openXSuccess, openXError } from '../xCallback';
 import i18n from '../../i18n';
 import type { ConfirmAuthPayload } from '../../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../authorizedGrants.ts';
+import { publishPasskeyReadyHint } from '../../passkey/readyHint.ts';
 
 export type AuthActionData = {
 	action: InputAction.Auth;
@@ -38,9 +39,11 @@ const isAuthDetails = (details: PubkyDeepLinkDetails): details is PubkyDeepLinkD
 export const createConfirmAuthPayload = async ({
 	data,
 	pubky,
+	isDeeplink,
 }: {
 	data: AuthActionData;
 	pubky: string;
+	isDeeplink?: boolean;
 }): Promise<Result<ConfirmAuthPayload>> => {
 	const { expectedSigner } = data.params;
 	if (data.params.kind === 'signin_grant') {
@@ -74,6 +77,7 @@ export const createConfirmAuthPayload = async ({
 			capabilities: authDetails.capabilities ?? [],
 		},
 		xCallback: data.params.xCallback,
+		...(isDeeplink ? { isDeeplink: true } : {}),
 	});
 };
 
@@ -84,7 +88,7 @@ export const handleAuthAction = async (
 	data: AuthActionData,
 	context: ActionContext,
 ): Promise<Result<string>> => {
-	const { pubky, dispatch } = context;
+	const { pubky, dispatch, isDeeplink } = context;
 	const { rawUrl } = data;
 
 	// Auth requires a pubky
@@ -97,7 +101,7 @@ export const handleAuthAction = async (
 		return err('No pubky provided for authentication');
 	}
 
-	const confirmAuthPayload = await createConfirmAuthPayload({ data, pubky });
+	const confirmAuthPayload = await createConfirmAuthPayload({ data, pubky, isDeeplink });
 	if (confirmAuthPayload.isErr()) {
 		const description = confirmAuthPayload.error.message;
 		showToast({
@@ -123,6 +127,7 @@ export const handleAuthAction = async (
 			isGrantAuth:
 				confirmAuthPayload.value.authDetails.kind === 'signin_grant' ||
 				confirmAuthPayload.value.authDetails.kind === 'signup_grant',
+			isDeeplink,
 		});
 	}
 
@@ -139,12 +144,14 @@ const handleAutoAuth = async ({
 	dispatch,
 	xCallback,
 	isGrantAuth,
+	isDeeplink,
 }: {
 	pubky: string;
 	authUrl: string;
 	dispatch: ActionContext['dispatch'];
 	xCallback?: XCallbackParams;
 	isGrantAuth: boolean;
+	isDeeplink?: boolean;
 }): Promise<Result<string>> => {
 	const res = await performAuth({
 		pubky,
@@ -153,6 +160,7 @@ const handleAutoAuth = async ({
 	});
 
 	if (res.isOk()) {
+		publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
 		syncAuthorizedGrantsAfterAuth({
 			pubky,
 			dispatch,
@@ -186,6 +194,7 @@ const showAuthConfirmation = async ({
 	authUrl,
 	authDetails,
 	xCallback,
+	isDeeplink,
 }: ConfirmAuthPayload): Promise<Result<string>> => {
 	try {
 		showSheet('auth', {
@@ -195,6 +204,7 @@ const showAuthConfirmation = async ({
 				authUrl,
 				authDetails,
 				xCallback,
+				...(isDeeplink ? { isDeeplink: true } : {}),
 			},
 		});
 

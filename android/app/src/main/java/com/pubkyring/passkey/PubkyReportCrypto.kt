@@ -3,6 +3,7 @@ package to.pubkyring.passkey
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
+import java.security.SecureRandom
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
@@ -22,8 +23,12 @@ import javax.crypto.spec.SecretKeySpec
  */
 object PubkyReportCrypto {
   const val VERSION: Byte = 2
+  const val HINT_VERSION: Byte = 1
   private const val NONCE_LENGTH = 16
   private const val X25519_KEY_LENGTH = 32
+  private const val HINT_SECRET_LENGTH = 32
+  private const val HINT_GCM_NONCE_LENGTH = 12
+  private const val HINT_BODY_LENGTH = 1 + HINT_GCM_NONCE_LENGTH + 2 + 16
   private const val GCM_TAG_BITS = 128
 
   private val HPKE_V1 = "HPKE-v1".toByteArray(Charsets.US_ASCII)
@@ -34,6 +39,8 @@ object PubkyReportCrypto {
           byteArrayOf(0x00, 0x20, 0x00, 0x01, 0x00, 0x02)
   private val REPORT_HPKE_INFO = "pubky-ring-webauthn-report-v1/hpke".toByteArray(Charsets.UTF_8)
   private val REPORT_AAD_PREFIX = "pubky-ring-webauthn-report-v1/aad".toByteArray(Charsets.UTF_8)
+  private val HINT_KEY_INFO = "pubky-ring-passkey-hint-v1/key".toByteArray(Charsets.UTF_8)
+  private val HINT_AAD = "pubky-ring-passkey-hint-v1/aad".toByteArray(Charsets.UTF_8)
 
   // RFC 8410 DER prefixes for raw 32-byte X25519 keys.
   private val X25519_PKCS8_PREFIX =
@@ -126,6 +133,42 @@ object PubkyReportCrypto {
     val ct = cipher.doFinal(reportPlaintext(reason, nonce))
 
     return byteArrayOf(VERSION) + enc + ct
+  }
+
+  /**
+   * Seals the fixed-size `passkeyReady` hint payload under a key derived from the 32-byte
+   * relay `secret` using RFC 5869 HKDF-SHA256 + AES-256-GCM.
+   * Returns `0x01 || nonce (12) || ciphertext (2) || tag (16)` (always 31 bytes).
+   */
+  fun sealPasskeyReadyHint(
+      secretRaw: ByteArray,
+      passkeyReady: Boolean,
+      gcmNonce: ByteArray? = null,
+  ): ByteArray {
+    require(secretRaw.size == HINT_SECRET_LENGTH) { "Invalid secret length" }
+    val nonce =
+        if (gcmNonce != null) {
+          require(gcmNonce.size == HINT_GCM_NONCE_LENGTH) { "Invalid GCM nonce length" }
+          gcmNonce
+        } else {
+          ByteArray(HINT_GCM_NONCE_LENGTH).also { SecureRandom().nextBytes(it) }
+        }
+    // RFC 5869 HKDF-SHA256 with empty salt and 32-byte output (single HMAC block).
+    val prk = hmacSha256(ByteArray(0), secretRaw)
+    val key = hmacSha256(prk, HINT_KEY_INFO + byteArrayOf(0x01))
+
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(
+        Cipher.ENCRYPT_MODE,
+        SecretKeySpec(key, "AES"),
+        GCMParameterSpec(GCM_TAG_BITS, nonce),
+    )
+    cipher.updateAAD(HINT_AAD)
+    val plaintext = byteArrayOf(HINT_VERSION, if (passkeyReady) 0x01 else 0x00)
+    val ct = cipher.doFinal(plaintext)
+    val out = byteArrayOf(HINT_VERSION) + nonce + ct
+    require(out.size == HINT_BODY_LENGTH) { "Unexpected hint body length" }
+    return out
   }
 
   private fun x25519Agreement(privateKey: PrivateKey, publicKey: java.security.PublicKey): ByteArray {

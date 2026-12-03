@@ -17,6 +17,10 @@ enum PubkyReportCrypto {
   static let version: UInt8 = 2
   static let nonceLength = 16
   static let x25519KeyLength = 32
+  static let hintVersion: UInt8 = 1
+  static let hintSecretLength = 32
+  static let hintGcmNonceLength = 12
+  static let hintBodyLength = 1 + hintGcmNonceLength + 2 + 16
 
   private static let hpkeV1 = Data("HPKE-v1".utf8)
   private static let kemSuiteId = Data("KEM".utf8) + Data([0x00, 0x20])
@@ -24,6 +28,8 @@ enum PubkyReportCrypto {
     Data("HPKE".utf8) + Data([0x00, 0x20, 0x00, 0x01, 0x00, 0x02])
   private static let hpkeInfo = Data("pubky-ring-webauthn-report-v1/hpke".utf8)
   private static let aadPrefix = Data("pubky-ring-webauthn-report-v1/aad".utf8)
+  private static let hintKeyInfo = Data("pubky-ring-passkey-hint-v1/key".utf8)
+  private static let hintAad = Data("pubky-ring-passkey-hint-v1/aad".utf8)
 
   /// Fixed snake_case reason codes only, so the JSON payload needs no escaping.
   static func isValidReason(_ reason: String) -> Bool {
@@ -166,6 +172,55 @@ enum PubkyReportCrypto {
     return sealed.base64EncodedString()
   }
 
+  /// Seals the fixed-size `passkeyReady` hint payload under a key derived from the 32-byte
+  /// relay `secret` using CryptoKit HKDF-SHA256 + AES-256-GCM.
+  /// Wire format: `0x01` (version) || `nonce` (12 bytes) || `ciphertext` (2 bytes) || `tag` (16 bytes) = 31 bytes.
+  static func sealPasskeyReadyHint(
+    secretRaw: Data,
+    passkeyReady: Bool,
+    gcmNonce: Data? = nil
+  ) -> Data? {
+    guard secretRaw.count == hintSecretLength else { return nil }
+    do {
+      let key = HKDF<SHA256>.deriveKey(
+        inputKeyMaterial: SymmetricKey(data: secretRaw),
+        salt: Data(),
+        info: hintKeyInfo,
+        outputByteCount: 32)
+      let nonce: AES.GCM.Nonce
+      if let gcmNonce {
+        guard gcmNonce.count == hintGcmNonceLength else { return nil }
+        nonce = try AES.GCM.Nonce(data: gcmNonce)
+      } else {
+        nonce = AES.GCM.Nonce()
+      }
+      let plaintext = Data([hintVersion, passkeyReady ? 0x01 : 0x00])
+      let sealedBox = try AES.GCM.seal(
+        plaintext, using: key, nonce: nonce, authenticating: hintAad)
+      var out = Data([hintVersion])
+      out.reserveCapacity(hintBodyLength)
+      out.append(nonce.withUnsafeBytes { Data($0) })
+      out.append(sealedBox.ciphertext)
+      out.append(sealedBox.tag)
+      guard out.count == hintBodyLength else { return nil }
+      return out
+    } catch {
+      return nil
+    }
+  }
+
+  static func sealPasskeyReadyHintBase64(
+    secretBase64Url: String,
+    passkeyReady: Bool,
+    gcmNonce: Data? = nil
+  ) -> String? {
+    guard let secretRaw = decodeBase64Url(secretBase64Url),
+      let sealed = sealPasskeyReadyHint(
+        secretRaw: secretRaw, passkeyReady: passkeyReady, gcmNonce: gcmNonce)
+    else { return nil }
+    return sealed.base64EncodedString()
+  }
+
   private static func hmacSha256(key: Data, data: Data) -> Data {
     let effectiveKey = key.isEmpty ? Data(count: 32) : key
     let mac = HMAC<SHA256>.authenticationCode(for: data, using: SymmetricKey(data: effectiveKey))
@@ -232,6 +287,17 @@ final class PubkyReportCryptoBridge: NSObject {
       nonceBase64Url: nonceBase64Url,
       rpId: rpId,
       reason: reason)
+  }
+
+  @objc(sealPasskeyReadyHintWithSecretBase64Url:passkeyReady:)
+  static func sealPasskeyReadyHint(
+    secretBase64Url: String?,
+    passkeyReady: Bool
+  ) -> String? {
+    guard let secretBase64Url else { return nil }
+    return PubkyReportCrypto.sealPasskeyReadyHintBase64(
+      secretBase64Url: secretBase64Url,
+      passkeyReady: passkeyReady)
   }
 }
 #endif

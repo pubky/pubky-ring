@@ -323,6 +323,21 @@ RCT_EXPORT_METHOD(sealRefusalReport:(NSString *)epkBase64Url
   resolve(sealed.length > 0 ? sealed : [NSNull null]);
 }
 
+RCT_EXPORT_METHOD(sealPasskeyReadyHint:(NSString *)secretBase64Url
+                  passkeyReady:(BOOL)passkeyReady
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (![secretBase64Url isKindOfClass:[NSString class]]) {
+    resolve([NSNull null]);
+    return;
+  }
+  NSString *sealed = [PubkyReportCryptoBridge sealPasskeyReadyHintWithSecretBase64Url:secretBase64Url
+                                                                         passkeyReady:passkeyReady];
+  // Fail closed: callers never fall back to sending plaintext hints.
+  resolve(sealed.length > 0 ? sealed : [NSNull null]);
+}
+
 static void CollectRpIdsIntoSet(id rawRegistered, NSMutableSet<NSString *> *rpIds)
 {
   if ([rawRegistered isKindOfClass:[NSDictionary class]]) {

@@ -35,6 +35,7 @@ interface PubkyPasskeyNativeModule {
 		rpId: string,
 		reason: string,
 	) => Promise<string | null>;
+	sealPasskeyReadyHint?: (secretBase64Url: string, passkeyReady: boolean) => Promise<string | null>;
 	pruneIdentity?: (pubky: string) => Promise<boolean>;
 	clearPasskeyState?: () => Promise<boolean>;
 }
@@ -56,9 +57,8 @@ export const isPasskeyProviderPlatformSupported = (): boolean => {
 };
 
 export const isPasskeyPrfPlatformSupported = (): boolean =>
-	Platform.OS === 'ios'
-		? osMajorVersion() >= IOS_PASSKEY_PRF_MIN_VERSION
-		: isPasskeyProviderPlatformSupported();
+	isPasskeyProviderPlatformSupported() &&
+	(Platform.OS === 'ios' ? osMajorVersion() >= IOS_PASSKEY_PRF_MIN_VERSION : true);
 
 export const isPasskeyInAppEnableSupported = (): boolean =>
 	Platform.OS === 'ios' &&
@@ -185,6 +185,33 @@ export const sealPasskeyReport = async ({
 		const { Buffer } = require('buffer');
 		const bytes = new Uint8Array(Buffer.from(base64, 'base64'));
 		return bytes.length > 0 ? bytes : null;
+	} catch {
+		return null;
+	}
+};
+
+const PASSKEY_READY_HINT_BODY_LENGTH = 31;
+
+/**
+ * Seals a fixed-size encrypted v1 `passkeyReady` hint natively using platform
+ * HKDF-SHA256 + AES-256-GCM (iOS CryptoKit / Android Conscrypt).
+ * Returns raw sealed bytes (`0x01 || nonce(12) || ct(2) || tag(16)`), or null on failure (fail closed).
+ */
+export const sealPasskeyReadyHint = async ({
+	secret,
+	passkeyReady,
+}: {
+	secret: string;
+	passkeyReady: boolean;
+}): Promise<Uint8Array | null> => {
+	const nativeModule = getNativeModule();
+	if (!nativeModule?.sealPasskeyReadyHint || !isPasskeyPrfPlatformSupported()) return null;
+	try {
+		const base64 = await nativeModule.sealPasskeyReadyHint(secret, passkeyReady);
+		if (typeof base64 !== 'string' || base64.length === 0) return null;
+		const { Buffer } = require('buffer');
+		const bytes = new Uint8Array(Buffer.from(base64, 'base64'));
+		return bytes.length === PASSKEY_READY_HINT_BODY_LENGTH ? bytes : null;
 	} catch {
 		return null;
 	}

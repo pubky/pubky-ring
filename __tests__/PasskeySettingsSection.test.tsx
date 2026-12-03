@@ -93,8 +93,40 @@ describe('PasskeySettingsSection', () => {
 		expect(screen.getByText('passkey.settings.open')).toBeTruthy();
 	});
 
-	it('keeps Ring disabled on iOS 18+ when the user declines the in-app prompt', async () => {
-		setPlatform('ios', '18.0');
+	it('does not double-open Settings on iOS 18+ when native already fell back to Settings', async () => {
+		setPlatform('ios', '26.5');
+		const getProviderStatus = jest.fn(async () => ({
+			supported: true,
+			enabled: false,
+			prfSupported: true,
+		}));
+		const requestEnableProvider = jest.fn(async () => ({ enabled: false, openedSettings: true }));
+		const openProviderSettings = jest.fn(async () => true);
+		NativeModules.PubkyPasskey = {
+			getProviderStatus,
+			requestEnableProvider,
+			openProviderSettings,
+		};
+
+		render(<PasskeySettingsSection />);
+
+		await waitFor(() => {
+			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
+		});
+
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
+		});
+
+		expect(requestEnableProvider).toHaveBeenCalledTimes(1);
+		expect(openProviderSettings).not.toHaveBeenCalled();
+		expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
+		expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
+	});
+
+	it('falls back to opening Settings on iOS 18+ if the in-app request returns false without opening Settings', async () => {
+		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+		setPlatform('ios', '26.5');
 		const getProviderStatus = jest.fn(async () => ({
 			supported: true,
 			enabled: false,
@@ -119,9 +151,44 @@ describe('PasskeySettingsSection', () => {
 		});
 
 		expect(requestEnableProvider).toHaveBeenCalledTimes(1);
-		expect(openProviderSettings).not.toHaveBeenCalled();
+		expect(openProviderSettings).toHaveBeenCalledTimes(1);
+		expect(warnSpy).toHaveBeenCalled();
 		expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
 		expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
+	});
+
+	it('falls back to opening Settings on iOS 18+ if the in-app request rejects', async () => {
+		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+		setPlatform('ios', '18.0');
+		const getProviderStatus = jest.fn(async () => ({
+			supported: true,
+			enabled: false,
+			prfSupported: true,
+		}));
+		const requestEnableProvider = jest.fn(async () => {
+			throw new Error('prompt failed');
+		});
+		const openProviderSettings = jest.fn(async () => true);
+		NativeModules.PubkyPasskey = {
+			getProviderStatus,
+			requestEnableProvider,
+			openProviderSettings,
+		};
+
+		render(<PasskeySettingsSection />);
+
+		await waitFor(() => {
+			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
+		});
+
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('PasskeyProviderSettingsButton'));
+		});
+
+		expect(requestEnableProvider).toHaveBeenCalledTimes(1);
+		expect(openProviderSettings).toHaveBeenCalledTimes(1);
+		expect(warnSpy).toHaveBeenCalled();
+		expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
 	});
 
 	it('opens iOS Settings on iOS 18+ when Ring is already enabled', async () => {

@@ -93,29 +93,42 @@ export const openPasskeyProviderSettings = async (): Promise<boolean> => {
 	if (!nativeModule) return false;
 	try {
 		return await nativeModule.openProviderSettings();
-	} catch {
+	} catch (e) {
+		console.warn('Failed to open passkey provider settings', e);
 		return false;
 	}
 };
 
 /**
  * Prompts to enable Ring as a passkey provider in place on iOS 18+, falling back to
- * credential provider settings on iOS 17 / older iOS and to Android's existing settings flow.
+ * credential provider settings whenever the provider does not become enabled (or if the
+ * in-app call fails or is unavailable), and keeping Android's existing settings flow.
  */
 export const requestEnablePasskeyProvider = async (): Promise<PasskeyProviderEnableResult> => {
 	const nativeModule = getNativeModule();
 	if (!nativeModule) return { enabled: null, openedSettings: false };
-	try {
-		if (typeof nativeModule.requestEnableProvider === 'function') {
+	if (typeof nativeModule.requestEnableProvider === 'function') {
+		try {
 			const res = await nativeModule.requestEnableProvider();
-			return {
-				enabled: typeof res?.enabled === 'boolean' ? res.enabled : null,
-				openedSettings: Boolean(res?.openedSettings),
-			};
+			const enabled = typeof res?.enabled === 'boolean' ? res.enabled : null;
+			const openedSettings = Boolean(res?.openedSettings);
+			if (enabled === true || openedSettings) {
+				return { enabled, openedSettings };
+			}
+			const status = await getPasskeyProviderStatus();
+			if (status.enabled === true) {
+				return { enabled: true, openedSettings: false };
+			}
+			console.warn('Passkey in-app enable did not enable provider; falling back to settings');
+		} catch (e) {
+			console.warn('Passkey in-app enable failed; falling back to settings', e);
 		}
+	}
+	try {
 		const opened = await nativeModule.openProviderSettings();
 		return { enabled: null, openedSettings: Boolean(opened) };
-	} catch {
+	} catch (e) {
+		console.warn('Failed to open passkey provider settings', e);
 		return { enabled: null, openedSettings: false };
 	}
 };

@@ -3,7 +3,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { StackActions } from '@react-navigation/native';
 import { useDispatch } from 'react-redux';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { SheetScreen } from '../components/Sheet.tsx';
 import QRScannerContent from '../components/QRScannerContent.tsx';
 import { readFromClipboard } from '../utils/clipboard';

@@ -8,7 +8,7 @@
 
 import { Result, ok, err } from '@synonymdev/result';
 import { generateMnemonicPhraseAndKeypair } from '@synonymdev/react-native-pubky';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../toast';
 import { DirectSignupParams, InputAction, SignupParams } from '../inputParser';
 import { RoutedActionContext } from '../inputRouter';
 import { savePubky, signUpToHomeserver } from '../pubky';

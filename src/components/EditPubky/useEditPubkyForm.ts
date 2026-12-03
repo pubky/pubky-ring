@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Alert, Keyboard, type TextInputInstance } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../../utils/toast';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { RootState } from '../../types';
 import {
@@ -183,7 +183,11 @@ export const useEditPubkyForm = (
 					setSelectedHomeserver(homeserver);
 					setBaselineHomeserver(homeserver);
 					setSignupTokenForHomeserver(homeserver, '');
-					showToast({ type: 'info', title: t('homeservers.changedNotice') });
+					showToast({
+						type: 'info',
+						title: t('homeservers.changedNotice'),
+						description: t('homeservers.changedNoticeDescription'),
+					});
 					return;
 				}
 				setErrorHomeserver(homeServer);
@@ -256,7 +260,9 @@ export const useEditPubkyForm = (
 				showToast({
 					type: 'info',
 					title: t(homeserver !== storedHomeserver ? 'homeservers.changedNotice' : 'homeservers.signedOut'),
-					...(result.value.cleanupPending ? { description: t('homeservers.cleanupPending') } : {}),
+					description: t(
+						result.value.cleanupPending ? 'homeservers.cleanupPending' : 'homeservers.changedNoticeDescription',
+					),
 				});
 			}
 		} catch {

@@ -2,7 +2,7 @@ import React, { memo, ReactElement, useCallback, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import Button from '../components/Button.tsx';
 import Card from '../components/Card.tsx';
 import Sheet from '../components/Sheet.tsx';

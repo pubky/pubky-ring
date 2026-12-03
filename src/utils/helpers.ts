@@ -16,7 +16,7 @@ import { EBackupPreference } from '../types/pubky.ts';
 import { mnemonicPhraseToKeypair, getPublicKeyFromSecretKey } from '@synonymdev/react-native-pubky';
 import i18n from '../i18n';
 import { err, ok, Result } from '@synonymdev/result';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from './toast';
 
 /**
  * Formats a signup/invite token to the XXXX-XXXX-XXXX pattern

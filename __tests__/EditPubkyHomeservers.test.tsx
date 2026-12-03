@@ -662,7 +662,11 @@ describe('Pubky homeserver UI', () => {
 				signupToken: '',
 			}),
 		);
-		expect(showToast).toHaveBeenCalledWith({ type: 'info', title: 'homeservers.changedNotice' });
+		expect(showToast).toHaveBeenCalledWith({
+			type: 'info',
+			title: 'homeservers.changedNotice',
+			description: 'homeservers.changedNoticeDescription',
+		});
 		expect(screen.queryByText('editPubkySheet.unableToSignIn')).toBeNull();
 		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
 		expect(screen.getByTestId('EditPubkySaveButton')).not.toBeDisabled();

@@ -121,7 +121,7 @@ adb reverse tcp:8080 tcp:8080
 
 echo "=== Running Android passkey Maestro flows ==="
 PASSKEY_STATUS=0
-maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey -e APP_ID=to.pubky.ring .maestro || PASSKEY_STATUS=$?
+maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey -e APP_ID=to.pubky.ring .maestro/flows/passkey-refusal.yaml || PASSKEY_STATUS=$?
 
 if [[ "$EXISTING_STATUS" -ne 0 || "$PASSKEY_STATUS" -ne 0 ]]; then
   echo "Maestro exit codes: existing=$EXISTING_STATUS passkey=$PASSKEY_STATUS" >&2

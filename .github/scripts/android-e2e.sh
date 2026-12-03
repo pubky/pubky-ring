@@ -4,6 +4,41 @@ set -euo pipefail
 PASSKEY_SERVER_PID=""
 PASSKEY_SERVER_LOG="$GITHUB_WORKSPACE/passkey-rp-server.log"
 PASSKEY_RESULT_LOG="$GITHUB_WORKSPACE/passkey-rp-results.jsonl"
+SEEDED_SECRET_KEY=""
+
+redact_secret_in_tree() {
+  if [[ -z "${SEEDED_SECRET_KEY:-}" ]]; then
+    return
+  fi
+  local target="$1"
+  if [[ -e "$target" ]]; then
+    SECRET_TO_REDACT="$SEEDED_SECRET_KEY" REDACT_TARGET="$target" node -e '
+      const fs = require("fs");
+      const path = require("path");
+      const secret = process.env.SECRET_TO_REDACT;
+      const target = process.env.REDACT_TARGET;
+      const redactFile = file => {
+        try {
+          const text = fs.readFileSync(file, "utf8");
+          if (text.includes(secret)) {
+            fs.writeFileSync(file, text.split(secret).join("[REDACTED]"));
+          }
+        } catch {}
+      };
+      const walk = entry => {
+        const stat = fs.statSync(entry);
+        if (stat.isDirectory()) {
+          for (const child of fs.readdirSync(entry)) {
+            walk(path.join(entry, child));
+          }
+        } else if (/\.(json|log|txt|xml)$/i.test(entry)) {
+          redactFile(entry);
+        }
+      };
+      walk(target);
+    ' || true
+  fi
+}
 
 cleanup() {
   local exit_code=$?
@@ -19,6 +54,8 @@ cleanup() {
   echo "=== Passkey logcat excerpt ==="
   adb logcat -d | grep -E "PubkyPasskey|CredentialManager|CredMan|Fido2|PasskeyConsent|RingCredentialProvider|ReactNativeJS" | tail -n 120 || true
   adb logcat -d > "$GITHUB_WORKSPACE/android-logcat.txt" || true
+  redact_secret_in_tree "$GITHUB_WORKSPACE/android-logcat.txt"
+  redact_secret_in_tree "$GITHUB_WORKSPACE/.maestro/results/passkey-grant"
   exit "$exit_code"
 }
 trap cleanup EXIT
@@ -125,34 +162,23 @@ PASSKEY_STATUS=0
 echo "--- Passkey Step 1: refusal (cid != rpId, no signup) ---"
 maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey-refusal -e APP_ID=to.pubky.ring .maestro/flows/passkey-refusal.yaml || PASSKEY_STATUS=$?
 
-PASSKEY_INVITE_CODE="$(
-  curl --fail --silent --show-error \
-    -H "X-Admin-Password: $HOMESERVER_ADMIN_PASSWORD" \
-    -H "Content-Type: application/json" \
-    https://admin.homeserver.staging.pubky.app/generate_signup_token
-)"
-PASSKEY_INVITE_CODE_COMPACT="${PASSKEY_INVITE_CODE//-/}"
-echo "::add-mask::$PASSKEY_INVITE_CODE"
-echo "::add-mask::$PASSKEY_INVITE_CODE_COMPACT"
+echo "--- Passkey Step 2: seed staging pubky, cancel + full grant (cid = localhost) + staging relay check ---"
+SEED_OUTPUT=""
+EXPECTED_PUBKY=""
+if SEED_OUTPUT="$(node .maestro/scripts/seed-staging-pubky.mjs)"; then
+  EXPECTED_PUBKY="$(printf '%s' "$SEED_OUTPUT" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(d.pubky);")"
+  SEEDED_SECRET_KEY="$(printf '%s' "$SEED_OUTPUT" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(d.secretKey);")"
+  unset SEED_OUTPUT
+  echo "::add-mask::$SEEDED_SECRET_KEY"
+  echo "::add-mask::pubkyring://$SEEDED_SECRET_KEY"
+else
+  unset SEED_OUTPUT
+  echo "ERROR: Failed to seed staging pubky for passkey-grant" >&2
+  PASSKEY_STATUS=1
+fi
 
-# Force-stop Chrome between flows so its initial WebView accessibility tree is active.
-adb shell am force-stop com.android.chrome || true
-
-echo "--- Passkey Step 2: cancel (consent sheet opened and dismissed) ---"
-maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey-cancel -e APP_ID=to.pubky.ring -e INVITE_CODE="$PASSKEY_INVITE_CODE" .maestro/flows/passkey-cancel.yaml || PASSKEY_STATUS=$?
-
-SNAPSHOT_JSON="$(adb shell cat /data/data/to.pubky.ring/no_backup/passkey_snapshot.json 2>/dev/null | tr -d '\r' || true)"
-echo "Synced passkey snapshot: $SNAPSHOT_JSON"
-
-EXPECTED_PUBKY="$(node -e "
-const s = JSON.parse(process.argv[1] || '{}');
-const id = Array.isArray(s.identities) && s.identities[0] && s.identities[0].pubky;
-if (!id) process.exit(1);
-process.stdout.write(id);
-" "$SNAPSHOT_JSON" || true)"
-
-if [[ -z "$EXPECTED_PUBKY" ]]; then
-  echo "ERROR: Could not read signed-up pubky from passkey_snapshot.json for Step 3" >&2
+if [[ -z "$EXPECTED_PUBKY" || -z "$SEEDED_SECRET_KEY" ]]; then
+  echo "ERROR: Seeded staging pubky or secret key was empty" >&2
   PASSKEY_STATUS=1
 else
   echo "Expected grant userHandle (pubky): $EXPECTED_PUBKY"
@@ -170,12 +196,13 @@ console.log(epkRaw.toString('base64url') + ' ' + channelRaw.toString('base64url'
   read -r GRANT_EPK GRANT_CHANNEL <<< "$GRANT_KEY_INFO"
   echo "Derived staging grant relay channel: $GRANT_CHANNEL"
 
+  # Force-stop Chrome between flows so its initial WebView accessibility tree is active.
   adb shell am force-stop com.android.chrome || true
 
-  echo "--- Passkey Step 3: full grant (cid = localhost) + staging relay check ---"
   GRANT_STATUS=0
   maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey-grant \
     -e APP_ID=to.pubky.ring \
+    -e SEEDED_SECRET_KEY="$SEEDED_SECRET_KEY" \
     -e EXPECTED_PUBKY="$EXPECTED_PUBKY" \
     -e RP_URL="http://localhost:8080/emulator-check.html?epk=${GRANT_EPK}" \
     .maestro/flows/passkey-grant.yaml || GRANT_STATUS=$?
@@ -183,6 +210,9 @@ console.log(epkRaw.toString('base64url') + ' ' + channelRaw.toString('base64url'
   if [[ "$GRANT_STATUS" -ne 0 ]]; then
     PASSKEY_STATUS=$GRANT_STATUS
   fi
+
+  SNAPSHOT_JSON="$(adb shell cat /data/data/to.pubky.ring/no_backup/passkey_snapshot.json 2>/dev/null | tr -d '\r' || true)"
+  echo "Synced passkey snapshot: $SNAPSHOT_JSON"
 
   RELAY_URL="https://httprelay.staging.pubky.app/inbox/${GRANT_CHANNEL}"
   RELAY_BODY_FILE="/tmp/passkey-grant-relay-payload.bin"

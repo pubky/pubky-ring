@@ -76,10 +76,26 @@ if [ "$flow_target" = ".maestro" ]; then
   extra_args+=(--exclude-tags=passkey)
 fi
 
+if [ "$(basename "$flow_target")" = "passkey-grant.yaml" ]; then
+  seeded_secret_key="${SEEDED_SECRET_KEY:-}"
+  expected_pubky="${EXPECTED_PUBKY:-}"
+  if [ -z "$seeded_secret_key" ] || [ -z "$expected_pubky" ]; then
+    seed_output="$(node .maestro/scripts/seed-staging-pubky.mjs)"
+    expected_pubky="$(printf '%s' "$seed_output" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(d.pubky);")"
+    seeded_secret_key="$(printf '%s' "$seed_output" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(d.secretKey);")"
+    unset seed_output
+  fi
+  extra_args+=(-e SEEDED_SECRET_KEY="$seeded_secret_key" -e EXPECTED_PUBKY="$expected_pubky")
+  if [ -n "${RP_URL:-}" ]; then
+    extra_args+=(-e RP_URL="$RP_URL")
+  fi
+else
+  extra_args+=(-e HOMESERVER_ADMIN_PASSWORD="${HOMESERVER_ADMIN_PASSWORD:-}")
+fi
+
 MAESTRO_CLI_NO_ANALYTICS=true \
 MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true \
 maestro --platform="$platform" test \
   "${extra_args[@]}" \
   -e APP_ID="$app_id" \
-  -e HOMESERVER_ADMIN_PASSWORD="${HOMESERVER_ADMIN_PASSWORD:-}" \
   "$flow_target"

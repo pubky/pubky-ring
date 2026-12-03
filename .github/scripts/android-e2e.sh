@@ -45,7 +45,8 @@ INVITE_CODE_COMPACT="${INVITE_CODE//-/}"
 echo "::add-mask::$INVITE_CODE"
 echo "::add-mask::$INVITE_CODE_COMPACT"
 
-maestro --platform=android test --exclude-tags=passkey -e APP_ID=to.pubky.ring -e INVITE_CODE="$INVITE_CODE" .maestro
+EXISTING_STATUS=0
+maestro --platform=android test --exclude-tags=passkey -e APP_ID=to.pubky.ring -e INVITE_CODE="$INVITE_CODE" .maestro || EXISTING_STATUS=$?
 
 echo "=== Configuring emulator for Android passkey e2e ==="
 echo "Build type: $(adb shell getprop ro.build.type | tr -d '\r'), debuggable: $(adb shell getprop ro.debuggable | tr -d '\r')"
@@ -119,4 +120,10 @@ curl --fail --silent http://127.0.0.1:8080/emulator-check.html >/dev/null
 adb reverse tcp:8080 tcp:8080
 
 echo "=== Running Android passkey Maestro flows ==="
-maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey -e APP_ID=to.pubky.ring .maestro
+PASSKEY_STATUS=0
+maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey -e APP_ID=to.pubky.ring .maestro || PASSKEY_STATUS=$?
+
+if [[ "$EXISTING_STATUS" -ne 0 || "$PASSKEY_STATUS" -ne 0 ]]; then
+  echo "Maestro exit codes: existing=$EXISTING_STATUS passkey=$PASSKEY_STATUS" >&2
+  exit 1
+fi

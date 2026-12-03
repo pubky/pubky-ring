@@ -34,6 +34,14 @@ name: import-pubky-mnemonic
 - tapOn:
     id: MnemonicWordInput-5
 - inputText: abandon
+# Gboard on google_apis images includes a suggestion bar that can cover row 6.
+- runFlow:
+    when:
+      platform: Android
+      notVisible:
+        id: MnemonicWordInput-6
+    commands:
+      - hideKeyboard
 - tapOn:
     id: MnemonicWordInput-6
 - inputText: abandon
@@ -52,6 +60,13 @@ name: import-pubky-mnemonic
 - tapOn:
     id: MnemonicWordInput-11
 - inputText: abandon
+- runFlow:
+    when:
+      platform: Android
+      notVisible:
+        id: MnemonicWordInput-12
+    commands:
+      - hideKeyboard
 - tapOn:
     id: MnemonicWordInput-12
 - inputText: about

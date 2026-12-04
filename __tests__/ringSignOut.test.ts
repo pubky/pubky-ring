@@ -904,7 +904,11 @@ describe('signing in to an existing account on another homeserver', () => {
 
 	it('marks only a 404 from sign-in as a missing account', async () => {
 		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
-		native.signIn.mockResolvedValue(err('Server responded with an error: 404 Not Found'));
+		native.signIn.mockResolvedValue(
+			err(
+				'Failed to sign in: Request failed: Server responded with an error: 404 Not Found - User not found',
+			),
+		);
 		const signIn404 = await signInToOtherHomeserver(moveArgs(store.dispatch));
 		expect(signIn404.isErr() && signIn404.error).toBeInstanceOf(NoAccountError);
 
@@ -921,16 +925,29 @@ describe('signing in to an existing account on another homeserver', () => {
 		const body404 = await signInToOtherHomeserver(moveArgs(store.dispatch));
 		expect(body404.isErr()).toBe(true);
 		expect(body404.isErr() && body404.error).not.toBeInstanceOf(NoAccountError);
+
+		native.signIn.mockResolvedValueOnce(
+			err(
+				'Failed to sign in: Request failed: Server responded with an error: 503 Service Unavailable - Server responded with an error: 404 Not Found',
+			),
+		);
+		const quotedSdk404 = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(quotedSdk404.isErr()).toBe(true);
+		expect(quotedSdk404.isErr() && quotedSdk404.error).not.toBeInstanceOf(NoAccountError);
 	});
 
 	it('serializes with grant refresh so a failed switch cannot leave Ring pointing at the target', async () => {
 		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
+		let publishedHomeserver = STAGING_HOMESERVER;
+		native.republishHomeserver.mockImplementation(async (_secret: string, homeserver: string) => {
+			publishedHomeserver = homeserver;
+			return ok('published');
+		});
 		let releaseSwitchSignIn!: (value: ReturnType<typeof err>) => void;
 		let switchEnteredSignIn!: () => void;
 		const enteredSignIn = new Promise<void>(resolve => {
 			switchEnteredSignIn = resolve;
 		});
-		const stagingSession = { ...temporary, homeserver: STAGING_HOMESERVER };
 		native.signIn
 			.mockImplementationOnce(
 				() =>
@@ -939,12 +956,12 @@ describe('signing in to an existing account on another homeserver', () => {
 						releaseSwitchSignIn = resolve;
 					}),
 			)
-			.mockResolvedValueOnce(ok(stagingSession));
+			.mockImplementation(async () => ok({ ...temporary, homeserver: publishedHomeserver }));
 
 		const switching = signInToOtherHomeserver(moveArgs(store.dispatch));
 		await enteredSignIn;
 		const refreshing = listAuthorizedGrants({ pubky: 'user', dispatch: store.dispatch });
-		await Promise.resolve();
+		await new Promise(resolve => setTimeout(resolve, 0));
 		// Grant refresh must wait for the in-flight switch instead of calling signIn while repointed.
 		expect(native.signIn).toHaveBeenCalledTimes(1);
 

@@ -6,6 +6,12 @@ export class NoAccountError extends Error {
 	}
 }
 
-/** The SDK formats HTTP errors as "Server responded with an error: {status} - {message}". */
-export const isNoAccountResponse = (message: string): boolean =>
-	/Server responded with an error:\s*404 Not Found\b/.test(message);
+/**
+ * The SDK formats HTTP errors as:
+ * `[Failed to sign in: ][Request failed: ]Server responded with an error: {status} - {body}`.
+ * Anchor to the outer prefix so a non-404 response body quoting a 404 error cannot match.
+ */
+const NO_ACCOUNT_RESPONSE_RE =
+	/^(?:(?:Failed to sign in|Request failed|Authentication error):\s*)*Server responded with an error:\s*404 Not Found\b/;
+
+export const isNoAccountResponse = (message: string): boolean => NO_ACCOUNT_RESPONSE_RE.test(message.trim());

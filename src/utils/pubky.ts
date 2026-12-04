@@ -905,7 +905,7 @@ export const signInToOtherHomeserver = async ({
 		return err(i18n.t('pubkyErrors.homeserverNotFound'));
 	}
 	return withHomeserverOperation(pubky, async () => {
-		// The public mapping, not Ring's stored homeserver: another client may have moved the key.
+		// Read the current Pkarr mapping via the SDK (cache-first) rather than Ring's stored homeserver.
 		const currentRes = await resolveHomeserver(pubky);
 		if (currentRes.isErr()) {
 			return err(getErrorMessage(currentRes.error, i18n.t('errors.signInFailed')));

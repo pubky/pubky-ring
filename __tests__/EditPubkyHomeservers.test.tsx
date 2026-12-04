@@ -12,7 +12,7 @@ import EditPubkyScanner from '../src/screens/EditPubkyScanner';
 import EditPubkySelectServer from '../src/screens/EditPubkySelectServer';
 import EditPubkySheet from '../src/sheets/EditPubkySheet';
 import { EditPubkyFlowProvider, useEditPubkyFlow } from '../src/components/EditPubky/EditPubkyFlowContext';
-import reducer, { addHomeserver, setPubkyData } from '../src/store/slices/pubkysSlice';
+import reducer, { addHomeserver, addPubky, removePubky, setPubkyData } from '../src/store/slices/pubkysSlice';
 import type { Dispatch } from 'redux';
 import { defaultHomeserver, defaultPubkyState, initialState } from '../src/store/shapes/pubky';
 import {
@@ -238,6 +238,7 @@ const setup = (
 	initialServer = defaultHomeserver.publicKey,
 	child: React.ReactNode = <EditPubkyMain navigation={navigation as never} route={route} />,
 	preferredHomeserver = defaultHomeserver.publicKey,
+	otherPubkys: Record<string, Pubky> = {},
 ) => {
 	const store = configureStore({
 		reducer: { pubky: reducer },
@@ -246,6 +247,7 @@ const setup = (
 				...initialState,
 				preferredHomeserver,
 				pubkys: {
+					...otherPubkys,
 					'existing-key': { ...defaultPubkyState, homeserver: defaultHomeserver.publicKey, ...data },
 				},
 			},
@@ -345,7 +347,9 @@ describe('Pubky homeserver UI', () => {
 			expect(showToast).toHaveBeenCalledWith({
 				type: 'info',
 				title: changed ? 'homeservers.changedNotice' : 'homeservers.signedOut',
-				description: 'homeservers.cleanupPending',
+				description: changed
+					? 'homeservers.changedNoticeDescription homeservers.cleanupPending'
+					: 'homeservers.cleanupPending',
 			});
 			fireEvent.changeText(screen.getByTestId('EditPubkyNameInput'), 'Original');
 			expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
@@ -355,6 +359,26 @@ describe('Pubky homeserver UI', () => {
 			expect(signup).not.toHaveBeenCalled();
 		},
 	);
+	it('shows the changed homeserver sign-in notice after sign-out when no cleanup is pending', async () => {
+		signOutRing.mockImplementationOnce(async ({ pubky, dispatch }) => {
+			dispatch(
+				setPubkyData({
+					pubky,
+					data: { homeserver: CUSTOM, lastKnownHomeserver: CUSTOM, signedUp: false, sessions: [] },
+				}),
+			);
+			return ok({ homeserver: CUSTOM, cleanupPending: false });
+		});
+		setup({ signedUp: true });
+		fireEvent.press(screen.getByTestId('EditPubkyRemoveServerButton'));
+		await confirmSignOut();
+		expect(screen.getByTestId('selected')).toHaveTextContent(CUSTOM);
+		expect(showToast).toHaveBeenCalledWith({
+			type: 'info',
+			title: 'homeservers.changedNotice',
+			description: 'homeservers.changedNoticeDescription',
+		});
+	});
 	it.each([CUSTOM, defaultHomeserver.publicKey])(
 		'opens fresh-key setup immediately on its preferred server %s without discovery',
 		async homeserver => {
@@ -660,7 +684,11 @@ describe('Pubky homeserver UI', () => {
 				signupToken: '',
 			}),
 		);
-		expect(showToast).toHaveBeenCalledWith({ type: 'info', title: 'homeservers.changedNotice' });
+		expect(showToast).toHaveBeenCalledWith({
+			type: 'info',
+			title: 'homeservers.changedNotice',
+			description: 'homeservers.changedNoticeDescription',
+		});
 		expect(screen.queryByText('editPubkySheet.unableToSignIn')).toBeNull();
 		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
 		expect(screen.getByTestId('EditPubkySaveButton')).not.toBeDisabled();
@@ -1074,6 +1102,75 @@ describe('Pubky homeserver UI', () => {
 		expect(navigation.goBack).not.toHaveBeenCalled();
 		expect(screen.queryByText('homeservers.rename')).toBeNull();
 		expect(screen.queryByText('homeservers.remove')).toBeNull();
+	});
+});
+
+describe('pubky name defaults', () => {
+	const named = (name: string): Pubky => ({ ...defaultPubkyState, name });
+	// A key that still needs a homeserver, opened with the custom server selected.
+	const setupConnecting = (name: string, others: Record<string, Pubky> = {}) =>
+		setup({ name, homeserver: '', signedUp: false }, CUSTOM, undefined, undefined, others);
+	const nameInput = () => screen.getByTestId('EditPubkyNameInput');
+	const saveButton = () => screen.getByTestId('EditPubkySaveButton');
+	const save = () => act(async () => fireEvent.press(saveButton()));
+
+	it('opens a key on its own default name with an empty field and keeps it when other keys change', async () => {
+		const store = setupConnecting('pubky #2', { first: named('pubky #1') });
+		await act(async () => {});
+		expect(nameInput().props.value).toBe('');
+		expect(nameInput().props.placeholder).toBe('pubky #2');
+		await act(async () => {
+			store.dispatch(removePubky('first'));
+		});
+		expect(nameInput().props.placeholder).toBe('pubky #2');
+		expect(saveButton()).not.toBeDisabled();
+		await save();
+		expect(signup).toHaveBeenCalledWith(expect.objectContaining({ homeserver: CUSTOM }));
+		expect(store.getState().pubky.pubkys['existing-key'].name).toBe('pubky #2');
+
+		// Reopened with "pubky #1" free, the key's own "pubky #2" is still a default and shown as placeholder.
+		await cleanupAsync();
+		setupConnecting(store.getState().pubky.pubkys['existing-key'].name);
+		await act(async () => {});
+		expect(nameInput().props.value).toBe('');
+		expect(nameInput().props.placeholder).toBe('pubky #2');
+		fireEvent.changeText(nameInput(), 'Work');
+		fireEvent.changeText(nameInput(), '');
+		expect(nameInput().props.placeholder).toBe('pubky #2');
+	});
+
+	it('saves a cleared name as the lowest default still free when the connection finishes', async () => {
+		const store = setup({ name: 'Work', homeserver: '', signedUp: false }, undefined, undefined, undefined, {
+			first: named('pubky #1'),
+		});
+		await act(async () => {});
+		// Changing the server makes Save connect instead of only renaming.
+		fireEvent.press(screen.getByTestId('chooseCustom'));
+		await act(async () => {});
+		expect(nameInput().props.value).toBe('Work');
+		fireEvent.changeText(nameInput(), '   ');
+		expect(nameInput().props.placeholder).toBe('pubky #2');
+		let finishSignup: (value: unknown) => void = () => {};
+		signup.mockImplementationOnce(() => new Promise(resolve => (finishSignup = resolve)));
+		fireEvent.press(saveButton());
+		await act(async () => {});
+		// An import takes "pubky #2" while the connection is pending.
+		await act(async () => {
+			store.dispatch(addPubky({ pubky: 'imported', name: 'pubky #2' }));
+		});
+		await act(async () => finishSignup(ok({})));
+		expect(signup).toHaveBeenCalledWith(expect.objectContaining({ homeserver: CUSTOM }));
+		expect(store.getState().pubky.pubkys.imported.name).toBe('pubky #2');
+		expect(store.getState().pubky.pubkys['existing-key'].name).toBe('pubky #3');
+	});
+
+	it('gives a legacy unnamed key its default name when its connection is saved', async () => {
+		const store = setupConnecting('');
+		await act(async () => {});
+		expect(nameInput().props.placeholder).toBe('pubky #1');
+		await save();
+		expect(signup).toHaveBeenCalledWith(expect.objectContaining({ homeserver: CUSTOM }));
+		expect(store.getState().pubky.pubkys['existing-key'].name).toBe('pubky #1');
 	});
 });
 

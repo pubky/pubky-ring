@@ -2,7 +2,7 @@ import React, { memo, ReactElement, useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { hideSheet } from './sheetNavigation.tsx';
 import Sheet from '../components/Sheet.tsx';
@@ -10,8 +10,9 @@ import Card from '../components/Card.tsx';
 import Button from '../components/Button.tsx';
 import ProfileAvatar from '../components/ProfileAvatar.tsx';
 import { Text2Xl, Text5Xl, TextBaseB, TextBaseM } from '../theme/typography';
-import { getPubkyCount } from '../store/selectors/pubkySelectors.ts';
+import { getAllPubkys } from '../store/selectors/pubkySelectors.ts';
 import { adoptExternalPubky } from '../utils/pubky.ts';
+import { nextExternalPubkyName } from '../utils/pubkyNames.ts';
 import type { RootStackParamList } from '../navigation/types.ts';
 
 const UseExternalPubkySheet = ({
@@ -20,9 +21,10 @@ const UseExternalPubkySheet = ({
 	const { t } = useTranslation();
 	const dispatch = useDispatch();
 	const { pubky, sourceApp } = route.params;
-	const pubkyCount = useSelector(getPubkyCount);
+	const allPubkys = useSelector(getAllPubkys);
 	const [loading, setLoading] = useState(false);
-	const pubkyName = `pubky #${pubkyCount + 1} (Bitkit)`;
+	// Once adopted, keep showing its stored name, so the label does not jump to the next number while closing.
+	const pubkyName = allPubkys[pubky]?.name?.trim() || nextExternalPubkyName(allPubkys);
 
 	const handleUse = useCallback(async (): Promise<void> => {
 		setLoading(true);

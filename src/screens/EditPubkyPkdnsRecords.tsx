@@ -3,7 +3,7 @@ import { Alert, StyleSheet, TouchableOpacity, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import Button from '../components/Button';
 import { SheetScreen } from '../components/Sheet';
 import { usePkdnsRecords } from '../components/EditPubky/PkdnsRecordsContext';

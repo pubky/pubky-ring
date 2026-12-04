@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { ThemeProvider } from 'styled-components/native';
-import { showToast } from '@synonymdev/react-native-toast';
 import { AppState, Linking, useColorScheme } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -18,6 +17,7 @@ import { parseInput } from './src/utils/inputParser.ts';
 import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
 import { republishPkdnsPackets } from './src/utils/pkdns.ts';
 import { getAllPubkysFromStore } from './src/utils/store-helpers.ts';
+import { showToast } from './src/utils/toast.ts';
 import './src/theme/toast';
 
 function App(): React.JSX.Element {

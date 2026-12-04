@@ -31,7 +31,9 @@
 	"scanner": {
 		"imageDecodeError": "Unable to read this image.",
 		"imagePickerError": "Unable to open this image.",
-		"noQrFound": "No QR code was found in this image."
+		"noQrFound": "No QR code was found in this image.",
+		"scanInProgressTitle": "Still handling the last scan",
+		"scanInProgressDescription": "Wait a moment, then pick the image again."
 	},
 	"settings": {
 		"title": "Settings",
@@ -288,7 +290,6 @@
 	},
 	"editPubkySheet": {
 		"pubkyNameLabel": "Label",
-		"pubkyNamePlaceholder": "Pubky Name",
 		"inviteCodePlaceholder": "XXXX-XXXX-XXXX",
 		"unableToSignUp": "Unable to sign up with the homeserver. Please update the homeserver and/or invite code and try again.",
 		"unableToSignIn": "Unable to sign in to homeserver: {{error}}",
@@ -539,7 +540,8 @@
 		"signInFailed": "Unable to sign in. Please try again.",
 		"signInRequired": "Sign in to view authorized apps.",
 		"accountChanged": "This pubky’s homeserver has changed. Check its homeserver and try again.",
-		"changedNotice": "Homeserver changed. Please sign in again.",
+		"changedNotice": "Homeserver changed",
+		"changedNoticeDescription": "This pubky now uses a different homeserver. Please sign in again.",
 		"usedBy_one": "Used by {{count}} Pubky",
 		"usedBy_other": "Used by {{count}} Pubkys",
 		"makeDefault": "Make default",

@@ -31,7 +31,9 @@
 	"scanner": {
 		"imageDecodeError": "No se puede leer esta imagen.",
 		"imagePickerError": "No se puede abrir esta imagen.",
-		"noQrFound": "No se encontró ningún código QR en esta imagen."
+		"noQrFound": "No se encontró ningún código QR en esta imagen.",
+		"scanInProgressTitle": "Aún procesando el último escaneo",
+		"scanInProgressDescription": "Espera un momento y vuelve a elegir la imagen."
 	},
 	"settings": {
 		"title": "Ajustes",
@@ -289,7 +291,6 @@
 	},
 	"editPubkySheet": {
 		"pubkyNameLabel": "Nombre del pubky (etiqueta)",
-		"pubkyNamePlaceholder": "Pubky Nombre",
 		"inviteCodePlaceholder": "XXXX-XXXX-XXXX",
 		"unableToSignUp": "No es posible registrarse con el servidor doméstico. Por favor, actualice el servidor doméstico y/o el código de invitación e inténtelo de nuevo.",
 		"unableToSignIn": "No se puede iniciar sesión en el servidor doméstico: {{error}}",
@@ -540,7 +541,8 @@
 		"signInFailed": "No se pudo iniciar sesión. Inténtelo de nuevo.",
 		"signInRequired": "Inicie sesión para ver las aplicaciones autorizadas.",
 		"accountChanged": "El homeserver de este pubky ha cambiado. Compruébelo e inténtelo de nuevo.",
-		"changedNotice": "El homeserver ha cambiado. Inicie sesión de nuevo.",
+		"changedNotice": "El homeserver ha cambiado",
+		"changedNoticeDescription": "Este pubky ahora usa otro homeserver. Inicie sesión de nuevo.",
 		"usedBy_one": "Utilizado por {{count}} pubky",
 		"usedBy_other": "Utilizado por {{count}} pubkys",
 		"makeDefault": "Usar por defecto",

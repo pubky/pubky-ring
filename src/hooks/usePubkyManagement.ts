@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { useDispatch } from 'react-redux';
 import { Result, err, ok } from '@synonymdev/result';
 import { mnemonicPhraseToKeypair, IGenerateSecretKey } from '@synonymdev/react-native-pubky';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { importPubky as importPubkyUtil } from '../utils/pubky';
 import { isSecretKeyImport } from '../utils/helpers';
 import { setPubkyData } from '../store/slices/pubkysSlice';

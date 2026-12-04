@@ -51,7 +51,7 @@ import { Result, err, ok } from '@synonymdev/result';
 import { v5 as uuid } from 'uuid';
 import { defaultProfile, defaultPubkyState } from '../store/shapes/pubky';
 import { checkNetworkConnection } from './helpers.ts';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from './toast';
 import { getErrorMessage } from './errorHandler.ts';
 import { getAllPubkysFromStore, getPubkyDataFromStore } from './store-helpers.ts';
 import { EBackupPreference, GrantInfo, IKeychainData, PubkySession, TProfile } from '../types/pubky.ts';
@@ -72,6 +72,7 @@ import {
 } from './sharedPubky.ts';
 import { clearPkdnsData } from './pkdnsStorage.ts';
 import i18n from '../i18n';
+import { nextDefaultPubkyName, nextExternalPubkyName, usableProfileName } from './pubkyNames.ts';
 
 type GrantManagementBindings = {
 	listGrants?: (sessionSecret: string) => Promise<Result<GrantInfo[]>>;
@@ -485,15 +486,12 @@ export const importPubky = async ({
 			if (homeserver === PRODUCTION_HOMESERVER || homeserver === STAGING_HOMESERVER) {
 				const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;
 				const profileInfo = await getProfileInfo(pubky, app);
-				if (profileInfo.isOk() && profileInfo.value.name) {
-					dispatch(
-						setPubkyData({
-							pubky,
-							data: {
-								name: profileInfo.value.name,
-							},
-						}),
-					);
+				// Keep the allocated default unless the profile name is usable and does not reuse another key's number.
+				const profileName = profileInfo.isOk()
+					? usableProfileName(getAllPubkysFromStore(), pubky, profileInfo.value.name)
+					: undefined;
+				if (profileName) {
+					dispatch(setPubkyData({ pubky, data: { name: profileName } }));
 				}
 			}
 		}
@@ -522,14 +520,18 @@ export const adoptExternalPubky = async ({
 		return;
 	}
 	const homeserver = await lookupHomeserver(pubky);
+	// A second Use tapped during the lookup may have adopted it already. Naming it again would renumber it.
+	if (getPubkyDataFromStore(pubky)) {
+		return;
+	}
+	const name = nextExternalPubkyName(getAllPubkysFromStore());
 	dispatch(addPubky({ pubky, backupPreference: EBackupPreference.unknown, isBackedUp: true }));
-	const index = Object.keys(getAllPubkysFromStore()).indexOf(pubky);
 	dispatch(
 		setPubkyData({
 			pubky,
 			data: {
 				sourceApp,
-				name: `pubky #${index + 1} (Bitkit)`,
+				name,
 				signedUp: !!homeserver,
 				homeserver,
 			},
@@ -571,7 +573,9 @@ export const savePubky = async ({
 			// If no mnemonic is provided we have to default to the encrypted file.
 			backupPreference = EBackupPreference.encryptedFile;
 		}
-		dispatch(addPubky({ pubky, backupPreference, isBackedUp, signupToken }));
+		// A stored default name keeps the label stable when pubkys are reordered or deleted.
+		const name = nextDefaultPubkyName(getAllPubkysFromStore());
+		dispatch(addPubky({ pubky, backupPreference, isBackedUp, signupToken, name }));
 		const keychainData: IKeychainData = {
 			secretKey,
 			mnemonic,

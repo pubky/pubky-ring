@@ -2,7 +2,7 @@ import React, { memo, ReactElement, useCallback, useEffect, useMemo } from 'reac
 import { StyleSheet, View, TouchableOpacity, ScrollView } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { hideSheet } from '../sheets/sheetNavigation.tsx';
 import { useDispatch, useSelector } from 'react-redux';
 import { FlashList } from '@shopify/flash-list';
@@ -19,6 +19,7 @@ import type { AuthStackParamList } from '../sheets/types.ts';
 import { createConfirmAuthPayload } from '../utils/actions/authAction.ts';
 import { getAutoAuthFromStore } from '../utils/store-helpers.ts';
 import { routeInputWithContext } from '../utils/inputHandlerUtils.ts';
+import { getPubkyDisplayName } from '../utils/pubkyNames.ts';
 
 type PubkyItem = { key: string; value: Pubky };
 type SelectPubkyNavigation = NativeStackNavigationProp<AuthStackParamList, 'SelectPubky'>;
@@ -38,7 +39,7 @@ const PubkyRow = memo(
 			testID={`SelectPubkyRow-${index}`}
 			onPress={() => onPress(item.key)}
 		>
-			<PubkyCard publicKey={item.key} name={item.value.name} showChevron={true} />
+			<PubkyCard publicKey={item.key} name={getPubkyDisplayName(item.value)} showChevron={true} />
 		</TouchableOpacity>
 	),
 );

@@ -3,7 +3,7 @@ import { Image, StyleSheet, View } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useDispatch } from 'react-redux';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import Button from '../components/Button.tsx';
 import { SheetScreen } from '../components/Sheet.tsx';
 import { TextBaseM, Text5Xl } from '../theme/typography';

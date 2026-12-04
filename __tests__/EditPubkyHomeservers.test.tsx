@@ -359,7 +359,9 @@ describe('Pubky homeserver UI', () => {
 			expect(showToast).toHaveBeenCalledWith({
 				type: 'info',
 				title: changed ? 'homeservers.changedNotice' : 'homeservers.signedOut',
-				description: 'homeservers.cleanupPending',
+				description: changed
+					? 'homeservers.changedNoticeDescription homeservers.cleanupPending'
+					: 'homeservers.cleanupPending',
 			});
 			fireEvent.changeText(screen.getByTestId('EditPubkyNameInput'), 'Original');
 			expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
@@ -369,6 +371,26 @@ describe('Pubky homeserver UI', () => {
 			expect(signup).not.toHaveBeenCalled();
 		},
 	);
+	it('shows the changed homeserver sign-in notice after sign-out when no cleanup is pending', async () => {
+		signOutRing.mockImplementationOnce(async ({ pubky, dispatch }) => {
+			dispatch(
+				setPubkyData({
+					pubky,
+					data: { homeserver: CUSTOM, lastKnownHomeserver: CUSTOM, signedUp: false, sessions: [] },
+				}),
+			);
+			return ok({ homeserver: CUSTOM, cleanupPending: false });
+		});
+		setup({ signedUp: true });
+		fireEvent.press(screen.getByTestId('EditPubkyRemoveServerButton'));
+		await confirmSignOut();
+		expect(screen.getByTestId('selected')).toHaveTextContent(CUSTOM);
+		expect(showToast).toHaveBeenCalledWith({
+			type: 'info',
+			title: 'homeservers.changedNotice',
+			description: 'homeservers.changedNoticeDescription',
+		});
+	});
 	it.each([CUSTOM, defaultHomeserver.publicKey])(
 		'opens fresh-key setup immediately on its preferred server %s without discovery',
 		async homeserver => {
@@ -674,7 +696,11 @@ describe('Pubky homeserver UI', () => {
 				signupToken: '',
 			}),
 		);
-		expect(showToast).toHaveBeenCalledWith({ type: 'info', title: 'homeservers.changedNotice' });
+		expect(showToast).toHaveBeenCalledWith({
+			type: 'info',
+			title: 'homeservers.changedNotice',
+			description: 'homeservers.changedNoticeDescription',
+		});
 		expect(screen.queryByText('editPubkySheet.unableToSignIn')).toBeNull();
 		expect(screen.getByTestId('EditPubkySaveButton')).toHaveTextContent('homeservers.signIn');
 		expect(screen.getByTestId('EditPubkySaveButton')).not.toBeDisabled();

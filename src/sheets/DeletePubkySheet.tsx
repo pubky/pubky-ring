@@ -1,7 +1,7 @@
 import React, { memo, ReactElement, useCallback, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { hideSheet } from './sheetNavigation.tsx';
 import PubkyCard from '../components/PubkyCard.tsx';
 import { getPubky, getPubkyName } from '../store/selectors/pubkySelectors.ts';

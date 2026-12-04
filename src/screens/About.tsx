@@ -1,6 +1,6 @@
 import React, { memo, ReactElement } from 'react';
 import { Image, Linking, StyleSheet, TouchableOpacity, ScrollView, View } from 'react-native';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import AppHeader, { HEADER_HEIGHT } from '../components/AppHeader.tsx';
 import PubkyRingLogo from '../images/pubky-app-logo.png';
 import BrandEndorsement from '../images/brand-endorsement.png';

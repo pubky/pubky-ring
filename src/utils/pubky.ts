@@ -52,7 +52,7 @@ import { Result, err, ok } from '@synonymdev/result';
 import { v5 as uuid } from 'uuid';
 import { defaultProfile, defaultPubkyState } from '../store/shapes/pubky';
 import { checkNetworkConnection } from './helpers.ts';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from './toast';
 import { getErrorMessage } from './errorHandler.ts';
 import { getAllPubkysFromStore, getPubkyDataFromStore } from './store-helpers.ts';
 import { EBackupPreference, GrantInfo, IKeychainData, PubkySession, TProfile } from '../types/pubky.ts';

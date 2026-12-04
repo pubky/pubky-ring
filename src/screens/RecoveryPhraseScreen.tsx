@@ -1,5 +1,5 @@
 import React, { memo, ReactElement, useEffect, useMemo, useState } from 'react';
-import { AppState, Platform, StyleSheet, TouchableHighlight, View } from 'react-native';
+import { AppState, Platform, Pressable, StyleSheet, TouchableHighlight, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Button from '../components/Button.tsx';
 import { useSelector } from 'react-redux';
@@ -21,6 +21,8 @@ import { usePrivacyCover } from '../hooks/usePrivacyCover';
 import { getSecretForExport } from '../utils/secretExport';
 import { setSecureWindow } from '../utils/secureWindow';
 import { isSmallScreen } from '../utils/helpers.ts';
+import { copyToClipboard } from '../utils/clipboard.ts';
+import { showToast } from '../utils/toast.ts';
 
 const dummyMnemonicWords = Array.from({ length: 12 }, () => 'secret');
 
@@ -89,35 +91,63 @@ const RecoveryPhraseScreen = ({
 		);
 	}
 
+	const wordColumns = (
+		<>
+			<View style={styles.columnContainer}>
+				{mnemonicWordsToShow.slice(0, 6).map((word, index) => (
+					<View key={index} style={styles.wordItem}>
+						<TextBaseM style={styles.wordNumber} colorName="mutedForeground" maxFontSizeMultiplier={1.2}>
+							{index + 1}.
+						</TextBaseM>
+						<TextBaseM colorName="foreground" maxFontSizeMultiplier={1.2}>
+							{word}
+						</TextBaseM>
+					</View>
+				))}
+			</View>
+			<View style={styles.columnContainer}>
+				{mnemonicWordsToShow.slice(6, 12).map((word, index) => (
+					<View key={index + 6} style={styles.wordItem}>
+						<TextBaseM style={styles.wordNumber} colorName="mutedForeground" maxFontSizeMultiplier={1.2}>
+							{index + 7}.
+						</TextBaseM>
+						<TextBaseM colorName="foreground" maxFontSizeMultiplier={1.2}>
+							{word}
+						</TextBaseM>
+					</View>
+				))}
+			</View>
+		</>
+	);
+
 	return (
 		<SheetScreen id="backup" title={t('backup.mnemonic.navTitle')}>
 			<TextBaseM style={styles.message}>{t('backup.recoveryPhraseMessage')}</TextBaseM>
 
 			<ThemedView style={styles.mnemonicContainer} colorName="card">
-				<View style={styles.columnContainer}>
-					{mnemonicWordsToShow.slice(0, 6).map((word, index) => (
-						<View key={index} style={styles.wordItem}>
-							<TextBaseM style={styles.wordNumber} colorName="mutedForeground" maxFontSizeMultiplier={1.2}>
-								{index + 1}.
-							</TextBaseM>
-							<TextBaseM colorName="foreground" maxFontSizeMultiplier={1.2}>
-								{word}
-							</TextBaseM>
-						</View>
-					))}
-				</View>
-				<View style={styles.columnContainer}>
-					{mnemonicWordsToShow.slice(6, 12).map((word, index) => (
-						<View key={index + 6} style={styles.wordItem}>
-							<TextBaseM style={styles.wordNumber} colorName="mutedForeground" maxFontSizeMultiplier={1.2}>
-								{index + 7}.
-							</TextBaseM>
-							<TextBaseM colorName="foreground" maxFontSizeMultiplier={1.2}>
-								{word}
-							</TextBaseM>
-						</View>
-					))}
-				</View>
+				{__DEV__ ? (
+					<Pressable
+						style={styles.columns}
+						// Debug builds only: copy the revealed words for testing imports. Never in release builds.
+						disabled={isBlurred}
+						testID="RecoveryPhraseWords"
+						onLongPress={() => {
+							if (isBlurred) return;
+							copyToClipboard(mnemonic);
+							showToast({
+								type: 'info',
+								title: t('common.copied'),
+								description: t('backup.recoveryPhraseCopied'),
+							});
+						}}
+					>
+						{wordColumns}
+					</Pressable>
+				) : (
+					<View style={styles.columns} testID="RecoveryPhraseWords">
+						{wordColumns}
+					</View>
+				)}
 
 				{isBlurred && (
 					<>
@@ -190,6 +220,11 @@ const styles = StyleSheet.create({
 		...shadows.xs,
 	},
 	tapToRevealText: {},
+	columns: {
+		flex: 1,
+		flexDirection: 'row',
+		gap: 24,
+	},
 	columnContainer: {
 		flex: 1,
 		gap: 8,

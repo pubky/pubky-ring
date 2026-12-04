@@ -914,6 +914,49 @@ describe('signing in to an existing account on another homeserver', () => {
 		const publish404 = await signInToOtherHomeserver(moveArgs(store.dispatch));
 		expect(publish404.isErr()).toBe(true);
 		expect(publish404.isErr() && publish404.error).not.toBeInstanceOf(NoAccountError);
+
+		native.signIn.mockResolvedValueOnce(
+			err('Server responded with an error: 503 Service Unavailable - upstream 404 Not Found'),
+		);
+		const body404 = await signInToOtherHomeserver(moveArgs(store.dispatch));
+		expect(body404.isErr()).toBe(true);
+		expect(body404.isErr() && body404.error).not.toBeInstanceOf(NoAccountError);
+	});
+
+	it('serializes with grant refresh so a failed switch cannot leave Ring pointing at the target', async () => {
+		const store = createStore({ homeserver: STAGING_HOMESERVER, sessions: [] });
+		let releaseSwitchSignIn!: (value: ReturnType<typeof err>) => void;
+		let switchEnteredSignIn!: () => void;
+		const enteredSignIn = new Promise<void>(resolve => {
+			switchEnteredSignIn = resolve;
+		});
+		const stagingSession = { ...temporary, homeserver: STAGING_HOMESERVER };
+		native.signIn
+			.mockImplementationOnce(
+				() =>
+					new Promise(resolve => {
+						switchEnteredSignIn();
+						releaseSwitchSignIn = resolve;
+					}),
+			)
+			.mockResolvedValueOnce(ok(stagingSession));
+
+		const switching = signInToOtherHomeserver(moveArgs(store.dispatch));
+		await enteredSignIn;
+		const refreshing = listAuthorizedGrants({ pubky: 'user', dispatch: store.dispatch });
+		await Promise.resolve();
+		// Grant refresh must wait for the in-flight switch instead of calling signIn while repointed.
+		expect(native.signIn).toHaveBeenCalledTimes(1);
+
+		releaseSwitchSignIn(err('Offline'));
+		const [switchRes, refreshRes] = await Promise.all([switching, refreshing]);
+		expect(switchRes.isErr()).toBe(true);
+		expect(refreshRes.isOk()).toBe(true);
+		expect(user(store).homeserver).toBe(STAGING_HOMESERVER);
+		expect(native.republishHomeserver.mock.calls).toEqual([
+			['identity-secret', PRODUCTION_HOMESERVER],
+			['identity-secret', STAGING_HOMESERVER],
+		]);
 	});
 
 	it('skips republish and restore when the live record already points to the destination', async () => {

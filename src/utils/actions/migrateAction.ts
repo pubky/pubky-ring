@@ -8,7 +8,7 @@
 
 import { Result, ok, err } from '@synonymdev/result';
 import { mnemonicPhraseToKeypair } from '@synonymdev/react-native-pubky';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../toast';
 import { hideActiveSheet, showSheet } from '../../sheets/sheetNavigation.tsx';
 import { InputAction, MigrateParams } from '../inputParser';
 import { ActionContext } from '../inputRouter';

@@ -1,6 +1,6 @@
 import React, { memo, ReactElement, useCallback, useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View, Switch, TouchableOpacity } from 'react-native';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTheme } from 'styled-components/native';
 import { RootStackParamList } from '../navigation/types';

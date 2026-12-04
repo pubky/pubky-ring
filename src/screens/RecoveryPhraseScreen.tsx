@@ -22,7 +22,7 @@ import { getSecretForExport } from '../utils/secretExport';
 import { setSecureWindow } from '../utils/secureWindow';
 import { isSmallScreen } from '../utils/helpers.ts';
 import { copyToClipboard } from '../utils/clipboard.ts';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast.ts';
 
 const dummyMnemonicWords = Array.from({ length: 12 }, () => 'secret');
 

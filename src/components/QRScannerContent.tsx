@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import RNQRGenerator from 'rn-qr-generator';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import Button from './Button.tsx';
 import Camera from './Camera/Camera.tsx';
 import { createScanGate, ScanGate } from './Camera/scanGate.ts';

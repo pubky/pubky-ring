@@ -2,7 +2,7 @@ import React, { memo, ReactElement, useCallback } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useDispatch } from 'react-redux';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import QRScannerContent from '../components/QRScannerContent.tsx';
 import { SheetScreen } from '../components/Sheet.tsx';
 import { hideSheet } from '../sheets/sheetNavigation.tsx';

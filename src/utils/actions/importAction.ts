@@ -7,7 +7,7 @@
 
 import { Result, ok, err } from '@synonymdev/result';
 import { mnemonicPhraseToKeypair } from '@synonymdev/react-native-pubky';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../toast';
 import { InputAction, ImportParams } from '../inputParser';
 import { RoutedActionContext } from '../inputRouter';
 import { importPubky } from '../pubky';

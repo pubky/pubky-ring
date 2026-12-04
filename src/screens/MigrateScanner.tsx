@@ -1,7 +1,7 @@
 import React, { memo, ReactElement, useCallback, useEffect } from 'react';
 import { useDispatch } from 'react-redux';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { SheetScreen } from '../components/Sheet.tsx';
 import QRScannerContent from '../components/QRScannerContent.tsx';
 import { hideSheet } from '../sheets/sheetNavigation.tsx';

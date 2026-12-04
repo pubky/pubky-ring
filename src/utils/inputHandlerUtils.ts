@@ -6,7 +6,7 @@
  */
 
 import { Dispatch } from 'redux';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from './toast';
 import { showSheet } from '../sheets/sheetNavigation.tsx';
 import { ParsedInput, InputSource, InputAction } from './inputParser';
 import { routeInput, ActionContext } from './inputRouter';

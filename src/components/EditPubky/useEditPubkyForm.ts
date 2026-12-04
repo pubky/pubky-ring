@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Alert, Keyboard, type TextInputInstance } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../../utils/toast';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { RootState } from '../../types';
 import {
@@ -183,7 +183,11 @@ export const useEditPubkyForm = (
 					setSelectedHomeserver(homeserver);
 					setBaselineHomeserver(homeserver);
 					setSignupTokenForHomeserver(homeserver, '');
-					showToast({ type: 'info', title: t('homeservers.changedNotice') });
+					showToast({
+						type: 'info',
+						title: t('homeservers.changedNotice'),
+						description: t('homeservers.changedNoticeDescription'),
+					});
 					return;
 				}
 				setErrorHomeserver(homeServer);
@@ -252,11 +256,20 @@ export const useEditPubkyForm = (
 			setSelectedHomeserver(homeserver);
 			setBaselineHomeserver(homeserver);
 			setSignupTokenForHomeserver(homeserver, '');
-			if (homeserver !== storedHomeserver || result.value.cleanupPending) {
+			const homeserverChanged = homeserver !== storedHomeserver;
+			if (homeserverChanged || result.value.cleanupPending) {
+				const description =
+					homeserverChanged && result.value.cleanupPending
+						? `${t('homeservers.changedNoticeDescription')} ${t('homeservers.cleanupPending')}`
+						: t(
+								result.value.cleanupPending
+									? 'homeservers.cleanupPending'
+									: 'homeservers.changedNoticeDescription',
+							);
 				showToast({
 					type: 'info',
-					title: t(homeserver !== storedHomeserver ? 'homeservers.changedNotice' : 'homeservers.signedOut'),
-					...(result.value.cleanupPending ? { description: t('homeservers.cleanupPending') } : {}),
+					title: t(homeserverChanged ? 'homeservers.changedNotice' : 'homeservers.signedOut'),
+					description,
 				});
 			}
 		} catch {

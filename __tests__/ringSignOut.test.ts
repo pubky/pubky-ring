@@ -694,6 +694,23 @@ it('does not republish a mapping or revoke grants if sign-in fails', async () =>
 	expect(native.republishHomeserver).not.toHaveBeenCalled();
 	expect(native.revokeGrant).not.toHaveBeenCalled();
 });
+it('retries sign-out sign-in on transient homeserver resolution misses without republishing', async () => {
+	jest.useFakeTimers();
+	try {
+		const resolveMiss =
+			'Failed to sign in: Request failed: Invalid request/URI: could not resolve homeserver for user';
+		native.signIn.mockResolvedValueOnce(err(resolveMiss)).mockResolvedValueOnce(ok(temporary));
+		const store = createStore();
+		const pending = signOutRingFromHomeserver(args(store.dispatch));
+		await jest.advanceTimersByTimeAsync(1500);
+		const result = await pending;
+		expect(result.isOk()).toBe(true);
+		expect(native.signIn).toHaveBeenCalledTimes(2);
+		expect(native.republishHomeserver).not.toHaveBeenCalled();
+	} finally {
+		jest.useRealTimers();
+	}
+});
 it('follows a changed public mapping, ends old sessions through their own tokens, and never republishes', async () => {
 	const old = {
 		id: 'old-A',
@@ -744,9 +761,55 @@ describe('reconnecting without changing the public mapping', () => {
 	it('returns a network error without signup or republishing', async () => {
 		native.signIn.mockResolvedValueOnce(err('Offline'));
 		expect((await signInToHomeserver({ ...args(), allowRepublish: false })).isErr()).toBe(true);
+		expect(native.signIn).toHaveBeenCalledTimes(1);
 		expect(saveSecret).not.toHaveBeenCalled();
 		expect(native.republishHomeserver).not.toHaveBeenCalled();
 		expect(native.signUp).not.toHaveBeenCalled();
+	});
+	it('does not retry homeserver HTTP errors whose body mentions resolution failure', async () => {
+		native.signIn.mockResolvedValueOnce(
+			err('Server responded with an error: 404 Not Found - could not resolve homeserver'),
+		);
+		expect((await signInToHomeserver({ ...args(), allowRepublish: false })).isErr()).toBe(true);
+		expect(native.signIn).toHaveBeenCalledTimes(1);
+	});
+	it('retries read-only sign-in after transient homeserver resolution misses without republishing', async () => {
+		jest.useFakeTimers();
+		try {
+			const resolveMiss =
+				'Failed to sign in: Request failed: Invalid request/URI: could not resolve homeserver for user';
+			native.signIn
+				.mockResolvedValueOnce(err(resolveMiss))
+				.mockResolvedValueOnce(err(resolveMiss))
+				.mockResolvedValueOnce(ok(temporary));
+			const dispatch = jest.fn();
+			const pending = signInToHomeserver({ ...args(dispatch), allowRepublish: false });
+			await jest.advanceTimersByTimeAsync(4500);
+			const result = await pending;
+			expect(result.isOk()).toBe(true);
+			expect(native.signIn).toHaveBeenCalledTimes(3);
+			expect(native.republishHomeserver).not.toHaveBeenCalled();
+			expect(native.signUp).not.toHaveBeenCalled();
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+	it('returns the resolution error after exhausting retries without republishing', async () => {
+		jest.useFakeTimers();
+		try {
+			const resolveMiss =
+				'Failed to sign in: Request failed: Invalid request/URI: could not resolve homeserver for user';
+			native.signIn.mockResolvedValue(err(resolveMiss));
+			const pending = signInToHomeserver({ ...args(), allowRepublish: false });
+			await jest.advanceTimersByTimeAsync(10000);
+			const result = await pending;
+			expect(result.isErr()).toBe(true);
+			expect(native.signIn).toHaveBeenCalledTimes(3);
+			expect(native.republishHomeserver).not.toHaveBeenCalled();
+			expect(saveSecret).not.toHaveBeenCalled();
+		} finally {
+			jest.useRealTimers();
+		}
 	});
 	it('cleans up a session if the public mapping has changed to a different server', async () => {
 		native.signIn.mockResolvedValueOnce(ok({ ...temporary, homeserver: `pubky://${STAGING_HOMESERVER}` }));

@@ -801,6 +801,27 @@ export const signUpToHomeserver = async ({
 	return ok(sessionInfo);
 };
 
+const PKARR_RESOLVE_RETRY_DELAYS_MS = [1500, 3000];
+
+const isHomeserverResolutionMiss = (error: unknown): boolean => {
+	const message = getErrorMessage(error, '');
+	return !/Server responded with an error:/i.test(message) && /could not resolve homeserver\b/i.test(message);
+};
+
+const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+// Cold Pkarr clients can transiently miss a published record before DHT/relays settle.
+// Retry read-only sign-in before failing (upstream: pubky/pubky-homeserver#907).
+const signInWithResolutionRetries = async (secretKey: string): Promise<Result<SessionInfo>> => {
+	let result = await signIn(secretKey, appApplicationId);
+	for (const waitMs of PKARR_RESOLVE_RETRY_DELAYS_MS) {
+		if (result.isOk() || !isHomeserverResolutionMiss(result.error)) break;
+		await delay(waitMs);
+		result = await signIn(secretKey, appApplicationId);
+	}
+	return result;
+};
+
 export const signInToHomeserver = async ({
 	pubky,
 	homeserver,
@@ -832,7 +853,9 @@ export const signInToHomeserver = async ({
 		secretKey = secretKeyRes.value.secretKey;
 	}
 	let response: SessionInfo;
-	const signInRes = await signIn(secretKey, appApplicationId);
+	const signInRes = allowRepublish
+		? await signIn(secretKey, appApplicationId)
+		: await signInWithResolutionRetries(secretKey);
 	if (signInRes.isErr()) {
 		if (!allowRepublish) return err(signInRes.error);
 		const republishRes = await republishHomeserver({
@@ -1033,7 +1056,7 @@ const signOutRingFromHomeserverOnce = async ({
 	const secret = await getPubkySecretKey(pubky);
 	if (secret.isErr()) return err(secret.error);
 	// Follow the public mapping without republishing it, including moves made in another client.
-	const signedIn = await signIn(secret.value.secretKey, appApplicationId);
+	const signedIn = await signInWithResolutionRetries(secret.value.secretKey);
 	if (signedIn.isErr()) return err(signedIn.error);
 	const management = signedIn.value;
 	const mappedHomeserver = normalizeHomeserver(management.homeserver);

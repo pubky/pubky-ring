@@ -803,8 +803,10 @@ export const signUpToHomeserver = async ({
 
 const PKARR_RESOLVE_RETRY_DELAYS_MS = [1500, 3000];
 
-const isHomeserverResolutionMiss = (error: unknown): boolean =>
-	/could not resolve homeserver\b/i.test(getErrorMessage(error, ''));
+const isHomeserverResolutionMiss = (error: unknown): boolean => {
+	const message = getErrorMessage(error, '');
+	return !/Server responded with an error:/i.test(message) && /could not resolve homeserver\b/i.test(message);
+};
 
 const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 

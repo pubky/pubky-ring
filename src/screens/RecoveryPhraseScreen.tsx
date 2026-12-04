@@ -129,20 +129,17 @@ const RecoveryPhraseScreen = ({
 					<Pressable
 						style={styles.columns}
 						// Debug builds only: copy the revealed words for testing imports. Never in release builds.
-						disabled={isBlurred || !mnemonic}
+						disabled={isBlurred}
 						testID="RecoveryPhraseWords"
-						onLongPress={
-							!isBlurred && mnemonic
-								? () => {
-										copyToClipboard(mnemonic);
-										showToast({
-											type: 'info',
-											title: t('common.copied'),
-											description: t('backup.recoveryPhraseCopied'),
-										});
-									}
-								: undefined
-						}
+						onLongPress={() => {
+							if (isBlurred) return;
+							copyToClipboard(mnemonic);
+							showToast({
+								type: 'info',
+								title: t('common.copied'),
+								description: t('backup.recoveryPhraseCopied'),
+							});
+						}}
 					>
 						{wordColumns}
 					</Pressable>

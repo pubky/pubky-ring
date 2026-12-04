@@ -11,6 +11,7 @@ import { backupPubky } from '../src/utils/rnfs';
 import { usePrivacyCover } from '../src/hooks/usePrivacyCover';
 import AddPubkyImportMnemonic from '../src/screens/AddPubkyImportMnemonic';
 import { copyToClipboard } from '../src/utils/clipboard';
+import { showToast } from '@synonymdev/react-native-toast';
 
 jest.mock('../src/utils/store-helpers', () => ({
 	getStore: () => ({
@@ -239,33 +240,36 @@ it('allows the inactive transition caused by the OS authentication prompt', asyn
 	expect(screen.getByText('one')).toBeTruthy();
 });
 
-it('copies the revealed recovery phrase on long press in debug builds only', async () => {
-	const { unmount } = render(sensitiveScreens[0][1]);
+it('copies the revealed recovery phrase on long press in debug builds', async () => {
+	jest.replaceProperty(global as typeof global & { __DEV__: boolean }, '__DEV__', true);
+	render(sensitiveScreens[0][1]);
 	fireEvent(screen.getByTestId('RecoveryPhraseWords'), 'longPress');
 	expect(copyToClipboard).not.toHaveBeenCalled();
+	expect(showToast).not.toHaveBeenCalled();
 	await act(async () => {
 		fireEvent.press(screen.getByTestId('RecoveryPhraseRevealButton'));
 	});
 	fireEvent(screen.getByTestId('RecoveryPhraseWords'), 'longPress');
-	expect(copyToClipboard).toHaveBeenCalledWith(expect.stringMatching(/^one /));
-	unmount();
+	expect(copyToClipboard).toHaveBeenCalledWith(phrase);
+	expect(showToast).toHaveBeenCalledWith({
+		type: 'info',
+		title: 'common.copied',
+		description: 'backup.recoveryPhraseCopied',
+	});
+});
 
-	(copyToClipboard as jest.Mock).mockClear();
-	const prevDev = (globalThis as { __DEV__?: boolean }).__DEV__;
-	(globalThis as { __DEV__?: boolean }).__DEV__ = false;
-	try {
-		render(sensitiveScreens[0][1]);
-		await act(async () => {
-			fireEvent.press(screen.getByTestId('RecoveryPhraseRevealButton'));
-		});
-		const releaseWords = screen.getByTestId('RecoveryPhraseWords');
-		expect(releaseWords.props.onLongPress).toBeUndefined();
-		expect(releaseWords.props.accessible).toBeUndefined();
-		fireEvent(releaseWords, 'longPress');
-		expect(copyToClipboard).not.toHaveBeenCalled();
-	} finally {
-		(globalThis as { __DEV__?: boolean }).__DEV__ = prevDev;
-	}
+it('does not allow copying the recovery phrase in release builds', async () => {
+	jest.replaceProperty(global as typeof global & { __DEV__: boolean }, '__DEV__', false);
+	render(sensitiveScreens[0][1]);
+	await act(async () => {
+		fireEvent.press(screen.getByTestId('RecoveryPhraseRevealButton'));
+	});
+	const releaseWords = screen.getByTestId('RecoveryPhraseWords');
+	expect(releaseWords.props.onLongPress).toBeUndefined();
+	expect(releaseWords.props.accessible).toBeUndefined();
+	fireEvent(releaseWords, 'longPress');
+	expect(copyToClipboard).not.toHaveBeenCalled();
+	expect(showToast).not.toHaveBeenCalled();
 });
 
 it('loads a recovery phrase only after the reveal challenge, and hides it on background', async () => {

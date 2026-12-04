@@ -1,7 +1,7 @@
 import React, { memo, ReactElement, useCallback, useMemo, useState } from 'react';
 import { Keyboard, StyleSheet, View, TouchableOpacity } from 'react-native';
 import { Trans, useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { hideSheet } from '../sheets/sheetNavigation.tsx';
 import Button from '../components/Button.tsx';
 import { truncateStr } from '../utils/pubky.ts';

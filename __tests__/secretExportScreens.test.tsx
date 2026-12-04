@@ -75,7 +75,6 @@ jest.mock('../src/theme/typography', () => {
 });
 jest.mock('../src/components/PubkyCard', () => () => null);
 jest.mock('../src/utils/clipboard', () => ({ copyToClipboard: jest.fn() }));
-jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/components/BlurView', () => require('react-native').View);
 jest.mock('../src/components/Button', () => {
 	const ReactMock = require('react');
@@ -259,7 +258,10 @@ it('copies the revealed recovery phrase on long press in debug builds only', asy
 		await act(async () => {
 			fireEvent.press(screen.getByTestId('RecoveryPhraseRevealButton'));
 		});
-		fireEvent(screen.getByTestId('RecoveryPhraseWords'), 'longPress');
+		const releaseWords = screen.getByTestId('RecoveryPhraseWords');
+		expect(releaseWords.props.onLongPress).toBeUndefined();
+		expect(releaseWords.props.accessible).toBeUndefined();
+		fireEvent(releaseWords, 'longPress');
 		expect(copyToClipboard).not.toHaveBeenCalled();
 	} finally {
 		(globalThis as { __DEV__?: boolean }).__DEV__ = prevDev;

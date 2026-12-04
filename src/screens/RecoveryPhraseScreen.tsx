@@ -91,54 +91,66 @@ const RecoveryPhraseScreen = ({
 		);
 	}
 
+	const wordColumns = (
+		<>
+			<View style={styles.columnContainer}>
+				{mnemonicWordsToShow.slice(0, 6).map((word, index) => (
+					<View key={index} style={styles.wordItem}>
+						<TextBaseM style={styles.wordNumber} colorName="mutedForeground" maxFontSizeMultiplier={1.2}>
+							{index + 1}.
+						</TextBaseM>
+						<TextBaseM colorName="foreground" maxFontSizeMultiplier={1.2}>
+							{word}
+						</TextBaseM>
+					</View>
+				))}
+			</View>
+			<View style={styles.columnContainer}>
+				{mnemonicWordsToShow.slice(6, 12).map((word, index) => (
+					<View key={index + 6} style={styles.wordItem}>
+						<TextBaseM style={styles.wordNumber} colorName="mutedForeground" maxFontSizeMultiplier={1.2}>
+							{index + 7}.
+						</TextBaseM>
+						<TextBaseM colorName="foreground" maxFontSizeMultiplier={1.2}>
+							{word}
+						</TextBaseM>
+					</View>
+				))}
+			</View>
+		</>
+	);
+
 	return (
 		<SheetScreen id="backup" title={t('backup.mnemonic.navTitle')}>
 			<TextBaseM style={styles.message}>{t('backup.recoveryPhraseMessage')}</TextBaseM>
 
 			<ThemedView style={styles.mnemonicContainer} colorName="card">
-				<Pressable
-					style={styles.columns}
-					// Debug builds only: copy the revealed words for testing imports. Never in release builds.
-					disabled={!__DEV__ || isBlurred || !mnemonic}
-					testID="RecoveryPhraseWords"
-					onLongPress={
-						__DEV__ && !isBlurred && mnemonic
-							? () => {
-									copyToClipboard(mnemonic);
-									showToast({
-										type: 'info',
-										title: t('common.copied'),
-										description: t('backup.recoveryPhraseCopied'),
-									});
-								}
-							: undefined
-					}
-				>
-					<View style={styles.columnContainer}>
-						{mnemonicWordsToShow.slice(0, 6).map((word, index) => (
-							<View key={index} style={styles.wordItem}>
-								<TextBaseM style={styles.wordNumber} colorName="mutedForeground" maxFontSizeMultiplier={1.2}>
-									{index + 1}.
-								</TextBaseM>
-								<TextBaseM colorName="foreground" maxFontSizeMultiplier={1.2}>
-									{word}
-								</TextBaseM>
-							</View>
-						))}
+				{__DEV__ ? (
+					<Pressable
+						style={styles.columns}
+						// Debug builds only: copy the revealed words for testing imports. Never in release builds.
+						disabled={isBlurred || !mnemonic}
+						testID="RecoveryPhraseWords"
+						onLongPress={
+							!isBlurred && mnemonic
+								? () => {
+										copyToClipboard(mnemonic);
+										showToast({
+											type: 'info',
+											title: t('common.copied'),
+											description: t('backup.recoveryPhraseCopied'),
+										});
+									}
+								: undefined
+						}
+					>
+						{wordColumns}
+					</Pressable>
+				) : (
+					<View style={styles.columns} testID="RecoveryPhraseWords">
+						{wordColumns}
 					</View>
-					<View style={styles.columnContainer}>
-						{mnemonicWordsToShow.slice(6, 12).map((word, index) => (
-							<View key={index + 6} style={styles.wordItem}>
-								<TextBaseM style={styles.wordNumber} colorName="mutedForeground" maxFontSizeMultiplier={1.2}>
-									{index + 7}.
-								</TextBaseM>
-								<TextBaseM colorName="foreground" maxFontSizeMultiplier={1.2}>
-									{word}
-								</TextBaseM>
-							</View>
-						))}
-					</View>
-				</Pressable>
+				)}
 
 				{isBlurred && (
 					<>

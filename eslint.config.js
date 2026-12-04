@@ -29,7 +29,7 @@ module.exports = [
 		},
 	},
 	{
-		files: ['src/**/*.{ts,tsx}'],
+		files: ['*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
 		ignores: ['src/utils/toast.ts'],
 		rules: {
 			'no-restricted-imports': [

@@ -256,13 +256,20 @@ export const useEditPubkyForm = (
 			setSelectedHomeserver(homeserver);
 			setBaselineHomeserver(homeserver);
 			setSignupTokenForHomeserver(homeserver, '');
-			if (homeserver !== storedHomeserver || result.value.cleanupPending) {
+			const homeserverChanged = homeserver !== storedHomeserver;
+			if (homeserverChanged || result.value.cleanupPending) {
+				const description =
+					homeserverChanged && result.value.cleanupPending
+						? `${t('homeservers.changedNoticeDescription')} ${t('homeservers.cleanupPending')}`
+						: t(
+								result.value.cleanupPending
+									? 'homeservers.cleanupPending'
+									: 'homeservers.changedNoticeDescription',
+							);
 				showToast({
 					type: 'info',
-					title: t(homeserver !== storedHomeserver ? 'homeservers.changedNotice' : 'homeservers.signedOut'),
-					description: t(
-						result.value.cleanupPending ? 'homeservers.cleanupPending' : 'homeservers.changedNoticeDescription',
-					),
+					title: t(homeserverChanged ? 'homeservers.changedNotice' : 'homeservers.signedOut'),
+					description,
 				});
 			}
 		} catch {

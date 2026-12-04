@@ -1,5 +1,6 @@
 import { normalizeHomeserver } from './homeservers';
 import { HomeserverChangedError } from './homeserverChangedError';
+import { NoAccountError, isNoAccountResponse } from './noAccountError';
 import { resolveHomeserver } from './resolveHomeserver';
 import { AppState, Platform } from 'react-native';
 import {
@@ -877,6 +878,88 @@ export const signInToHomeserver = async ({
 	}
 	dispatch(setSignedUp({ pubky, signedUp: true }));
 	return ok(response);
+};
+
+/**
+ * Signs in to an existing account on a homeserver other than the one the pubky's record
+ * currently names, or for a key without a record. Sign-in follows the published record, so
+ * the record is pointed at `homeserver` first. On any failure it is restored to the mapping
+ * read from the network just before, and Ring's stored homeserver only changes on success.
+ */
+export const signInToOtherHomeserver = async ({
+	pubky,
+	homeserver,
+	secretKey,
+	dispatch,
+}: {
+	pubky: string;
+	homeserver: string;
+	secretKey: string;
+	dispatch: Dispatch;
+}): Promise<Result<SessionInfo>> => {
+	if (getPubkyDataFromStore(pubky)?.sourceApp) {
+		return err(i18n.t('sharedPubky.homeserverUnsupported'));
+	}
+	const targetHomeserver = normalizeHomeserver(homeserver);
+	if (!targetHomeserver) {
+		return err(i18n.t('pubkyErrors.homeserverNotFound'));
+	}
+	return withHomeserverOperation(pubky, async () => {
+		// Read the current Pkarr mapping via the SDK (cache-first) rather than Ring's stored homeserver.
+		const currentRes = await resolveHomeserver(pubky);
+		if (currentRes.isErr()) {
+			return err(getErrorMessage(currentRes.error, i18n.t('errors.signInFailed')));
+		}
+		const previousHomeserver = currentRes.value;
+		const needsRepublish = previousHomeserver !== targetHomeserver;
+		const failWithRestore = async (error: Error): Promise<Result<SessionInfo>> => {
+			if (!needsRepublish || !previousHomeserver) return err(error);
+			const restored = await _republishHomeserver(secretKey, previousHomeserver);
+			if (restored.isOk()) return err(error);
+			console.error(
+				`[signin] Failed to restore ${pubky}'s record to ${previousHomeserver}:`,
+				restored.error.message,
+			);
+			const separator = /[.!?]$/.test(error.message) ? ' ' : '. ';
+			return err(new Error(`${error.message}${separator}${i18n.t('homeservers.recordNotRestored')}`));
+		};
+		if (needsRepublish) {
+			const publishRes = await _republishHomeserver(secretKey, targetHomeserver);
+			if (publishRes.isErr()) {
+				// Publishing may have reached some relays before failing.
+				return failWithRestore(new Error(getErrorMessage(publishRes.error, i18n.t('errors.signInFailed'))));
+			}
+		}
+		const signInRes = await signIn(secretKey, appApplicationId);
+		if (signInRes.isErr()) {
+			const message = getErrorMessage(signInRes.error, i18n.t('errors.signInFailed'));
+			return failWithRestore(isNoAccountResponse(message) ? new NoAccountError(message) : new Error(message));
+		}
+		const response = signInRes.value;
+		const actualHomeserver = normalizeHomeserver(response.homeserver);
+		if (actualHomeserver !== targetHomeserver) {
+			const cleanup = await revokeUnsavedHomeserverSession(response.grant_secret);
+			if (cleanup.isErr()) {
+				await saveHomeserverSession({ pubky, sessionInfo: response, dispatch, cleanupOnly: true });
+			}
+			const changedError = new Error(i18n.t('homeservers.accountChanged'));
+			// Never overwrite a concurrent move to a third homeserver with the stale previous record.
+			if (actualHomeserver && actualHomeserver !== previousHomeserver) {
+				return err(changedError);
+			}
+			return failWithRestore(changedError);
+		}
+		const saveSessionRes = await saveHomeserverSession({ pubky, sessionInfo: response, dispatch });
+		if (saveSessionRes.isErr()) {
+			// The unsaved session was revoked, so the key is not connected there.
+			return failWithRestore(
+				new Error(getErrorMessage(saveSessionRes.error, i18n.t('keychain.failedToSetValue'))),
+			);
+		}
+		dispatch(setHomeserver({ pubky, homeserver: targetHomeserver }));
+		dispatch(setSignedUp({ pubky, signedUp: true }));
+		return ok(response);
+	});
 };
 
 const isInvalidStoredSessionError = (message: string): boolean =>

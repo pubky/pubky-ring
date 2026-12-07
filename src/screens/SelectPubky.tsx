@@ -2,7 +2,7 @@ import React, { memo, ReactElement, useCallback, useEffect, useMemo } from 'reac
 import { StyleSheet, View, TouchableOpacity, ScrollView } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { hideSheet } from '../sheets/sheetNavigation.tsx';
 import { useDispatch, useSelector } from 'react-redux';
 import { FlashList } from '@shopify/flash-list';

@@ -1,7 +1,7 @@
 import React, { ReactElement, useRef } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import QRScannerContent from '../components/QRScannerContent';
 import { SheetScreen } from '../components/Sheet';
 import { useEditPubkyFlow } from '../components/EditPubky/EditPubkyFlowContext';

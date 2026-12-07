@@ -2,7 +2,7 @@ import React, { memo, ReactElement, useCallback, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { hideSheet } from './sheetNavigation.tsx';
 import Sheet from '../components/Sheet.tsx';

@@ -29,6 +29,24 @@ module.exports = [
 		},
 	},
 	{
+		files: ['*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
+		ignores: ['src/utils/toast.ts'],
+		rules: {
+			'no-restricted-imports': [
+				'error',
+				{
+					paths: [
+						{
+							name: '@synonymdev/react-native-toast',
+							importNames: ['showToast'],
+							message: 'Use showToast from src/utils/toast: every toast needs a title and a description.',
+						},
+					],
+				},
+			],
+		},
+	},
+	{
 		files: ['.maestro/**/*.js'],
 		languageOptions: {
 			globals: {

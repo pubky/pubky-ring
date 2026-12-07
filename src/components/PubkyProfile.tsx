@@ -1,7 +1,7 @@
 import React, { memo, useCallback } from 'react';
 import { StyleProp, StyleSheet, View, TouchableOpacity, ViewStyle } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../utils/toast';
 import { copyToClipboard } from '../utils/clipboard';
 import { PubkyData } from '../navigation/types';
 import ProfileAvatar from './ProfileAvatar';

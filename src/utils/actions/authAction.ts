@@ -8,7 +8,7 @@
 import { Result, ok, err } from '@synonymdev/result';
 import { parseDeepLink } from '@synonymdev/react-native-pubky';
 import type { PubkyAuthDetails, PubkyDeepLinkDetails } from '@synonymdev/react-native-pubky';
-import { showToast } from '@synonymdev/react-native-toast';
+import { showToast } from '../toast';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
 import { InputAction, AuthParams, XCallbackParams, hasAuthRelayTransport } from '../inputParser';
 import { ActionContext } from '../inputRouter';

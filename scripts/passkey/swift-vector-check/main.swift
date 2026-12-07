@@ -220,51 +220,21 @@ var tamperedBody = vectorReportBody
 tamperedBody[tamperedBody.count - 1] ^= 0x01
 check("report rejects tampered tag", PasskeyReport.open(body: tamperedBody, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) == nil)
 let liveSealed = PasskeyReport.seal(reason: "expired", nonce: reportNonce, rpId: reportRpId, epkBase64Url: reportEpk)
+let liveSealedB = PasskeyReport.seal(reason: "expired", nonce: reportNonce, rpId: reportRpId, epkBase64Url: reportEpk)
+check("report live seal uses fresh ephemeral key", liveSealed != nil && liveSealedB != nil && liveSealed != liveSealedB)
 check("report live seal opens with CryptoKit HPKE", liveSealed.flatMap { PasskeyReport.open(body: $0, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) } == "expired")
-
-// Main-app RFC 9180 HPKE primitive sealer (`ios/pubkyring/PubkyReportCrypto.swift`, iOS 15.1+).
-let reportEphemeralSecret = unhex(report["ephemeralSecretHex"] as! String)
-let reportNonceB64Url = PubkyReportCrypto.encodeBase64Url(reportNonce)
-check("app report aad matches vector", hex(PubkyReportCrypto.reportAad(nonce: reportNonce, rpId: reportRpId)) == report["aadHex"] as! String)
-check("app report plaintext matches vector", String(decoding: PubkyReportCrypto.reportPlaintext(reason: reportReason, nonce: reportNonce)!, as: UTF8.self) == report["plaintext"] as! String)
-let deterministicAppSeal = PubkyReportCrypto.sealBase64(
-  epkBase64Url: reportEpk,
-  nonceBase64Url: reportNonceB64Url,
-  rpId: reportRpId,
-  reason: reportReason,
-  ephemeralSecret: reportEphemeralSecret)
-check("app report deterministic HPKE matches reference vector byte-for-byte",
-  deterministicAppSeal.flatMap { Data(base64Encoded: $0) } == vectorReportBody)
-let appLiveB64A = PubkyReportCrypto.sealBase64(
-  epkBase64Url: reportEpk, nonceBase64Url: reportNonceB64Url, rpId: reportRpId, reason: "user_cancelled")
-let appLiveB64B = PubkyReportCrypto.sealBase64(
-  epkBase64Url: reportEpk, nonceBase64Url: reportNonceB64Url, rpId: reportRpId, reason: "user_cancelled")
-let appLiveDataA = appLiveB64A.flatMap { Data(base64Encoded: $0) }
-let appLiveDataB = appLiveB64B.flatMap { Data(base64Encoded: $0) }
-check("app report live seal uses fresh ephemeral key",
-  appLiveDataA != nil && appLiveDataB != nil && appLiveDataA != appLiveDataB)
-check("app report live seal opens with CryptoKit HPKE",
-  appLiveDataA.flatMap { PasskeyReport.open(body: $0, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) } == "user_cancelled")
-check("app report live seal rejects wrong rpId",
-  appLiveDataA.flatMap { PasskeyReport.open(body: $0, nonce: reportNonce, rpId: "evil.example", recipientPrivateKey: reportRecipientPriv) } == nil)
-check("app report live seal rejects wrong recipient key",
-  appLiveDataA.flatMap { PasskeyReport.open(body: $0, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: Curve25519.KeyAgreement.PrivateKey()) } == nil)
-if var tamperedApp = appLiveDataA {
-  tamperedApp[tamperedApp.count - 1] ^= 0x01
-  check("app report live seal rejects tampered tag",
-    PasskeyReport.open(body: tamperedApp, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) == nil)
+check("report live seal rejects wrong rpId", liveSealed.flatMap { PasskeyReport.open(body: $0, nonce: reportNonce, rpId: "evil.example", recipientPrivateKey: reportRecipientPriv) } == nil)
+check("report live seal rejects wrong recipient key", liveSealed.flatMap { PasskeyReport.open(body: $0, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: Curve25519.KeyAgreement.PrivateKey()) } == nil)
+if var tamperedLive = liveSealed {
+  tamperedLive[tamperedLive.count - 1] ^= 0x01
+  check("report live seal rejects tampered tag", PasskeyReport.open(body: tamperedLive, nonce: reportNonce, rpId: reportRpId, recipientPrivateKey: reportRecipientPriv) == nil)
 }
-// Fail-closed input validation: invalid encodings, wrong lengths, low-order X25519 points, bad reasons.
-check("app report rejects non-base64url epk",
-  PubkyReportCrypto.sealBase64(epkBase64Url: "not+valid/base64==", nonceBase64Url: reportNonceB64Url, rpId: reportRpId, reason: reportReason) == nil)
-check("app report rejects short epk",
-  PubkyReportCrypto.sealBase64(epkBase64Url: "AQID", nonceBase64Url: reportNonceB64Url, rpId: reportRpId, reason: reportReason) == nil)
-check("app report rejects short nonce",
-  PubkyReportCrypto.sealBase64(epkBase64Url: reportEpk, nonceBase64Url: "AQID", rpId: reportRpId, reason: reportReason) == nil)
-check("app report rejects bad reason",
-  PubkyReportCrypto.sealBase64(epkBase64Url: reportEpk, nonceBase64Url: reportNonceB64Url, rpId: reportRpId, reason: "bad\"reason") == nil)
-check("app report rejects empty reason",
-  PubkyReportCrypto.sealBase64(epkBase64Url: reportEpk, nonceBase64Url: reportNonceB64Url, rpId: reportRpId, reason: "") == nil)
+// Extension refusal report sealer fail-closed validation: bad epk, bad reasons, RFC 7748 low-order points.
+check("report seal rejects invalid epk", PasskeyReport.seal(reason: reportReason, nonce: reportNonce, rpId: reportRpId, epkBase64Url: "not+valid/base64==") == nil)
+check("report seal rejects short epk", PasskeyReport.seal(reason: reportReason, nonce: reportNonce, rpId: reportRpId, epkBase64Url: "AQID") == nil)
+check("report seal rejects short nonce", PasskeyReport.seal(reason: reportReason, nonce: Data([1, 2, 3]), rpId: reportRpId, epkBase64Url: reportEpk) == nil)
+check("report seal rejects bad reason", PasskeyReport.seal(reason: "bad\"reason", nonce: reportNonce, rpId: reportRpId, epkBase64Url: reportEpk) == nil)
+check("report seal rejects empty reason", PasskeyReport.seal(reason: "", nonce: reportNonce, rpId: reportRpId, epkBase64Url: reportEpk) == nil)
 let lowOrderPoints = [
   "0000000000000000000000000000000000000000000000000000000000000000",
   "0100000000000000000000000000000000000000000000000000000000000000",
@@ -275,10 +245,52 @@ let lowOrderPoints = [
   "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
 ]
 for (idx, pointHex) in lowOrderPoints.enumerated() {
-  let badEpk = PubkyReportCrypto.encodeBase64Url(unhex(pointHex))
-  check("app report rejects RFC 7748 low-order X25519 point #\(idx)",
-    PubkyReportCrypto.sealBase64(epkBase64Url: badEpk, nonceBase64Url: reportNonceB64Url, rpId: reportRpId, reason: reportReason) == nil)
+  let badEpk = Base64Url.encode(unhex(pointHex))
+  check("report seal rejects RFC 7748 low-order X25519 point #\(idx)",
+    PasskeyReport.seal(reason: reportReason, nonce: reportNonce, rpId: reportRpId, epkBase64Url: badEpk) == nil)
 }
+
+// Main-app passkey-ready hint sealer (`ios/pubkyring/PubkyReportCrypto.swift`, iOS 15.1+).
+let readyHint = vectors["readyHint"] as! [String: Any]
+let hintSecretB64Url = readyHint["secretBase64Url"] as! String
+let hintSecretRaw = unhex(readyHint["secretHex"] as! String)
+let hintKey = SymmetricKey(data: unhex(readyHint["keyHex"] as! String))
+let hintAad = Data((readyHint["aad"] as! String).utf8)
+let readyVec = readyHint["ready"] as! [String: Any]
+let notReadyVec = readyHint["notReady"] as! [String: Any]
+let detReadyB64 = PubkyReportCrypto.sealPasskeyReadyHintBase64ForTesting(
+  secretBase64Url: hintSecretB64Url,
+  passkeyReady: true,
+  gcmNonce: unhex(readyVec["gcmNonceHex"] as! String))
+let detNotReadyB64 = PubkyReportCrypto.sealPasskeyReadyHintBase64ForTesting(
+  secretBase64Url: hintSecretB64Url,
+  passkeyReady: false,
+  gcmNonce: unhex(notReadyVec["gcmNonceHex"] as! String))
+check("ready-hint deterministic ready body matches reference vector",
+  detReadyB64.flatMap { Data(base64Encoded: $0) } == unhex(readyVec["bodyHex"] as! String))
+check("ready-hint deterministic notReady body matches reference vector",
+  detNotReadyB64.flatMap { Data(base64Encoded: $0) } == unhex(notReadyVec["bodyHex"] as! String))
+let liveHintA = PubkyReportCrypto.sealPasskeyReadyHintBase64(secretBase64Url: hintSecretB64Url, passkeyReady: true)
+  .flatMap { Data(base64Encoded: $0) }
+let liveHintB = PubkyReportCrypto.sealPasskeyReadyHintBase64(secretBase64Url: hintSecretB64Url, passkeyReady: true)
+  .flatMap { Data(base64Encoded: $0) }
+check("ready-hint live seal uses fresh GCM nonce and 31-byte framing",
+  liveHintA?.count == 31 && liveHintB?.count == 31 && liveHintA != liveHintB)
+let openedLiveHint: Data? = liveHintA.flatMap { body in
+  guard body.count == 31, body[0] == 1 else { return nil }
+  let box = try? AES.GCM.SealedBox(
+    nonce: AES.GCM.Nonce(data: body.subdata(in: 1..<13)),
+    ciphertext: body.subdata(in: 13..<15),
+    tag: body.subdata(in: 15..<31))
+  return box.flatMap { try? AES.GCM.open($0, using: hintKey, authenticating: hintAad) }
+}
+check("ready-hint live seal decrypts with vector key and AAD", openedLiveHint == Data([0x01, 0x01]))
+check("ready-hint rejects non-base64url secret",
+  PubkyReportCrypto.sealPasskeyReadyHintBase64(secretBase64Url: "not+valid/base64==", passkeyReady: true) == nil)
+check("ready-hint rejects short secret",
+  PubkyReportCrypto.sealPasskeyReadyHintBase64(secretBase64Url: "AQID", passkeyReady: true) == nil)
+check("ready-hint rejects short raw secret",
+  PubkyReportCrypto.sealPasskeyReadyHint(secretRaw: Data(hintSecretRaw.prefix(31)), passkeyReady: true) == nil)
 check("report url from the envelope's relay", PasskeyReport.url(envelopeBytes: bytes)?.absoluteString == "https://httprelay.staging.pubky.app/inbox/\(report["channel"] as! String)")
 func envelopeWith(relay: String, epk: String? = reportEpk) -> Data {
   var url = "pubkyauth://signin_grant?relay=\(relay.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)&cid=pubky.app"

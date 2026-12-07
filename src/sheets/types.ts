@@ -32,6 +32,7 @@ export interface ConfirmAuthPayload {
 	authUrl: string;
 	authDetails: PubkyAuthDetails;
 	xCallback?: XCallbackParams;
+	isDeeplink?: boolean;
 }
 
 export interface DeletePubkySheetParams {

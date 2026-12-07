@@ -86,6 +86,7 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 				const payload = await createConfirmAuthPayload({
 					data: parsed.data,
 					pubky,
+					isDeeplink: source === 'deeplink',
 				});
 
 				if (payload.isErr()) {

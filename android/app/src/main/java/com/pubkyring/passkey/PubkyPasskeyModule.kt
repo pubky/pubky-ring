@@ -128,6 +128,26 @@ class PubkyPasskeyModule(private val reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun sealPasskeyReadyHint(
+      secretBase64Url: String,
+      passkeyReady: Boolean,
+      promise: Promise,
+  ) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      promise.resolve(null)
+      return
+    }
+    try {
+      val secretRaw = PubkyWebAuthn.decodeBase64Url(secretBase64Url)
+      val sealed = PubkyReportCrypto.sealPasskeyReadyHint(secretRaw, passkeyReady)
+      promise.resolve(Base64.encodeToString(sealed, Base64.NO_WRAP))
+    } catch (e: Exception) {
+      // Fail closed: callers never fall back to sending plaintext hints.
+      promise.resolve(null)
+    }
+  }
+
+  @ReactMethod
   fun pruneIdentity(pubky: String, promise: Promise) {
     try {
       if (pubky.isBlank()) {

@@ -20,9 +20,6 @@ export const PASSKEY_KNOWN_RP_IDS: string[] = [
 	...new Set(['pubky.app', 'staging.pubky.app', ...extraPasskeyKnownRpIds]),
 ];
 
-/** Mailbox relay used when https://{rpId}/.well-known/pubky-auth.json is missing (decision 6). */
-export const DEFAULT_MAILBOX_RELAY = 'https://httprelay.pubky.app/inbox';
-
 /** Snapshot schema shared with the native providers (Kotlin and Swift). */
 export const PASSKEY_SNAPSHOT_VERSION = 1;
 

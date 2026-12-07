@@ -23,7 +23,6 @@ export { isAllowedRelayUrl };
  * android/.../PubkyReportCrypto.kt, and scripts/passkey/protocol-reference.js.
  */
 export const REPORT_DOMAIN = 'pubky-ring-webauthn-report-v1';
-export const REPORT_VERSION = 2;
 export const REPORT_TIMEOUT_MS = 1500;
 
 export type PasskeyRefusalReason = PasskeyRequestError | 'approval_failed';

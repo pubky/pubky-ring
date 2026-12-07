@@ -10,6 +10,7 @@ import { getPubkySigningSecret, setSessionSecret } from '../src/utils/keychain';
 import { getPubkyDataFromStore } from '../src/utils/store-helpers';
 import { syncAuthorizedGrantsAfterAuth } from '../src/utils/authorizedGrants';
 import { openXCancel, openXSuccess, openXError } from '../src/utils/xCallback';
+import { publishPasskeyReadyHint } from '../src/passkey/readyHint';
 import { hideSheet } from '../src/sheets/sheetNavigation';
 import { defaultPubkyState } from '../src/store/shapes/pubky';
 import type { AuthCapability } from '../src/utils/authCapabilities';
@@ -67,6 +68,9 @@ jest.mock('../src/utils/xCallback.ts', () => ({
 	openXSuccess: jest.fn(),
 	openXError: jest.fn(),
 	openXCancel: jest.fn(),
+}));
+jest.mock('../src/passkey/readyHint.ts', () => ({
+	publishPasskeyReadyHint: jest.fn(async () => false),
 }));
 jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ hideSheet: jest.fn() }));
 jest.mock('uuid', () => ({ v5: () => 'replacement-session' }));
@@ -182,6 +186,7 @@ const renderRequest = (
 	capabilities: AuthCapability[],
 	xCallback?: { xSuccess?: string; xCancel?: string },
 	expectedSigner?: string,
+	isDeeplink?: boolean,
 ): string => {
 	const caps = capabilities.map(({ path, permission }) => `${path}:${permission}`).join(',');
 	const authUrl = `pubkyauth://signin_grant?caps=${encodeURIComponent(caps)}&relay=https%3A%2F%2Frelay.example.com%2Finbox&cid=example.app&cpk=client-pubky&af=v1&epk=ephemeral-key${expectedSigner ? `&spk=${expectedSigner}` : ''}`;
@@ -195,7 +200,7 @@ const renderRequest = (
 	};
 	render(
 		<ConfirmAuth
-			route={{ params: { pubky: 'test-pubky', authUrl, authDetails, xCallback } } as never}
+			route={{ params: { pubky: 'test-pubky', authUrl, authDetails, xCallback, isDeeplink } } as never}
 			navigation={
 				{
 					getParent: () => ({
@@ -654,5 +659,20 @@ describe('ConfirmAuth v14 integration', () => {
 		cleanup();
 		expect(openXSuccess).toHaveBeenCalledWith({ xSuccess: 'example://success' });
 		expect(openXCancel).not.toHaveBeenCalled();
+	});
+
+	it('triggers the passkey-ready hint fire-and-forget after deeplink auth succeeds and ignores hint failures', async () => {
+		jest.mocked(publishPasskeyReadyHint).mockRejectedValueOnce(new Error('hint relay down'));
+		const authUrl = renderRequest([], undefined, undefined, true);
+		await approve();
+		expect(publishPasskeyReadyHint).toHaveBeenCalledWith({ authUrl, isDeeplink: true });
+		expect(screen.getByText('auth.authorizedTitle')).toBeTruthy();
+	});
+
+	it('does not publish a passkey-ready hint when auth fails', async () => {
+		jest.mocked(auth).mockResolvedValue(err('relay timeout'));
+		renderRequest([], undefined, undefined, true);
+		await approve();
+		expect(publishPasskeyReadyHint).not.toHaveBeenCalled();
 	});
 });

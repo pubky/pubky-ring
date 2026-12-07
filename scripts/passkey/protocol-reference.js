@@ -13,6 +13,11 @@ const REPORT_DOMAIN = 'pubky-ring-webauthn-report-v1';
 const REPORT_VERSION = 2;
 const REPORT_HPKE_INFO = Buffer.from(`${REPORT_DOMAIN}/hpke`, 'utf8');
 const REPORT_AAD_PREFIX = Buffer.from(`${REPORT_DOMAIN}/aad`, 'utf8');
+const HINT_DOMAIN = 'pubky-ring-passkey-hint-v1';
+const HINT_VERSION = 1;
+const HINT_KEY_INFO = Buffer.from(`${HINT_DOMAIN}/key`, 'utf8');
+const HINT_AAD = Buffer.from(`${HINT_DOMAIN}/aad`, 'utf8');
+const HINT_BODY_LENGTH = 1 + 12 + 2 + 16;
 
 // RFC 8410 DER prefixes for raw 32-byte X25519 keys.
 const X25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex');
@@ -182,12 +187,72 @@ const openReport = ({ recipientSecret, nonce, rpId, body }) => {
 	return parsed;
 };
 
+/**
+ * Domain-separated passkey-ready hint channel and AES-256-GCM sealing derived from the
+ * 32-byte pubkyauth relay secret (docs/passkey-ready-hint.md).
+ * Wire format: 0x01 (1 byte version) || nonce (12 bytes) || ciphertext (2 bytes) || tag (16 bytes) = 31 bytes.
+ */
+const hintChannel = secret => {
+	const raw = Buffer.isBuffer(secret) ? secret : Buffer.from(secret);
+	if (raw.length !== 32) throw new Error('Invalid secret length');
+	return sha256(Buffer.from(`${HINT_DOMAIN}/channel`, 'utf8'), raw).toString('base64url');
+};
+
+const hintUrl = (relay, secret) => `${relay.replace(/\/+$/, '')}/${hintChannel(secret)}`;
+
+const hintKey = secret => {
+	const raw = Buffer.isBuffer(secret) ? secret : Buffer.from(secret);
+	if (raw.length !== 32) throw new Error('Invalid secret length');
+	return Buffer.from(crypto.hkdfSync('sha256', raw, Buffer.alloc(0), HINT_KEY_INFO, 32));
+};
+
+const hintPlaintext = passkeyReady => Buffer.from([HINT_VERSION, passkeyReady ? 0x01 : 0x00]);
+
+const sealHint = ({ secret, passkeyReady, gcmNonce = crypto.randomBytes(12) }) => {
+	if (typeof passkeyReady !== 'boolean') throw new Error('passkeyReady must be boolean');
+	const raw = Buffer.isBuffer(secret) ? secret : Buffer.from(secret);
+	if (raw.length !== 32) throw new Error('Invalid secret length');
+	const nonce = Buffer.from(gcmNonce);
+	if (nonce.length !== 12) throw new Error('Invalid GCM nonce length');
+	const cipher = crypto.createCipheriv('aes-256-gcm', hintKey(raw), nonce);
+	cipher.setAAD(HINT_AAD);
+	const ct = Buffer.concat([cipher.update(hintPlaintext(passkeyReady)), cipher.final()]);
+	const body = Buffer.concat([Buffer.from([HINT_VERSION]), nonce, ct, cipher.getAuthTag()]);
+	if (body.length !== HINT_BODY_LENGTH) throw new Error('Unexpected hint body length');
+	return body;
+};
+
+const openHint = ({ secret, body }) => {
+	const raw = Buffer.isBuffer(secret) ? secret : Buffer.from(secret);
+	if (raw.length !== 32) throw new Error('Invalid secret length');
+	const buf = Buffer.from(body);
+	if (buf.length !== HINT_BODY_LENGTH || buf[0] !== HINT_VERSION) {
+		throw new Error('Invalid hint framing');
+	}
+	const nonce = buf.subarray(1, 13);
+	const ct = buf.subarray(13, 15);
+	const tag = buf.subarray(15, 31);
+	const decipher = crypto.createDecipheriv('aes-256-gcm', hintKey(raw), nonce);
+	decipher.setAAD(HINT_AAD);
+	decipher.setAuthTag(tag);
+	const pt = Buffer.concat([decipher.update(ct), decipher.final()]);
+	if (pt.length !== 2 || pt[0] !== HINT_VERSION || (pt[1] !== 0x00 && pt[1] !== 0x01)) {
+		throw new Error('Invalid hint payload');
+	}
+	return pt[1] === 0x01;
+};
+
 module.exports = {
 	MAILBOX_DOMAIN,
 	REPORT_DOMAIN,
 	REPORT_VERSION,
 	REPORT_HPKE_INFO,
 	REPORT_AAD_PREFIX,
+	HINT_DOMAIN,
+	HINT_VERSION,
+	HINT_KEY_INFO,
+	HINT_AAD,
+	HINT_BODY_LENGTH,
 	encodeEnvelope,
 	prfSalt,
 	mailboxKey,
@@ -202,4 +267,10 @@ module.exports = {
 	reportPlaintext,
 	sealReport,
 	openReport,
+	hintChannel,
+	hintUrl,
+	hintKey,
+	hintPlaintext,
+	sealHint,
+	openHint,
 };

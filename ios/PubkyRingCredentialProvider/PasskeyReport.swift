@@ -82,6 +82,12 @@ enum PasskeyReport {
     else { return nil }
     do {
       let recipientKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: epkBytes)
+      // RFC 7748 §6.1: CryptoKit/swift-crypto HPKE does not reject low-order X25519 points
+      // whose DH output is all zeros. Every clamped scalar is divisible by the cofactor 8,
+      // so probing with any ephemeral key rejects every low-order point before sealing.
+      let probe = try Curve25519.KeyAgreement.PrivateKey()
+        .sharedSecretFromKeyAgreement(with: recipientKey)
+      guard probe.withUnsafeBytes({ $0.reduce(UInt8(0), |) }) != 0 else { return nil }
       var sender = try HPKE.Sender(
         recipientKey: recipientKey, ciphersuite: ciphersuite, info: hpkeInfo)
       let ct = try sender.seal(pt, authenticating: aad(nonce: nonce, rpId: rpId))

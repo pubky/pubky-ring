@@ -301,6 +301,11 @@ RCT_EXPORT_METHOD(cancelRequest:(NSString *)requestId
   resolve(@NO);
 }
 
+// Android-only: on iOS, passkey consent and refusal reporting run natively inside
+// PubkyRingCredentialProvider (`PasskeyReport.swift` using CryptoKit HPKE), and the
+// React Native `PubkyPasskeyConsent` surface is never mounted. Keep the 4-argument
+// bridge method exported for JS/native arity parity (H028) and fail closed so a stray
+// caller can never fall back to sending a plaintext report.
 RCT_EXPORT_METHOD(sealRefusalReport:(NSString *)epkBase64Url
                   nonceBase64Url:(NSString *)nonceBase64Url
                   rpId:(NSString *)rpId
@@ -308,18 +313,21 @@ RCT_EXPORT_METHOD(sealRefusalReport:(NSString *)epkBase64Url
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  if (![epkBase64Url isKindOfClass:[NSString class]] ||
-      ![nonceBase64Url isKindOfClass:[NSString class]] ||
-      ![rpId isKindOfClass:[NSString class]] ||
-      ![reason isKindOfClass:[NSString class]]) {
+  resolve([NSNull null]);
+}
+
+RCT_EXPORT_METHOD(sealPasskeyReadyHint:(NSString *)secretBase64Url
+                  passkeyReady:(BOOL)passkeyReady
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (![secretBase64Url isKindOfClass:[NSString class]]) {
     resolve([NSNull null]);
     return;
   }
-  NSString *sealed = [PubkyReportCryptoBridge sealRefusalReportWithEpkBase64Url:epkBase64Url
-                                                                 nonceBase64Url:nonceBase64Url
-                                                                           rpId:rpId
-                                                                         reason:reason];
-  // Fail closed: callers never fall back to sending plaintext reports.
+  NSString *sealed = [PubkyReportCryptoBridge sealPasskeyReadyHintWithSecretBase64Url:secretBase64Url
+                                                                         passkeyReady:passkeyReady];
+  // Fail closed: callers never fall back to sending plaintext hints.
   resolve(sealed.length > 0 ? sealed : [NSNull null]);
 }
 

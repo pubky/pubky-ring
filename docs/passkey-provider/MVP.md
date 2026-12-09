@@ -302,7 +302,7 @@ The companion `pubky-app` branch lives at [pubky/pubky-app#3311](https://github.
    - The first nine are pubky-app's staging values from `.env.example`. The server refuses to start without all of them.
    - `PUBKY_RUNTIME_AUTH_CLIENT_ID` is essential. pubky-app saves only grants issued to its own client ID, and Ring accepts only a `cid` equal to the host. If they differ, the page does not offer the passkey and keeps the deep link. `/passkey-spike` reports this as `clientIdMatchesHost: false`.
 4. **Deploy and check:**
-   - `https://<host>/.well-known/pubky-auth.json` returns `{"mailboxRelay":"https://httprelay.staging.pubky.app/inbox"}`;
+   - `https://<host>/.well-known/pubky-auth.json` returns HTTP `200` (`application/json`, publicly reachable without auth or redirects) with `{"mailboxRelay":"https://httprelay.staging.pubky.app/inbox"}` — see [WELL_KNOWN.md](WELL_KNOWN.md) for the schema, fallback, and failure rules;
    - `https://<host>/passkey-spike` loads.
 5. **Tell Ring about the host (iOS only).** Add the host to `PASSKEY_KNOWN_RP_IDS` in Ring's `src/passkey/config.ts` and rebuild. Android needs nothing.
 

@@ -1,6 +1,6 @@
 # Input formats
 
-This is an integration reference for Ring's links, QR scanner, and clipboard input. For installation and ordinary use, see the [README](../README.md).
+This is an integration reference for Ring's links, QR scanner, and clipboard input. For installation and ordinary use, see the [README](../README.md). For iOS passkey sign-in mailbox relay discovery (`/.well-known/pubky-auth.json`), see the [passkey well-known guide](passkey-provider/WELL_KNOWN.md).
 
 Both platforms register the `pubkyring://` and `pubkyauth://` URL schemes. Parsing is handled by [inputParser.ts](../src/utils/inputParser.ts), using the native Pubky SDK's `parseDeepLink` for authentication links. [Parser tests](../__tests__/inputParser.test.ts) cover compatibility cases.
 

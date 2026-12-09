@@ -40,4 +40,4 @@ A key backup protects your identity; it does not back up the data stored by your
 
 ## Contributing
 
-For building or contributing to Ring, see the [development guide](docs/development.md). App integrations are covered in [input formats](docs/input-formats.md); authentication behavior, release verification, and device test coverage are documented in the [security guide](docs/security.md).
+For building or contributing to Ring, see the [development guide](docs/development.md). App integrations are covered in [input formats](docs/input-formats.md) and the [iOS passkey relay discovery guide](docs/passkey-provider/WELL_KNOWN.md); authentication behavior, release verification, and device test coverage are documented in the [security guide](docs/security.md).

@@ -45,19 +45,15 @@ env:
     element: 'Pubky Ring'
     direction: DOWN
     timeout: 15000
-- tapOn: 'Pubky Ring'
+- tapOn:
+    id: '.*[Ss]witch.*'
+    rightOf: 'Pubky Ring'
 - waitForAnimationToEnd
 - runFlow:
     when:
-      visible: 'Turn on'
+      visible: '^(Turn on|OK|Use|Allow)$'
     commands:
-      - tapOn: 'Turn on'
-      - waitForAnimationToEnd
-- runFlow:
-    when:
-      visible: '^OK$'
-    commands:
-      - tapOn: '^OK$'
+      - tapOn: '^(Turn on|OK|Use|Allow)$'
       - waitForAnimationToEnd
 - back
 - extendedWaitUntil:

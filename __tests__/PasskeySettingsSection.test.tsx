@@ -119,9 +119,10 @@ describe('PasskeySettingsSection', () => {
 		});
 
 		await waitFor(() => {
-			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
+			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
 		});
-		expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
+		expect(screen.queryByText('passkey.settings.disabled')).toBeNull();
+		expect(screen.queryByText('passkey.settings.enabled')).toBeNull();
 		expect(screen.getByTestId('PasskeySettingsLockIcon')).toBeTruthy();
 
 		await pressSettingsButton();
@@ -187,7 +188,7 @@ describe('PasskeySettingsSection', () => {
 			} else {
 				expect(warnSpy).not.toHaveBeenCalled();
 			}
-			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
+			expect(screen.queryByText('passkey.settings.enabled')).toBeNull();
 			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
 		},
 	);
@@ -222,8 +223,9 @@ describe('PasskeySettingsSection', () => {
 		});
 
 		await waitFor(() => {
-			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
+			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
 		});
+		expect(screen.queryByText('passkey.settings.enabled')).toBeNull();
 
 		await act(async () => {
 			emitAppState('background');
@@ -268,9 +270,9 @@ describe('PasskeySettingsSection', () => {
 		});
 
 		await waitFor(() => {
-			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
+			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
 		});
-		expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
+		expect(screen.queryByText('passkey.settings.enabled')).toBeNull();
 		expect(screen.getByTestId('PasskeySettingsLockIcon')).toBeTruthy();
 		expect(screen.queryByText('passkey.settings.iosPrfMissing')).toBeNull();
 

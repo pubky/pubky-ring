@@ -56,7 +56,7 @@ const PasskeySettingsSection = (): ReactElement | null => {
 		status.enabled === true
 			? t('passkey.settings.enabled')
 			: status.enabled === false
-				? t('passkey.settings.disabled')
+				? null
 				: t(Platform.OS === 'android' ? 'passkey.settings.androidHint' : 'passkey.settings.iosHint');
 
 	const isEnabled = status.enabled === true;
@@ -66,7 +66,7 @@ const PasskeySettingsSection = (): ReactElement | null => {
 			<View style={styles.textSection}>
 				<TextXsM>{t('passkey.settings.title')}</TextXsM>
 				<TextBaseM style={styles.description}>{t('passkey.settings.description')}</TextBaseM>
-				<TextSmM style={styles.description}>{statusText}</TextSmM>
+				{statusText !== null && <TextSmM style={styles.description}>{statusText}</TextSmM>}
 				{Platform.OS === 'ios' && !status.prfSupported && (
 					<TextSmM style={styles.description}>{t('passkey.settings.iosPrfMissing')}</TextSmM>
 				)}

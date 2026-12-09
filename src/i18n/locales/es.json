@@ -568,7 +568,6 @@
 			"title": "INICIO DE SESIÓN CON PASSKEY",
 			"description": "Inicia sesión en sitios web y servicios de Pubky directamente desde tu navegador usando Pubky Ring como tu proveedor de passkeys.",
 			"enabled": "Pubky Ring está activado como proveedor de passkeys.",
-			"disabled": "Pubky Ring está desactivado como proveedor de passkeys.",
 			"androidHint": "Elige Pubky Ring en Contraseñas, llaves de acceso y cuentas.",
 			"iosHint": "Activa Pubky Ring en Autorrelleno y contraseñas.",
 			"iosPrfMissing": "El inicio de sesión con passkey funciona mejor en iOS 18 o posterior.",

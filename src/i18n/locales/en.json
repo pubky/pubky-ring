@@ -567,7 +567,6 @@
 			"title": "PASSKEY SIGN-IN",
 			"description": "Sign in to Pubky websites and services directly from your browser by using Pubky Ring as your passkey provider.",
 			"enabled": "Pubky Ring is turned on as a passkey provider.",
-			"disabled": "Pubky Ring is turned off as a passkey provider.",
 			"androidHint": "Choose Pubky Ring under Passwords, passkeys & accounts.",
 			"iosHint": "Turn on Pubky Ring under AutoFill & Passwords.",
 			"iosPrfMissing": "Passkey sign-in on websites works best on iOS 18 or later.",

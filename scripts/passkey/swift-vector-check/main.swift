@@ -1,4 +1,5 @@
 import Crypto
+import Dispatch
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -199,6 +200,171 @@ check("well-known parser rejects disallowed relay (H012/H049)", PasskeyMailbox.p
 let oversizeWellKnown = Data(("{\"mailboxRelay\":\"https://httprelay.staging.pubky.app/inbox\",\"pad\":\"" + String(repeating: "x", count: PasskeyMailbox.maxWellKnownBodyBytes) + "\"}").utf8)
 check("well-known parser rejects oversize JSON before parsing (H012)", oversizeWellKnown.count > PasskeyMailbox.maxWellKnownBodyBytes && PasskeyMailbox.parseWellKnownRelay(data: oversizeWellKnown) == nil)
 
+// Well-known relay discovery hardening: only 404 falls back to defaultRelay; every other failure refuses fast.
+final class SyncBox<T>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var value: T?
+  func set(_ newValue: T) {
+    lock.lock()
+    value = newValue
+    lock.unlock()
+  }
+  func get() -> T {
+    lock.lock()
+    defer { lock.unlock() }
+    return value!
+  }
+}
+
+func resolveWellKnownSync(
+  rpId: String,
+  _ respond: @escaping @Sendable (URLRequest) throws -> PasskeyMailbox.WellKnownResponse
+) -> Result<PasskeyMailbox.RelayResolution, PasskeyMailbox.RelayDiscoveryError> {
+  let box = SyncBox<Result<PasskeyMailbox.RelayResolution, PasskeyMailbox.RelayDiscoveryError>>()
+  let semaphore = DispatchSemaphore(value: 0)
+  Task {
+    let result = await PasskeyMailbox.resolveRelay(for: rpId) { request in
+      try respond(request)
+    }
+    box.set(result)
+    semaphore.signal()
+  }
+  semaphore.wait()
+  return box.get()
+}
+
+check("well-known URL builds canonical https path", PasskeyMailbox.wellKnownURL(for: "Staging.Pubky.App.")?.absoluteString == "https://staging.pubky.app/.well-known/pubky-auth.json")
+check("well-known URL rejects injected path or credentials", PasskeyMailbox.wellKnownURL(for: "staging.pubky.app/evil") == nil && PasskeyMailbox.wellKnownURL(for: "user@staging.pubky.app") == nil)
+
+let wk404 = resolveWellKnownSync(rpId: "example.com") { _ in
+  PasskeyMailbox.WellKnownResponse(statusCode: 404, contentType: "text/html", data: Data())
+}
+check("well-known 404 falls back to default relay with fallback flag", wk404 == .success(.defaultFallback(PasskeyMailbox.defaultRelay)) && (try? wk404.get().usedDefaultFallback) == true)
+check("default relay host is httprelay.pubky.app", PasskeyMailbox.defaultRelayHost == "httprelay.pubky.app")
+
+let wk401 = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(statusCode: 401, contentType: "text/html", data: Data())
+}
+check("well-known 401 refuses immediately as authRequired", wk401 == .failure(.authRequired(statusCode: 401)))
+
+let wk403 = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(statusCode: 403, contentType: "text/html", data: Data())
+}
+check("well-known 403 refuses immediately as authRequired", wk403 == .failure(.authRequired(statusCode: 403)))
+
+let wk500 = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(statusCode: 500, contentType: "text/plain", data: Data())
+}
+check("well-known 500 refuses immediately as httpStatus(500)", wk500 == .failure(.httpStatus(500)))
+
+let wk302 = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(statusCode: 302, contentType: "text/html", data: Data())
+}
+check("well-known 302 redirect refuses immediately as httpStatus(302)", wk302 == .failure(.httpStatus(302)))
+
+let wk429 = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(statusCode: 429, contentType: "text/plain", data: Data())
+}
+check("well-known 429 refuses immediately as httpStatus(429)", wk429 == .failure(.httpStatus(429)))
+
+let wkTimeout = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  throw URLError(.timedOut)
+}
+check("well-known timeout refuses immediately as timeout", wkTimeout == .failure(.timeout))
+
+let wkNetworkError = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  throw URLError(.cannotConnectToHost)
+}
+check("well-known transport error refuses immediately as networkError", wkNetworkError == .failure(.networkError))
+
+let wkHtml200 = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(
+    statusCode: 200,
+    contentType: "text/html; charset=utf-8",
+    data: Data("<!DOCTYPE html><html><body>Sign in</body></html>".utf8))
+}
+check("well-known HTML 200 refuses immediately as invalidJSON", wkHtml200 == .failure(.invalidJSON))
+
+let wkHtmlHeaderWithJson = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(
+    statusCode: 200,
+    contentType: "text/html",
+    data: Data("{\"mailboxRelay\":\"https://httprelay.staging.pubky.app/inbox\"}".utf8))
+}
+check("well-known text/html Content-Type refuses even if body is JSON", wkHtmlHeaderWithJson == .failure(.invalidJSON))
+
+let wkOversize = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(statusCode: 200, contentType: "application/json", data: oversizeWellKnown)
+}
+check("well-known oversize 200 refuses immediately as responseTooLarge", wkOversize == .failure(.responseTooLarge))
+
+let wkStreamOversize = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  throw PasskeyMailbox.Failure.responseTooLarge
+}
+check("well-known streamed oversize refuses immediately as responseTooLarge", wkStreamOversize == .failure(.responseTooLarge))
+
+let wkValid = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(
+    statusCode: 200,
+    contentType: "application/json; charset=utf-8",
+    data: Data("{\"mailboxRelay\":\"https://httprelay.staging.pubky.app/inbox\"}".utf8))
+}
+check("well-known valid JSON returns configured named relay without fallback flag", wkValid == .success(.configured("https://httprelay.staging.pubky.app/inbox")) && (try? wkValid.get().usedDefaultFallback) == false)
+
+let wkMissingField = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(statusCode: 200, contentType: "application/json", data: Data("{}".utf8))
+}
+check("well-known JSON missing mailboxRelay refuses as missingRelay", wkMissingField == .failure(.missingRelay))
+
+let wkEmptyField = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(statusCode: 200, contentType: "application/json", data: Data("{\"mailboxRelay\":\"\"}".utf8))
+}
+check("well-known JSON with empty mailboxRelay refuses as missingRelay", wkEmptyField == .failure(.missingRelay))
+
+let wkDisallowedHttp = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(
+    statusCode: 200,
+    contentType: "application/json",
+    data: Data("{\"mailboxRelay\":\"http://httprelay.staging.pubky.app/inbox\"}".utf8))
+}
+check("well-known http:// relay refuses as disallowedRelay", wkDisallowedHttp == .failure(.disallowedRelay))
+
+let wkDisallowedLoopback = resolveWellKnownSync(rpId: "staging.pubky.app") { _ in
+  PasskeyMailbox.WellKnownResponse(
+    statusCode: 200,
+    contentType: "application/json",
+    data: Data("{\"mailboxRelay\":\"https://127.0.0.1/inbox\"}".utf8))
+}
+check("well-known loopback relay refuses as disallowedRelay", wkDisallowedLoopback == .failure(.disallowedRelay))
+
+// Delegate checks for well-known mode: refuse redirects and short-circuit large 404/401 bodies.
+let wkDelegateSession = URLSession(configuration: .ephemeral)
+let wkDelegateUrl = URL(string: "https://staging.pubky.app/.well-known/pubky-auth.json")!
+let wkDelegateTask = wkDelegateSession.dataTask(with: wkDelegateUrl)
+let wkNoRedirectDelegate = PasskeyMailbox.BoundedDataDelegate(
+  maxBytes: PasskeyMailbox.maxWellKnownBodyBytes, requireStatus200: false, allowRedirects: false)
+let wkRedirectResp = HTTPURLResponse(
+  url: wkDelegateUrl, statusCode: 302, httpVersion: "HTTP/1.1",
+  headerFields: ["Location": "https://staging.pubky.app/login"])!
+var wkRedirectFollow: URLRequest? = URLRequest(url: URL(string: "https://staging.pubky.app/login")!)
+wkNoRedirectDelegate.urlSession(
+  wkDelegateSession, task: wkDelegateTask, willPerformHTTPRedirection: wkRedirectResp,
+  newRequest: wkRedirectFollow!
+) { wkRedirectFollow = $0 }
+check("well-known delegate blocks HTTP redirect and records 302", wkRedirectFollow == nil && wkNoRedirectDelegate.recordedStatusCode == 302 && wkNoRedirectDelegate.recordedFailure == nil)
+
+let wkLarge404Delegate = PasskeyMailbox.BoundedDataDelegate(
+  maxBytes: PasskeyMailbox.maxWellKnownBodyBytes, requireStatus200: false, allowRedirects: false)
+let wkLarge404Resp = HTTPURLResponse(
+  url: wkDelegateUrl, statusCode: 404, httpVersion: "HTTP/1.1",
+  headerFields: ["Content-Length": "50000", "Content-Type": "text/html"])!
+var wkLarge404Disp: URLSession.ResponseDisposition = .allow
+wkLarge404Delegate.urlSession(wkDelegateSession, dataTask: wkDelegateTask, didReceive: wkLarge404Resp) {
+  wkLarge404Disp = $0
+}
+check("well-known delegate short-circuits large 404 body without responseTooLarge", wkLarge404Disp == .cancel && wkLarge404Delegate.recordedStatusCode == 404 && wkLarge404Delegate.recordedFailure == nil)
+wkDelegateSession.invalidateAndCancel()
+
 let cred = vectors["credentialId"] as! [String: Any]
 let report = vectors["report"] as! [String: Any]
 let reportNonce = unhex(report["nonceHex"] as! String)
@@ -377,6 +543,12 @@ for key in ["title", "message", "swipeToConfirm"] {
 for key in ["rememberSite", "rememberSiteHint"] {
   check("iOS \(key) in en and es", en.t("passkey.\(key)") != "passkey.\(key)" && es.t("passkey.\(key)") != en.t("passkey.\(key)"))
 }
+for key in ["defaultRelayNotice", "authRequired", "httpError", "timeout", "networkError", "responseTooLarge", "invalidJson", "missingRelay", "disallowedRelay"] {
+  check("iOS mailbox \(key) in en and es", en.t("passkey.mailbox.\(key)") != "passkey.mailbox.\(key)" && es.t("passkey.mailbox.\(key)") != en.t("passkey.mailbox.\(key)"))
+}
+check("default relay notice names httprelay.pubky.app", PasskeyMailbox.defaultRelayNotice(t: en.t) == "Using Ring's default relay (httprelay.pubky.app).")
+check("authRequired toast mentions /.well-known/pubky-auth.json", PasskeyMailbox.RelayDiscoveryError.authRequired(statusCode: 401).toastMessage(t: en.t).contains("/.well-known/pubky-auth.json"))
+check("httpStatus toast interpolates status code", PasskeyMailbox.RelayDiscoveryError.httpStatus(500).toastMessage(t: en.t) == "Site relay config returned HTTP 500.")
 
 func summary(_ table: RingStringTable, _ caps: [AuthCapability], authorised: Bool = false) -> (text: String, bold: [String]) {
   let runs = AuthSummaryText.runs(capabilities: caps, authorised: authorised, t: table.t)

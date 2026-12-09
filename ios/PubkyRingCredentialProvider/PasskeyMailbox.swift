@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if canImport(os)
+import os
+#endif
 
 /// iOS route for getting the envelope to Ring (PLAN.md section 4.5). The page encrypts E under a
 /// key derived from its PRF input and posts it to the relay before calling navigator.credentials.get().
@@ -17,7 +20,109 @@ enum PasskeyMailbox {
   /// Cap on mailbox `DELETE` response bodies (ignored, never parsed).
   static let maxDeleteBodyBytes = 1024
 
+  #if canImport(os)
+  @available(iOS 14.0, macOS 11.0, *)
+  private static let logger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "app.pubkyring.CredentialProvider",
+    category: "mailbox")
+  #endif
+
   enum Failure: Error, Equatable { case notFound, invalid, responseTooLarge }
+
+  struct WellKnownResponse: Equatable, Sendable {
+    let statusCode: Int
+    let contentType: String?
+    let data: Data
+  }
+
+  enum RelayResolution: Equatable, Sendable {
+    /// Site published a valid `/.well-known/pubky-auth.json` naming this relay.
+    case configured(String)
+    /// Site returned HTTP 404; falling back to `PasskeyMailbox.defaultRelay`.
+    case defaultFallback(String)
+
+    var relay: String {
+      switch self {
+      case .configured(let relay), .defaultFallback(let relay):
+        return relay
+      }
+    }
+
+    var usedDefaultFallback: Bool {
+      if case .defaultFallback = self { return true }
+      return false
+    }
+  }
+
+  enum RelayDiscoveryError: Error, Equatable, Sendable {
+    case authRequired(statusCode: Int)
+    case httpStatus(Int)
+    case timeout
+    case networkError
+    case responseTooLarge
+    case invalidJSON
+    case missingRelay
+    case disallowedRelay
+
+    var reasonCode: String {
+      switch self {
+      case .authRequired: return "relay_config_auth_required"
+      case .httpStatus: return "relay_config_http_error"
+      case .timeout: return "relay_config_timeout"
+      case .networkError: return "relay_config_network_error"
+      case .responseTooLarge: return "relay_config_too_large"
+      case .invalidJSON: return "relay_config_invalid_json"
+      case .missingRelay: return "relay_config_missing_relay"
+      case .disallowedRelay: return "relay_config_disallowed_relay"
+      }
+    }
+
+    var logOutcome: String {
+      switch self {
+      case .authRequired(let status): return "http_\(status)_auth_required"
+      case .httpStatus(let status): return "http_\(status)"
+      case .timeout: return "timeout"
+      case .networkError: return "network_error"
+      case .responseTooLarge: return "response_too_large"
+      case .invalidJSON: return "invalid_json"
+      case .missingRelay: return "missing_relay"
+      case .disallowedRelay: return "disallowed_relay"
+      }
+    }
+
+    func toastMessage(t: (String, [String: String]) -> String = RingStrings.t) -> String {
+      switch self {
+      case .authRequired:
+        return t("passkey.mailbox.authRequired", [:])
+      case .httpStatus(let status):
+        return t("passkey.mailbox.httpError", ["status": String(status)])
+      case .timeout:
+        return t("passkey.mailbox.timeout", [:])
+      case .networkError:
+        return t("passkey.mailbox.networkError", [:])
+      case .responseTooLarge:
+        return t("passkey.mailbox.responseTooLarge", [:])
+      case .invalidJSON:
+        return t("passkey.mailbox.invalidJson", [:])
+      case .missingRelay:
+        return t("passkey.mailbox.missingRelay", [:])
+      case .disallowedRelay:
+        return t("passkey.mailbox.disallowedRelay", [:])
+      }
+    }
+  }
+
+  static var defaultRelayHost: String {
+    relayHost(for: defaultRelay)
+  }
+
+  static func relayHost(for relay: String) -> String {
+    URLComponents(string: relay)?.host ?? ""
+  }
+
+  static func defaultRelayNotice(t: (String, [String: String]) -> String = RingStrings.t) -> String {
+    t("passkey.mailbox.defaultRelayNotice", ["host": defaultRelayHost])
+  }
 
   /// Incrementally accumulates streamed response chunks up to `maxBytes` without allocating
   /// past the cap.
@@ -49,15 +154,20 @@ enum PasskeyMailbox {
   final class BoundedDataDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private let requireStatus200: Bool
+    private let allowRedirects: Bool
     private var accumulator: BoundedAccumulator
     private var failure: Error?
-    private var continuation: CheckedContinuation<Data, Error>?
+    private var statusCode: Int?
+    private var contentType: String?
+    private var shortCircuitNon200 = false
+    private var continuation: CheckedContinuation<WellKnownResponse, Error>?
     private var task: URLSessionDataTask?
     private var session: URLSession?
     private var cancelled = false
 
-    init(maxBytes: Int, requireStatus200: Bool) {
+    init(maxBytes: Int, requireStatus200: Bool, allowRedirects: Bool = true) {
       self.requireStatus200 = requireStatus200
+      self.allowRedirects = allowRedirects
       self.accumulator = BoundedAccumulator(maxBytes: maxBytes)
     }
 
@@ -67,13 +177,23 @@ enum PasskeyMailbox {
       return failure
     }
 
+    var recordedStatusCode: Int? {
+      lock.lock()
+      defer { lock.unlock() }
+      return statusCode
+    }
+
     var bufferedData: Data {
       lock.lock()
       defer { lock.unlock() }
       return accumulator.data
     }
 
-    func start(session: URLSession, task: URLSessionDataTask, continuation: CheckedContinuation<Data, Error>) {
+    func start(
+      session: URLSession,
+      task: URLSessionDataTask,
+      continuation: CheckedContinuation<WellKnownResponse, Error>
+    ) {
       lock.lock()
       if cancelled {
         lock.unlock()
@@ -98,13 +218,53 @@ enum PasskeyMailbox {
 
     func urlSession(
       _ session: URLSession,
+      task: URLSessionTask,
+      willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest,
+      completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+      if allowRedirects {
+        completionHandler(request)
+        return
+      }
+      lock.lock()
+      statusCode = response.statusCode
+      contentType = response.value(forHTTPHeaderField: "Content-Type")
+      if requireStatus200 {
+        failure = Failure.notFound
+      } else {
+        shortCircuitNon200 = true
+      }
+      lock.unlock()
+      completionHandler(nil)
+    }
+
+    func urlSession(
+      _ session: URLSession,
       dataTask: URLSessionDataTask,
       didReceive response: URLResponse,
       completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
-      if requireStatus200, (response as? HTTPURLResponse)?.statusCode != 200 {
+      guard let httpResponse = response as? HTTPURLResponse else {
         lock.lock()
-        failure = Failure.notFound
+        failure = requireStatus200 ? Failure.notFound : RelayDiscoveryError.networkError
+        lock.unlock()
+        completionHandler(.cancel)
+        return
+      }
+      let code = httpResponse.statusCode
+      let mime = httpResponse.value(forHTTPHeaderField: "Content-Type")
+      if code != 200 {
+        lock.lock()
+        statusCode = code
+        contentType = mime
+        if requireStatus200 {
+          failure = Failure.notFound
+        } else {
+          // Stop before reading non-200 bodies so large HTML 404/401/500 pages
+          // never trigger `responseTooLarge` or waste extension memory.
+          shortCircuitNon200 = true
+        }
         lock.unlock()
         completionHandler(.cancel)
         return
@@ -118,12 +278,16 @@ enum PasskeyMailbox {
         completionHandler(.cancel)
         return
       }
+      lock.lock()
+      statusCode = code
+      contentType = mime
+      lock.unlock()
       completionHandler(.allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
       lock.lock()
-      guard failure == nil else {
+      guard failure == nil, !shortCircuitNon200 else {
         lock.unlock()
         dataTask.cancel()
         return
@@ -143,6 +307,9 @@ enum PasskeyMailbox {
       let cont = continuation
       continuation = nil
       let recorded = failure
+      let shortCircuit = shortCircuitNon200
+      let code = statusCode
+      let mime = contentType
       let resultData = accumulator.data
       let activeSession = self.session
       self.session = nil
@@ -152,23 +319,29 @@ enum PasskeyMailbox {
       guard let cont else { return }
       if let recorded {
         cont.resume(throwing: recorded)
+      } else if shortCircuit, let code {
+        cont.resume(returning: WellKnownResponse(statusCode: code, contentType: mime, data: Data()))
       } else if let error {
         cont.resume(throwing: error)
       } else {
-        cont.resume(returning: resultData)
+        cont.resume(returning: WellKnownResponse(statusCode: code ?? 200, contentType: mime, data: resultData))
       }
     }
   }
 
-  static func boundedData(
-    for request: URLRequest, maxBytes: Int, requireStatus200: Bool = true
-  ) async throws -> Data {
+  static func boundedHTTPResponse(
+    for request: URLRequest,
+    maxBytes: Int,
+    requireStatus200: Bool = true,
+    allowRedirects: Bool = true
+  ) async throws -> WellKnownResponse {
     let config = URLSessionConfiguration.ephemeral
     config.httpShouldSetCookies = false
     config.httpCookieAcceptPolicy = .never
     config.urlCache = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
-    let delegate = BoundedDataDelegate(maxBytes: maxBytes, requireStatus200: requireStatus200)
+    let delegate = BoundedDataDelegate(
+      maxBytes: maxBytes, requireStatus200: requireStatus200, allowRedirects: allowRedirects)
     let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     let task = session.dataTask(with: request)
     return try await withTaskCancellationHandler {
@@ -178,6 +351,12 @@ enum PasskeyMailbox {
     } onCancel: {
       delegate.cancel()
     }
+  }
+
+  static func boundedData(
+    for request: URLRequest, maxBytes: Int, requireStatus200: Bool = true
+  ) async throws -> Data {
+    try await boundedHTTPResponse(for: request, maxBytes: maxBytes, requireStatus200: requireStatus200).data
   }
 
   /// s = SHA-256("WebAuthn PRF" || 0x00 || r), as the WebAuthn client computes it.
@@ -208,32 +387,163 @@ enum PasskeyMailbox {
     return try AES.GCM.open(box, using: key(salt: salt), authenticating: Data(rpId.utf8))
   }
 
-  static func parseWellKnownRelay(data: Data) -> String? {
-    guard data.count <= maxWellKnownBodyBytes,
-      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let relay = json["mailboxRelay"] as? String,
-      PasskeyPolicy.isAllowedRelayURL(relay)
+  static func wellKnownURL(for rpId: String) -> URL? {
+    let host = PasskeyPolicy.normalise(rpId)
+    guard !host.isEmpty,
+      !host.contains("/"),
+      !host.contains("?"),
+      !host.contains("#"),
+      !host.contains("@"),
+      !host.contains(":"),
+      let url = URL(string: "https://\(host)/.well-known/pubky-auth.json"),
+      url.scheme == "https",
+      url.host?.lowercased() == host,
+      url.path == "/.well-known/pubky-auth.json"
     else { return nil }
-    return relay
+    return url
   }
 
-  /// `https://{rpId}/.well-known/pubky-auth.json` names the site's mailbox relay; otherwise Ring's default.
-  static func relay(for rpId: String) async -> String {
-    guard let url = URL(string: "https://\(rpId)/.well-known/pubky-auth.json") else { return defaultRelay }
+  static func parseWellKnownRelayResult(
+    data: Data, contentType: String? = nil
+  ) -> Result<String, RelayDiscoveryError> {
+    if data.count > maxWellKnownBodyBytes {
+      return .failure(.responseTooLarge)
+    }
+    if let mediaType = contentType?.split(separator: ";", maxSplits: 1).first?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased(),
+      mediaType == "text/html" || mediaType == "application/xhtml+xml"
+    {
+      return .failure(.invalidJSON)
+    }
+    guard let object = try? JSONSerialization.jsonObject(with: data),
+      let json = object as? [String: Any]
+    else {
+      return .failure(.invalidJSON)
+    }
+    guard let relay = json["mailboxRelay"] as? String, !relay.isEmpty else {
+      return .failure(.missingRelay)
+    }
+    guard PasskeyPolicy.isAllowedRelayURL(relay) else {
+      return .failure(.disallowedRelay)
+    }
+    return .success(relay)
+  }
+
+  static func parseWellKnownRelay(data: Data) -> String? {
+    if case .success(let relay) = parseWellKnownRelayResult(data: data) {
+      return relay
+    }
+    return nil
+  }
+
+  static func evaluateWellKnownResponse(
+    _ result: Result<WellKnownResponse, Error>
+  ) -> Result<RelayResolution, RelayDiscoveryError> {
+    switch result {
+    case .failure(let error):
+      if let discoveryError = error as? RelayDiscoveryError {
+        return .failure(discoveryError)
+      }
+      if let mailboxFailure = error as? Failure, mailboxFailure == .responseTooLarge {
+        return .failure(.responseTooLarge)
+      }
+      if let urlError = error as? URLError, urlError.code == .timedOut {
+        return .failure(.timeout)
+      }
+      let nsError = error as NSError
+      if nsError.domain == URLError.errorDomain && nsError.code == URLError.timedOut.rawValue {
+        return .failure(.timeout)
+      }
+      return .failure(.networkError)
+    case .success(let response):
+      switch response.statusCode {
+      case 200:
+        return parseWellKnownRelayResult(data: response.data, contentType: response.contentType)
+          .map { .configured($0) }
+      case 404:
+        return .success(.defaultFallback(defaultRelay))
+      case 401, 403:
+        return .failure(.authRequired(statusCode: response.statusCode))
+      default:
+        return .failure(.httpStatus(response.statusCode))
+      }
+    }
+  }
+
+  /// Resolves `https://{rpId}/.well-known/pubky-auth.json`. Only HTTP 404 falls back to
+  /// `defaultRelay`; every other failure refuses immediately so misconfigured or auth-gated
+  /// sites fail fast instead of polling the wrong relay.
+  static func resolveRelay(
+    for rpId: String,
+    fetch: ((URLRequest) async throws -> WellKnownResponse)? = nil
+  ) async -> Result<RelayResolution, RelayDiscoveryError> {
+    let normalisedRpId = PasskeyPolicy.normalise(rpId)
+    guard let url = wellKnownURL(for: normalisedRpId) else {
+      logDiscoveryFailure(rpId: normalisedRpId, error: .networkError)
+      return .failure(.networkError)
+    }
     var request = URLRequest(url: url, timeoutInterval: 5)
     request.cachePolicy = .reloadIgnoringLocalCacheData
-    guard let data = try? await boundedData(for: request, maxBytes: maxWellKnownBodyBytes),
-      let relay = parseWellKnownRelay(data: data)
-    else { return defaultRelay }
-    return relay
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    let fetched: Result<WellKnownResponse, Error>
+    do {
+      let response: WellKnownResponse
+      if let fetch {
+        response = try await fetch(request)
+      } else {
+        response = try await boundedHTTPResponse(
+          for: request, maxBytes: maxWellKnownBodyBytes, requireStatus200: false, allowRedirects: false)
+      }
+      fetched = .success(response)
+    } catch {
+      fetched = .failure(error)
+    }
+    let resolution = evaluateWellKnownResponse(fetched)
+    switch resolution {
+    case .success(.configured(let relay)):
+      logDiscoverySuccess(rpId: normalisedRpId, statusCode: 200, outcome: "configured", relay: relay)
+    case .success(.defaultFallback(let relay)):
+      logDiscoverySuccess(rpId: normalisedRpId, statusCode: 404, outcome: "default_fallback", relay: relay)
+    case .failure(let error):
+      logDiscoveryFailure(rpId: normalisedRpId, error: error)
+    }
+    return resolution
   }
 
-  /// Fetches and decrypts E. Whether iOS hands providers the hashed salt or the page's raw PRF input
-  /// is unconfirmed, so both readings are tried.
-  static func fetchEnvelope(prfInput: Data, rpId: String) async throws -> Data {
-    let relay = await relay(for: rpId)
+  private static func logDiscoverySuccess(rpId: String, statusCode: Int, outcome: String, relay: String) {
+    #if canImport(os)
+    if #available(iOS 14.0, macOS 11.0, *) {
+      let host = relayHost(for: relay)
+      if outcome == "default_fallback" {
+        logger.notice(
+          "well-known discovery rpId=\(rpId, privacy: .public) status=\(statusCode, privacy: .public) outcome=\(outcome, privacy: .public) relayHost=\(host, privacy: .public)"
+        )
+      } else {
+        logger.info(
+          "well-known discovery rpId=\(rpId, privacy: .public) status=\(statusCode, privacy: .public) outcome=\(outcome, privacy: .public) relayHost=\(host, privacy: .public)"
+        )
+      }
+    }
+    #endif
+  }
+
+  private static func logDiscoveryFailure(rpId: String, error: RelayDiscoveryError) {
+    #if canImport(os)
+    if #available(iOS 14.0, macOS 11.0, *) {
+      let reason = error.logOutcome
+      logger.error(
+        "well-known discovery rpId=\(rpId, privacy: .public) outcome=refused reason=\(reason, privacy: .public)"
+      )
+    }
+    #endif
+  }
+
+  /// Fetches and decrypts E from a resolved mailbox relay. Whether iOS hands providers the hashed
+  /// salt or the page's raw PRF input is unconfirmed, so both readings are tried.
+  static func fetchEnvelope(prfInput: Data, rpId: String, relay: String) async throws -> Data {
     let salts = [prfInput, prfSalt(prfInput)]
-    return try await withThrowingTaskGroup(of: Data?.self) { group in
+    let envelope: Data? = try await withThrowingTaskGroup(of: Data?.self) { group in
       for salt in salts {
         group.addTask { try? await fetch(relay: relay, salt: salt, rpId: rpId) }
       }
@@ -243,8 +553,35 @@ enum PasskeyMailbox {
           return envelope
         }
       }
+      return nil
+    }
+    #if canImport(os)
+    let normalisedRpId = PasskeyPolicy.normalise(rpId)
+    let host = relayHost(for: relay)
+    #endif
+    guard let envelope else {
+      #if canImport(os)
+      if #available(iOS 14.0, macOS 11.0, *) {
+        logger.error(
+          "mailbox envelope fetch failed rpId=\(normalisedRpId, privacy: .public) relayHost=\(host, privacy: .public) reason=request_not_found"
+        )
+      }
+      #endif
       throw Failure.notFound
     }
+    #if canImport(os)
+    if #available(iOS 14.0, macOS 11.0, *) {
+      logger.info(
+        "mailbox envelope fetched rpId=\(normalisedRpId, privacy: .public) relayHost=\(host, privacy: .public)"
+      )
+    }
+    #endif
+    return envelope
+  }
+
+  static func fetchEnvelope(prfInput: Data, rpId: String) async throws -> Data {
+    let relay = try await resolveRelay(for: rpId).get().relay
+    return try await fetchEnvelope(prfInput: prfInput, rpId: rpId, relay: relay)
   }
 
   private static func fetch(relay: String, salt: Data, rpId: String) async throws -> Data {

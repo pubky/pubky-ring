@@ -558,6 +558,17 @@
 			"message": "¿Permitir que este sitio muestre tu identidad de Pubky Ring en la hoja de passkeys?",
 			"swipeToConfirm": "Desliza para añadir sitio"
 		},
+		"mailbox": {
+			"defaultRelayNotice": "Usando el relay predeterminado de Ring ({{host}}).",
+			"authRequired": "La configuración del relay del sitio (/.well-known/pubky-auth.json) requiere contraseña o está prohibida.",
+			"httpError": "La configuración del relay del sitio devolvió HTTP {{status}}.",
+			"timeout": "Se agotó el tiempo al cargar la configuración del relay del sitio.",
+			"networkError": "No se pudo acceder a la configuración del relay del sitio.",
+			"responseTooLarge": "La configuración del relay del sitio es demasiado grande.",
+			"invalidJson": "La configuración del relay del sitio no es JSON válido.",
+			"missingRelay": "A la configuración del relay del sitio le falta mailboxRelay.",
+			"disallowedRelay": "La configuración del relay del sitio indica un relay no permitido."
+		},
 		"prompt": {
 			"title": "Inicio de sesión con passkey",
 			"headline": "Activa el\ninicio con\npasskey.",

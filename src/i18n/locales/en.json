@@ -557,6 +557,17 @@
 			"message": "Allow this site to show your Pubky Ring identity in the passkey sheet?",
 			"swipeToConfirm": "Swipe to add site"
 		},
+		"mailbox": {
+			"defaultRelayNotice": "Using Ring's default relay ({{host}}).",
+			"authRequired": "Site relay config (/.well-known/pubky-auth.json) is password-protected or forbidden.",
+			"httpError": "Site relay config returned HTTP {{status}}.",
+			"timeout": "Timed out fetching site relay config.",
+			"networkError": "Could not reach site relay config.",
+			"responseTooLarge": "Site relay config is too large.",
+			"invalidJson": "Site relay config is not valid JSON.",
+			"missingRelay": "Site relay config is missing mailboxRelay.",
+			"disallowedRelay": "Site relay config names an unsupported relay."
+		},
 		"prompt": {
 			"title": "Passkey sign-in",
 			"headline": "Enable\nPasskey\nSign-in.",

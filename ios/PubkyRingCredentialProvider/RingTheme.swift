@@ -23,6 +23,7 @@ enum RingColour {
   static let input = Color(ringHex: 0x525252)
   static let secondary = Color(ringHex: 0x303034)
   static let blue = Color(ringHex: 0x0085FF)
+  static let danger = Color(ringHex: 0xE95164)
   static let pubkyApp = Color(ringHex: 0xC8FF00)
   /// AuthIdentity's pill.
   static let identity = Color(ringHex: 0x1C1C1C)

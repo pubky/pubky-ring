@@ -30,6 +30,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
   }
 
   private let model = PasskeyConsentModel()
+  private static let defaultRelayToastDuration: TimeInterval = 4.0
+  private static let refusalToastDuration: TimeInterval = 2.5
   private var pending: PendingRequest?
   private var pendingRegistration: PendingRegistration?
   private var listRequest: ListRequest?
@@ -132,6 +134,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       rpId: rpId, clientDataHash: requestParameters.clientDataHash,
       allowedCredentials: requestParameters.allowedCredentials, prfInput: prfInput)
     model.configureSitePreference(knownRpIds: nil)
+    model.banner = nil
     model.rpId = rpId
     let allowListEnvelope = requestParameters.allowedCredentials.first(where: PasskeyEnvelope.hasMagic)
     guard let snapshot = PasskeySnapshot.load(), !snapshot.identities.isEmpty else {
@@ -166,6 +169,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
   private func start(rpId: String, pubky: String, clientDataHash: Data, allowedCredentials: [Data], prfInput: Data?) {
     model.configureSitePreference(knownRpIds: nil)
+    model.banner = nil
     model.phase = .loading
     Task { @MainActor in
       // The envelope comes first so that every later refusal can be reported to the page.
@@ -173,8 +177,21 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       if let fromAllowList = allowedCredentials.first(where: PasskeyEnvelope.hasMagic) {
         envelopeBytes = fromAllowList
       } else if let prfInput {
+        let relay: String
+        switch await PasskeyMailbox.resolveRelay(for: rpId) {
+        case .success(.configured(let configuredRelay)):
+          relay = configuredRelay
+        case .success(.defaultFallback(let fallbackRelay)):
+          relay = fallbackRelay
+          showBanner(
+            PasskeyConsentModel.Banner(message: PasskeyMailbox.defaultRelayNotice(), tone: .info),
+            autoDismissAfter: Self.defaultRelayToastDuration)
+        case .failure(let discoveryError):
+          await refuseWithBanner(discoveryError.reasonCode, message: discoveryError.toastMessage())
+          return
+        }
         do {
-          envelopeBytes = try await PasskeyMailbox.fetchEnvelope(prfInput: prfInput, rpId: rpId)
+          envelopeBytes = try await PasskeyMailbox.fetchEnvelope(prfInput: prfInput, rpId: rpId, relay: relay)
         } catch {
           return refuse("request_not_found")
         }
@@ -363,6 +380,27 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
   }
 
+  @MainActor
+  private func showBanner(_ banner: PasskeyConsentModel.Banner, autoDismissAfter: TimeInterval? = nil) {
+    model.banner = banner
+    UIAccessibility.post(notification: .announcement, argument: banner.message)
+    guard let autoDismissAfter else { return }
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(autoDismissAfter * 1_000_000_000))
+      guard let self, self.model.banner == banner else { return }
+      self.model.banner = nil
+    }
+  }
+
+  @MainActor
+  private func refuseWithBanner(_ reason: String, message: String) async {
+    guard !isFinished else { return }
+    model.phase = .failed
+    showBanner(PasskeyConsentModel.Banner(message: message, tone: .error))
+    try? await Task.sleep(nanoseconds: UInt64(Self.refusalToastDuration * 1_000_000_000))
+    refuse(reason)
+  }
+
   // MARK: Registration (PLAN.md section 4.6)
 
   override func prepareInterface(forPasskeyRegistration registrationRequest: ASCredentialRequest) {
@@ -384,6 +422,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       rpId: rpId, pubky: pubky, userName: identity.userName,
       userHandle: identity.userHandle, clientDataHash: request.clientDataHash)
     model.configureSitePreference(knownRpIds: nil)
+    model.banner = nil
     model.rpId = rpId
     model.identity = ConsentIdentity(snapshotIdentity)
     model.phase = .registering

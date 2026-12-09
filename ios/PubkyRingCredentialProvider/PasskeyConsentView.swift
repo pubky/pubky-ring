@@ -11,8 +11,16 @@ final class PasskeyConsentModel: ObservableObject {
     /// Explicit user confirmation before registering a new rpId in the OS credential store.
     case registering
     case authorising
+    /// Relay discovery failed; the sheet briefly displays the error banner before dismissing.
+    case failed
     /// The extension was opened from Settings to finish setting it up.
     case info
+  }
+
+  struct Banner: Equatable {
+    enum Tone: Equatable { case info, error }
+    let message: String
+    let tone: Tone
   }
 
   @Published var phase: Phase = .loading {
@@ -20,6 +28,7 @@ final class PasskeyConsentModel: ObservableObject {
       if (phase == .consent || phase == .registering) && oldValue != phase { consentGeneration += 1 }
     }
   }
+  @Published var banner: Banner?
   /// Bumped whenever consent is shown again, which restarts the timer.
   @Published private(set) var consentGeneration = 0
   @Published var showDetails = false
@@ -103,6 +112,14 @@ struct PasskeyConsentView: View {
       content
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+          if let banner = model.banner {
+            RingToastBanner(banner: banner)
+              .padding(.horizontal, 16)
+              .transition(.move(edge: .top).combined(with: .opacity))
+          }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.banner)
     }
     .background {
       LinearGradient(colors: [RingColour.card, RingColour.background], startPoint: .top, endPoint: .bottom)
@@ -120,7 +137,7 @@ struct PasskeyConsentView: View {
     case .info: return t("passkey.setup.title", [:])
     case .choosing: return t("pubky.selectPubky", [:])
     case .registering: return t("passkey.register.title", [:])
-    case .loading, .consent, .authorising: return t("auth.authorize", [:])
+    case .loading, .consent, .authorising, .failed: return t("auth.authorize", [:])
     }
   }
 
@@ -161,6 +178,8 @@ struct PasskeyConsentView: View {
     switch model.phase {
     case .loading:
       ProgressView().tint(RingColour.foreground).frame(maxWidth: .infinity, maxHeight: .infinity)
+    case .failed:
+      Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
     case .info:
       messageLayout(t("passkey.setup.message", [:]), button: t("common.done", [:]))
     case .choosing:
@@ -406,5 +425,34 @@ struct PasskeyConsentView: View {
     default:
       onDeny()
     }
+  }
+}
+
+private struct RingToastBanner: View {
+  let banner: PasskeyConsentModel.Banner
+
+  private var accent: Color {
+    banner.tone == .error ? RingColour.danger : RingColour.blue
+  }
+
+  private var icon: RingIcon {
+    banner.tone == .error ? .shield : .globe
+  }
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 10) {
+      RingIconView(icon: icon, size: 16, colour: accent)
+        .padding(.top, 2)
+      RingLabel(banner.message, .smM, colour: RingColour.foreground)
+        .multilineTextAlignment(.leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
+    .background(RoundedRectangle(cornerRadius: 12).fill(RingColour.popover))
+    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(accent.opacity(0.65), lineWidth: 1))
+    .shadow(color: RingColour.popover.opacity(0.6), radius: 16, x: 0, y: 8)
+    .accessibilityElement(children: .combine)
   }
 }

@@ -559,7 +559,7 @@
 		},
 		"prompt": {
 			"title": "Passkey sign-in",
-			"headline": "Enable Passkey Sign-in.",
+			"headline": "Enable\nPasskey\nSign-in.",
 			"description": "Sign in to Pubky websites and services directly from your browser by using Pubky Ring as your passkey provider.",
 			"enable": "Enable"
 		},

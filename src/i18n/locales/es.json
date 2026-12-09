@@ -560,7 +560,7 @@
 		},
 		"prompt": {
 			"title": "Inicio de sesión con passkey",
-			"headline": "Activa el inicio de sesión con passkey.",
+			"headline": "Activa el\ninicio con\npasskey.",
 			"description": "Inicia sesión en sitios web y servicios de Pubky directamente desde tu navegador usando Pubky Ring como tu proveedor de passkeys.",
 			"enable": "Activar"
 		},

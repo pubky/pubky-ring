@@ -7,6 +7,8 @@ import { routeInputWithContext, showAuthPubkySelection } from '../src/utils/inpu
 import { getAutoAuthFromStore } from '../src/utils/store-helpers';
 import { enablePasskeyProvider } from '../src/passkey/native';
 import { markPasskeyEnablePromptSeen, waitForReturnFromSettings } from '../src/passkey/enablePrompt';
+import enLocale from '../src/i18n/locales/en.json';
+import esLocale from '../src/i18n/locales/es.json';
 
 const mockDispatch = jest.fn();
 
@@ -27,16 +29,22 @@ jest.mock('../src/components/Sheet.tsx', () => {
 			title,
 			titleTestID,
 			gradientType,
+			scrollable,
 			children,
 		}: {
 			title: string;
 			titleTestID?: string;
 			gradientType?: string;
+			scrollable?: boolean;
 			children: React.ReactNode;
 		}) =>
 			ReactMock.createElement(
 				View,
-				{ testID: 'MockSheet', accessibilityLabel: gradientType },
+				{
+					testID: 'MockSheet',
+					accessibilityLabel: gradientType,
+					accessibilityValue: { text: String(Boolean(scrollable)) },
+				},
 				ReactMock.createElement(Text, { testID: titleTestID }, title),
 				children,
 			),
@@ -148,17 +156,45 @@ describe('EnablePasskeySheet', () => {
 		(waitForReturnFromSettings as jest.Mock).mockResolvedValue(undefined);
 	});
 
-	it('renders the design copy, padlock artwork, brand sheet, and marks prompt seen on mount', () => {
+	it('renders the design copy, padlock artwork, non-scrollable brand sheet, and marks prompt seen on mount', () => {
 		renderSheet();
 
 		expect(markPasskeyEnablePromptSeen).toHaveBeenCalledTimes(1);
 		expect(screen.getByTestId('MockSheet').props.accessibilityLabel).toBe('brand');
+		expect(screen.getByTestId('MockSheet').props.accessibilityValue).toEqual({ text: 'false' });
 		expect(screen.getByTestId('EnablePasskeyTitle').props.children).toBe('passkey.prompt.title');
 		expect(screen.getByText('passkey.prompt.headline')).toBeTruthy();
 		expect(screen.getByText('passkey.prompt.description')).toBeTruthy();
 		expect(screen.getByTestId('EnablePasskeyPadlockImage')).toBeTruthy();
 		expect(screen.getByTestId('EnablePasskeyCancelButton').props.accessibilityHint).toBe('outline:large');
 		expect(screen.getByTestId('EnablePasskeyConfirmButton').props.accessibilityHint).toBe('secondary:large');
+	});
+
+	it('breaks the headline explicitly across three lines in both en and es locales', () => {
+		expect(enLocale.passkey.prompt.headline).toBe('Enable\nPasskey\nSign-in.');
+		expect(esLocale.passkey.prompt.headline.split('\n')).toHaveLength(3);
+	});
+
+	it('keeps the padlock at 200x200 on normal screens and scales down on small viewports', () => {
+		renderSheet();
+
+		fireEvent(screen.getByTestId('EnablePasskeyImageContainer'), 'layout', {
+			nativeEvent: { layout: { width: 327, height: 280 } },
+		});
+		expect(screen.getByTestId('EnablePasskeyPadlockFrame')).toHaveStyle({ width: 200, height: 200 });
+		expect(screen.getByTestId('EnablePasskeyPadlockImage')).toHaveStyle({
+			width: 238.08,
+			height: 238.08,
+		});
+
+		fireEvent(screen.getByTestId('EnablePasskeyImageContainer'), 'layout', {
+			nativeEvent: { layout: { width: 327, height: 120 } },
+		});
+		expect(screen.getByTestId('EnablePasskeyPadlockFrame')).toHaveStyle({ width: 120, height: 120 });
+		expect(screen.getByTestId('EnablePasskeyPadlockImage')).toHaveStyle({
+			width: 142.85,
+			height: 142.85,
+		});
 	});
 
 	it('continues the pending auth request when Cancel is tapped', async () => {

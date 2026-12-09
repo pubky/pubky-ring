@@ -1,5 +1,5 @@
 import React, { memo, ReactElement, useCallback, useEffect, useRef, useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, LayoutChangeEvent, StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
@@ -14,6 +14,9 @@ import { enablePasskeyProvider } from '../passkey/native.ts';
 import { markPasskeyEnablePromptSeen, waitForReturnFromSettings } from '../passkey/enablePrompt.ts';
 
 const padlockImage = require('../images/passkey-padlock.png');
+const PADLOCK_MAX_FRAME_SIZE = 200;
+// Matches Figma's -9.52% inset on all four sides inside the clipping frame (1 + 2 * 0.0952).
+const PADLOCK_IMAGE_SCALE = 1.1904;
 
 const EnablePasskeySheet = ({
 	navigation,
@@ -23,6 +26,7 @@ const EnablePasskeySheet = ({
 	const dispatch = useDispatch();
 	const { pendingAuth } = route.params;
 	const [enabling, setEnabling] = useState(false);
+	const [imageAreaSize, setImageAreaSize] = useState<number | null>(null);
 
 	const resolvedRef = useRef(false);
 	const enablingRef = useRef(false);
@@ -111,6 +115,18 @@ const EnablePasskeySheet = ({
 		await continuePendingAuth();
 	}, [continuePendingAuth]);
 
+	const handleImageAreaLayout = useCallback((event: LayoutChangeEvent): void => {
+		const { width, height } = event.nativeEvent.layout;
+		const nextSize = Math.floor(Math.min(width, height));
+		setImageAreaSize(prev => (prev === nextSize ? prev : nextSize));
+	}, []);
+
+	const frameSize =
+		imageAreaSize === null
+			? PADLOCK_MAX_FRAME_SIZE
+			: Math.min(PADLOCK_MAX_FRAME_SIZE, Math.max(0, imageAreaSize));
+	const imageSize = Math.round(frameSize * PADLOCK_IMAGE_SCALE * 100) / 100;
+
 	return (
 		<Sheet
 			id="enable-passkey"
@@ -118,19 +134,25 @@ const EnablePasskeySheet = ({
 			titleTestID="EnablePasskeyTitle"
 			gradientType="brand"
 			showBackButton={false}
-			scrollable
 		>
 			<View style={styles.body}>
 				<View style={styles.textBlock}>
-					<Text5Xl>{t('passkey.prompt.headline')}</Text5Xl>
+					<Text5Xl maxFontSizeMultiplier={1.25}>{t('passkey.prompt.headline')}</Text5Xl>
 					<TextBaseM>{t('passkey.prompt.description')}</TextBaseM>
 				</View>
 
-				<View style={styles.imageContainer}>
-					<View style={styles.imageFrame}>
+				<View
+					style={styles.imageContainer}
+					testID="EnablePasskeyImageContainer"
+					onLayout={handleImageAreaLayout}
+				>
+					<View
+						style={[styles.imageFrame, { width: frameSize, height: frameSize }]}
+						testID="EnablePasskeyPadlockFrame"
+					>
 						<Image
 							source={padlockImage}
-							style={styles.image}
+							style={{ width: imageSize, height: imageSize }}
 							resizeMode="cover"
 							testID="EnablePasskeyPadlockImage"
 						/>
@@ -170,22 +192,14 @@ const styles = StyleSheet.create({
 	},
 	imageContainer: {
 		flex: 1,
+		minHeight: 0,
 		alignItems: 'center',
 		justifyContent: 'center',
-		paddingTop: 16,
-		paddingBottom: 20,
 	},
 	imageFrame: {
-		width: 200,
-		height: 200,
 		overflow: 'hidden',
 		alignItems: 'center',
 		justifyContent: 'center',
-	},
-	image: {
-		// Matches Figma's -9.52% inset on all four sides inside the 200x200 clipping frame.
-		width: 238.08,
-		height: 238.08,
 	},
 	buttonRow: {
 		flexDirection: 'row',

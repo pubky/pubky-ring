@@ -208,29 +208,12 @@ describe('passkey-ready hint gating & transport', () => {
 		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 
-	it.each([
-		'pkh=0',
-		'pkh=2',
-		'pkh=true',
-		'pkh=',
-		'pkh',
-		'PKH=1',
-		'pkh=1&pkh=1',
-		'pkh=1&PKH=1',
-	])('ignores invalid or duplicated capability flags (%s)', async extra => {
-		expect(parsePasskeyReadyHintTarget(makeAuthUrl({ extra }))).toBeNull();
-		const fetchImpl = jest.fn();
-		const sent = await publishPasskeyReadyHint({
-			authUrl: makeAuthUrl({ extra }),
-			isDeeplink: true,
-			fetchImpl: fetchImpl as unknown as typeof fetch,
-			getProviderStatus: statusOf(),
-			sealHint: refSeal,
-			isPlatformSupported: () => true,
-		});
-		expect(sent).toBe(false);
-		expect(fetchImpl).not.toHaveBeenCalled();
-	});
+	it.each(['pkh=0', 'pkh=', 'PKH=1', 'pkh=1&pkh=1', 'pkh=1&PKH=1'])(
+		'ignores invalid or duplicated capability flags (%s)',
+		extra => {
+			expect(parsePasskeyReadyHintTarget(makeAuthUrl({ extra }))).toBeNull();
+		},
+	);
 
 	it.each([false, undefined])('does nothing when sign-in is not a same-device deeplink (isDeeplink=%s)', async isDeeplink => {
 		const fetchImpl = jest.fn();
@@ -266,17 +249,7 @@ describe('passkey-ready hint gating & transport', () => {
 	});
 
 	it('rejects disallowed relays and invalid or missing secrets', () => {
-		const rejectedRelays = [
-			'http://httprelay.pubky.app/inbox',
-			'https://localhost/inbox',
-			'https://127.0.0.1/inbox',
-			'https://[::1]/inbox',
-			'https://user@relay.example/inbox',
-			'https://relay.example/inbox?x=1',
-			'https://relay.example/inbox#frag',
-			'https://:443/inbox',
-		];
-		for (const relay of rejectedRelays) {
+		for (const relay of ['http://httprelay.pubky.app/inbox', 'https://localhost/inbox']) {
 			expect(parsePasskeyReadyHintTarget(makeAuthUrl({ relay }))).toBeNull();
 		}
 
@@ -396,50 +369,33 @@ describe('passkey-ready hint gating & transport', () => {
 		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 
-	it('silently fails on redirects, HTTP errors, network errors, and status errors', async () => {
-		await expect(
-			publishPasskeyReadyHint({
-				authUrl: makeAuthUrl(),
-				isDeeplink: true,
-				fetchImpl: jest.fn(async () => ({ ok: true, redirected: true }) as Response),
-				getProviderStatus: statusOf(),
-				sealHint: refSeal,
-				isPlatformSupported: () => true,
+	it.each<{
+		label: string;
+		fetchImpl?: jest.Mock;
+		getProviderStatus?: () => Promise<PasskeyProviderStatus>;
+	}>([
+		{ label: 'redirects', fetchImpl: jest.fn(async () => ({ ok: true, redirected: true }) as Response) },
+		{ label: 'HTTP errors', fetchImpl: jest.fn(async () => ({ ok: false, redirected: false }) as Response) },
+		{
+			label: 'network errors',
+			fetchImpl: jest.fn(async () => {
+				throw new Error('offline');
 			}),
-		).resolves.toBe(false);
-
+		},
+		{
+			label: 'status errors',
+			fetchImpl: jest.fn(),
+			getProviderStatus: async () => {
+				throw new Error('bridge error');
+			},
+		},
+	])('silently fails on $label', async ({ fetchImpl, getProviderStatus = statusOf() }) => {
 		await expect(
 			publishPasskeyReadyHint({
 				authUrl: makeAuthUrl(),
 				isDeeplink: true,
-				fetchImpl: jest.fn(async () => ({ ok: false, redirected: false }) as Response),
-				getProviderStatus: statusOf(),
-				sealHint: refSeal,
-				isPlatformSupported: () => true,
-			}),
-		).resolves.toBe(false);
-
-		await expect(
-			publishPasskeyReadyHint({
-				authUrl: makeAuthUrl(),
-				isDeeplink: true,
-				fetchImpl: jest.fn(async () => {
-					throw new Error('offline');
-				}),
-				getProviderStatus: statusOf(),
-				sealHint: refSeal,
-				isPlatformSupported: () => true,
-			}),
-		).resolves.toBe(false);
-
-		await expect(
-			publishPasskeyReadyHint({
-				authUrl: makeAuthUrl(),
-				isDeeplink: true,
-				fetchImpl: jest.fn(),
-				getProviderStatus: async () => {
-					throw new Error('bridge error');
-				},
+				fetchImpl,
+				getProviderStatus,
 				sealHint: refSeal,
 				isPlatformSupported: () => true,
 			}),

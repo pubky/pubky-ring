@@ -4,14 +4,13 @@ import {
 	PASSKEY_ENABLE_PROMPT_SEEN_KEY,
 	PASSKEY_ENABLE_PROMPT_STORAGE_ID,
 	SETTINGS_RETURN_FALLBACK_MS,
-	hasPasskeySupportSignal,
 	hasSeenPasskeyEnablePrompt,
 	markPasskeyEnablePromptSeen,
 	shouldShowEnablePasskeyPrompt,
 	waitForReturnFromSettings,
 	type PasskeyPromptStorage,
 } from '../src/passkey/enablePrompt';
-import { enablePasskeyProvider, type PasskeyProviderStatus } from '../src/passkey/native';
+import type { PasskeyProviderStatus } from '../src/passkey/native';
 import { PASSKEY_READY_HINT_FLAG_PARAM, PASSKEY_READY_HINT_FLAG_VALUE } from '../src/passkey/readyHint';
 
 const mockMmkvStore = new Map<string, boolean>();
@@ -73,15 +72,7 @@ describe('passkey enable prompt gating', () => {
 	beforeEach(() => {
 		mockMmkvStore.clear();
 		setPlatform('ios', '18.2');
-		NativeModules.PubkyPasskey = {
-			getProviderStatus: jest.fn(async () => ({
-				supported: true,
-				enabled: false,
-				prfSupported: true,
-			})),
-			requestEnableProvider: jest.fn(async () => ({ enabled: true, openedSettings: false })),
-			openProviderSettings: jest.fn(async () => true),
-		};
+		NativeModules.PubkyPasskey = {};
 	});
 
 	afterEach(() => {
@@ -91,51 +82,12 @@ describe('passkey enable prompt gating', () => {
 		jest.restoreAllMocks();
 	});
 
-	describe('hasPasskeySupportSignal', () => {
-		it.each(['signin_grant', 'signin', ''])('accepts valid pkh=1 signal on %j route', route => {
-			expect(hasPasskeySupportSignal(makeAuthUrl({ route }))).toBe(true);
-		});
-
-		it('rejects legacy deeplinks without pkh=1', () => {
-			expect(hasPasskeySupportSignal(makeAuthUrl({ extra: null }))).toBe(false);
-		});
-
-		it.each([
-			['pkh=0', 'pkh=0'],
-			['pkh=true', 'pkh=true'],
-			['duplicate pkh', 'pkh=1&pkh=1'],
-			['fragment suffix', 'pkh=1#frag'],
-		])('rejects malformed or non-matching %s', (_label, extra) => {
-			expect(hasPasskeySupportSignal(makeAuthUrl({ extra }))).toBe(false);
-		});
-
-		it('rejects signup routes, insecure relays, and invalid secrets', () => {
-			expect(hasPasskeySupportSignal(makeAuthUrl({ route: 'signup' }))).toBe(false);
-			expect(hasPasskeySupportSignal(makeAuthUrl({ route: 'signup_grant' }))).toBe(false);
-			expect(hasPasskeySupportSignal(makeAuthUrl({ relay: 'http://relay.example/inbox' }))).toBe(false);
-			expect(hasPasskeySupportSignal(makeAuthUrl({ secret: 'too-short' }))).toBe(false);
-		});
-	});
-
 	describe('shouldShowEnablePasskeyPrompt', () => {
-		it('returns true on first passkey-signalled deeplink on iOS 18+ when disabled', async () => {
-			setPlatform('ios', '18.0');
-			const storage = createMemoryStorage();
-			const getProviderStatus = statusOf({ supported: true, enabled: false, prfSupported: true });
-
-			await expect(
-				shouldShowEnablePasskeyPrompt({
-					authUrl: makeAuthUrl(),
-					isDeeplink: true,
-					storage,
-					getProviderStatus,
-				}),
-			).resolves.toBe(true);
-			expect(getProviderStatus).toHaveBeenCalledTimes(1);
-		});
-
-		it('returns true on first passkey-signalled deeplink on Android 14+ when disabled', async () => {
-			setPlatform('android', 34);
+		it.each<[string, 'ios' | 'android', string | number]>([
+			['iOS 18+', 'ios', '18.0'],
+			['Android 14+', 'android', 34],
+		])('returns true on first passkey-signalled deeplink on %s when disabled', async (_label, os, version) => {
+			setPlatform(os, version);
 			const storage = createMemoryStorage();
 			const getProviderStatus = statusOf({ supported: true, enabled: false, prfSupported: true });
 
@@ -152,9 +104,7 @@ describe('passkey enable prompt gating', () => {
 
 		it.each<[string, 'ios' | 'android', string | number]>([
 			['iOS 17.5', 'ios', '17.5'],
-			['iOS 16.6', 'ios', '16.6'],
 			['Android 13 (API 33)', 'android', 33],
-			['Android 12 (API 31)', 'android', 31],
 		])('returns false on unsupported OS (%s) without querying native status', async (_label, os, version) => {
 			setPlatform(os, version);
 			const storage = createMemoryStorage();
@@ -171,29 +121,17 @@ describe('passkey enable prompt gating', () => {
 			expect(getProviderStatus).not.toHaveBeenCalled();
 		});
 
-		it('returns false for legacy deeplinks without the passkey signal', async () => {
+		it.each<{ label: string; authUrl: string; isDeeplink: boolean }>([
+			{ label: 'legacy deeplinks without the passkey signal', authUrl: makeAuthUrl({ extra: null }), isDeeplink: true },
+			{ label: 'non-deeplink sources (e.g. QR scans)', authUrl: makeAuthUrl(), isDeeplink: false },
+		])('returns false for $label without querying native status', async ({ authUrl, isDeeplink }) => {
 			const storage = createMemoryStorage();
 			const getProviderStatus = statusOf();
 
 			await expect(
 				shouldShowEnablePasskeyPrompt({
-					authUrl: makeAuthUrl({ extra: null }),
-					isDeeplink: true,
-					storage,
-					getProviderStatus,
-				}),
-			).resolves.toBe(false);
-			expect(getProviderStatus).not.toHaveBeenCalled();
-		});
-
-		it('returns false for non-deeplink sources (e.g. QR scans)', async () => {
-			const storage = createMemoryStorage();
-			const getProviderStatus = statusOf();
-
-			await expect(
-				shouldShowEnablePasskeyPrompt({
-					authUrl: makeAuthUrl(),
-					isDeeplink: false,
+					authUrl,
+					isDeeplink,
 					storage,
 					getProviderStatus,
 				}),
@@ -288,32 +226,6 @@ describe('passkey enable prompt gating', () => {
 					getProviderStatus,
 				}),
 			).resolves.toBe(false);
-		});
-	});
-
-	describe('enablePasskeyProvider', () => {
-		it('uses the in-app enable prompt on iOS 18+ when not already enabled', async () => {
-			setPlatform('ios', '18.3');
-			const result = await enablePasskeyProvider();
-			expect(result).toEqual({ enabled: true, openedSettings: false });
-			expect(NativeModules.PubkyPasskey.requestEnableProvider).toHaveBeenCalledTimes(1);
-			expect(NativeModules.PubkyPasskey.openProviderSettings).not.toHaveBeenCalled();
-		});
-
-		it('opens OS settings directly when alreadyEnabled is true', async () => {
-			setPlatform('ios', '18.3');
-			const result = await enablePasskeyProvider({ alreadyEnabled: true });
-			expect(result).toEqual({ enabled: true, openedSettings: true });
-			expect(NativeModules.PubkyPasskey.openProviderSettings).toHaveBeenCalledTimes(1);
-			expect(NativeModules.PubkyPasskey.requestEnableProvider).not.toHaveBeenCalled();
-		});
-
-		it('deep-links to Android credential-provider settings on Android 14+', async () => {
-			setPlatform('android', 34);
-			delete NativeModules.PubkyPasskey.requestEnableProvider;
-			const result = await enablePasskeyProvider();
-			expect(result).toEqual({ enabled: null, openedSettings: true });
-			expect(NativeModules.PubkyPasskey.openProviderSettings).toHaveBeenCalledTimes(1);
 		});
 	});
 

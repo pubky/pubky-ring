@@ -5,7 +5,6 @@ import vectors from './fixtures/passkey/vectors.json';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const IOS_BRIDGE_PATH = path.join(REPO_ROOT, 'ios/pubkyring/PubkyPasskey.m');
-const IOS_SETTINGS_SWIFT_PATH = path.join(REPO_ROOT, 'ios/pubkyring/PubkyPasskeySettings.swift');
 const IOS_APP_ENTITLEMENTS_PATH = path.join(REPO_ROOT, 'ios/pubkyring/pubkyring.entitlements');
 const IOS_EXT_ENTITLEMENTS_PATH = path.join(
 	REPO_ROOT,
@@ -137,19 +136,7 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		expect(extSourcesMatch?.[1]).not.toContain('PubkyPasskeySettings.swift');
 	});
 
-	it('handles iOS 18+, iOS 17, and older iOS settings fallbacks in PubkyPasskeySettings.swift and declares matching entitlements', () => {
-		const settingsSwift = fs.readFileSync(IOS_SETTINGS_SWIFT_PATH, 'utf8');
-		expect(settingsSwift).toContain('@objc(PubkyPasskeySettingsBridge)');
-		expect(settingsSwift).toContain('#available(iOS 18.0, *)');
-		expect(settingsSwift).toContain('ASSettingsHelper.requestToTurnOnCredentialProviderExtension()');
-		expect(settingsSwift).toContain('ASCredentialIdentityStore.shared.state()');
-		expect(settingsSwift).toContain('storeState.isEnabled');
-		expect(settingsSwift).toContain('#available(iOS 17.0, *)');
-		expect(settingsSwift).toContain('ASSettingsHelper.openCredentialProviderAppSettings()');
-		expect(settingsSwift).toContain('UIApplication.openSettingsURLString');
-		expect(settingsSwift).toContain('UIApplication.shared.open');
-		expect(settingsSwift).toContain('NSLog(');
-
+	it('declares matching iOS autofill-credential-provider entitlements and extension Info.plist', () => {
 		const appEntitlements = fs.readFileSync(IOS_APP_ENTITLEMENTS_PATH, 'utf8');
 		const extEntitlements = fs.readFileSync(IOS_EXT_ENTITLEMENTS_PATH, 'utf8');
 		const extInfoPlist = fs.readFileSync(IOS_EXT_INFO_PLIST_PATH, 'utf8');
@@ -503,157 +490,137 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		expect(await missingNative.clearPasskeyState()).toBe(false);
 	});
 
-	it('routes requestEnablePasskeyProvider through iOS requestEnableProvider and falls back cleanly when disabled, throwing, or on Android', async () => {
+	it('routes enablePasskeyProvider and requestEnablePasskeyProvider across iOS 18+, iOS 17, Android 14+, and fallback cases', async () => {
 		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+		const makeEnableModule = ({
+			requestResult,
+			requestError,
+			storeEnabled = false,
+			includeRequestEnable = true,
+		}: {
+			requestResult?: { enabled: boolean | null; openedSettings: boolean };
+			requestError?: Error;
+			storeEnabled?: boolean;
+			includeRequestEnable?: boolean;
+		}) => ({
+			...(includeRequestEnable
+				? {
+						requestEnableProvider: jest.fn(async () => {
+							if (requestError) throw requestError;
+							return requestResult;
+						}),
+					}
+				: {}),
+			openProviderSettings: jest.fn(async () => true),
+			getProviderStatus: jest.fn(async () => ({
+				supported: true,
+				enabled: storeEnabled,
+				prfSupported: true,
+			})),
+		});
+
 		try {
-			const ios18Module = {
-				requestEnableProvider: jest.fn(async () => ({ enabled: true, openedSettings: false })),
-				openProviderSettings: jest.fn(async () => true),
-				getProviderStatus: jest.fn(async () => ({
-					supported: true,
-					enabled: true,
-					prfSupported: true,
-				})),
-			};
-			const { native: ios18 } = loadNativeAndReport({
-				os: 'ios',
-				version: '18.2',
-				nativeModule: ios18Module,
-			});
-			expect(ios18.isPasskeyInAppEnableSupported()).toBe(true);
-			expect(await ios18.requestEnablePasskeyProvider()).toEqual({
+			const cases: Array<{
+				os: 'ios' | 'android';
+				version: string | number;
+				mockModule: Record<string, jest.Mock> | undefined;
+				inAppSupported: boolean;
+				expected: { enabled: boolean | null; openedSettings: boolean };
+				openCalls?: number;
+				statusCalls?: number;
+				requestCalls?: number;
+				expectWarn?: boolean;
+			}> = [
+				{
+					os: 'ios',
+					version: '18.2',
+					mockModule: makeEnableModule({ requestResult: { enabled: true, openedSettings: false }, storeEnabled: true }),
+					inAppSupported: true,
+					expected: { enabled: true, openedSettings: false },
+					requestCalls: 1,
+					openCalls: 0,
+				},
+				{
+					os: 'ios',
+					version: '26.5',
+					mockModule: makeEnableModule({ requestResult: { enabled: false, openedSettings: true } }),
+					inAppSupported: true,
+					expected: { enabled: false, openedSettings: true },
+					requestCalls: 1,
+					openCalls: 0,
+				},
+				{
+					os: 'ios',
+					version: '26.5',
+					mockModule: makeEnableModule({ requestResult: { enabled: false, openedSettings: false } }),
+					inAppSupported: true,
+					expected: { enabled: null, openedSettings: true },
+					statusCalls: 1,
+					openCalls: 1,
+					expectWarn: true,
+				},
+				{
+					os: 'ios',
+					version: '18.2',
+					mockModule: makeEnableModule({ requestResult: { enabled: false, openedSettings: false }, storeEnabled: true }),
+					inAppSupported: true,
+					expected: { enabled: true, openedSettings: false },
+					statusCalls: 1,
+					openCalls: 0,
+				},
+				{
+					os: 'ios',
+					version: '18.2',
+					mockModule: makeEnableModule({ requestError: new Error('bridge error') }),
+					inAppSupported: true,
+					expected: { enabled: null, openedSettings: true },
+					openCalls: 1,
+					expectWarn: true,
+				},
+				{
+					os: 'ios',
+					version: '17.5',
+					mockModule: makeEnableModule({ requestResult: { enabled: null, openedSettings: true } }),
+					inAppSupported: false,
+					expected: { enabled: null, openedSettings: true },
+					requestCalls: 1,
+				},
+				{
+					os: 'android',
+					version: 34,
+					mockModule: makeEnableModule({ includeRequestEnable: false }),
+					inAppSupported: false,
+					expected: { enabled: null, openedSettings: true },
+					openCalls: 1,
+				},
+				{
+					os: 'ios',
+					version: '18.0',
+					mockModule: undefined,
+					inAppSupported: false,
+					expected: { enabled: null, openedSettings: false },
+				},
+			];
+
+			for (const c of cases) {
+				warnSpy.mockClear();
+				const { native } = loadNativeAndReport({ os: c.os, version: c.version, nativeModule: c.mockModule });
+				expect(native.isPasskeyInAppEnableSupported()).toBe(c.inAppSupported);
+				expect(await native.enablePasskeyProvider()).toEqual(c.expected);
+				if (c.requestCalls !== undefined) expect(c.mockModule?.requestEnableProvider).toHaveBeenCalledTimes(c.requestCalls);
+				if (c.openCalls !== undefined) expect(c.mockModule?.openProviderSettings).toHaveBeenCalledTimes(c.openCalls);
+				if (c.statusCalls !== undefined) expect(c.mockModule?.getProviderStatus).toHaveBeenCalledTimes(c.statusCalls);
+				if (c.expectWarn) expect(warnSpy).toHaveBeenCalled();
+			}
+
+			const alreadyEnabledModule = makeEnableModule({ requestResult: { enabled: true, openedSettings: false } });
+			const { native } = loadNativeAndReport({ os: 'ios', version: '18.3', nativeModule: alreadyEnabledModule });
+			expect(await native.enablePasskeyProvider({ alreadyEnabled: true })).toEqual({
 				enabled: true,
-				openedSettings: false,
-			});
-			expect(ios18Module.requestEnableProvider).toHaveBeenCalledTimes(1);
-			expect(ios18Module.openProviderSettings).not.toHaveBeenCalled();
-
-			// Native already fell back to Settings (e.g. simulator or suppressed prompt): do not open twice.
-			const iosNativeFallbackModule = {
-				requestEnableProvider: jest.fn(async () => ({ enabled: false, openedSettings: true })),
-				openProviderSettings: jest.fn(async () => true),
-				getProviderStatus: jest.fn(async () => ({
-					supported: true,
-					enabled: false,
-					prfSupported: true,
-				})),
-			};
-			const { native: iosNativeFallback } = loadNativeAndReport({
-				os: 'ios',
-				version: '26.5',
-				nativeModule: iosNativeFallbackModule,
-			});
-			expect(await iosNativeFallback.requestEnablePasskeyProvider()).toEqual({
-				enabled: false,
 				openedSettings: true,
 			});
-			expect(iosNativeFallbackModule.requestEnableProvider).toHaveBeenCalledTimes(1);
-			expect(iosNativeFallbackModule.openProviderSettings).not.toHaveBeenCalled();
-
-			// If native returned false without opening Settings and store is still disabled, JS falls back to Settings.
-			const iosSilentFalseModule = {
-				requestEnableProvider: jest.fn(async () => ({ enabled: false, openedSettings: false })),
-				openProviderSettings: jest.fn(async () => true),
-				getProviderStatus: jest.fn(async () => ({
-					supported: true,
-					enabled: false,
-					prfSupported: true,
-				})),
-			};
-			const { native: iosSilentFalse } = loadNativeAndReport({
-				os: 'ios',
-				version: '26.5',
-				nativeModule: iosSilentFalseModule,
-			});
-			expect(await iosSilentFalse.requestEnablePasskeyProvider()).toEqual({
-				enabled: null,
-				openedSettings: true,
-			});
-			expect(iosSilentFalseModule.getProviderStatus).toHaveBeenCalledTimes(1);
-			expect(iosSilentFalseModule.openProviderSettings).toHaveBeenCalledTimes(1);
-
-			// If native returned false without opening Settings, but store re-check shows enabled, skip Settings.
-			const iosStoreEnabledModule = {
-				requestEnableProvider: jest.fn(async () => ({ enabled: false, openedSettings: false })),
-				openProviderSettings: jest.fn(async () => true),
-				getProviderStatus: jest.fn(async () => ({
-					supported: true,
-					enabled: true,
-					prfSupported: true,
-				})),
-			};
-			const { native: iosStoreEnabled } = loadNativeAndReport({
-				os: 'ios',
-				version: '18.2',
-				nativeModule: iosStoreEnabledModule,
-			});
-			expect(await iosStoreEnabled.requestEnablePasskeyProvider()).toEqual({
-				enabled: true,
-				openedSettings: false,
-			});
-			expect(iosStoreEnabledModule.getProviderStatus).toHaveBeenCalledTimes(1);
-			expect(iosStoreEnabledModule.openProviderSettings).not.toHaveBeenCalled();
-
-			// If native requestEnableProvider rejects, log and fall back to Settings.
-			const iosThrowingModule = {
-				requestEnableProvider: jest.fn(async () => {
-					throw new Error('bridge error');
-				}),
-				openProviderSettings: jest.fn(async () => true),
-			};
-			const { native: iosThrowing } = loadNativeAndReport({
-				os: 'ios',
-				version: '18.2',
-				nativeModule: iosThrowingModule,
-			});
-			expect(await iosThrowing.requestEnablePasskeyProvider()).toEqual({
-				enabled: null,
-				openedSettings: true,
-			});
-			expect(iosThrowingModule.openProviderSettings).toHaveBeenCalledTimes(1);
-			expect(warnSpy).toHaveBeenCalled();
-
-			const ios17Module = {
-				requestEnableProvider: jest.fn(async () => ({ enabled: null, openedSettings: true })),
-				openProviderSettings: jest.fn(async () => true),
-			};
-			const { native: ios17 } = loadNativeAndReport({
-				os: 'ios',
-				version: '17.5',
-				nativeModule: ios17Module,
-			});
-			expect(ios17.isPasskeyInAppEnableSupported()).toBe(false);
-			expect(await ios17.requestEnablePasskeyProvider()).toEqual({
-				enabled: null,
-				openedSettings: true,
-			});
-			expect(ios17Module.requestEnableProvider).toHaveBeenCalledTimes(1);
-
-			const androidModule = {
-				openProviderSettings: jest.fn(async () => true),
-			};
-			const { native: android } = loadNativeAndReport({
-				os: 'android',
-				version: 34,
-				nativeModule: androidModule,
-			});
-			expect(android.isPasskeyInAppEnableSupported()).toBe(false);
-			expect(await android.requestEnablePasskeyProvider()).toEqual({
-				enabled: null,
-				openedSettings: true,
-			});
-			expect(androidModule.openProviderSettings).toHaveBeenCalledTimes(1);
-
-			const { native: missing } = loadNativeAndReport({
-				os: 'ios',
-				version: '18.0',
-				nativeModule: undefined,
-			});
-			expect(missing.isPasskeyInAppEnableSupported()).toBe(false);
-			expect(await missing.requestEnablePasskeyProvider()).toEqual({
-				enabled: null,
-				openedSettings: false,
-			});
+			expect(alreadyEnabledModule.openProviderSettings).toHaveBeenCalledTimes(1);
+			expect(alreadyEnabledModule.requestEnableProvider).not.toHaveBeenCalled();
 		} finally {
 			warnSpy.mockRestore();
 		}

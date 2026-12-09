@@ -1,10 +1,11 @@
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
-import type { InputSource, XCallbackParams } from '../utils/inputParser.ts';
+import type { InputSource, ParsedInput, XCallbackParams } from '../utils/inputParser.ts';
 import type { GrantInfo } from '../types/pubky.ts';
 
 export type SheetId =
 	| 'backup'
 	| 'auth'
+	| 'enable-passkey'
 	| 'delete-pubky'
 	| 'edit-pubky'
 	| 'add-pubky'
@@ -165,9 +166,19 @@ export type RevokeGrantSheetParams = {
 	grant: GrantInfo;
 };
 
+export interface PendingPasskeyAuth {
+	parsedInput: ParsedInput;
+	pubky?: string;
+}
+
+export type EnablePasskeySheetParams = {
+	pendingAuth: PendingPasskeyAuth;
+};
+
 export type SheetParamsById = {
 	backup: BackupSheetParams;
 	auth: AuthSheetParams;
+	'enable-passkey': EnablePasskeySheetParams;
 	'delete-pubky': DeletePubkySheetParams;
 	'edit-pubky': EditPubkySheetParams;
 	'add-pubky': AddPubkySheetParams;

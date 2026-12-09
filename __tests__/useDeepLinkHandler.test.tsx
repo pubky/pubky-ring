@@ -7,7 +7,9 @@ import {
 	routeInputWithContext,
 	showAuthPubkySelection,
 } from '../src/utils/inputHandlerUtils';
+import { showSheet } from '../src/sheets/sheetNavigation.tsx';
 import { setDeepLink } from '../src/store/slices/pubkysSlice';
+import { markPasskeyEnablePromptSeen, shouldShowEnablePasskeyPrompt } from '../src/passkey/enablePrompt.ts';
 import type { Pubky } from '../src/types/pubky';
 
 // React Native's export condition selects Immer's untransformed ESM build in Jest.
@@ -38,6 +40,11 @@ jest.mock('../src/utils/inputHandlerUtils', () => ({
 	handleExpectedSignerUnavailable: jest.fn(),
 }));
 
+jest.mock('../src/passkey/enablePrompt.ts', () => ({
+	shouldShowEnablePasskeyPrompt: jest.fn(async () => false),
+	markPasskeyEnablePromptSeen: jest.fn(),
+}));
+
 const mockDispatch = jest.fn();
 let mockState: { pubky: { pubkys: Record<string, Partial<Pubky>>; deepLink: string } };
 
@@ -52,7 +59,8 @@ const signedUp = { signedUp: true } as Partial<Pubky>;
 const notSetUp = { signedUp: false } as Partial<Pubky>;
 
 const authLink = (expectedSigner?: string): ParsedInput => {
-	const rawUrl = 'pubkyauth://signin_grant?caps=/pub/pubky.app/:rw&relay=https://relay.example/inbox&secret=s';
+	const rawUrl =
+		'pubkyauth://signin_grant?caps=/pub/pubky.app/:rw&relay=https://relay.example/inbox&secret=s';
 	return {
 		action: InputAction.Auth,
 		data: {
@@ -95,7 +103,9 @@ describe('useDeepLinkHandler with an expected signer', () => {
 	it('explains when the named pubky is not in Ring instead of using another', async () => {
 		run(authLink(USER), { [OTHER]: signedUp });
 
-		await waitFor(() => expect(handleExpectedSignerUnavailable).toHaveBeenCalledWith(`short(${USER})`, false));
+		await waitFor(() =>
+			expect(handleExpectedSignerUnavailable).toHaveBeenCalledWith(`short(${USER})`, false),
+		);
 		expect(mockDispatch).toHaveBeenCalledWith(setDeepLink(''));
 		expect(routeInputWithContext).not.toHaveBeenCalled();
 		expect(showAuthPubkySelection).not.toHaveBeenCalled();
@@ -131,5 +141,75 @@ describe('useDeepLinkHandler without an expected signer', () => {
 			expect(routeInputWithContext).toHaveBeenCalledWith(parsed, OTHER, 'deeplink', mockDispatch),
 		);
 		expect(showAuthPubkySelection).not.toHaveBeenCalled();
+	});
+});
+
+describe('useDeepLinkHandler one-time passkey enable sheet', () => {
+	beforeEach(() => {
+		jest.clearAllMocks();
+		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(false);
+	});
+
+	it('shows the enable-passkey sheet first and marks it seen for a single pubky', async () => {
+		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
+		const parsed = authLink();
+		run(parsed, { [OTHER]: signedUp });
+
+		await waitFor(() =>
+			expect(showSheet).toHaveBeenCalledWith('enable-passkey', {
+				pendingAuth: { parsedInput: parsed, pubky: OTHER },
+			}),
+		);
+		expect(markPasskeyEnablePromptSeen).toHaveBeenCalledTimes(1);
+		expect(mockDispatch).toHaveBeenCalledWith(setDeepLink(''));
+		expect(routeInputWithContext).not.toHaveBeenCalled();
+	});
+
+	it('shows the enable-passkey sheet first with the expected signer preserved', async () => {
+		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
+		const parsed = authLink(USER);
+		run(parsed, { [OTHER]: signedUp, [`pk:${USER}`]: signedUp });
+
+		await waitFor(() =>
+			expect(showSheet).toHaveBeenCalledWith('enable-passkey', {
+				pendingAuth: { parsedInput: parsed, pubky: `pk:${USER}` },
+			}),
+		);
+		expect(markPasskeyEnablePromptSeen).toHaveBeenCalledTimes(1);
+		expect(routeInputWithContext).not.toHaveBeenCalled();
+	});
+
+	it('shows the enable-passkey sheet first with undefined pubky when multiple pubkys exist', async () => {
+		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
+		const parsed = authLink();
+		run(parsed, { [OTHER]: signedUp, [USER]: signedUp });
+
+		await waitFor(() =>
+			expect(showSheet).toHaveBeenCalledWith('enable-passkey', {
+				pendingAuth: { parsedInput: parsed, pubky: undefined },
+			}),
+		);
+		expect(markPasskeyEnablePromptSeen).toHaveBeenCalledTimes(1);
+		expect(showAuthPubkySelection).not.toHaveBeenCalled();
+	});
+
+	it('does not show or burn the one-time prompt when no authorizable pubkys exist', async () => {
+		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
+		run(authLink(), { [OTHER]: notSetUp });
+
+		await waitFor(() => expect(handleNoPubkysAvailable).toHaveBeenCalled());
+		expect(shouldShowEnablePasskeyPrompt).not.toHaveBeenCalled();
+		expect(markPasskeyEnablePromptSeen).not.toHaveBeenCalled();
+		expect(showSheet).not.toHaveBeenCalled();
+	});
+
+	it('does not show or burn the one-time prompt when expectedSigner is unavailable', async () => {
+		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
+		run(authLink(USER), { [OTHER]: signedUp });
+
+		await waitFor(() => expect(handleExpectedSignerUnavailable).toHaveBeenCalled());
+		expect(shouldShowEnablePasskeyPrompt).not.toHaveBeenCalled();
+		expect(markPasskeyEnablePromptSeen).not.toHaveBeenCalled();
+		expect(showSheet).not.toHaveBeenCalled();
 	});
 });

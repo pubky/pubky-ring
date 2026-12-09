@@ -557,6 +557,12 @@
 			"message": "Allow this site to show your Pubky Ring identity in the passkey sheet?",
 			"swipeToConfirm": "Swipe to add site"
 		},
+		"prompt": {
+			"title": "Passkey sign-in",
+			"headline": "Enable Passkey Sign-in.",
+			"description": "Sign in to Pubky websites and services directly from your browser by using Pubky Ring as your passkey provider.",
+			"enable": "Enable"
+		},
 		"settings": {
 			"title": "PASSKEY SIGN-IN",
 			"description": "Sign in to Pubky websites and services directly from your browser by using Pubky Ring as your passkey provider.",

@@ -558,6 +558,12 @@
 			"message": "¿Permitir que este sitio muestre tu identidad de Pubky Ring en la hoja de passkeys?",
 			"swipeToConfirm": "Desliza para añadir sitio"
 		},
+		"prompt": {
+			"title": "Inicio de sesión con passkey",
+			"headline": "Activa el inicio de sesión con passkey.",
+			"description": "Inicia sesión en sitios web y servicios de Pubky directamente desde tu navegador usando Pubky Ring como tu proveedor de passkeys.",
+			"enable": "Activar"
+		},
 		"settings": {
 			"title": "INICIO DE SESIÓN CON PASSKEY",
 			"description": "Inicia sesión en sitios web y servicios de Pubky directamente desde tu navegador usando Pubky Ring como tu proveedor de passkeys.",

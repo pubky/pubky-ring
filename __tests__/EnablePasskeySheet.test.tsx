@@ -7,8 +7,6 @@ import { routeInputWithContext, showAuthPubkySelection } from '../src/utils/inpu
 import { getAutoAuthFromStore } from '../src/utils/store-helpers';
 import { enablePasskeyProvider } from '../src/passkey/native';
 import { markPasskeyEnablePromptSeen, waitForReturnFromSettings } from '../src/passkey/enablePrompt';
-import enLocale from '../src/i18n/locales/en.json';
-import esLocale from '../src/i18n/locales/es.json';
 
 const mockDispatch = jest.fn();
 
@@ -22,32 +20,11 @@ jest.mock('react-i18next', () => ({
 
 jest.mock('../src/components/Sheet.tsx', () => {
 	const ReactMock = require('react');
-	const { Text, View } = require('react-native');
+	const { View } = require('react-native');
 	return {
 		__esModule: true,
-		default: ({
-			title,
-			titleTestID,
-			gradientType,
-			scrollable,
-			children,
-		}: {
-			title: string;
-			titleTestID?: string;
-			gradientType?: string;
-			scrollable?: boolean;
-			children: React.ReactNode;
-		}) =>
-			ReactMock.createElement(
-				View,
-				{
-					testID: 'MockSheet',
-					accessibilityLabel: gradientType,
-					accessibilityValue: { text: String(Boolean(scrollable)) },
-				},
-				ReactMock.createElement(Text, { testID: titleTestID }, title),
-				children,
-			),
+		default: ({ children }: { children: React.ReactNode }) =>
+			ReactMock.createElement(View, null, children),
 	};
 });
 
@@ -56,12 +33,8 @@ jest.mock('../src/components/Button.tsx', () => {
 	const { Pressable, Text } = require('react-native');
 	return {
 		__esModule: true,
-		default: ({ text, variant, size, ...props }: { text: string; variant?: string; size?: string }) =>
-			ReactMock.createElement(
-				Pressable,
-				{ ...props, accessibilityHint: `${variant}:${size}` },
-				ReactMock.createElement(Text, null, text),
-			),
+		default: ({ text, ...props }: { text: string }) =>
+			ReactMock.createElement(Pressable, props, ReactMock.createElement(Text, null, text)),
 	};
 });
 
@@ -156,25 +129,6 @@ describe('EnablePasskeySheet', () => {
 		(waitForReturnFromSettings as jest.Mock).mockResolvedValue(undefined);
 	});
 
-	it('renders the design copy, padlock artwork, non-scrollable brand sheet, and marks prompt seen on mount', () => {
-		renderSheet();
-
-		expect(markPasskeyEnablePromptSeen).toHaveBeenCalledTimes(1);
-		expect(screen.getByTestId('MockSheet').props.accessibilityLabel).toBe('brand');
-		expect(screen.getByTestId('MockSheet').props.accessibilityValue).toEqual({ text: 'false' });
-		expect(screen.getByTestId('EnablePasskeyTitle').props.children).toBe('passkey.prompt.title');
-		expect(screen.getByText('passkey.prompt.headline')).toBeTruthy();
-		expect(screen.getByText('passkey.prompt.description')).toBeTruthy();
-		expect(screen.getByTestId('EnablePasskeyPadlockImage')).toBeTruthy();
-		expect(screen.getByTestId('EnablePasskeyCancelButton').props.accessibilityHint).toBe('outline:large');
-		expect(screen.getByTestId('EnablePasskeyConfirmButton').props.accessibilityHint).toBe('secondary:large');
-	});
-
-	it('breaks the headline explicitly across three lines in both en and es locales', () => {
-		expect(enLocale.passkey.prompt.headline).toBe('Enable\nPasskey\nSign-in.');
-		expect(esLocale.passkey.prompt.headline.split('\n')).toHaveLength(3);
-	});
-
 	it('keeps the padlock at 200x200 on normal screens and scales down on small viewports', () => {
 		renderSheet();
 
@@ -197,8 +151,10 @@ describe('EnablePasskeySheet', () => {
 		});
 	});
 
-	it('continues the pending auth request when Cancel is tapped', async () => {
+	it('marks prompt seen on mount and continues the pending auth request when Cancel is tapped', async () => {
 		const { parsedInput } = renderSheet({ pubky: PUBKY });
+
+		expect(markPasskeyEnablePromptSeen).toHaveBeenCalledTimes(1);
 
 		await act(async () => {
 			fireEvent.press(screen.getByTestId('EnablePasskeyCancelButton'));

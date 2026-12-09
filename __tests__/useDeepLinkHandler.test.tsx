@@ -150,64 +150,66 @@ describe('useDeepLinkHandler one-time passkey enable sheet', () => {
 		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(false);
 	});
 
-	it('shows the enable-passkey sheet first and marks it seen for a single pubky', async () => {
+	it.each<{
+		scenario: string;
+		expectedSigner?: string;
+		pubkys: Record<string, Partial<Pubky>>;
+		expectedPubky: string | undefined;
+	}>([
+		{
+			scenario: 'a single pubky',
+			pubkys: { [OTHER]: signedUp },
+			expectedPubky: OTHER,
+		},
+		{
+			scenario: 'an expected signer',
+			expectedSigner: USER,
+			pubkys: { [OTHER]: signedUp, [`pk:${USER}`]: signedUp },
+			expectedPubky: `pk:${USER}`,
+		},
+		{
+			scenario: 'multiple pubkys',
+			pubkys: { [OTHER]: signedUp, [USER]: signedUp },
+			expectedPubky: undefined,
+		},
+	])('shows the enable-passkey sheet first and marks it seen for $scenario', async ({ expectedSigner, pubkys, expectedPubky }) => {
 		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
-		const parsed = authLink();
-		run(parsed, { [OTHER]: signedUp });
+		const parsed = authLink(expectedSigner);
+		run(parsed, pubkys);
 
 		await waitFor(() =>
 			expect(showSheet).toHaveBeenCalledWith('enable-passkey', {
-				pendingAuth: { parsedInput: parsed, pubky: OTHER },
+				pendingAuth: { parsedInput: parsed, pubky: expectedPubky },
 			}),
 		);
 		expect(markPasskeyEnablePromptSeen).toHaveBeenCalledTimes(1);
 		expect(mockDispatch).toHaveBeenCalledWith(setDeepLink(''));
 		expect(routeInputWithContext).not.toHaveBeenCalled();
-	});
-
-	it('shows the enable-passkey sheet first with the expected signer preserved', async () => {
-		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
-		const parsed = authLink(USER);
-		run(parsed, { [OTHER]: signedUp, [`pk:${USER}`]: signedUp });
-
-		await waitFor(() =>
-			expect(showSheet).toHaveBeenCalledWith('enable-passkey', {
-				pendingAuth: { parsedInput: parsed, pubky: `pk:${USER}` },
-			}),
-		);
-		expect(markPasskeyEnablePromptSeen).toHaveBeenCalledTimes(1);
-		expect(routeInputWithContext).not.toHaveBeenCalled();
-	});
-
-	it('shows the enable-passkey sheet first with undefined pubky when multiple pubkys exist', async () => {
-		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
-		const parsed = authLink();
-		run(parsed, { [OTHER]: signedUp, [USER]: signedUp });
-
-		await waitFor(() =>
-			expect(showSheet).toHaveBeenCalledWith('enable-passkey', {
-				pendingAuth: { parsedInput: parsed, pubky: undefined },
-			}),
-		);
-		expect(markPasskeyEnablePromptSeen).toHaveBeenCalledTimes(1);
 		expect(showAuthPubkySelection).not.toHaveBeenCalled();
 	});
 
-	it('does not show or burn the one-time prompt when no authorizable pubkys exist', async () => {
+	it.each<{
+		scenario: string;
+		expectedSigner?: string;
+		pubkys: Record<string, Partial<Pubky>>;
+		expectedHandler: jest.Mock;
+	}>([
+		{
+			scenario: 'no authorizable pubkys exist',
+			pubkys: { [OTHER]: notSetUp },
+			expectedHandler: handleNoPubkysAvailable as jest.Mock,
+		},
+		{
+			scenario: 'expectedSigner is unavailable',
+			expectedSigner: USER,
+			pubkys: { [OTHER]: signedUp },
+			expectedHandler: handleExpectedSignerUnavailable as jest.Mock,
+		},
+	])('does not show or burn the one-time prompt when $scenario', async ({ expectedSigner, pubkys, expectedHandler }) => {
 		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
-		run(authLink(), { [OTHER]: notSetUp });
+		run(authLink(expectedSigner), pubkys);
 
-		await waitFor(() => expect(handleNoPubkysAvailable).toHaveBeenCalled());
-		expect(shouldShowEnablePasskeyPrompt).not.toHaveBeenCalled();
-		expect(markPasskeyEnablePromptSeen).not.toHaveBeenCalled();
-		expect(showSheet).not.toHaveBeenCalled();
-	});
-
-	it('does not show or burn the one-time prompt when expectedSigner is unavailable', async () => {
-		(shouldShowEnablePasskeyPrompt as jest.Mock).mockResolvedValue(true);
-		run(authLink(USER), { [OTHER]: signedUp });
-
-		await waitFor(() => expect(handleExpectedSignerUnavailable).toHaveBeenCalled());
+		await waitFor(() => expect(expectedHandler).toHaveBeenCalled());
 		expect(shouldShowEnablePasskeyPrompt).not.toHaveBeenCalled();
 		expect(markPasskeyEnablePromptSeen).not.toHaveBeenCalled();
 		expect(showSheet).not.toHaveBeenCalled();

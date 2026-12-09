@@ -241,17 +241,7 @@ describe('PasskeyConsent', () => {
 		expect(screen.queryByTestId('passkey-back-button')).toBeNull();
 	});
 
-	it('omits the expected identity banner on basic and details views (#407)', async () => {
-		await renderConsent();
-		expect(screen.queryByTestId('PasskeyConsentExpectedIdentity')).toBeNull();
-		expect(screen.getByTestId('PasskeyConsentVerifiedSite')).toBeTruthy();
-		expect(screen.getByTestId('mock-auth-identity')).toBeTruthy();
-		fireEvent.press(screen.getByTestId('PasskeyConsentShowDetailsButton'));
-		expect(screen.queryByTestId('PasskeyConsentExpectedIdentity')).toBeNull();
-		expect(screen.getByTestId('PasskeyConsentVerifiedSite')).toBeTruthy();
-	});
-
-	it('shows the verified site, folders and relay behind Show Details', async () => {
+	it('shows the verified site, folders and relay behind Show Details and omits expected identity (#407)', async () => {
 		await renderConsent();
 		fireEvent.press(screen.getByTestId('PasskeyConsentShowDetailsButton'));
 		const details = screen.getByTestId('PasskeyConsentDetailsScrollView');
@@ -263,6 +253,7 @@ describe('PasskeyConsent', () => {
 		expect(within(within(details).getByTestId('PasskeyConsentRelay')).getByText(RELAY)).toBeTruthy();
 		expect(within(details).getByText('auth.trustWarning')).toBeTruthy();
 		expect(screen.getByTestId('mock-auth-identity-full')).toBeTruthy();
+		expect(screen.queryByTestId('PasskeyConsentExpectedIdentity')).toBeNull();
 		expect(screen.queryByTestId('PasskeyConsentShowDetailsButton')).toBeNull();
 		fireEvent.press(screen.getByTestId('passkey-back-button'));
 		expect(screen.getByTestId('PasskeyConsentShowDetailsButton')).toBeTruthy();

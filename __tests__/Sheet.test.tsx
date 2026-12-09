@@ -1,4 +1,5 @@
 import React from 'react';
+import { ScrollView, StyleProp, StyleSheet, Text, ViewStyle } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { SheetScreen } from '../src/components/Sheet';
 
@@ -36,4 +37,76 @@ it('runs the sheet back action only after a completed press', () => {
 
 	fireEvent.press(backButton);
 	expect(onBackPress).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the handle and title outside the ScrollView and isolates ScrollView in a non-collapsible container', () => {
+	render(
+		<SheetScreen id="add-pubky" title="Import Pubky" scrollable onBackPress={jest.fn()}>
+			<Text testID="sheet-body">Recovery words</Text>
+		</SheetScreen>,
+	);
+
+	const scrollView = screen.UNSAFE_getByType(ScrollView);
+	const title = screen.getByTestId('add-pubky-title');
+	const backButton = screen.getByTestId('add-pubky-back-button');
+	const body = screen.getByTestId('sheet-body');
+
+	const isDescendantOf = (node: typeof title, ancestor: typeof scrollView): boolean => {
+		let current = node.parent;
+		while (current) {
+			if (current === ancestor) {
+				return true;
+			}
+			current = current.parent;
+		}
+		return false;
+	};
+
+	expect(isDescendantOf(title, scrollView)).toBe(false);
+	expect(isDescendantOf(backButton, scrollView)).toBe(false);
+	expect(isDescendantOf(body, scrollView)).toBe(true);
+
+	const scrollContainer = scrollView.parent;
+	expect(scrollContainer?.props.collapsable).toBe(false);
+	expect(StyleSheet.flatten(scrollContainer?.props.style)).toMatchObject({
+		flex: 1,
+		overflow: 'hidden',
+	});
+
+	expect(scrollView.props.keyboardShouldPersistTaps).toBe('handled');
+	expect(scrollView.props.automaticallyAdjustKeyboardInsets).toBe(true);
+});
+
+it('renders identical header chrome for scrollable and non-scrollable sheets', () => {
+	const { toJSON: toScrollableJSON } = render(
+		<SheetScreen id="edit-pubky" title="Edit Pubky" scrollable>
+			<Text>Body</Text>
+		</SheetScreen>,
+	);
+	const { toJSON: toStaticJSON } = render(
+		<SheetScreen id="edit-pubky" title="Edit Pubky">
+			<Text>Body</Text>
+		</SheetScreen>,
+	);
+
+	const scrollableTree = toScrollableJSON() as {
+		children: Array<{ type: string; props: { style?: StyleProp<ViewStyle> } }>;
+	};
+	const staticTree = toStaticJSON() as {
+		children: Array<{ type: string; props: { style?: StyleProp<ViewStyle> } }>;
+	};
+
+	// First two children of LinearGradient are the drag handle and title header.
+	expect(scrollableTree.children[0]).toEqual(staticTree.children[0]);
+	expect(StyleSheet.flatten(scrollableTree.children[0].props.style)).toMatchObject({
+		width: 60,
+		height: 6,
+		marginTop: 16,
+		marginBottom: 24,
+	});
+	expect(JSON.stringify(scrollableTree.children[1])).toBe(JSON.stringify(staticTree.children[1]));
+	expect(StyleSheet.flatten(scrollableTree.children[1].props.style)).toMatchObject({
+		height: 24,
+		marginBottom: 24,
+	});
 });

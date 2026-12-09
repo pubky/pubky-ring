@@ -122,23 +122,26 @@ export const SheetScreen = ({
 			)}
 
 			<ThemedView style={styles.indicator} colorName="muted" />
+			{titleHeader}
 
 			{scrollable ? (
-				<ScrollView
-					style={styles.scroll}
-					contentContainerStyle={styles.scrollContent}
-					keyboardShouldPersistTaps="handled"
-					automaticallyAdjustKeyboardInsets
-				>
-					{titleHeader}
-					<View style={[styles.scrollBody, contentStyle]}>
-						{children}
-						{showBottomSafeAreaInset && <SafeAreaInset edge="bottom" />}
-					</View>
-				</ScrollView>
+				// Keep the ScrollView out of RNSScreenContentWrapper's direct subviews so
+				// react-native-screens' formSheet frame correction does not pull it to y = 0.
+				<View style={styles.scrollContainer} collapsable={false}>
+					<ScrollView
+						style={styles.scroll}
+						contentContainerStyle={styles.scrollContent}
+						keyboardShouldPersistTaps="handled"
+						automaticallyAdjustKeyboardInsets
+					>
+						<View style={[styles.scrollBody, contentStyle]}>
+							{children}
+							{showBottomSafeAreaInset && <SafeAreaInset edge="bottom" />}
+						</View>
+					</ScrollView>
+				</View>
 			) : (
 				<>
-					{titleHeader}
 					<View style={[styles.content, contentStyle]}>{children}</View>
 					{showBottomSafeAreaInset && <SafeAreaInset edge="bottom" />}
 				</>
@@ -213,6 +216,10 @@ const styles = StyleSheet.create({
 	content: {
 		flex: 1,
 		paddingHorizontal: 24,
+		overflow: 'hidden',
+	},
+	scrollContainer: {
+		flex: 1,
 		overflow: 'hidden',
 	},
 	scroll: {

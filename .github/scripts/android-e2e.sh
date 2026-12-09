@@ -211,7 +211,16 @@ console.log(epkRaw.toString('base64url') + ' ' + channelRaw.toString('base64url'
   read -r GRANT_EPK GRANT_CHANNEL <<< "$GRANT_KEY_INFO"
   echo "Derived staging grant relay channel: $GRANT_CHANNEL"
 
-  # Force-stop Chrome between flows so its initial WebView accessibility tree is active.
+  echo "=== Probing staging HTTP relay latency ==="
+  PROBE_CHANNEL="$(node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))")"
+  PROBE_URL="https://httprelay.staging.pubky.app/inbox/${PROBE_CHANNEL}"
+  PROBE_POST_OUT="$(curl --silent --show-error --max-time 15 -o /dev/null -w 'HTTP %{http_code} in %{time_total}s' -X POST --data-binary 'relay-probe' "$PROBE_URL" || echo 'FAILED')"
+  echo "Staging relay probe POST $PROBE_URL -> $PROBE_POST_OUT"
+  PROBE_GET_OUT="$(curl --silent --show-error --max-time 15 -o /dev/null -w 'HTTP %{http_code} (%{size_download} bytes) in %{time_total}s' "$PROBE_URL" || echo 'FAILED')"
+  echo "Staging relay probe GET  $PROBE_URL -> $PROBE_GET_OUT"
+  curl --silent --max-time 10 -X DELETE "$PROBE_URL" >/dev/null 2>&1 || true
+
+  # Force-stop Chrome between flows so it starts cleanly for passkey-grant.
   adb shell am force-stop com.android.chrome || true
 
   GRANT_STATUS=0
@@ -219,7 +228,7 @@ console.log(epkRaw.toString('base64url') + ' ' + channelRaw.toString('base64url'
     -e APP_ID=to.pubky.ring \
     -e SEEDED_SECRET_KEY="$SEEDED_SECRET_KEY" \
     -e EXPECTED_PUBKY="$EXPECTED_PUBKY" \
-    -e RP_URL="http://localhost:8080/emulator-check.html?epk=${GRANT_EPK}" \
+    -e RP_URL="http://localhost:8080/emulator-check.html?epk=${GRANT_EPK}&tap=this-host" \
     .maestro/flows/passkey-grant.yaml || GRANT_STATUS=$?
 
   if [[ "$GRANT_STATUS" -ne 0 ]]; then
@@ -229,18 +238,27 @@ console.log(epkRaw.toString('base64url') + ' ' + channelRaw.toString('base64url'
   SNAPSHOT_JSON="$(adb shell cat /data/data/to.pubky.ring/no_backup/passkey_snapshot.json 2>/dev/null | tr -d '\r' || true)"
   echo "Synced passkey snapshot: $SNAPSHOT_JSON"
 
-  RELAY_URL="https://httprelay.staging.pubky.app/inbox/${GRANT_CHANNEL}"
-  RELAY_BODY_FILE="/tmp/passkey-grant-relay-payload.bin"
-  rm -f "$RELAY_BODY_FILE"
-  RELAY_HTTP_CODE="$(curl --silent --show-error --max-time 20 -o "$RELAY_BODY_FILE" -w '%{http_code}' "$RELAY_URL" || true)"
-  RELAY_HTTP_CODE="${RELAY_HTTP_CODE:-000}"
-  RELAY_BYTES="$(wc -c < "$RELAY_BODY_FILE" 2>/dev/null | tr -d ' ' || echo "0")"
-  echo "Staging relay GET $RELAY_URL -> HTTP $RELAY_HTTP_CODE ($RELAY_BYTES bytes)"
-  curl --silent --max-time 10 -X DELETE "$RELAY_URL" >/dev/null 2>&1 || true
+  if [[ "$GRANT_STATUS" -eq 0 ]]; then
+    RELAY_URL="https://httprelay.staging.pubky.app/inbox/${GRANT_CHANNEL}"
+    RELAY_BODY_FILE="/tmp/passkey-grant-relay-payload.bin"
+    rm -f "$RELAY_BODY_FILE"
+    RELAY_CURL_OUT="$(curl --silent --show-error --max-time 20 -o "$RELAY_BODY_FILE" -w '%{http_code} %{time_total}' "$RELAY_URL" || true)"
+    read -r RELAY_HTTP_CODE RELAY_TIME <<< "${RELAY_CURL_OUT:-000 0}"
+    RELAY_HTTP_CODE="${RELAY_HTTP_CODE:-000}"
+    RELAY_TIME="${RELAY_TIME:-0}"
+    RELAY_BYTES="0"
+    if [[ -f "$RELAY_BODY_FILE" ]]; then
+      RELAY_BYTES="$(wc -c < "$RELAY_BODY_FILE" | tr -d ' ')"
+    fi
+    echo "Staging relay GET $RELAY_URL -> HTTP $RELAY_HTTP_CODE ($RELAY_BYTES bytes in ${RELAY_TIME}s)"
+    curl --silent --max-time 10 -X DELETE "$RELAY_URL" >/dev/null 2>&1 || true
 
-  if [[ "$RELAY_HTTP_CODE" != "200" || "$RELAY_BYTES" -le 0 ]]; then
-    echo "ERROR: Expected non-empty payload from staging relay channel (got HTTP $RELAY_HTTP_CODE, $RELAY_BYTES bytes)" >&2
-    PASSKEY_STATUS=1
+    if [[ "$RELAY_HTTP_CODE" != "200" || "$RELAY_BYTES" -le 0 ]]; then
+      echo "ERROR: Expected non-empty payload from staging relay channel (got HTTP $RELAY_HTTP_CODE, $RELAY_BYTES bytes)" >&2
+      PASSKEY_STATUS=1
+    fi
+  else
+    echo "Skipping staging relay GET check because passkey-grant exited with status $GRANT_STATUS"
   fi
 fi
 

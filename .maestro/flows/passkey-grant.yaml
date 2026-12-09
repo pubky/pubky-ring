@@ -26,9 +26,20 @@ tags:
     env:
       RP_URL: ${RP_URL}
 - extendedWaitUntil:
-    visible: 'Sign in \(cid = this host\)'
+    visible:
+      id: com.android.chrome:id/url_bar
+      text: '.*emulator-check\.html/ready.*'
     timeout: 30000
-- tapOn: 'Sign in \(cid = this host\)'
+- tapOn:
+    id: com.android.chrome:id/compositor_view_holder
+- runFlow:
+    when:
+      visible:
+        id: com.android.chrome:id/url_bar
+        text: '.*emulator-check\.html/ready.*'
+    commands:
+      - tapOn:
+          id: com.android.chrome:id/compositor_view_holder
 - runFlow: ../shared/pick-ring-passkey.yaml
 - extendedWaitUntil:
     visible:
@@ -50,14 +61,24 @@ tags:
     timeout: 30000
 - assertNotVisible:
     id: PasskeyConsentTitle
-# Step 2: reopen Chrome for a fresh WebView accessibility tree, start sign-in again, and approve.
-- stopApp: com.android.chrome
+# Step 2: reload the RP URL in Chrome, start sign-in again, and approve.
 - openLink: ${RP_URL}
 - waitForAnimationToEnd
 - extendedWaitUntil:
-    visible: 'Sign in \(cid = this host\)'
+    visible:
+      id: com.android.chrome:id/url_bar
+      text: '.*emulator-check\.html/ready.*'
     timeout: 30000
-- tapOn: 'Sign in \(cid = this host\)'
+- tapOn:
+    id: com.android.chrome:id/compositor_view_holder
+- runFlow:
+    when:
+      visible:
+        id: com.android.chrome:id/url_bar
+        text: '.*emulator-check\.html/ready.*'
+    commands:
+      - tapOn:
+          id: com.android.chrome:id/compositor_view_holder
 - runFlow: ../shared/pick-ring-passkey.yaml
 - extendedWaitUntil:
     visible:

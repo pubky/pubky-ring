@@ -86,7 +86,7 @@ if [ "$(basename "$flow_target")" = "passkey-grant.yaml" ] || [ "$(basename "$fl
     unset seed_output
   fi
   if [ "$(basename "$flow_target")" = "passkey-grant.yaml" ]; then
-    extra_args+=(-e SEEDED_SECRET_KEY="$seeded_secret_key" -e EXPECTED_PUBKY="$expected_pubky" -e RP_URL="${RP_URL:-http://localhost:8080/emulator-check.html}")
+    extra_args+=(-e SEEDED_SECRET_KEY="$seeded_secret_key" -e EXPECTED_PUBKY="$expected_pubky" -e RP_URL="${RP_URL:-http://localhost:8080/emulator-check.html?tap=this-host}")
   else
     extra_args+=(-e SEEDED_SECRET_KEY="$seeded_secret_key")
   fi

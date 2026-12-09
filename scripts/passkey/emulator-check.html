@@ -61,6 +61,7 @@ function envelope(url, exp) {
 }
 
 async function run(cid) {
+  history.replaceState(null, '', '/emulator-check.html/pending');
   resultEl.textContent = 'RESULT: pending';
   userHandleEl.textContent = 'USER_HANDLE: none';
   errorDetailEl.textContent = '';
@@ -116,8 +117,35 @@ async function run(cid) {
   }
 }
 
-document.getElementById('ok').onclick = () => run(location.hostname);
-document.getElementById('bad').onclick = () => run('evil.example');
+const tapTarget = params.get('tap');
+let running = false;
+
+async function trigger(cid) {
+  if (running) return;
+  running = true;
+  try {
+    await run(cid);
+  } finally {
+    running = false;
+  }
+}
+
+document.getElementById('ok').onclick = (e) => {
+  e.stopPropagation();
+  trigger(location.hostname);
+};
+document.getElementById('bad').onclick = (e) => {
+  e.stopPropagation();
+  trigger('evil.example');
+};
+
+// Expose readiness in Chrome's native url_bar and accept any tap on the page when
+// ?tap=this-host|evil is set, avoiding Chrome Android's flaky WebView a11y tree.
+if (tapTarget === 'this-host' || tapTarget === 'evil') {
+  const targetCid = tapTarget === 'this-host' ? location.hostname : 'evil.example';
+  document.addEventListener('click', () => trigger(targetCid));
+  history.replaceState(null, '', '/emulator-check.html/ready' + location.search);
+}
 </script>
 </body>
 </html>

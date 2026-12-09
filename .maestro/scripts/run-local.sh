@@ -76,7 +76,7 @@ if [ "$flow_target" = ".maestro" ]; then
   extra_args+=(--exclude-tags=passkey)
 fi
 
-if [ "$(basename "$flow_target")" = "passkey-grant.yaml" ]; then
+if [ "$(basename "$flow_target")" = "passkey-grant.yaml" ] || [ "$(basename "$flow_target")" = "passkey-enable-prompt.yaml" ]; then
   seeded_secret_key="${SEEDED_SECRET_KEY:-}"
   expected_pubky="${EXPECTED_PUBKY:-}"
   if [ -z "$seeded_secret_key" ] || [ -z "$expected_pubky" ]; then
@@ -85,7 +85,11 @@ if [ "$(basename "$flow_target")" = "passkey-grant.yaml" ]; then
     seeded_secret_key="$(printf '%s' "$seed_output" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(d.secretKey);")"
     unset seed_output
   fi
-  extra_args+=(-e SEEDED_SECRET_KEY="$seeded_secret_key" -e EXPECTED_PUBKY="$expected_pubky" -e RP_URL="${RP_URL:-http://localhost:8080/emulator-check.html}")
+  if [ "$(basename "$flow_target")" = "passkey-grant.yaml" ]; then
+    extra_args+=(-e SEEDED_SECRET_KEY="$seeded_secret_key" -e EXPECTED_PUBKY="$expected_pubky" -e RP_URL="${RP_URL:-http://localhost:8080/emulator-check.html}")
+  else
+    extra_args+=(-e SEEDED_SECRET_KEY="$seeded_secret_key")
+  fi
 else
   extra_args+=(-e HOMESERVER_ADMIN_PASSWORD="${HOMESERVER_ADMIN_PASSWORD:-}")
 fi

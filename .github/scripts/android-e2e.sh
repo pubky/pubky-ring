@@ -55,6 +55,7 @@ cleanup() {
   adb logcat -d | grep -E "PubkyPasskey|CredentialManager|CredMan|Fido2|PasskeyConsent|RingCredentialProvider|ReactNativeJS" | tail -n 120 || true
   adb logcat -d > "$GITHUB_WORKSPACE/android-logcat.txt" || true
   redact_secret_in_tree "$GITHUB_WORKSPACE/android-logcat.txt"
+  redact_secret_in_tree "$GITHUB_WORKSPACE/.maestro/results/passkey-enable-prompt"
   redact_secret_in_tree "$GITHUB_WORKSPACE/.maestro/results/passkey-grant"
   exit "$exit_code"
 }
@@ -126,6 +127,35 @@ adb shell dumpsys window | grep -E "mShowingLockscreen|isStatusBarKeyguard|mDrea
 adb shell "printf '_ --disable-fre --no-default-browser-check --no-first-run --disable-search-engine-choice-screen --disable-notifications --no-service-autorun --force-renderer-accessibility --disable-features=AutoDisableAccessibilityV2\n' > /data/local/tmp/chrome-command-line && chmod 644 /data/local/tmp/chrome-command-line"
 adb shell am force-stop com.android.chrome || true
 
+PASSKEY_STATUS=0
+
+echo "=== Seeding staging pubky for passkey e2e ==="
+SEED_OUTPUT=""
+EXPECTED_PUBKY=""
+if SEED_OUTPUT="$(node .maestro/scripts/seed-staging-pubky.mjs)"; then
+  EXPECTED_PUBKY="$(printf '%s' "$SEED_OUTPUT" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(d.pubky);")"
+  SEEDED_SECRET_KEY="$(printf '%s' "$SEED_OUTPUT" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(d.secretKey);")"
+  unset SEED_OUTPUT
+  echo "::add-mask::$SEEDED_SECRET_KEY"
+  echo "::add-mask::pubkyring://$SEEDED_SECRET_KEY"
+else
+  unset SEED_OUTPUT
+  echo "ERROR: Failed to seed staging pubky for passkey e2e" >&2
+  PASSKEY_STATUS=1
+fi
+
+echo "--- Passkey Step 0: one-time Enable Passkey Sign-in deeplink sheet (provider initially disabled) ---"
+echo "Initial credential_service: $(adb shell settings get secure credential_service | tr -d '\r')"
+echo "Initial credential_service_primary: $(adb shell settings get secure credential_service_primary | tr -d '\r')"
+if [[ -n "$SEEDED_SECRET_KEY" ]]; then
+  maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey-enable-prompt \
+    -e APP_ID=to.pubky.ring \
+    -e SEEDED_SECRET_KEY="$SEEDED_SECRET_KEY" \
+    .maestro/flows/passkey-enable-prompt.yaml || PASSKEY_STATUS=$?
+  echo "Post-prompt credential_service: $(adb shell settings get secure credential_service | tr -d '\r')"
+  echo "Post-prompt credential_service_primary: $(adb shell settings get secure credential_service_primary | tr -d '\r')"
+fi
+
 echo "=== Enabling Pubky Ring as Android credential provider ==="
 PROVIDER_COMPONENT="to.pubky.ring/to.pubkyring.passkey.RingCredentialProviderService"
 echo "Previous credential_service: $(adb shell settings get secure credential_service | tr -d '\r')"
@@ -157,26 +187,11 @@ curl --fail --silent http://127.0.0.1:8080/emulator-check.html >/dev/null
 adb reverse tcp:8080 tcp:8080
 
 echo "=== Running Android passkey Maestro flows ==="
-PASSKEY_STATUS=0
 
 echo "--- Passkey Step 1: refusal (cid != rpId, no signup) ---"
 maestro --platform=android test --include-tags=passkey --test-output-dir .maestro/results/passkey-refusal -e APP_ID=to.pubky.ring .maestro/flows/passkey-refusal.yaml || PASSKEY_STATUS=$?
 
-echo "--- Passkey Step 2: seed staging pubky, cancel + full grant (cid = localhost) + staging relay check ---"
-SEED_OUTPUT=""
-EXPECTED_PUBKY=""
-if SEED_OUTPUT="$(node .maestro/scripts/seed-staging-pubky.mjs)"; then
-  EXPECTED_PUBKY="$(printf '%s' "$SEED_OUTPUT" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(d.pubky);")"
-  SEEDED_SECRET_KEY="$(printf '%s' "$SEED_OUTPUT" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); process.stdout.write(d.secretKey);")"
-  unset SEED_OUTPUT
-  echo "::add-mask::$SEEDED_SECRET_KEY"
-  echo "::add-mask::pubkyring://$SEEDED_SECRET_KEY"
-else
-  unset SEED_OUTPUT
-  echo "ERROR: Failed to seed staging pubky for passkey-grant" >&2
-  PASSKEY_STATUS=1
-fi
-
+echo "--- Passkey Step 2: cancel + full grant (cid = localhost) + staging relay check ---"
 if [[ -z "$EXPECTED_PUBKY" || -z "$SEEDED_SECRET_KEY" ]]; then
   echo "ERROR: Seeded staging pubky or secret key was empty" >&2
   PASSKEY_STATUS=1

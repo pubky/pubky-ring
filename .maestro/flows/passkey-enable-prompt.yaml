@@ -1,0 +1,96 @@
+appId: ${APP_ID}
+name: passkey-enable-prompt
+tags:
+  - passkey
+env:
+  PASSKEY_AUTH_URL: pubkyauth://signin?caps=%2Fpub%2Fpubky.app%2F%3Arw&relay=https%3A%2F%2Fhttprelay.staging.pubky.app%2Finbox&secret=okIbCVEBmJJGU56jO4WPmeghdyLNun6VOp_xV-B5Yx0&pkh=1
+---
+- launchApp:
+    clearState: true
+- runFlow: ../shared/onboarding.yaml
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: pubkyring://${SEEDED_SECRET_KEY}
+- extendedWaitUntil:
+    visible:
+      id: import-success-title
+    timeout: 60000
+- tapOn:
+    id: ImportSuccessButton
+- extendedWaitUntil:
+    visible: Authorize
+    timeout: 60000
+- waitForAnimationToEnd
+# 1. Firing a passkey-signalled auth deeplink while disabled shows the one-time sheet.
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: ${PASSKEY_AUTH_URL}
+- extendedWaitUntil:
+    visible:
+      id: EnablePasskeyTitle
+    timeout: 30000
+- assertVisible:
+    id: EnablePasskeyConfirmButton
+# 2. Tapping Enable opens Android credential-provider settings; turning Ring on
+#    resumes the pending auth request and is reflected in Ring Settings.
+- tapOn:
+    id: EnablePasskeyConfirmButton
+- extendedWaitUntil:
+    notVisible:
+      id: EnablePasskeyConfirmButton
+    timeout: 15000
+- scrollUntilVisible:
+    element: 'Pubky Ring'
+    direction: DOWN
+    timeout: 15000
+- tapOn: 'Pubky Ring'
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: 'Turn on'
+    commands:
+      - tapOn: 'Turn on'
+      - waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: '^OK$'
+    commands:
+      - tapOn: '^OK$'
+      - waitForAnimationToEnd
+- back
+- extendedWaitUntil:
+    visible:
+      id: ConfirmAuthAuthorizeButton
+    timeout: 30000
+- assertNotVisible:
+    id: EnablePasskeyTitle
+- runFlow: ../shared/close-sheet.yaml
+- tapOn:
+    id: HomeHeaderSettingsButton
+- scrollUntilVisible:
+    element:
+      id: PasskeyProviderSettingsButton
+    direction: DOWN
+    timeout: 15000
+- assertVisible: 'Pubky Ring is turned on as a passkey provider\.'
+- assertVisible: 'Open passkey settings'
+# 3. After restarting the app without clearing state, the same deeplink goes
+#    straight to ConfirmAuth and does not show the enable sheet again.
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: HomeHeaderSettingsButton
+    timeout: 30000
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: ${PASSKEY_AUTH_URL}
+- extendedWaitUntil:
+    visible:
+      id: ConfirmAuthAuthorizeButton
+    timeout: 30000
+- assertNotVisible:
+    id: EnablePasskeyTitle

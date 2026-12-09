@@ -3,13 +3,12 @@ import { AppState, Platform, StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { TextBaseM, TextSmM, TextXsM } from '../theme/typography';
 import Button from './Button.tsx';
+import { Lock } from '../icons/index.ts';
 import {
+	enablePasskeyProvider,
 	getPasskeyProviderStatus,
-	isPasskeyInAppEnableSupported,
 	isPasskeyProviderPlatformSupported,
-	openPasskeyProviderSettings,
 	PasskeyProviderStatus,
-	requestEnablePasskeyProvider,
 } from '../passkey/native';
 
 const PasskeySettingsSection = (): ReactElement | null => {
@@ -37,14 +36,11 @@ const PasskeySettingsSection = (): ReactElement | null => {
 
 	const handlePress = useCallback(async () => {
 		if (requesting) return;
-		if (Platform.OS !== 'ios' || status?.enabled === true) {
-			await openPasskeyProviderSettings();
-			await refresh();
-			return;
-		}
 		setRequesting(true);
 		try {
-			const result = await requestEnablePasskeyProvider();
+			const result = await enablePasskeyProvider({
+				alreadyEnabled: status?.enabled === true,
+			});
 			if (result.enabled !== null && mountedRef.current) {
 				setStatus(prev => (prev ? { ...prev, enabled: result.enabled } : prev));
 			}
@@ -63,7 +59,7 @@ const PasskeySettingsSection = (): ReactElement | null => {
 				? t('passkey.settings.disabled')
 				: t(Platform.OS === 'android' ? 'passkey.settings.androidHint' : 'passkey.settings.iosHint');
 
-	const canPromptInApp = isPasskeyInAppEnableSupported() && status.enabled !== true;
+	const isEnabled = status.enabled === true;
 
 	return (
 		<View testID="PasskeySettingsSection">
@@ -76,8 +72,9 @@ const PasskeySettingsSection = (): ReactElement | null => {
 				)}
 			</View>
 			<Button
-				text={t(canPromptInApp ? 'passkey.settings.enable' : 'passkey.settings.open')}
+				text={t(isEnabled ? 'passkey.settings.open' : 'passkey.settings.enable')}
 				variant="dark"
+				icon={<Lock />}
 				disabled={requesting}
 				testID="PasskeyProviderSettingsButton"
 				onPress={handlePress}

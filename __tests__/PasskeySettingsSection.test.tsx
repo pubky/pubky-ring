@@ -12,8 +12,16 @@ jest.mock('../src/components/Button.tsx', () => {
 	const { Pressable, Text } = require('react-native');
 	return {
 		__esModule: true,
-		default: ({ text, ...props }: { text: string }) =>
-			ReactMock.createElement(Pressable, props, ReactMock.createElement(Text, null, text)),
+		default: ({ text, icon, ...props }: { text: string; icon?: React.ReactNode }) =>
+			ReactMock.createElement(Pressable, props, icon, ReactMock.createElement(Text, null, text)),
+	};
+});
+
+jest.mock('../src/icons/index.ts', () => {
+	const ReactMock = require('react');
+	const { View } = require('react-native');
+	return {
+		Lock: () => ReactMock.createElement(View, { testID: 'PasskeySettingsLockIcon' }),
 	};
 });
 
@@ -114,6 +122,7 @@ describe('PasskeySettingsSection', () => {
 			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
 		});
 		expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
+		expect(screen.getByTestId('PasskeySettingsLockIcon')).toBeTruthy();
 
 		await pressSettingsButton();
 
@@ -230,7 +239,7 @@ describe('PasskeySettingsSection', () => {
 		expect(getProviderStatus).toHaveBeenCalledTimes(2);
 	});
 
-	it('shows the Settings copy and PRF hint on iOS 17', async () => {
+	it('shows the enable label and PRF hint on iOS 17 when disabled', async () => {
 		const { requestEnableProvider, openProviderSettings } = setupSection({
 			os: 'ios',
 			version: '17.5',
@@ -239,8 +248,9 @@ describe('PasskeySettingsSection', () => {
 		});
 
 		await waitFor(() => {
-			expect(screen.getByText('passkey.settings.open')).toBeTruthy();
+			expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
 		});
+		expect(screen.getByTestId('PasskeySettingsLockIcon')).toBeTruthy();
 		expect(screen.getByText('passkey.settings.iosPrfMissing')).toBeTruthy();
 
 		await pressSettingsButton();
@@ -249,7 +259,7 @@ describe('PasskeySettingsSection', () => {
 		expect(openProviderSettings).not.toHaveBeenCalled();
 	});
 
-	it('keeps the existing Android Settings flow unchanged', async () => {
+	it('shows the enable label and opens credential-provider settings on Android 14+ when disabled', async () => {
 		const { getProviderStatus, openProviderSettings } = setupSection({
 			os: 'android',
 			version: 34,
@@ -260,13 +270,32 @@ describe('PasskeySettingsSection', () => {
 		await waitFor(() => {
 			expect(screen.getByText('passkey.settings.disabled')).toBeTruthy();
 		});
-		expect(screen.getByText('passkey.settings.open')).toBeTruthy();
+		expect(screen.getByText('passkey.settings.enable')).toBeTruthy();
+		expect(screen.getByTestId('PasskeySettingsLockIcon')).toBeTruthy();
 		expect(screen.queryByText('passkey.settings.iosPrfMissing')).toBeNull();
 
 		await pressSettingsButton();
 
 		expect(openProviderSettings).toHaveBeenCalledTimes(1);
 		expect(getProviderStatus).toHaveBeenCalledTimes(2);
+	});
+
+	it('shows open settings copy on Android 14+ when already enabled', async () => {
+		const { openProviderSettings } = setupSection({
+			os: 'android',
+			version: 34,
+			statuses: [{ supported: true, enabled: true, prfSupported: true }],
+			includeRequestEnable: false,
+		});
+
+		await waitFor(() => {
+			expect(screen.getByText('passkey.settings.enabled')).toBeTruthy();
+		});
+		expect(screen.getByText('passkey.settings.open')).toBeTruthy();
+
+		await pressSettingsButton();
+
+		expect(openProviderSettings).toHaveBeenCalledTimes(1);
 	});
 
 	it('renders nothing on unsupported OS versions', async () => {

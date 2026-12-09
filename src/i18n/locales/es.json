@@ -560,7 +560,7 @@
 		},
 		"settings": {
 			"title": "INICIO DE SESIÓN CON PASSKEY",
-			"description": "Inicia sesión en sitios Pubky desde la hoja de passkeys del navegador. Activa Pubky Ring como proveedor de passkeys.",
+			"description": "Inicia sesión en sitios web y servicios de Pubky directamente desde tu navegador usando Pubky Ring como tu proveedor de passkeys.",
 			"enabled": "Pubky Ring está activado como proveedor de passkeys.",
 			"disabled": "Pubky Ring está desactivado como proveedor de passkeys.",
 			"androidHint": "Elige Pubky Ring en Contraseñas, llaves de acceso y cuentas.",

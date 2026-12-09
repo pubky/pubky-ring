@@ -133,6 +133,23 @@ export const requestEnablePasskeyProvider = async (): Promise<PasskeyProviderEna
 	}
 };
 
+/**
+ * Shared enable action used by both Settings and the one-time passkey prompt sheet.
+ * Opens credential-provider settings directly when already enabled; otherwise prompts
+ * in place on iOS 18+ (falling back to settings) and deep-links to settings on Android 14+.
+ */
+export const enablePasskeyProvider = async ({
+	alreadyEnabled = false,
+}: {
+	alreadyEnabled?: boolean;
+} = {}): Promise<PasskeyProviderEnableResult> => {
+	if (alreadyEnabled) {
+		const opened = await openPasskeyProviderSettings();
+		return { enabled: true, openedSettings: opened };
+	}
+	return requestEnablePasskeyProvider();
+};
+
 export const completePasskeyRequest = async ({
 	requestId,
 	pubky,

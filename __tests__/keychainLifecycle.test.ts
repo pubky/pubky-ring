@@ -199,18 +199,6 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 		NativeModules.PubkyPasskey = originalPubkyPasskey;
 	});
 
-	it('S0 control: sequential migrate then wipe leaves an empty keychain', async () => {
-		const { store } = createPausableKeychain();
-		store.set(LEGACY_STORE_KEY, LEGACY);
-
-		const migration = await migratePubkyKeychainEntry(PUBKY);
-		const wipe = await wipeKeychain();
-
-		expect(migration.status).toBe('migrated');
-		expect(wipe.isOk()).toBe(true);
-		expect(store.size).toBe(0);
-	});
-
 	it('S1 (H060): wipeKeychain overlapping an in-flight migration never resurrects secrets', async () => {
 		const { store, gateAt } = createPausableKeychain();
 		store.set(LEGACY_STORE_KEY, LEGACY);

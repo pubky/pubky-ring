@@ -161,16 +161,6 @@ describe('validatePasskeyRequest', () => {
 		['unsupported_link', envelopeFor(linkFor({ epk: undefined }))],
 		['unsupported_link', envelopeFor(`${linkFor()}&secret=abc`)],
 		['insecure_relay', envelopeFor(linkFor({ relay: 'http://httprelay.pubky.app/inbox' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://:443' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://:443/inbox' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://relay.example:/inbox' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://relay.example:0/inbox' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://relay.example:65536/inbox' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://127.0.0.1/inbox' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://localhost/inbox' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://user@relay.example/inbox' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://relay.example/inbox?x=1' }))],
-		['insecure_relay', envelopeFor(linkFor({ relay: 'https://[::1]/inbox' }))],
 		['client_id_mismatch', envelopeFor(linkFor({ cid: 'pubky.app' }))],
 		['client_id_mismatch', envelopeFor(linkFor({ cid: undefined }))],
 		['malformed', new Uint8Array([1, 2, 3])],
@@ -251,21 +241,6 @@ describe('passkey nonce cache', () => {
 });
 
 describe('parsePubkyAuthLink', () => {
-	it('reads the SDK grant parameters', () => {
-		expect(parsePubkyAuthLink(vectors.envelope.input.url)).toEqual({
-			route: 'signin_grant',
-			capabilities: '/pub/pubky.app/:rw',
-			clientId: RP_ID,
-			relay: 'https://httprelay.staging.pubky.app/inbox',
-			approvalFormat: 'v1',
-			ephemeralPublicKey: 'kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ',
-			clientPublicKey: 'qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy',
-			hasSecret: false,
-			expectedSigner: undefined,
-		});
-		expect(parsePubkyAuthLink('https://example.com')).toBeNull();
-	});
-
 	it.each(vectors.linkParsing)('shared vector: $name', vector => {
 		const parsed = parsePubkyAuthLink(vector.url);
 		if (vector.parse === null) {

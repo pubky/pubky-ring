@@ -81,6 +81,34 @@ const makeCache = () => {
 const makeEnvelope64 = (url: string, nonceByte = 3): string =>
 	base64UrlEncode(encodeEnvelope({ exp: EXP, nonce: new Uint8Array(16).fill(nonceByte), url }));
 
+const VALID_URL =
+	`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
+	`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
+
+const prepare = ({
+	requestId = 'req-1',
+	url = VALID_URL,
+	envelope,
+	nonceByte = 3,
+	cache = makeCache(),
+}: {
+	requestId?: string;
+	url?: string;
+	envelope?: string;
+	nonceByte?: number;
+	cache?: ReturnType<typeof makeCache>;
+} = {}) =>
+	preparePasskeyRequest(
+		{
+			requestId,
+			rpId: RP_ID,
+			originHost: RP_ID,
+			envelope: envelope ?? makeEnvelope64(url, nonceByte),
+			pubky: PUBKY,
+		},
+		{ nowSeconds: NOW, cache },
+	);
+
 const matchingRustDetails = (overrides: Record<string, unknown> = {}) => ({
 	kind: 'signin_grant',
 	relay: RELAY,
@@ -110,16 +138,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		});
 
 		const cache = makeCache();
-		const prepared = await preparePasskeyRequest(
-			{
-				requestId: 'req-1',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache },
-		);
+		const prepared = await prepare({ url, cache });
 
 		expect(prepared.isOk()).toBe(true);
 		if (!prepared.isOk()) return;
@@ -148,16 +167,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 			`pubkyauth://signin_grant?cid=pubky.app&caps=%2Fpub%2Fpubky.app%2F%3Arw` +
 			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
 
-		const res = await preparePasskeyRequest(
-			{
-				requestId: 'req-2',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache: makeCache() },
-		);
+		const res = await prepare({ requestId: 'req-2', url });
 
 		expect(res.isErr()).toBe(true);
 		if (res.isErr()) {
@@ -172,16 +182,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 			const url =
 				`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
 				`&relay=${encodeURIComponent(badRelay)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
-			const res = await preparePasskeyRequest(
-				{
-					requestId: 'req-relay',
-					rpId: RP_ID,
-					originHost: RP_ID,
-					envelope: makeEnvelope64(url),
-					pubky: PUBKY,
-				},
-				{ nowSeconds: NOW, cache: makeCache() },
-			);
+			const res = await prepare({ requestId: 'req-relay', url });
 			expect(res.isErr()).toBe(true);
 			if (res.isErr()) {
 				expect(res.error).toBeInstanceOf(PasskeyRequestRejection);
@@ -192,10 +193,6 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 	});
 
 	it('refuses if Rust parseDeepLink disagrees with validated client_id, relay, cpk, epk, or approval_format', async () => {
-		const url =
-			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
-			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
-
 		for (const badDetails of [
 			matchingRustDetails({ client_id: 'pubky.app' }),
 			matchingRustDetails({ relay: 'https://evil.example/inbox' }),
@@ -209,16 +206,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 			matchingRustDetails({ secret: 'leaked' }),
 		]) {
 			mockParseDeepLink.mockResolvedValueOnce(ok(badDetails));
-			const res = await preparePasskeyRequest(
-				{
-					requestId: 'req-3',
-					rpId: RP_ID,
-					originHost: RP_ID,
-					envelope: makeEnvelope64(url),
-					pubky: PUBKY,
-				},
-				{ nowSeconds: NOW, cache: makeCache() },
-			);
+			const res = await prepare({ requestId: 'req-3' });
 			expect(res.isErr()).toBe(true);
 			if (res.isErr()) {
 				expect((res.error as PasskeyRequestRejection).code).toBe('invalid_link');
@@ -227,20 +215,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 	});
 
 	it('refuses with unknown_pubky if Ring does not hold spk', async () => {
-		const url =
-			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
-			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}&spk=${OTHER_PUBKY}`;
-
-		const res = await preparePasskeyRequest(
-			{
-				requestId: 'req-4',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache: makeCache() },
-		);
+		const res = await prepare({ requestId: 'req-4', url: `${VALID_URL}&spk=${OTHER_PUBKY}` });
 
 		expect(res.isErr()).toBe(true);
 		if (res.isErr()) {
@@ -255,20 +230,8 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 			[PUBKY]: { signedUp: true, name: 'Alice' },
 			[OTHER_PUBKY]: { signedUp: true, name: 'Bob' },
 		});
-		const url =
-			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
-			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}&spk=${OTHER_PUBKY}`;
 
-		const res = await preparePasskeyRequest(
-			{
-				requestId: 'req-4b',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache: makeCache() },
-		);
+		const res = await prepare({ requestId: 'req-4b', url: `${VALID_URL}&spk=${OTHER_PUBKY}` });
 
 		expect(res.isErr()).toBe(true);
 		if (res.isErr()) {
@@ -278,21 +241,10 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 	});
 
 	it('allows the request when spk matches the selected pubky', async () => {
-		const url =
-			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
-			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}&spk=${PUBKY}`;
+		const url = `${VALID_URL}&spk=${PUBKY}`;
 		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
 
-		const res = await preparePasskeyRequest(
-			{
-				requestId: 'req-4c',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache: makeCache() },
-		);
+		const res = await prepare({ requestId: 'req-4c', url });
 
 		expect(res.isOk()).toBe(true);
 		if (res.isOk()) {
@@ -308,16 +260,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
 		mockParseDeepLink.mockResolvedValueOnce(err(new Error('invalid capabilities')));
 
-		const res = await preparePasskeyRequest(
-			{
-				requestId: 'req-5',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache: makeCache() },
-		);
+		const res = await prepare({ requestId: 'req-5', url });
 
 		expect(res.isErr()).toBe(true);
 		if (res.isErr()) {
@@ -326,9 +269,6 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 	});
 
 	it('derives UV from the actual device-auth result rather than the setting (L1)', async () => {
-		const url =
-			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
-			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
 		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
 		mockPerformAuth.mockImplementationOnce(async ({ onDeviceAuthResult }: { onDeviceAuthResult?: (v: boolean) => void }) => {
 			onDeviceAuthResult?.(false);
@@ -336,16 +276,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		});
 
 		const cache = makeCache();
-		const prepared = await preparePasskeyRequest(
-			{
-				requestId: 'req-uv',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url, 11),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache },
-		);
+		const prepared = await prepare({ requestId: 'req-uv', nonceByte: 11, cache });
 		expect(prepared.isOk()).toBe(true);
 		if (!prepared.isOk()) return;
 
@@ -363,41 +294,16 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 	});
 
 	it('rejects oversized or wrong-prefix base64 envelopes before decoding (L2)', async () => {
-		const resBadPrefix = await preparePasskeyRequest(
-			{
-				requestId: 'req-l2a',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: 'A'.repeat(100),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache: makeCache() },
-		);
-		expect(resBadPrefix.isErr()).toBe(true);
-		if (resBadPrefix.isErr()) {
-			expect((resBadPrefix.error as PasskeyRequestRejection).code).toBe('malformed');
-		}
-
-		const resTooLarge = await preparePasskeyRequest(
-			{
-				requestId: 'req-l2b',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: `UEtZV0Ex${'A'.repeat(6000)}`,
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache: makeCache() },
-		);
-		expect(resTooLarge.isErr()).toBe(true);
-		if (resTooLarge.isErr()) {
-			expect((resTooLarge.error as PasskeyRequestRejection).code).toBe('malformed');
+		for (const envelope of ['A'.repeat(100), `UEtZV0Ex${'A'.repeat(6000)}`]) {
+			const res = await prepare({ requestId: 'req-l2', envelope });
+			expect(res.isErr()).toBe(true);
+			if (res.isErr()) {
+				expect((res.error as PasskeyRequestRejection).code).toBe('malformed');
+			}
 		}
 	});
 
 	it('atomically consumes the nonce before signing so concurrent approvals cannot double-sign (L3, L4)', async () => {
-		const url =
-			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
-			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
 		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
 		let releaseFirst!: () => void;
 		mockPerformAuth.mockImplementationOnce(
@@ -411,16 +317,7 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		);
 
 		const cache = makeCache();
-		const prepared = await preparePasskeyRequest(
-			{
-				requestId: 'req-race',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url, 12),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache },
-		);
+		const prepared = await prepare({ requestId: 'req-race', nonceByte: 12, cache });
 		expect(prepared.isOk()).toBe(true);
 		if (!prepared.isOk()) return;
 
@@ -439,22 +336,10 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 	});
 
 	it('releases the nonce only if device auth is cancelled strictly before signing (L3)', async () => {
-		const url =
-			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
-			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
 		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
 
 		const cache = makeCache();
-		const prepared = await preparePasskeyRequest(
-			{
-				requestId: 'req-cancel',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url, 13),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache },
-		);
+		const prepared = await prepare({ requestId: 'req-cancel', nonceByte: 13, cache });
 		expect(prepared.isOk()).toBe(true);
 		if (!prepared.isOk()) return;
 
@@ -479,22 +364,10 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 	});
 
 	it('refuses approval if the envelope expires while the consent sheet is open (H050)', async () => {
-		const url =
-			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
-			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
 		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
 
 		const cache = makeCache();
-		const prepared = await preparePasskeyRequest(
-			{
-				requestId: 'req-exp-1',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url, 14),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache },
-		);
+		const prepared = await prepare({ requestId: 'req-exp-1', nonceByte: 14, cache });
 		expect(prepared.isOk()).toBe(true);
 		if (!prepared.isOk()) return;
 
@@ -527,22 +400,10 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 	});
 
 	it('refuses signing via beforeSign if the envelope expires during device authentication (H050)', async () => {
-		const url =
-			`pubkyauth://signin_grant?caps=%2Fpub%2Fpubky.app%2F%3Arw` +
-			`&relay=${encodeURIComponent(RELAY)}&cid=${RP_ID}&cpk=${CPK}&af=v1&epk=${EPK}`;
 		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
 
 		const cache = makeCache();
-		const prepared = await preparePasskeyRequest(
-			{
-				requestId: 'req-exp-2',
-				rpId: RP_ID,
-				originHost: RP_ID,
-				envelope: makeEnvelope64(url, 15),
-				pubky: PUBKY,
-			},
-			{ nowSeconds: NOW, cache },
-		);
+		const prepared = await prepare({ requestId: 'req-exp-2', nonceByte: 15, cache });
 		expect(prepared.isOk()).toBe(true);
 		if (!prepared.isOk()) return;
 

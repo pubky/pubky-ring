@@ -82,12 +82,19 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 			const controller = new AbortController();
 			activeAuth.current = controller;
 			setState({ status: 'authorizing', request });
-			const res = await approvePasskeyRequest({
-				request,
-				dispatch,
-				approvedCapabilities,
-				signal: controller.signal,
-			});
+			let res: Awaited<ReturnType<typeof approvePasskeyRequest>>;
+			try {
+				res = await approvePasskeyRequest({
+					request,
+					dispatch,
+					approvedCapabilities,
+					signal: controller.signal,
+				});
+			} catch (error) {
+				if (controller.signal.aborted || finished.current) return;
+				refuse(error instanceof PasskeyRequestRejection ? error.code : 'approval_failed');
+				return;
+			}
 			if (controller.signal.aborted || finished.current) return;
 			if (res.isOk()) {
 				finished.current = true;

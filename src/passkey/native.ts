@@ -160,7 +160,12 @@ export const completePasskeyRequest = async ({
 	userVerified: boolean;
 }): Promise<boolean> => {
 	const nativeModule = getNativeModule();
-	return nativeModule ? nativeModule.completeRequest(requestId, pubky, userVerified) : false;
+	if (!nativeModule) return false;
+	try {
+		return await nativeModule.completeRequest(requestId, pubky, userVerified);
+	} catch {
+		return false;
+	}
 };
 
 /** A refusal ends the request as a failure (NotReadableError in Chrome), otherwise as a cancellation (NotAllowedError). */

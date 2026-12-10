@@ -208,6 +208,15 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 				}),
 			).toBe(true);
 			expect(mockModule.completeRequest).toHaveBeenCalledWith('req-3', 'o1gg', true);
+
+			mockModule.completeRequest.mockRejectedValueOnce(new Error('signing failed'));
+			expect(
+				await native.completePasskeyRequest({
+					requestId: 'req-4',
+					pubky: 'o1gg',
+					userVerified: true,
+				}),
+			).toBe(false);
 		},
 	);
 

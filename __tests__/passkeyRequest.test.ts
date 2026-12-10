@@ -440,4 +440,28 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		}
 		expect(mockComplete).not.toHaveBeenCalled();
 	});
+
+	it('returns complete_failed if native assertion completion rejects after posting the grant', async () => {
+		mockParseDeepLink.mockResolvedValueOnce(ok(matchingRustDetails()));
+		mockPerformAuth.mockImplementationOnce(async ({ onDeviceAuthResult }: { onDeviceAuthResult?: (v: boolean) => void }) => {
+			onDeviceAuthResult?.(true);
+			return ok('success');
+		});
+		mockComplete.mockRejectedValueOnce(new Error('Keystore failure'));
+
+		const cache = makeCache();
+		const prepared = await prepare({ requestId: 'req-complete-reject', nonceByte: 16, cache });
+		expect(prepared.isOk()).toBe(true);
+		if (!prepared.isOk()) return;
+
+		const res = await approvePasskeyRequest({
+			request: prepared.value,
+			dispatch: jest.fn(),
+			cache,
+		});
+		expect(res.isErr()).toBe(true);
+		if (res.isErr()) {
+			expect(res.error.message).toBe('complete_failed');
+		}
+	});
 });

@@ -449,6 +449,20 @@ describe('PasskeyConsent', () => {
 		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 	});
 
+	it('refuses with approval_failed if approvePasskeyRequest rejects after the swipe', async () => {
+		jest.mocked(approvePasskeyRequest).mockRejectedValueOnce(new Error('Keystore signing failed'));
+		await renderConsent();
+		await swipe();
+		expect(refusePasskeyRequest).toHaveBeenCalledWith({
+			requestId: 'request-1',
+			envelope: props.envelope,
+			rpId: props.rpId,
+			reason: 'approval_failed',
+		});
+		expect(screen.getByTestId('PasskeyConsentLoading')).toBeTruthy();
+		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
+	});
+
 	it('skips consent with Auto Auth, as scanning does', async () => {
 		jest.mocked(getAutoAuthFromStore).mockReturnValue(true);
 		await renderConsent();

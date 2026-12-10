@@ -221,10 +221,15 @@ export const approvePasskeyRequest = async ({
 		currentCount,
 		isGrantAuth: true,
 	}).then();
-	const completed = await completePasskeyRequest({
-		requestId: request.requestId,
-		pubky: request.pubky,
-		userVerified,
-	});
+	let completed = false;
+	try {
+		completed = await completePasskeyRequest({
+			requestId: request.requestId,
+			pubky: request.pubky,
+			userVerified,
+		});
+	} catch {
+		completed = false;
+	}
 	return completed ? ok('success') : err('complete_failed');
 };

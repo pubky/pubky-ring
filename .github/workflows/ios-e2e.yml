@@ -107,10 +107,6 @@ jobs:
 
     - name: Build iOS simulator app
       run: |
-        cat <<'EOF' > ios/Config/Signing.local.xcconfig
-        RING_APP_BUNDLE_ID = app.pubkyring
-        RING_APP_GROUP = group.app.pubkyring
-        EOF
         cd ios
         xcodebuild -workspace pubkyring.xcworkspace -scheme pubkyring -configuration Release -destination "id=$SIM_UDID" -derivedDataPath ./build ONLY_ACTIVE_ARCH=YES build
         BUNDLE_ID="$(plutil -extract CFBundleIdentifier raw build/Build/Products/Release-iphonesimulator/pubkyring.app/Info.plist)"

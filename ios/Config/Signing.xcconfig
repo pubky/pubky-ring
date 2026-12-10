@@ -1,22 +1,23 @@
 // Signing and identifiers for Pubky Ring and its passkey extension.
 //
-// Replace the placeholders with values from your own Apple Developer account, or keep them out of git
-// by putting the same keys in Signing.local.xcconfig (ignored), which overrides this file.
+// Defaults match the upstream Synonym release configuration so a clean checkout builds
+// `app.pubkyring` out of the box. For fork or personal-team builds, override any of these
+// keys in `Signing.local.xcconfig` (git-ignored) instead of editing this file.
 // See docs/passkey-provider/MVP.md, "iPhone".
 //
-// RING_DEVELOPMENT_TEAM       Team ID (Membership details in the developer portal), for example ABCDE12345.
-// RING_APP_BUNDLE_ID          App ID for Pubky Ring. Register it with the App Groups and AutoFill Credential Provider capabilities.
+// RING_DEVELOPMENT_TEAM       Team ID (Membership details in the developer portal), e.g. KYH47R284B.
+// RING_APP_BUNDLE_ID          App ID for Pubky Ring. Must have App Groups and AutoFill Credential Provider.
 // RING_PASSKEY_EXTENSION_ID   App ID for the extension. Must start with RING_APP_BUNDLE_ID followed by a dot.
-// RING_APP_GROUP              App Group shared by both App IDs, for example group.com.example.pubkyring.
+// RING_APP_GROUP              App Group shared by both App IDs, e.g. group.app.pubkyring.
 //
 // The keychain groups are derived from the team so none need configuring here:
 // $(AppIdentifierPrefix)app.pubkyring holds Ring's app-private items (mnemonics, session secrets),
 // $(AppIdentifierPrefix)app.pubkyring.passkey holds secret-only signing keys and ceremony keys shared
 // with the credential provider extension, and $(AppIdentifierPrefix)pubky.shared is shared with Bitkit.
 
-RING_DEVELOPMENT_TEAM = YOUR_TEAM_ID
-RING_APP_BUNDLE_ID = com.example.pubkyring
+RING_DEVELOPMENT_TEAM = KYH47R284B
+RING_APP_BUNDLE_ID = app.pubkyring
 RING_PASSKEY_EXTENSION_ID = $(RING_APP_BUNDLE_ID).CredentialProvider
-RING_APP_GROUP = group.com.example.pubkyring
+RING_APP_GROUP = group.app.pubkyring
 
 #include? "Signing.local.xcconfig"

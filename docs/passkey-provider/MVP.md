@@ -219,11 +219,11 @@ Requirements:
 
 - iOS 17 or later for the provider. The page's mailbox route needs iOS 18, because that is when iOS passes PRF inputs to providers. The app's minimum stays at iOS 15.1, and only the passkey feature is gated (decision 1).
 - Xcode 16 or later.
-- An Apple Developer team of your own. Do not use Synonym's team `KYH47R284B`. A paid membership is the safe choice for App Groups and the AutoFill Credential Provider capability (not checked with a free team).
+- An Apple Developer team. `ios/Config/Signing.xcconfig` defaults to Synonym's release configuration (`KYH47R284B` / `app.pubkyring` / `group.app.pubkyring`) so clean checkouts and CI build out of the box. For fork or personal-team builds, use your own team via `Signing.local.xcconfig`. A paid membership is the safe choice for App Groups and the AutoFill Credential Provider capability (not checked with a free team).
 
 Steps:
 
-1. **Signing values.** Copy the four keys from `ios/Config/Signing.xcconfig` into `ios/Config/Signing.local.xcconfig` (git-ignored) and fill them in:
+1. **Signing values (fork / personal-team builds only).** If you are signing with your own Apple Developer team rather than Synonym's defaults in `ios/Config/Signing.xcconfig`, copy the four keys into `ios/Config/Signing.local.xcconfig` (git-ignored) and fill them in:
 
    ```text
    RING_DEVELOPMENT_TEAM = ABCDE12345

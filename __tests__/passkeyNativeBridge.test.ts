@@ -11,6 +11,7 @@ const IOS_EXT_ENTITLEMENTS_PATH = path.join(
 	'ios/PubkyRingCredentialProvider/PubkyRingCredentialProvider.entitlements',
 );
 const IOS_EXT_INFO_PLIST_PATH = path.join(REPO_ROOT, 'ios/PubkyRingCredentialProvider/Info.plist');
+const IOS_MAILBOX_PATH = path.join(REPO_ROOT, 'ios/PubkyRingCredentialProvider/PasskeyMailbox.swift');
 const IOS_PBXPROJ_PATH = path.join(REPO_ROOT, 'ios/pubkyring.xcodeproj/project.pbxproj');
 const ANDROID_BRIDGE_PATH = path.join(
 	REPO_ROOT,
@@ -101,6 +102,7 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 			cancelRequest: 3,
 			sealRefusalReport: 4,
 			sealPasskeyReadyHint: 2,
+			postRelayBytes: 3,
 			pruneIdentity: 1,
 			clearPasskeyState: 0,
 		};
@@ -118,7 +120,16 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		expect(iosSource).toContain('resyncStoredIdentitiesIfNeededWithCompletion');
 		expect(iosSource).toContain('UIApplicationDidBecomeActiveNotification');
 		expect(iosSource).toContain('UIApplicationWillResignActiveNotification');
+		expect(iosSource).toContain('willPerformHTTPRedirection');
+		expect(iosSource).toContain('completionHandler(nil)');
 		expect(iosSource).toContain('[NSNull null]');
+		expect(androidSource).toContain('instanceFollowRedirects = false');
+
+		const iosMailboxSource = fs.readFileSync(IOS_MAILBOX_PATH, 'utf8');
+		expect(iosMailboxSource).not.toContain('allowRedirects: Bool = true');
+		expect(iosMailboxSource).toContain('init(maxBytes: Int, requireStatus200: Bool, allowRedirects: Bool = false)');
+		expect(iosMailboxSource).toMatch(/boundedData\([\s\S]*?maxBytes: maxBodyBytes, allowRedirects: false\)/);
+		expect(iosMailboxSource).toMatch(/boundedData\([\s\S]*?maxBytes: maxDeleteBodyBytes, requireStatus200: false, allowRedirects: false\)/);
 		// On iOS, refusal reports are sealed natively in the extension (PasskeyReport.swift);
 		// the main-app bridge keeps the 4-arg method for H028 parity and fails closed.
 		const iosSealReportMatch =
@@ -477,6 +488,84 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 			).toBeNull();
 		},
 	);
+
+	it.each([
+		{ os: 'ios' as const, version: '18.0' },
+		{ os: 'android' as const, version: 34 },
+	])(
+		'posts sealed relay bytes via the native no-redirect bridge on $os and fails closed on errors',
+		async ({ os, version }) => {
+			const payload = new Uint8Array([1, 2, 3, 4]);
+			const mockModule = {
+				postRelayBytes: jest.fn(async () => true),
+			};
+			const { native } = loadNativeAndReport({ os, version, nativeModule: mockModule });
+
+			expect(
+				await native.postPasskeyRelayBytes({
+					url: vectors.readyHint.url,
+					body: payload,
+					timeoutMs: 1500,
+				}),
+			).toBe(true);
+			expect(mockModule.postRelayBytes).toHaveBeenCalledWith(
+				vectors.readyHint.url,
+				Buffer.from(payload).toString('base64'),
+				1500,
+			);
+
+			expect(
+				await native.postPasskeyRelayBytes({
+					url: vectors.readyHint.url,
+					body: new Uint8Array(0),
+					timeoutMs: 1500,
+				}),
+			).toBe(false);
+
+			mockModule.postRelayBytes.mockRejectedValueOnce(new Error('redirect blocked'));
+			expect(
+				await native.postPasskeyRelayBytes({
+					url: vectors.readyHint.url,
+					body: payload,
+					timeoutMs: 1500,
+				}),
+			).toBe(false);
+		},
+	);
+
+	it('uses the native no-redirect transport by default for Android refusal reports without touching global fetch', async () => {
+		const sealedBytes = Buffer.from(vectors.report.bodyHex, 'hex');
+		const mockModule = {
+			cancelRequest: jest.fn(async () => true),
+			sealRefusalReport: jest.fn(async () => sealedBytes.toString('base64')),
+			postRelayBytes: jest.fn(async () => true),
+		};
+		const globalFetchSpy = jest.spyOn(globalThis, 'fetch');
+		try {
+			const { report } = loadNativeAndReport({
+				os: 'android',
+				version: 34,
+				nativeModule: mockModule,
+			});
+
+			await report.refusePasskeyRequest({
+				requestId: 'req-native-post',
+				envelope: vectors.envelope.base64url,
+				rpId: vectors.report.rpId,
+				reason: 'client_id_mismatch',
+			});
+			await new Promise(resolve => setImmediate(resolve));
+
+			expect(mockModule.postRelayBytes).toHaveBeenCalledWith(
+				vectors.report.url,
+				sealedBytes.toString('base64'),
+				report.REPORT_TIMEOUT_MS,
+			);
+			expect(globalFetchSpy).not.toHaveBeenCalled();
+		} finally {
+			globalFetchSpy.mockRestore();
+		}
+	});
 
 	it('forwards prunePasskeyIdentity and clearPasskeyState to the native module and fails safely if absent', async () => {
 		const mockModule = {

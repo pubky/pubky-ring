@@ -12,13 +12,24 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import java.net.URL
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
 import to.pubkyring.R
 
 private const val ERROR_CODE = "pubky_passkey"
+private const val MAX_RELAY_POST_BODY_BYTES = 16384
 
 /** JS bridge for the passkey provider (src/passkey/native.ts). */
 class PubkyPasskeyModule(private val reactContext: ReactApplicationContext) :
     ReactContextBaseJavaModule(reactContext) {
+
+  private val relayExecutor =
+      ThreadPoolExecutor(4, 4, 30L, TimeUnit.SECONDS, LinkedBlockingQueue()).apply {
+        allowCoreThreadTimeOut(true)
+      }
 
   override fun getName(): String = "PubkyPasskey"
 
@@ -144,6 +155,75 @@ class PubkyPasskeyModule(private val reactContext: ReactApplicationContext) :
     } catch (e: Exception) {
       // Fail closed: callers never fall back to sending plaintext hints.
       promise.resolve(null)
+    }
+  }
+
+  @ReactMethod
+  fun postRelayBytes(url: String, bodyBase64: String, timeoutMs: Double, promise: Promise) {
+    if (url.isBlank() || url.any { it <= ' ' || it.code >= 0x7f }) {
+      promise.resolve(false)
+      return
+    }
+    val parsed =
+        try {
+          URL(url)
+        } catch (_: Exception) {
+          promise.resolve(false)
+          return
+        }
+    if (!parsed.protocol.equals("https", ignoreCase = true) ||
+        parsed.host.isNullOrBlank() ||
+        parsed.userInfo != null ||
+        parsed.query != null ||
+        parsed.ref != null) {
+      promise.resolve(false)
+      return
+    }
+    val body =
+        try {
+          Base64.decode(bodyBase64, Base64.DEFAULT)
+        } catch (_: Exception) {
+          promise.resolve(false)
+          return
+        }
+    if (body.isEmpty() || body.size > MAX_RELAY_POST_BODY_BYTES) {
+      promise.resolve(false)
+      return
+    }
+    val clampedTimeout =
+        if (timeoutMs.isFinite() && timeoutMs > 0.0) {
+          timeoutMs.toInt().coerceIn(100, 15_000)
+        } else {
+          1500
+        }
+    relayExecutor.execute {
+      var connection: HttpsURLConnection? = null
+      try {
+        connection = parsed.openConnection() as? HttpsURLConnection
+        if (connection == null) {
+          promise.resolve(false)
+          return@execute
+        }
+        // Never follow redirects to unchecked destinations.
+        connection.instanceFollowRedirects = false
+        connection.useCaches = false
+        connection.connectTimeout = clampedTimeout
+        connection.readTimeout = clampedTimeout
+        connection.requestMethod = "POST"
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/octet-stream")
+        connection.setFixedLengthStreamingMode(body.size)
+        connection.outputStream.use { out ->
+          out.write(body)
+          out.flush()
+        }
+        val code = connection.responseCode
+        promise.resolve(code in 200..299)
+      } catch (_: Exception) {
+        promise.resolve(false)
+      } finally {
+        connection?.disconnect()
+      }
     }
   }
 

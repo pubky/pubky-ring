@@ -165,7 +165,7 @@ enum PasskeyMailbox {
     private var session: URLSession?
     private var cancelled = false
 
-    init(maxBytes: Int, requireStatus200: Bool, allowRedirects: Bool = true) {
+    init(maxBytes: Int, requireStatus200: Bool, allowRedirects: Bool = false) {
       self.requireStatus200 = requireStatus200
       self.allowRedirects = allowRedirects
       self.accumulator = BoundedAccumulator(maxBytes: maxBytes)
@@ -333,7 +333,7 @@ enum PasskeyMailbox {
     for request: URLRequest,
     maxBytes: Int,
     requireStatus200: Bool = true,
-    allowRedirects: Bool = true
+    allowRedirects: Bool = false
   ) async throws -> WellKnownResponse {
     let config = URLSessionConfiguration.ephemeral
     config.httpShouldSetCookies = false
@@ -354,9 +354,14 @@ enum PasskeyMailbox {
   }
 
   static func boundedData(
-    for request: URLRequest, maxBytes: Int, requireStatus200: Bool = true
+    for request: URLRequest,
+    maxBytes: Int,
+    requireStatus200: Bool = true,
+    allowRedirects: Bool = false
   ) async throws -> Data {
-    try await boundedHTTPResponse(for: request, maxBytes: maxBytes, requireStatus200: requireStatus200).data
+    try await boundedHTTPResponse(
+      for: request, maxBytes: maxBytes, requireStatus200: requireStatus200, allowRedirects: allowRedirects
+    ).data
   }
 
   /// s = SHA-256("WebAuthn PRF" || 0x00 || r), as the WebAuthn client computes it.
@@ -587,11 +592,13 @@ enum PasskeyMailbox {
   private static func fetch(relay: String, salt: Data, rpId: String) async throws -> Data {
     guard let url = URL(string: "\(relay.hasSuffix("/") ? String(relay.dropLast()) : relay)/\(channel(salt: salt))")
     else { throw Failure.invalid }
-    let body = try await boundedData(for: URLRequest(url: url, timeoutInterval: 10), maxBytes: maxBodyBytes)
+    let body = try await boundedData(
+      for: URLRequest(url: url, timeoutInterval: 10), maxBytes: maxBodyBytes, allowRedirects: false)
     let envelope = try open(body: body, salt: salt, rpId: rpId)
     var delete = URLRequest(url: url, timeoutInterval: 5)
     delete.httpMethod = "DELETE"
-    _ = try? await boundedData(for: delete, maxBytes: maxDeleteBodyBytes, requireStatus200: false)
+    _ = try? await boundedData(
+      for: delete, maxBytes: maxDeleteBodyBytes, requireStatus200: false, allowRedirects: false)
     return envelope
   }
 }

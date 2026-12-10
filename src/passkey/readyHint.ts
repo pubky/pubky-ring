@@ -4,6 +4,7 @@ import { base64UrlDecode, base64UrlEncode } from './envelope';
 import {
 	getPasskeyProviderStatus,
 	isPasskeyPrfPlatformSupported,
+	postPasskeyRelayBytes,
 	sealPasskeyReadyHint,
 	type PasskeyProviderStatus,
 } from './native';
@@ -31,6 +32,7 @@ export interface PasskeyReadyHintTarget {
 }
 
 export type SealPasskeyReadyHintFn = typeof sealPasskeyReadyHint;
+export type PostPasskeyReadyHintBytesFn = typeof postPasskeyRelayBytes;
 
 export const passkeyReadyHintChannel = (secret: Uint8Array): string =>
 	base64UrlEncode(
@@ -77,7 +79,8 @@ export const publishPasskeyReadyHint = async ({
 	authUrl,
 	isDeeplink,
 	timeoutMs = PASSKEY_READY_HINT_TIMEOUT_MS,
-	fetchImpl = fetch,
+	fetchImpl,
+	postRelayBytes = postPasskeyRelayBytes,
 	getProviderStatus = getPasskeyProviderStatus,
 	sealHint = sealPasskeyReadyHint,
 	isPlatformSupported = isPasskeyPrfPlatformSupported,
@@ -86,6 +89,7 @@ export const publishPasskeyReadyHint = async ({
 	isDeeplink?: boolean;
 	timeoutMs?: number;
 	fetchImpl?: typeof fetch;
+	postRelayBytes?: PostPasskeyReadyHintBytesFn;
 	getProviderStatus?: () => Promise<PasskeyProviderStatus>;
 	sealHint?: SealPasskeyReadyHintFn;
 	isPlatformSupported?: () => boolean;
@@ -113,6 +117,14 @@ export const publishPasskeyReadyHint = async ({
 	}
 	if (!sealed || sealed.length !== PASSKEY_READY_HINT_BODY_LENGTH) return false;
 
+	if (!fetchImpl) {
+		try {
+			return await postRelayBytes({ url: target.url, body: sealed, timeoutMs });
+		} catch {
+			return false;
+		}
+	}
+
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
@@ -123,7 +135,9 @@ export const publishPasskeyReadyHint = async ({
 			redirect: 'error',
 			signal: controller.signal,
 		});
-		return res.ok && !res.redirected;
+		if (!res.ok || res.redirected) return false;
+		if (res.url && res.url !== target.url) return false;
+		return true;
 	} catch {
 		return false;
 	} finally {

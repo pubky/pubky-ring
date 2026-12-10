@@ -1,7 +1,7 @@
 import { Buffer } from 'buffer';
 import { sha256 } from '@noble/hashes/sha2';
 import { base64UrlDecode, base64UrlEncode, decodeEnvelope, hasEnvelopeBase64Prefix } from './envelope';
-import { cancelPasskeyRequest, sealPasskeyReport } from './native';
+import { cancelPasskeyRequest, postPasskeyRelayBytes, sealPasskeyReport } from './native';
 import { isAllowedRelayUrl, parsePubkyAuthLink } from './policy';
 import type { PasskeyRequestError } from './request';
 
@@ -34,6 +34,7 @@ export interface RefusalReportTarget {
 }
 
 export type SealRefusalReportFn = typeof sealPasskeyReport;
+export type PostRefusalReportBytesFn = typeof postPasskeyRelayBytes;
 
 export const reportChannel = (nonce: Uint8Array): string =>
 	base64UrlEncode(
@@ -73,13 +74,15 @@ export const postRefusalReport = async (
 		rpId,
 		reason,
 		timeoutMs = REPORT_TIMEOUT_MS,
-		fetchImpl = fetch,
+		fetchImpl,
+		postRelayBytes = postPasskeyRelayBytes,
 		sealReport = sealPasskeyReport,
 	}: {
 		rpId: string;
 		reason: PasskeyRefusalReason;
 		timeoutMs?: number;
 		fetchImpl?: typeof fetch;
+		postRelayBytes?: PostRefusalReportBytesFn;
 		sealReport?: SealRefusalReportFn;
 	},
 ): Promise<boolean> => {
@@ -91,6 +94,13 @@ export const postRefusalReport = async (
 	});
 	// Fail closed: never send a plaintext fallback if sealing failed or is unavailable.
 	if (!sealed || sealed.length === 0) return false;
+	if (!fetchImpl) {
+		try {
+			return await postRelayBytes({ url: target.url, body: sealed, timeoutMs });
+		} catch {
+			return false;
+		}
+	}
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
@@ -101,7 +111,9 @@ export const postRefusalReport = async (
 			redirect: 'error',
 			signal: controller.signal,
 		});
-		return res.ok && !res.redirected;
+		if (!res.ok || res.redirected) return false;
+		if (res.url && res.url !== target.url) return false;
+		return true;
 	} catch {
 		return false;
 	} finally {
@@ -120,6 +132,7 @@ export const refusePasskeyRequest = async ({
 	rpId,
 	reason,
 	fetchImpl,
+	postRelayBytes,
 	sealReport,
 }: {
 	requestId: string;
@@ -128,12 +141,13 @@ export const refusePasskeyRequest = async ({
 	rpId: string;
 	reason: PasskeyRefusalReason;
 	fetchImpl?: typeof fetch;
+	postRelayBytes?: PostRefusalReportBytesFn;
 	sealReport?: SealRefusalReportFn;
 }): Promise<boolean> => {
 	const target = reportTargetFor(envelope);
 	const cancelled = await cancelPasskeyRequest(requestId, reason, { refused: true });
 	if (target) {
-		postRefusalReport(target, { rpId, reason, fetchImpl, sealReport }).catch(() => false);
+		postRefusalReport(target, { rpId, reason, fetchImpl, postRelayBytes, sealReport }).catch(() => false);
 	}
 	return cancelled;
 };

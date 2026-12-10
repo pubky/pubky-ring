@@ -375,6 +375,12 @@ describe('passkey-ready hint gating & transport', () => {
 		getProviderStatus?: () => Promise<PasskeyProviderStatus>;
 	}>([
 		{ label: 'redirects', fetchImpl: jest.fn(async () => ({ ok: true, redirected: true }) as Response) },
+		{
+			label: 'URL mismatch redirects',
+			fetchImpl: jest.fn(
+				async () => ({ ok: true, redirected: false, url: 'https://evil.example/steal' }) as Response,
+			),
+		},
 		{ label: 'HTTP errors', fetchImpl: jest.fn(async () => ({ ok: false, redirected: false }) as Response) },
 		{
 			label: 'network errors',
@@ -400,6 +406,56 @@ describe('passkey-ready hint gating & transport', () => {
 				isPlatformSupported: () => true,
 			}),
 		).resolves.toBe(false);
+	});
+
+	it('uses the native no-redirect transport by default without calling global fetch', async () => {
+		const postRelayBytes = jest.fn(async () => true);
+		const globalFetchSpy = jest.spyOn(globalThis, 'fetch');
+		try {
+			const sent = await publishPasskeyReadyHint({
+				authUrl: makeAuthUrl(),
+				isDeeplink: true,
+				postRelayBytes,
+				getProviderStatus: statusOf({ enabled: true }),
+				sealHint: refSeal,
+				isPlatformSupported: () => true,
+			});
+
+			expect(sent).toBe(true);
+			expect(postRelayBytes).toHaveBeenCalledTimes(1);
+			expect(postRelayBytes).toHaveBeenCalledWith({
+				url: vectors.readyHint.url,
+				body: new Uint8Array(Buffer.from(vectors.readyHint.ready.bodyHex, 'hex')),
+				timeoutMs: PASSKEY_READY_HINT_TIMEOUT_MS,
+			});
+			expect(globalFetchSpy).not.toHaveBeenCalled();
+
+			postRelayBytes.mockResolvedValueOnce(false);
+			await expect(
+				publishPasskeyReadyHint({
+					authUrl: makeAuthUrl(),
+					isDeeplink: true,
+					postRelayBytes,
+					getProviderStatus: statusOf({ enabled: true }),
+					sealHint: refSeal,
+					isPlatformSupported: () => true,
+				}),
+			).resolves.toBe(false);
+
+			postRelayBytes.mockRejectedValueOnce(new Error('native error'));
+			await expect(
+				publishPasskeyReadyHint({
+					authUrl: makeAuthUrl(),
+					isDeeplink: true,
+					postRelayBytes,
+					getProviderStatus: statusOf({ enabled: true }),
+					sealHint: refSeal,
+					isPlatformSupported: () => true,
+				}),
+			).resolves.toBe(false);
+		} finally {
+			globalFetchSpy.mockRestore();
+		}
 	});
 
 	it('aborts silently after the short timeout without throwing', async () => {

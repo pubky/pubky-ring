@@ -14,6 +14,7 @@ import { cancelPasskeyRequest } from '../src/passkey/native';
 
 jest.mock('../src/passkey/native', () => ({
 	cancelPasskeyRequest: jest.fn(async () => true),
+	postPasskeyRelayBytes: jest.fn(async () => true),
 	sealPasskeyReport: jest.fn(async () => null),
 }));
 
@@ -252,6 +253,63 @@ describe('passkey encrypted refusal report', () => {
 				sealReport: refSeal,
 			}),
 		).resolves.toBe(false);
+
+		const mismatchedUrlFetch = jest.fn(
+			async () => ({ ok: true, redirected: false, url: 'https://evil.example/steal' }) as Response,
+		);
+		await expect(
+			postRefusalReport(target, {
+				rpId: vectors.report.rpId,
+				reason: 'expired',
+				fetchImpl: mismatchedUrlFetch,
+				sealReport: refSeal,
+			}),
+		).resolves.toBe(false);
+	});
+
+	it('uses the native no-redirect transport by default without calling global fetch', async () => {
+		const target = reportTargetFor(envelopeWith(vectors.report.relay))!;
+		const reason = vectors.report.reason as 'client_id_mismatch';
+		const postRelayBytes = jest.fn(async () => true);
+		const globalFetchSpy = jest.spyOn(globalThis, 'fetch');
+		try {
+			await expect(
+				postRefusalReport(target, {
+					rpId: vectors.report.rpId,
+					reason,
+					postRelayBytes,
+					sealReport: refSeal,
+				}),
+			).resolves.toBe(true);
+			expect(postRelayBytes).toHaveBeenCalledWith({
+				url: vectors.report.url,
+				body: new Uint8Array(Buffer.from(vectors.report.bodyHex, 'hex')),
+				timeoutMs: REPORT_TIMEOUT_MS,
+			});
+			expect(globalFetchSpy).not.toHaveBeenCalled();
+
+			postRelayBytes.mockResolvedValueOnce(false);
+			await expect(
+				postRefusalReport(target, {
+					rpId: vectors.report.rpId,
+					reason,
+					postRelayBytes,
+					sealReport: refSeal,
+				}),
+			).resolves.toBe(false);
+
+			postRelayBytes.mockRejectedValueOnce(new Error('native error'));
+			await expect(
+				postRefusalReport(target, {
+					rpId: vectors.report.rpId,
+					reason,
+					postRelayBytes,
+					sealReport: refSeal,
+				}),
+			).resolves.toBe(false);
+		} finally {
+			globalFetchSpy.mockRestore();
+		}
 	});
 
 	it('gives up on a slow relay after the short timeout', async () => {

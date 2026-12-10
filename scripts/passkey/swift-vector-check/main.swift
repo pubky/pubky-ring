@@ -193,6 +193,27 @@ streamCapDelegate.urlSession(boundedTestSession, dataTask: boundedTestTask, didR
 streamCapDelegate.urlSession(boundedTestSession, dataTask: boundedTestTask, didReceive: Data(repeating: 0x01, count: 10))
 streamCapDelegate.urlSession(boundedTestSession, dataTask: boundedTestTask, didReceive: Data(repeating: 0x02, count: 7))
 check("bounded delegate rejects streamed body exceeding cap without buffering excess (H012)", chunkedDisposition == .allow && streamCapDelegate.bufferedData.count == 10 && (streamCapDelegate.recordedFailure as? PasskeyMailbox.Failure) == .responseTooLarge)
+
+let mailboxGetRedirectDelegate = PasskeyMailbox.BoundedDataDelegate(
+  maxBytes: PasskeyMailbox.maxBodyBytes, requireStatus200: true)
+let mailboxRedirectResp = HTTPURLResponse(
+  url: boundedTestUrl, statusCode: 307, httpVersion: "HTTP/1.1",
+  headerFields: ["Location": "https://evil.example/steal"])!
+var mailboxGetFollow: URLRequest? = URLRequest(url: URL(string: "https://evil.example/steal")!)
+mailboxGetRedirectDelegate.urlSession(
+  boundedTestSession, task: boundedTestTask, willPerformHTTPRedirection: mailboxRedirectResp,
+  newRequest: mailboxGetFollow!
+) { mailboxGetFollow = $0 }
+check("mailbox GET delegate refuses redirects by default", mailboxGetFollow == nil && (mailboxGetRedirectDelegate.recordedFailure as? PasskeyMailbox.Failure) == .notFound)
+
+let mailboxDeleteRedirectDelegate = PasskeyMailbox.BoundedDataDelegate(
+  maxBytes: PasskeyMailbox.maxDeleteBodyBytes, requireStatus200: false)
+var mailboxDeleteFollow: URLRequest? = URLRequest(url: URL(string: "https://evil.example/steal")!)
+mailboxDeleteRedirectDelegate.urlSession(
+  boundedTestSession, task: boundedTestTask, willPerformHTTPRedirection: mailboxRedirectResp,
+  newRequest: mailboxDeleteFollow!
+) { mailboxDeleteFollow = $0 }
+check("mailbox DELETE delegate refuses redirects by default", mailboxDeleteFollow == nil && mailboxDeleteRedirectDelegate.recordedStatusCode == 307 && mailboxDeleteRedirectDelegate.recordedFailure == nil)
 boundedTestSession.invalidateAndCancel()
 
 check("well-known parser accepts valid allowed relay (H012)", PasskeyMailbox.parseWellKnownRelay(data: Data("{\"mailboxRelay\":\"https://httprelay.staging.pubky.app/inbox\"}".utf8)) == "https://httprelay.staging.pubky.app/inbox")

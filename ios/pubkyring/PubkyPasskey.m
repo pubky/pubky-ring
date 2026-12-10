@@ -3,6 +3,7 @@
 #import <React/RCTBridgeModule.h>
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
+#import <math.h>
 #import "pubkyring-Swift.h"
 
 // App side of the passkey provider (src/passkey/native.ts). Writes the non-secret snapshot to the
@@ -15,6 +16,38 @@ static NSString *const kCeremonyKeyService = @"pubky-passkey-ceremony";
 static NSString *const kErrorDomain = @"pubky_passkey";
 static const NSUInteger kMaxRegisteredRpIdsPerPubky = 20;
 static const NSTimeInterval kRegisteredRpIdLifetimeSeconds = 90.0 * 24.0 * 60.0 * 60.0;
+static const NSUInteger kMaxRelayPostBodyBytes = 16384;
+
+@interface PubkyNoRedirectSessionDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation PubkyNoRedirectSessionDelegate
+- (void)URLSession:(NSURLSession *)session
+              task:(NSURLSessionTask *)task
+willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+        newRequest:(NSURLRequest *)request
+ completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler
+{
+  completionHandler(nil);
+}
+@end
+
+static NSURLSession *NoRedirectRelaySession(void)
+{
+  static NSURLSession *session = nil;
+  static PubkyNoRedirectSessionDelegate *delegate = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    config.HTTPShouldSetCookies = NO;
+    config.HTTPCookieAcceptPolicy = NSHTTPCookieAcceptPolicyNever;
+    config.URLCache = nil;
+    config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    delegate = [PubkyNoRedirectSessionDelegate new];
+    session = [NSURLSession sessionWithConfiguration:config delegate:delegate delegateQueue:nil];
+  });
+  return session;
+}
 
 static NSString *AppGroup(void)
 {
@@ -468,6 +501,58 @@ RCT_EXPORT_METHOD(sealPasskeyReadyHint:(NSString *)secretBase64Url
                                                                          passkeyReady:passkeyReady];
   // Fail closed: callers never fall back to sending plaintext hints.
   resolve(sealed.length > 0 ? sealed : [NSNull null]);
+}
+
+RCT_EXPORT_METHOD(postRelayBytes:(NSString *)urlString
+                  bodyBase64:(NSString *)bodyBase64
+                  timeoutMs:(double)timeoutMs
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  if (![urlString isKindOfClass:[NSString class]] || ![bodyBase64 isKindOfClass:[NSString class]]) {
+    resolve(@NO);
+    return;
+  }
+  NSURLComponents *components = [NSURLComponents componentsWithString:urlString];
+  if (!components ||
+      ![components.scheme.lowercaseString isEqualToString:@"https"] ||
+      components.host.length == 0 ||
+      components.user != nil ||
+      components.password != nil ||
+      components.query != nil ||
+      components.fragment != nil) {
+    resolve(@NO);
+    return;
+  }
+  NSURL *url = components.URL;
+  if (!url) {
+    resolve(@NO);
+    return;
+  }
+  NSData *body = [[NSData alloc] initWithBase64EncodedString:bodyBase64 options:0];
+  if (!body || body.length == 0 || body.length > kMaxRelayPostBodyBytes) {
+    resolve(@NO);
+    return;
+  }
+  double clampedMs = (isfinite(timeoutMs) && timeoutMs > 0) ? fmin(fmax(timeoutMs, 100.0), 15000.0) : 1500.0;
+  NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
+                                                         cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                     timeoutInterval:clampedMs / 1000.0];
+  request.HTTPMethod = @"POST";
+  [request setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
+  request.HTTPBody = body;
+
+  NSURLSessionDataTask *task = [NoRedirectRelaySession()
+      dataTaskWithRequest:request
+        completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error) {
+          if (error || ![response isKindOfClass:[NSHTTPURLResponse class]]) {
+            resolve(@NO);
+            return;
+          }
+          NSInteger status = ((NSHTTPURLResponse *)response).statusCode;
+          resolve(@(status >= 200 && status < 300));
+        }];
+  [task resume];
 }
 
 static void CollectRpIdsIntoSet(id rawRegistered, NSMutableSet<NSString *> *rpIds)

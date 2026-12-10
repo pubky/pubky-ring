@@ -36,6 +36,7 @@ interface PubkyPasskeyNativeModule {
 		reason: string,
 	) => Promise<string | null>;
 	sealPasskeyReadyHint?: (secretBase64Url: string, passkeyReady: boolean) => Promise<string | null>;
+	postRelayBytes?: (url: string, bodyBase64: string, timeoutMs: number) => Promise<boolean>;
 	pruneIdentity?: (pubky: string) => Promise<boolean>;
 	clearPasskeyState?: () => Promise<boolean>;
 }
@@ -241,6 +242,33 @@ export const sealPasskeyReadyHint = async ({
 		return bytes.length === PASSKEY_READY_HINT_BODY_LENGTH ? bytes : null;
 	} catch {
 		return null;
+	}
+};
+
+/**
+ * Posts opaque binary bytes to a validated HTTPS relay URL via the native no-redirect
+ * transport (NSURLSession with willPerformHTTPRedirection -> nil on iOS; HttpsURLConnection
+ * with instanceFollowRedirects = false on Android). React Native's XMLHttpRequest-backed
+ * fetch ignores `redirect: 'error'` and follows redirects natively, so relay POSTs must
+ * go through this bridge rather than global fetch.
+ */
+export const postPasskeyRelayBytes = async ({
+	url,
+	body,
+	timeoutMs,
+}: {
+	url: string;
+	body: Uint8Array;
+	timeoutMs: number;
+}): Promise<boolean> => {
+	const nativeModule = getNativeModule();
+	if (!nativeModule?.postRelayBytes || !isPasskeyProviderPlatformSupported()) return false;
+	if (!body || body.length === 0) return false;
+	try {
+		const { Buffer } = require('buffer');
+		return Boolean(await nativeModule.postRelayBytes(url, Buffer.from(body).toString('base64'), timeoutMs));
+	} catch {
+		return false;
 	}
 };
 

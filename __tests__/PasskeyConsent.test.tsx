@@ -394,6 +394,21 @@ describe('PasskeyConsent', () => {
 		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 	});
 
+	it('ends via refusal instead of offering another swipe when approval is aborted after device auth', async () => {
+		jest.mocked(approvePasskeyRequest).mockResolvedValueOnce(err('approval_failed'));
+		await renderConsent();
+		await swipe();
+		expect(refusePasskeyRequest).toHaveBeenCalledWith({
+			requestId: 'request-1',
+			envelope: props.envelope,
+			rpId: props.rpId,
+			reason: 'approval_failed',
+		});
+		expect(screen.queryByTestId('PasskeyConsentAuthorizeButton')).toBeNull();
+		expect(screen.getByTestId('PasskeyConsentLoading')).toBeTruthy();
+		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
+	});
+
 	it.each(['client_id_mismatch', 'browser_not_allowed', 'origin_mismatch'])(
 		'refuses a %s request at once, with no error sheet or verified shield',
 		async reason => {

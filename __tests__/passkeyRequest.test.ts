@@ -347,9 +347,13 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 		mockPerformAuth.mockResolvedValueOnce(err(new DeviceAuthError('cancelled')));
 		const cancelled = await approvePasskeyRequest({ request: prepared.value, dispatch: jest.fn(), cache });
 		expect(cancelled.isErr()).toBe(true);
+		if (cancelled.isErr()) {
+			expect(cancelled.error).toBeInstanceOf(DeviceAuthError);
+			expect((cancelled.error as DeviceAuthError).code).toBe('cancelled');
+		}
 		expect(cache.has(prepared.value.envelope.nonce)).toBe(false);
 
-		// Cancelled AFTER device auth completed -> nonce stays consumed.
+		// Cancelled AFTER device auth completed (e.g. app backgrounded) -> nonce stays consumed and error is non-retryable.
 		mockPerformAuth.mockImplementationOnce(async ({ onDeviceAuthResult }: { onDeviceAuthResult?: (v: boolean) => void }) => {
 			onDeviceAuthResult?.(true);
 			return err(new DeviceAuthError('cancelled'));
@@ -360,6 +364,10 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 			cache,
 		});
 		expect(abortedAfterAuth.isErr()).toBe(true);
+		if (abortedAfterAuth.isErr()) {
+			expect(abortedAfterAuth.error).not.toBeInstanceOf(DeviceAuthError);
+			expect(abortedAfterAuth.error.message).toBe('approval_failed');
+		}
 		expect(cache.has(prepared.value.envelope.nonce)).toBe(true);
 	});
 

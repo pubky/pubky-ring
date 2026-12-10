@@ -211,9 +211,14 @@ export const approvePasskeyRequest = async ({
 				: ok(undefined),
 	});
 	if (res.isErr()) {
-		// Release only if device auth was cancelled strictly before signing could begin.
-		if (!deviceAuthCompleted && res.error instanceof DeviceAuthError && res.error.code === 'cancelled') {
-			resolvedCache.release(request.envelope.nonce);
+		if (res.error instanceof DeviceAuthError && res.error.code === 'cancelled') {
+			// Release only if device auth was cancelled strictly before signing could begin.
+			if (!deviceAuthCompleted) {
+				resolvedCache.release(request.envelope.nonce);
+				return res;
+			}
+			// Nonce stays spent after device auth; return a non-retryable failure instead of cancelled.
+			return err('approval_failed');
 		}
 		return res;
 	}

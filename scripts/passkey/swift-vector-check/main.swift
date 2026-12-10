@@ -737,6 +737,12 @@ let demoSite = "pubky-ring-demo.vercel.app"
 let otherSite = "notes.example.org"
 let prefT0: TimeInterval = 1_900_000_000
 
+// Known trusted rpId checks (used by the basic passkey header shield and site preference)
+check("isKnownRpId true for built-in pubky.app and staging.pubky.app", PasskeySitePreference.isKnownRpId("pubky.app", knownRpIds: knownBuiltIn) && PasskeySitePreference.isKnownRpId("staging.pubky.app", knownRpIds: knownBuiltIn))
+check("isKnownRpId true for uppercase and trailing-dot built-ins", PasskeySitePreference.isKnownRpId("PUBKY.APP.", knownRpIds: knownBuiltIn) && PasskeySitePreference.isKnownRpId("Staging.Pubky.App", knownRpIds: []))
+check("isKnownRpId true for configured extra knownRpIds", PasskeySitePreference.isKnownRpId(demoSite, knownRpIds: knownBuiltIn + [demoSite]))
+check("isKnownRpId false for lookalike and unknown domains", !PasskeySitePreference.isKnownRpId("pubkyy.app", knownRpIds: knownBuiltIn) && !PasskeySitePreference.isKnownRpId(demoSite, knownRpIds: knownBuiltIn) && !PasskeySitePreference.isKnownRpId("localhost", knownRpIds: knownBuiltIn))
+
 // Show/hide rules
 check("site preference hidden for built-in pubky.app", !PasskeySitePreference.shouldShow(rpId: "pubky.app", knownRpIds: knownBuiltIn))
 check("site preference hidden for built-in staging.pubky.app", !PasskeySitePreference.shouldShow(rpId: "staging.pubky.app", knownRpIds: knownBuiltIn))
@@ -775,6 +781,7 @@ check("isRegisteredRpId matches case-insensitively and with pk: prefix", Passkey
 let rememberedStateA = PasskeySitePreference.initialState(rpId: demoSite, pubky: testPubky, knownRpIds: knownBuiltIn, now: prefT0 + 10, defaults: prefDefaults)
 let unrememberedStateB = PasskeySitePreference.initialState(rpId: demoSite, pubky: secondPubky, knownRpIds: knownBuiltIn, now: prefT0 + 10, defaults: prefDefaults)
 check("default state ticked for pubky A after remember", rememberedStateA == PasskeySitePreference.InitialState(isVisible: true, isRemembered: true, isChecked: true))
+check("remembered site is still excluded from isKnownRpId", !PasskeySitePreference.isKnownRpId(demoSite, knownRpIds: knownBuiltIn))
 check("re-evaluating for pubky B shows unticked", unrememberedStateB == PasskeySitePreference.InitialState(isVisible: true, isRemembered: false, isChecked: false))
 
 // Timestamp refresh extends 90-day expiry window

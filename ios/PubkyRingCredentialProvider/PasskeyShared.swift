@@ -311,11 +311,18 @@ enum PasskeySitePreference {
     case forget
   }
 
-  /// Shown only when `rpId` is valid and not one of the built-in/configured known rpIds.
-  static func shouldShow(rpId: String, knownRpIds: [String]) -> Bool {
+  /// Returns true only when `rpId` normalises to one of Ring's built-in or configured known rpIds.
+  /// Excludes unknown domains (such as lookalikes) and sites remembered via "Remember this site".
+  static func isKnownRpId(_ rpId: String, knownRpIds: [String]) -> Bool {
     guard let normalised = PasskeyShared.normaliseRpId(rpId) else { return false }
     let known = Set((defaultKnownRpIds + knownRpIds).compactMap(PasskeyShared.normaliseRpId))
-    return !known.contains(normalised)
+    return known.contains(normalised)
+  }
+
+  /// Shown only when `rpId` is valid and not one of the built-in/configured known rpIds.
+  static func shouldShow(rpId: String, knownRpIds: [String]) -> Bool {
+    guard PasskeyShared.normaliseRpId(rpId) != nil else { return false }
+    return !isKnownRpId(rpId, knownRpIds: knownRpIds)
   }
 
   /// Evaluates checkbox visibility and default ticked state for a validated sign-in and pubky.

@@ -7,6 +7,8 @@ import Animated, {
 	useSharedValue,
 	withTiming,
 } from 'react-native-reanimated';
+import { useTheme } from 'styled-components/native';
+import type { Theme } from '../theme';
 
 type CircularProgressBarProps = {
 	duration?: number;
@@ -24,9 +26,11 @@ const CircularProgressBar = ({
 	size = 24,
 	strokeWidth = 1.5,
 	unfilledColor = 'transparent',
-	filledColor = '#FFFFFF',
+	filledColor,
 	drain = false,
 }: CircularProgressBarProps): React.ReactElement => {
+	const theme = useTheme() as Theme;
+	const strokeColor = filledColor ?? theme.colors.mutedForeground;
 	const progress = useSharedValue(drain ? 1 : 0);
 	const radius = (size - strokeWidth) / 2;
 	const center = size / 2;
@@ -67,7 +71,7 @@ const CircularProgressBar = ({
 				cx={center}
 				cy={center}
 				r={radius}
-				stroke={filledColor}
+				stroke={strokeColor}
 				strokeWidth={strokeWidth}
 				fill="none"
 				strokeLinecap="round"

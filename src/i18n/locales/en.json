@@ -531,6 +531,7 @@
 	"passkey": {
 		"consentTitle": "Sign in with Pubky Ring",
 		"requestingSite": "REQUESTING SITE",
+		"verifiedOrigin": "Verified origin",
 		"verifiedByBrowser": "Your browser verified this request’s origin.",
 		"rememberSite": "Remember this site",
 		"rememberSiteHint": "Show this pubky in the passkey sheet next time",

@@ -532,6 +532,7 @@
 	"passkey": {
 		"consentTitle": "Iniciar sesión con Pubky Ring",
 		"requestingSite": "SITIO SOLICITANTE",
+		"verifiedOrigin": "Origen verificado",
 		"verifiedByBrowser": "Tu navegador verificó el origen de esta solicitud.",
 		"rememberSite": "Recordar este sitio",
 		"rememberSiteHint": "Mostrar este pubky en la hoja de passkeys la próxima vez",

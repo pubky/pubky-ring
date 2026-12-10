@@ -428,9 +428,10 @@ describe('ConfirmAuth v14 integration', () => {
 		},
 	);
 
-	it('starts with basics by default, and opens details without changing the saved preference', () => {
+	it('starts with basics by default, omits any verified-origin shield, and opens details without changing the saved preference', () => {
 		renderRequest([{ path: '/pub/pubky.app/', permission: 'rw' }]);
 		expect(screen.getByTestId('ConfirmAuthShowDetailsButton')).toBeVisible();
+		expect(screen.queryByTestId('PasskeyConsentHeaderVerifiedShield')).toBeNull();
 		expect(screen.queryByText('/pub/pubky.app/')).toBeNull();
 		fireEvent.press(screen.getByTestId('ConfirmAuthShowDetailsButton'));
 		expect(screen.getByText('/pub/pubky.app/')).toBeTruthy();

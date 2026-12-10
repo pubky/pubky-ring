@@ -184,7 +184,7 @@ struct RingTimer: View {
   var body: some View {
     Circle()
       .trim(from: 1 - progress, to: 1)
-      .stroke(Color.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+      .stroke(RingColour.mutedForeground, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
       .rotationEffect(.degrees(-90))
       .padding(0.75)
       .frame(width: 24, height: 24)

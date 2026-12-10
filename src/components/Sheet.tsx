@@ -46,6 +46,7 @@ interface SheetScreenProps {
 	contentStyle?: StyleProp<ViewStyle>;
 	scrollable?: boolean;
 	showBottomSafeAreaInset?: boolean;
+	headerLeft?: ReactNode;
 	headerRight?: ReactNode;
 	showBackButton?: boolean;
 	onBackPress?: () => void;
@@ -208,6 +209,7 @@ export const SheetLayout = ({
 	contentStyle,
 	scrollable = false,
 	showBottomSafeAreaInset = true,
+	headerLeft,
 	headerRight,
 	onBackPress: visibleBackPressHandler,
 }: SheetLayoutProps): ReactElement => {
@@ -221,6 +223,8 @@ export const SheetLayout = ({
 				>
 					<ArrowLeft />
 				</HeaderNavButton>
+			) : headerLeft ? (
+				<View style={styles.navButton}>{headerLeft}</View>
 			) : (
 				<HeaderNavButton style={styles.navButton} />
 			)}

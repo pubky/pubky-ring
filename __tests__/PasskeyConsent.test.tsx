@@ -156,24 +156,27 @@ jest.mock('../src/components/SwipeToConfirm.tsx', () => ({
 const RELAY = 'https://httprelay.example.com/inbox';
 const props = { requestId: 'request-1', rpId: 'pubky.app', envelope: 'E', pubky: 'z32-pubky' };
 
-const prepared = (capabilities: AuthCapability[]) => ({
+const prepared = (capabilities: AuthCapability[], rpId = 'pubky.app') => ({
 	requestId: 'request-1',
-	rpId: 'pubky.app',
+	rpId,
 	pubky: 'z32-pubky',
 	storeKey: 'pk:z32-pubky',
 	envelope: { nonce: new Uint8Array(16), exp: 0, url: 'pubkyauth://signin_grant' },
 	payload: {
 		pubky: 'pk:z32-pubky',
 		authUrl: 'pubkyauth://signin_grant',
-		authDetails: { kind: 'signin_grant', client_id: 'pubky.app', relay: RELAY, capabilities },
+		authDetails: { kind: 'signin_grant', client_id: rpId, relay: RELAY, capabilities },
 	},
 });
 
-const renderConsent = async (capabilities: AuthCapability[] = [{ path: '/pub/pubky.app/', permission: 'rw' }]) => {
-	jest.mocked(preparePasskeyRequest).mockResolvedValue(ok(prepared(capabilities)) as never);
+const renderConsent = async (
+	capabilities: AuthCapability[] = [{ path: '/pub/pubky.app/', permission: 'rw' }],
+	rpId = 'pubky.app',
+) => {
+	jest.mocked(preparePasskeyRequest).mockResolvedValue(ok(prepared(capabilities, rpId)) as never);
 	render(
 		<GestureHandlerRootView>
-			<PasskeyConsent {...props} />
+			<PasskeyConsent {...props} rpId={rpId} />
 		</GestureHandlerRootView>,
 	);
 	await act(async () => {});
@@ -220,13 +223,16 @@ describe('PasskeyConsent', () => {
 		jest.restoreAllMocks();
 	});
 
-	it('shows summary and identity in basics without the verified site card', async () => {
+	it('shows summary, identity, and header verified shield in basics for a known rpId without the verified site card', async () => {
 		await renderConsent();
 		expect(screen.getByText('auth.authorize')).toBeTruthy();
 		expect(screen.getByTestId('mock-auth-summary').props).toMatchObject({
 			authorized: false,
 			capabilities: [{ path: '/pub/pubky.app/', permission: 'rw' }],
 		});
+		const headerShield = screen.getByTestId('PasskeyConsentHeaderVerifiedShield');
+		expect(headerShield.props.accessibilityLabel).toBe('passkey.verifiedOrigin');
+		expect(headerShield.props.accessibilityRole).toBe('image');
 		expect(screen.queryByTestId('PasskeyConsentVerifiedSite')).toBeNull();
 		expect(screen.queryByTestId('PasskeyConsentVerifiedShield')).toBeNull();
 		expect(screen.getByTestId('mock-auth-identity')).toBeTruthy();
@@ -237,6 +243,25 @@ describe('PasskeyConsent', () => {
 		expect(screen.queryByText(RELAY)).toBeNull();
 		expect(screen.queryByTestId('passkey-back-button')).toBeNull();
 	});
+
+	it.each(['pubky.app', 'staging.pubky.app', 'PUBKY.APP.'])(
+		'shows the header verified shield on basics for known rpId %s',
+		async rpId => {
+			await renderConsent(undefined, rpId);
+			expect(screen.getByTestId('PasskeyConsentHeaderVerifiedShield')).toBeTruthy();
+		},
+	);
+
+	it.each(['pubkyy.app', 'localhost', 'notes.example.org'])(
+		'omits the header verified shield on basics for unknown but valid rpId %s',
+		async rpId => {
+			await renderConsent(undefined, rpId);
+			expect(screen.queryByTestId('PasskeyConsentHeaderVerifiedShield')).toBeNull();
+			expect(screen.queryByTestId('passkey-back-button')).toBeNull();
+			fireEvent.press(screen.getByTestId('PasskeyConsentShowDetailsButton'));
+			expect(screen.getByTestId('PasskeyConsentVerifiedSite')).toBeTruthy();
+		},
+	);
 
 	it('shows the verified site with shield, folders and relay behind Show Details and omits expected identity (#407)', async () => {
 		await renderConsent();
@@ -253,8 +278,10 @@ describe('PasskeyConsent', () => {
 		expect(screen.getByTestId('mock-auth-identity-full')).toBeTruthy();
 		expect(screen.queryByTestId('PasskeyConsentExpectedIdentity')).toBeNull();
 		expect(screen.queryByTestId('PasskeyConsentShowDetailsButton')).toBeNull();
+		expect(screen.queryByTestId('PasskeyConsentHeaderVerifiedShield')).toBeNull();
 		fireEvent.press(screen.getByTestId('passkey-back-button'));
 		expect(screen.getByTestId('PasskeyConsentShowDetailsButton')).toBeTruthy();
+		expect(screen.getByTestId('PasskeyConsentHeaderVerifiedShield')).toBeTruthy();
 		expect(screen.queryByTestId('PasskeyConsentVerifiedSite')).toBeNull();
 		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 	});
@@ -367,8 +394,8 @@ describe('PasskeyConsent', () => {
 		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 	});
 
-	it.each(['client_id_mismatch', 'browser_not_allowed'])(
-		'refuses a %s request at once, with no error sheet',
+	it.each(['client_id_mismatch', 'browser_not_allowed', 'origin_mismatch'])(
+		'refuses a %s request at once, with no error sheet or verified shield',
 		async reason => {
 			const { PasskeyRequestRejection } = jest.requireMock('../src/passkey/request');
 			jest.mocked(preparePasskeyRequest).mockResolvedValue(err(new PasskeyRequestRejection(reason)));
@@ -385,6 +412,7 @@ describe('PasskeyConsent', () => {
 				reason,
 			});
 			expect(screen.getByTestId('PasskeyConsentLoading')).toBeTruthy();
+			expect(screen.queryByTestId('PasskeyConsentHeaderVerifiedShield')).toBeNull();
 			drag(400);
 			expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 		},

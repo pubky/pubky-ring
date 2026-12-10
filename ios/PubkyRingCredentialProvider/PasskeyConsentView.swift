@@ -47,6 +47,8 @@ final class PasskeyConsentModel: ObservableObject {
   @Published var capabilities: [AuthCapability] = []
   /// Known rpIds from the validated sign-in snapshot; nil outside a validated sign-in request.
   private var signInKnownRpIds: [String]?
+  /// Whether the validated sign-in rpId is in Ring's trusted known-rpId list.
+  @Published private(set) var isKnownTrustedSite = false
   /// Whether "Remember this site" is applicable and shown on the Details view.
   @Published private(set) var canRememberSite = false
   /// Whether the site was already remembered (registered and unexpired) for the selected pubky.
@@ -74,11 +76,13 @@ final class PasskeyConsentModel: ObservableObject {
     defaults: UserDefaults? = PasskeyShared.defaults
   ) {
     guard let knownRpIds = signInKnownRpIds, let pubky = identity?.pubky else {
+      isKnownTrustedSite = false
       canRememberSite = false
       initiallyRememberedSite = false
       rememberSite = false
       return
     }
+    isKnownTrustedSite = PasskeySitePreference.isKnownRpId(rpId, knownRpIds: knownRpIds)
     let state = PasskeySitePreference.initialState(
       rpId: rpId, pubky: pubky, knownRpIds: knownRpIds, now: now, defaults: defaults)
     canRememberSite = state.isVisible
@@ -141,6 +145,12 @@ struct PasskeyConsentView: View {
     }
   }
 
+  private var showVerifiedOriginShield: Bool {
+    !model.showDetails
+      && (model.phase == .consent || model.phase == .authorising)
+      && model.isKnownTrustedSite
+  }
+
   private var header: some View {
     HStack(spacing: 0) {
       ZStack {
@@ -152,6 +162,13 @@ struct PasskeyConsentView: View {
           }
           .buttonStyle(.plain)
           .accessibilityLabel(t("common.back", [:]))
+        } else if showVerifiedOriginShield {
+          ZStack {
+            RingIconView(icon: .shield, size: 24, colour: RingColour.pubkyApp)
+          }
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(t("passkey.verifiedOrigin", [:]))
+          .accessibilityIdentifier("PasskeyConsentHeaderVerifiedShield")
         }
       }
       .frame(width: 24, height: 24)

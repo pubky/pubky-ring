@@ -47,6 +47,8 @@ tags:
     timeout: 30000
 - assertNotVisible:
     id: PasskeyConsentVerifiedSite
+- assertNotVisible:
+    id: PasskeyConsentHeaderVerifiedShield
 - assertVisible:
     id: PasskeyConsentAuthorizeButton
 - takeScreenshot: android-consent-basic

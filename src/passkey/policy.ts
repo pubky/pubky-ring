@@ -1,4 +1,5 @@
 import { decodeEnvelope, PubkyEnvelope } from './envelope';
+import { PASSKEY_KNOWN_RP_IDS } from './config';
 
 /**
  * How a request's client ID (`cid`) must relate to the WebAuthn rpId that the
@@ -56,6 +57,23 @@ export const isClientIdAllowed = ({
 	rpId: string;
 	policy?: ClientIdPolicy;
 }): boolean => isHostAllowed(clientId, rpId, policy);
+
+/**
+ * Returns true only when `rpId` normalises to one of Ring's trusted known rpIds
+ * (`PASSKEY_KNOWN_RP_IDS` by default). Mirrors `PasskeySitePreference.isKnownRpId` in Swift.
+ */
+export const isKnownPasskeyRpId = (
+	rpId: string,
+	knownRpIds: readonly string[] = PASSKEY_KNOWN_RP_IDS,
+): boolean => {
+	const normalised = normaliseHost(rpId);
+	if (!normalised || normalised.length > 253) return false;
+	for (const candidate of knownRpIds) {
+		const normalisedCandidate = normaliseHost(candidate);
+		if (normalisedCandidate && normalisedCandidate === normalised) return true;
+	}
+	return false;
+};
 
 export interface PubkyAuthLinkFields {
 	route: string;

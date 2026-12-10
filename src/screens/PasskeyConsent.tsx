@@ -24,6 +24,7 @@ import {
 	PreparedPasskeyRequest,
 	preparePasskeyRequest,
 } from '../passkey/request';
+import { isKnownPasskeyRpId } from '../passkey/policy';
 import { PasskeyRefusalReason, refusePasskeyRequest } from '../passkey/report';
 
 const PASSKEY_CONSENT_TIMEOUT_MS = 60000;
@@ -185,6 +186,7 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 	}
 
 	const authorizing = state.status === 'authorizing';
+	const isTrustedOrigin = isKnownPasskeyRpId(state.request.rpId);
 	const verifiedSiteCard = (
 		<PermissionCard testID="PasskeyConsentVerifiedSite">
 			<TextXsM style={authRequestStyles.sectionTitle}>{t('passkey.requestingSite')}</TextXsM>
@@ -206,6 +208,18 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 				titleTestID="PasskeyConsentTitle"
 				showBottomSafeAreaInset={false}
 				onBackPress={showDetails && state.status === 'consent' ? () => setShowDetails(false) : undefined}
+				headerLeft={
+					!showDetails && isTrustedOrigin ? (
+						<View
+							accessible
+							accessibilityRole="image"
+							accessibilityLabel={t('passkey.verifiedOrigin')}
+							testID="PasskeyConsentHeaderVerifiedShield"
+						>
+							<Shield size={24} colorName="pubkyApp" />
+						</View>
+					) : undefined
+				}
 				headerRight={
 					state.status === 'consent' ? (
 						<CircularProgressBar duration={PASSKEY_CONSENT_TIMEOUT_MS} size={24} drain />

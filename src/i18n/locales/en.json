@@ -525,7 +525,7 @@
 	"passkey": {
 		"consentTitle": "Sign in with Pubky Ring",
 		"requestingSite": "REQUESTING SITE",
-		"verifiedByBrowser": "Your browser confirmed this request comes from this site.",
+		"verifiedByBrowser": "Your browser verified this request’s origin.",
 		"rememberSite": "Remember this site",
 		"rememberSiteHint": "Show this pubky in the passkey sheet next time",
 		"errorTitle": "Sign-in request refused",

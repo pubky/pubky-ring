@@ -309,7 +309,6 @@ struct PasskeyConsentView: View {
       switch view {
       case .basic:
         RingAuthSummary(capabilities: model.approvedCapabilities)
-        verifiedSiteCard().padding(.top, 16)
         ZStack {
           if let shield = UIImage(named: "shield") {
             Image(uiImage: shield).resizable().scaledToFit().accessibilityHidden(true)

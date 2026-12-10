@@ -186,10 +186,7 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 
 	const authorizing = state.status === 'authorizing';
 	const verifiedSiteCard = (
-		<PermissionCard
-			testID="PasskeyConsentVerifiedSite"
-			style={!showDetails ? styles.basicVerifiedSite : undefined}
-		>
+		<PermissionCard testID="PasskeyConsentVerifiedSite">
 			<TextXsM style={authRequestStyles.sectionTitle}>{t('passkey.requestingSite')}</TextXsM>
 			<View style={authRequestStyles.permissionRow}>
 				<Globe size={16} />
@@ -225,7 +222,6 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 					relay={state.request.payload.authDetails.relay}
 					authorizing={authorizing}
 					testIDPrefix="PasskeyConsent"
-					basicHeader={verifiedSiteCard}
 					detailsHeader={verifiedSiteCard}
 					onShowDetails={() => setShowDetails(true)}
 					onConfirm={handleApprove}
@@ -241,7 +237,6 @@ const styles = StyleSheet.create({
 	message: { flex: 1 },
 	loading: { flex: 1 },
 	note: { marginTop: 8 },
-	basicVerifiedSite: { marginTop: 16 },
 });
 
 export default memo(PasskeyConsent);

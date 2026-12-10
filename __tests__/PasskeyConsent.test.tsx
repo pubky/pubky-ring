@@ -220,18 +220,15 @@ describe('PasskeyConsent', () => {
 		jest.restoreAllMocks();
 	});
 
-	it('shows the verified site with shield, summary and identity in basics (M1)', async () => {
+	it('shows summary and identity in basics without the verified site card', async () => {
 		await renderConsent();
 		expect(screen.getByText('auth.authorize')).toBeTruthy();
 		expect(screen.getByTestId('mock-auth-summary').props).toMatchObject({
 			authorized: false,
 			capabilities: [{ path: '/pub/pubky.app/', permission: 'rw' }],
 		});
-		const site = screen.getByTestId('PasskeyConsentVerifiedSite');
-		expect(within(site).getByText('passkey.requestingSite')).toBeTruthy();
-		expect(within(site).getByText('pubky.app')).toBeTruthy();
-		expect(within(site).getByTestId('PasskeyConsentVerifiedShield')).toBeTruthy();
-		expect(within(site).getByText('passkey.verifiedByBrowser')).toBeTruthy();
+		expect(screen.queryByTestId('PasskeyConsentVerifiedSite')).toBeNull();
+		expect(screen.queryByTestId('PasskeyConsentVerifiedShield')).toBeNull();
 		expect(screen.getByTestId('mock-auth-identity')).toBeTruthy();
 		expect(screen.getByTestId('PasskeyConsentShowDetailsButton')).toBeTruthy();
 		expect(screen.getByTestId('PasskeyTimer')).toBeTruthy();
@@ -241,13 +238,14 @@ describe('PasskeyConsent', () => {
 		expect(screen.queryByTestId('passkey-back-button')).toBeNull();
 	});
 
-	it('shows the verified site, folders and relay behind Show Details and omits expected identity (#407)', async () => {
+	it('shows the verified site with shield, folders and relay behind Show Details and omits expected identity (#407)', async () => {
 		await renderConsent();
 		fireEvent.press(screen.getByTestId('PasskeyConsentShowDetailsButton'));
 		const details = screen.getByTestId('PasskeyConsentDetailsScrollView');
 		const site = within(details).getByTestId('PasskeyConsentVerifiedSite');
 		expect(within(site).getByText('passkey.requestingSite')).toBeTruthy();
 		expect(within(site).getByText('pubky.app')).toBeTruthy();
+		expect(within(site).getByTestId('PasskeyConsentVerifiedShield')).toBeTruthy();
 		expect(within(site).getByText('passkey.verifiedByBrowser')).toBeTruthy();
 		expect(within(details).getByText('/pub/pubky.app/')).toBeTruthy();
 		expect(within(within(details).getByTestId('PasskeyConsentRelay')).getByText(RELAY)).toBeTruthy();
@@ -257,6 +255,7 @@ describe('PasskeyConsent', () => {
 		expect(screen.queryByTestId('PasskeyConsentShowDetailsButton')).toBeNull();
 		fireEvent.press(screen.getByTestId('passkey-back-button'));
 		expect(screen.getByTestId('PasskeyConsentShowDetailsButton')).toBeTruthy();
+		expect(screen.queryByTestId('PasskeyConsentVerifiedSite')).toBeNull();
 		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 	});
 

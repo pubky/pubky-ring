@@ -45,14 +45,28 @@ tags:
     visible:
       id: PasskeyConsentTitle
     timeout: 30000
+- assertNotVisible:
+    id: PasskeyConsentVerifiedSite
+- assertVisible:
+    id: PasskeyConsentAuthorizeButton
+- takeScreenshot: android-consent-basic
+- tapOn:
+    id: PasskeyConsentShowDetailsButton
 - extendedWaitUntil:
     visible:
       id: PasskeyConsentVerifiedSite
       containsDescendants:
         - text: '^localhost$'
+        - text: 'Your browser verified this request’s origin\.'
     timeout: 30000
-- assertVisible:
-    id: PasskeyConsentAuthorizeButton
+- takeScreenshot: android-consent-details
+- back
+- extendedWaitUntil:
+    visible:
+      id: PasskeyConsentShowDetailsButton
+    timeout: 30000
+- assertNotVisible:
+    id: PasskeyConsentVerifiedSite
 - back
 - extendedWaitUntil:
     visible:
@@ -84,12 +98,8 @@ tags:
     visible:
       id: PasskeyConsentTitle
     timeout: 30000
-- extendedWaitUntil:
-    visible:
-      id: PasskeyConsentVerifiedSite
-      containsDescendants:
-        - text: '^localhost$'
-    timeout: 30000
+- assertNotVisible:
+    id: PasskeyConsentVerifiedSite
 - extendedWaitUntil:
     visible:
       id: PasskeyConsentAuthorizeButton-Handle

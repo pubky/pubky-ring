@@ -54,9 +54,9 @@ Key areas covered in [pubky/pubky-app#3311](https://github.com/pubky/pubky-app/p
 
 Both platforms show the same sheet as ConfirmAuth's Authorize sheet, always in the dark theme:
 
-- **Basic view:** the request summary, the Requesting Site card with the verified `rpId` and verified shield (always visible before swiping), an expected-identity banner whenever `spk` is present, and the identity pill. A Show Details button opens the rest, unless the user turned on "always show details" in Ring.
+- **Basic view:** the request summary and the identity pill (the Requesting Site card is only shown in the Details view). A Show Details button opens the rest, unless the user turned on "always show details" in Ring.
 - **Details view:**
-  - the same verified Requesting Site card (`rpId` verified by the browser on Android or by iOS) and expected-identity banner when `spk` is present;
+  - the verified Requesting Site card (`rpId` verified by the browser on Android or by iOS, with the verified shield and "Your browser verified this request’s origin.");
   - on iOS sign-in requests for non-built-in `rpId`s (not in `PASSKEY_KNOWN_RP_IDS`), a **"Remember this site"** checkbox inside the Requesting Site card (with the hint *"Show this pubky in the passkey sheet next time"*). Unticked by default when the site is not remembered for the selected pubky; ticked when it is already registered and unexpired. Unticking a remembered site and completing the sign-in forgets it for that pubky (`PasskeyShared.removeRegisteredRpId` and `ASCredentialIdentityStore.removeCredentialIdentities`). Not shown on Android, on built-in known `rpId`s, on the Basic view, on the pubky picker, or on the standalone registration sheet;
   - the permission paths, or the identity check when no paths are requested;
   - the encryption switch, when encrypted paths are requested;

@@ -76,8 +76,6 @@ interface AuthRequestContentProps {
 	testIDPrefix?: string;
 	/** Shown above the basic and details views. */
 	notice?: ReactNode;
-	/** Shown on the basic view, directly below the summary. */
-	basicHeader?: ReactNode;
 	/** First cards of the details view. */
 	detailsHeader?: ReactNode;
 	onShowDetails: () => void;
@@ -99,7 +97,6 @@ const AuthRequestContent = ({
 	authorizing,
 	testIDPrefix = 'ConfirmAuth',
 	notice,
-	basicHeader,
 	detailsHeader,
 	onShowDetails,
 	onConfirm,
@@ -281,7 +278,6 @@ const AuthRequestContent = ({
 					) : (
 						<>
 							<AuthSummary capabilities={approvedCapabilities} authorized={false} />
-							{basicHeader}
 							<View style={styles.hero}>
 								<View style={styles.shieldContainer}>
 									<Image

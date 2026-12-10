@@ -526,7 +526,7 @@
 	"passkey": {
 		"consentTitle": "Iniciar sesión con Pubky Ring",
 		"requestingSite": "SITIO SOLICITANTE",
-		"verifiedByBrowser": "Tu navegador confirmó que esta solicitud viene de este sitio.",
+		"verifiedByBrowser": "Tu navegador verificó el origen de esta solicitud.",
 		"rememberSite": "Recordar este sitio",
 		"rememberSiteHint": "Mostrar este pubky en la hoja de passkeys la próxima vez",
 		"errorTitle": "Solicitud de inicio de sesión rechazada",

@@ -464,4 +464,41 @@ describe('passkey request preparation and approval (H2 invariants)', () => {
 			expect(res.error.message).toBe('complete_failed');
 		}
 	});
+
+	it('returns an existing native refusal before opening the passkey MMKV cache', async () => {
+		const { createMMKV } = jest.requireMock('react-native-mmkv');
+		createMMKV.mockImplementation(() => {
+			throw new Error('MMKV unavailable');
+		});
+
+		const refused = await preparePasskeyRequest({
+			requestId: 'req-native-refusal',
+			rpId: RP_ID,
+			envelope: makeEnvelope64(VALID_URL, 17),
+			pubky: PUBKY,
+			refusal: 'browser_not_allowed',
+		});
+
+		expect(refused.isErr()).toBe(true);
+		if (refused.isErr()) {
+			expect(refused.error).toBeInstanceOf(PasskeyRequestRejection);
+			expect((refused.error as PasskeyRequestRejection).code).toBe('browser_not_allowed');
+		}
+		expect(createMMKV).not.toHaveBeenCalled();
+
+		// When there is no native refusal and no injected cache, failing to open MMKV fails closed by rejecting.
+		await expect(
+			preparePasskeyRequest(
+				{
+					requestId: 'req-mmkv-fail',
+					rpId: RP_ID,
+					originHost: RP_ID,
+					envelope: makeEnvelope64(VALID_URL, 18),
+					pubky: PUBKY,
+				},
+				{ nowSeconds: NOW },
+			),
+		).rejects.toThrow('MMKV unavailable');
+		expect(createMMKV).toHaveBeenCalledTimes(1);
+	});
 });

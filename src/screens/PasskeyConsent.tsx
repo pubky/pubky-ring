@@ -117,19 +117,28 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 
 	useEffect(() => {
 		let active = true;
-		preparePasskeyRequest(props).then(res => {
-			if (!active) return;
-			if (res.isErr()) {
-				refuse(res.error instanceof PasskeyRequestRejection ? res.error.code : 'invalid_link');
-				return;
-			}
-			// Auto Auth is a developer option; scanning skips consent when it is on, and so does this path.
-			if (getAutoAuthFromStore()) {
-				authorize(res.value);
-				return;
-			}
-			setState({ status: 'consent', request: res.value });
-		});
+		preparePasskeyRequest(props)
+			.then(res => {
+				if (!active) return;
+				if (res.isErr()) {
+					refuse(res.error instanceof PasskeyRequestRejection ? res.error.code : 'invalid_link');
+					return;
+				}
+				// Auto Auth is a developer option; scanning skips consent when it is on, and so does this path.
+				if (getAutoAuthFromStore()) {
+					authorize(res.value);
+					return;
+				}
+				setState({ status: 'consent', request: res.value });
+			})
+			.catch((error: unknown) => {
+				if (!active) return;
+				refuse(
+					error instanceof PasskeyRequestRejection
+						? error.code
+						: (props.refusal ?? 'approval_failed'),
+				);
+			});
 		return () => {
 			active = false;
 		};

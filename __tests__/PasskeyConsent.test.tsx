@@ -449,6 +449,39 @@ describe('PasskeyConsent', () => {
 		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
 	});
 
+	it('refuses cleanly if preparePasskeyRequest rejects instead of hanging on the loading spinner', async () => {
+		jest.mocked(preparePasskeyRequest).mockRejectedValueOnce(new Error('MMKV open failed'));
+		render(
+			<GestureHandlerRootView>
+				<PasskeyConsent {...props} />
+			</GestureHandlerRootView>,
+		);
+		await act(async () => {});
+		expect(refusePasskeyRequest).toHaveBeenCalledWith({
+			requestId: 'request-1',
+			envelope: props.envelope,
+			rpId: props.rpId,
+			reason: 'approval_failed',
+		});
+		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
+	});
+
+	it('preserves props.refusal when preparePasskeyRequest rejects for an already-refused caller', async () => {
+		jest.mocked(preparePasskeyRequest).mockRejectedValueOnce(new Error('MMKV open failed'));
+		render(
+			<GestureHandlerRootView>
+				<PasskeyConsent {...props} refusal="browser_not_allowed" />
+			</GestureHandlerRootView>,
+		);
+		await act(async () => {});
+		expect(refusePasskeyRequest).toHaveBeenCalledWith({
+			requestId: 'request-1',
+			envelope: props.envelope,
+			rpId: props.rpId,
+			reason: 'browser_not_allowed',
+		});
+	});
+
 	it('refuses with approval_failed if approvePasskeyRequest rejects after the swipe', async () => {
 		jest.mocked(approvePasskeyRequest).mockRejectedValueOnce(new Error('Keystore signing failed'));
 		await renderConsent();

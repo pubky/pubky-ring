@@ -93,7 +93,7 @@ const matchesValidatedLink = (
 
 export const preparePasskeyRequest = async (
 	props: PasskeyRequestProps,
-	{ nowSeconds = Math.floor(Date.now() / 1000), cache = getNonceCache() }: { nowSeconds?: number; cache?: NonceCache } = {},
+	{ nowSeconds = Math.floor(Date.now() / 1000), cache }: { nowSeconds?: number; cache?: NonceCache } = {},
 ): Promise<Result<PreparedPasskeyRequest>> => {
 	const fail = (code: PasskeyRequestError): Result<PreparedPasskeyRequest> => err(new PasskeyRequestRejection(code));
 	if (props.refusal) return fail(props.refusal);
@@ -107,12 +107,13 @@ export const preparePasskeyRequest = async (
 	} catch {
 		return fail('malformed');
 	}
+	const resolvedCache = cache ?? getNonceCache();
 	const validation = validatePasskeyRequest({
 		envelopeBytes,
 		rpId: props.rpId,
 		originHost: props.originHost,
 		nowSeconds,
-		hasSeenNonce: cache.has,
+		hasSeenNonce: resolvedCache.has,
 	});
 	if (!validation.ok) return fail(validation.reason);
 
@@ -172,7 +173,7 @@ export const approvePasskeyRequest = async ({
 	dispatch,
 	approvedCapabilities,
 	signal,
-	cache = getNonceCache(),
+	cache,
 	nowSeconds,
 }: {
 	request: PreparedPasskeyRequest;
@@ -187,7 +188,8 @@ export const approvePasskeyRequest = async ({
 	if (isEnvelopeExpired(request.envelope.exp, currentNowSeconds())) {
 		return err(new PasskeyRequestRejection('expired'));
 	}
-	if (!cache.tryConsume(request.envelope.nonce, request.envelope.exp)) {
+	const resolvedCache = cache ?? getNonceCache();
+	if (!resolvedCache.tryConsume(request.envelope.nonce, request.envelope.exp)) {
 		return err(new PasskeyRequestRejection('replayed'));
 	}
 	const currentCount = getAuthorizedGrantCountFromStore(request.storeKey);
@@ -211,7 +213,7 @@ export const approvePasskeyRequest = async ({
 	if (res.isErr()) {
 		// Release only if device auth was cancelled strictly before signing could begin.
 		if (!deviceAuthCompleted && res.error instanceof DeviceAuthError && res.error.code === 'cancelled') {
-			cache.release(request.envelope.nonce);
+			resolvedCache.release(request.envelope.nonce);
 		}
 		return res;
 	}

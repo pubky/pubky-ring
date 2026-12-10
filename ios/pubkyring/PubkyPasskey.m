@@ -2,6 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <React/RCTBridgeModule.h>
 #import <Security/Security.h>
+#import <UIKit/UIKit.h>
 #import "pubkyring-Swift.h"
 
 // App side of the passkey provider (src/passkey/native.ts). Writes the non-secret snapshot to the
@@ -118,6 +119,12 @@ static NSDictionary<NSString *, NSNumber *> *SanitizedRpIdMap(id rawRegistered, 
 
 @implementation PubkyPasskey {
   dispatch_queue_t _stateQueue;
+  BOOL _identityStoreSynced;
+  BOOL _identityStoreSyncInFlight;
+  NSUInteger _syncGeneration;
+  NSUInteger _syncEpoch;
+  NSUInteger _inFlightSyncEpoch;
+  NSMutableArray<dispatch_block_t> *_pendingSyncCompletions;
 }
 
 RCT_EXPORT_MODULE();
@@ -126,8 +133,69 @@ RCT_EXPORT_MODULE();
 {
   if ((self = [super init])) {
     _stateQueue = dispatch_queue_create("app.pubkyring.passkey.state", DISPATCH_QUEUE_SERIAL);
+    _pendingSyncCompletions = [NSMutableArray array];
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserver:self
+               selector:@selector(handleAppWillResignActive)
+                   name:UIApplicationWillResignActiveNotification
+                 object:nil];
+    [center addObserver:self
+               selector:@selector(handleAppDidBecomeActive)
+                   name:UIApplicationDidBecomeActiveNotification
+                 object:nil];
   }
   return self;
+}
+
+- (void)dealloc
+{
+  [[NSNotificationCenter defaultCenter] removeObserver:self];
+}
+
+- (void)handleAppWillResignActive
+{
+  dispatch_async(_stateQueue, ^{
+    // The user may enable, disable, or re-enable Ring in iOS Settings while Ring is inactive,
+    // which clears ASCredentialIdentityStore. Require a fresh resync when active again.
+    self->_syncEpoch += 1;
+    self->_identityStoreSynced = NO;
+  });
+}
+
+- (void)handleAppDidBecomeActive
+{
+  if (@available(iOS 17.0, *)) {
+    if (![self providerSupported]) {
+      return;
+    }
+    [[ASCredentialIdentityStore sharedStore] getCredentialIdentityStoreStateWithCompletion:^(ASCredentialIdentityStoreState *state) {
+      if (state.enabled) {
+        [self resyncStoredIdentitiesIfNeededWithCompletion:nil];
+      } else {
+        dispatch_async(self->_stateQueue, ^{
+          self->_identityStoreSynced = NO;
+        });
+      }
+    }];
+  }
+}
+
+- (void)finishIdentityStoreSyncForGeneration:(NSUInteger)generation
+                                       epoch:(NSUInteger)epoch
+                                     success:(BOOL)success
+{
+  dispatch_async(_stateQueue, ^{
+    if (generation != self->_syncGeneration) {
+      return;
+    }
+    self->_identityStoreSyncInFlight = NO;
+    self->_identityStoreSynced = success && (epoch == self->_syncEpoch);
+    NSArray<dispatch_block_t> *completions = [self->_pendingSyncCompletions copy];
+    [self->_pendingSyncCompletions removeAllObjects];
+    for (dispatch_block_t block in completions) {
+      block();
+    }
+  });
 }
 
 + (BOOL)requiresMainQueueSetup
@@ -175,7 +243,16 @@ RCT_EXPORT_METHOD(writeSnapshot:(NSString *)json
 
 // One identity per pubky for every rpId Ring knows (PASSKEY_KNOWN_RP_IDS) plus every rpId the user
 // registered through navigator.credentials.create() (written by the extension).
+// Must be called on _stateQueue.
 - (void)syncIdentities:(NSDictionary *)snapshot group:(NSString *)group API_AVAILABLE(ios(17.0))
+{
+  [self syncIdentities:snapshot group:group completion:nil];
+}
+
+// Must be called on _stateQueue.
+- (void)syncIdentities:(NSDictionary *)snapshot
+                 group:(NSString *)group
+            completion:(nullable dispatch_block_t)completion API_AVAILABLE(ios(17.0))
 {
   NSArray *knownRpIds = [snapshot[@"knownRpIds"] isKindOfClass:[NSArray class]] ? snapshot[@"knownRpIds"] : @[];
   NSArray *identities = [snapshot[@"identities"] isKindOfClass:[NSArray class]] ? snapshot[@"identities"] : @[];
@@ -216,27 +293,72 @@ RCT_EXPORT_METHOD(writeSnapshot:(NSString *)json
                                          recordIdentifier:pubky]];
     }
   }
+  _syncGeneration += 1;
+  NSUInteger generation = _syncGeneration;
+  NSUInteger epoch = _syncEpoch;
+  _identityStoreSynced = NO;
+  _identityStoreSyncInFlight = YES;
+  _inFlightSyncEpoch = epoch;
+  if (completion) {
+    [_pendingSyncCompletions addObject:[completion copy]];
+  }
   [[ASCredentialIdentityStore sharedStore] replaceCredentialIdentityEntries:entries
                                                                 completion:^(BOOL success, NSError *error) {
     if (!success) {
       NSLog(@"[PubkyPasskey] Identity store sync failed: %@", error);
     }
+    [self finishIdentityStoreSyncForGeneration:generation epoch:epoch success:success];
   }];
 }
 
 - (void)resyncStoredIdentitiesIfAvailable API_AVAILABLE(ios(17.0))
 {
+  [self resyncStoredIdentitiesWithForce:YES completion:nil];
+}
+
+- (void)resyncStoredIdentitiesIfAvailableWithCompletion:(nullable dispatch_block_t)completion API_AVAILABLE(ios(17.0))
+{
+  [self resyncStoredIdentitiesWithForce:YES completion:completion];
+}
+
+- (void)resyncStoredIdentitiesIfNeededWithCompletion:(nullable dispatch_block_t)completion API_AVAILABLE(ios(17.0))
+{
+  [self resyncStoredIdentitiesWithForce:NO completion:completion];
+}
+
+- (void)resyncStoredIdentitiesWithForce:(BOOL)force
+                             completion:(nullable dispatch_block_t)completion API_AVAILABLE(ios(17.0))
+{
   dispatch_async(_stateQueue, ^{
+    if (!force) {
+      if (self->_identityStoreSynced) {
+        if (completion) {
+          completion();
+        }
+        return;
+      }
+      if (self->_identityStoreSyncInFlight && self->_inFlightSyncEpoch == self->_syncEpoch) {
+        if (completion) {
+          [self->_pendingSyncCompletions addObject:[completion copy]];
+        }
+        return;
+      }
+    }
     NSString *group = AppGroup();
     NSURL *container = group ? [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:group] : nil;
     NSURL *url = container ? [container URLByAppendingPathComponent:kSnapshotFileName] : nil;
     NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
     if (!data) {
+      if (completion) {
+        completion();
+      }
       return;
     }
     id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if ([parsed isKindOfClass:[NSDictionary class]]) {
-      [self syncIdentities:(NSDictionary *)parsed group:group];
+      [self syncIdentities:(NSDictionary *)parsed group:group completion:completion];
+    } else if (completion) {
+      completion();
     }
   });
 }
@@ -254,7 +376,20 @@ RCT_EXPORT_METHOD(getProviderStatus:(RCTPromiseResolveBlock)resolve
     return;
   }
   [[ASCredentialIdentityStore sharedStore] getCredentialIdentityStoreStateWithCompletion:^(ASCredentialIdentityStoreState *state) {
-    resolve(@{@"supported": @YES, @"enabled": @(state.enabled), @"prfSupported": @(prfSupported)});
+    NSDictionary *result = @{@"supported": @YES, @"enabled": @(state.enabled), @"prfSupported": @(prfSupported)};
+    if (state.enabled) {
+      if (@available(iOS 17.0, *)) {
+        [self resyncStoredIdentitiesIfNeededWithCompletion:^{
+          resolve(result);
+        }];
+        return;
+      }
+    } else {
+      dispatch_async(self->_stateQueue, ^{
+        self->_identityStoreSynced = NO;
+      });
+    }
+    resolve(result);
   }];
 }
 
@@ -262,15 +397,19 @@ RCT_EXPORT_METHOD(requestEnableProvider:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [PubkyPasskeySettingsBridge requestEnableProviderWithCompletion:^(NSNumber * _Nullable enabled, BOOL openedSettings) {
-    if (enabled.boolValue) {
-      if (@available(iOS 17.0, *)) {
-        [self resyncStoredIdentitiesIfAvailable];
-      }
-    }
-    resolve(@{
+    NSDictionary *result = @{
       @"enabled": enabled ?: [NSNull null],
       @"openedSettings": @(openedSettings),
-    });
+    };
+    if (enabled.boolValue) {
+      if (@available(iOS 17.0, *)) {
+        [self resyncStoredIdentitiesIfAvailableWithCompletion:^{
+          resolve(result);
+        }];
+        return;
+      }
+    }
+    resolve(result);
   }];
 }
 
@@ -503,11 +642,18 @@ RCT_EXPORT_METHOD(clearPasskeyState:(RCTPromiseResolveBlock)resolve
       }
     }
     if (@available(iOS 17.0, *)) {
+      self->_syncGeneration += 1;
+      NSUInteger generation = self->_syncGeneration;
+      NSUInteger epoch = self->_syncEpoch;
+      self->_identityStoreSynced = NO;
+      self->_identityStoreSyncInFlight = YES;
+      self->_inFlightSyncEpoch = epoch;
       [[ASCredentialIdentityStore sharedStore] replaceCredentialIdentityEntries:@[]
                                                                     completion:^(BOOL success, NSError *error) {
         if (!success) {
           NSLog(@"[PubkyPasskey] Identity store clear failed: %@", error);
         }
+        [self finishIdentityStoreSyncForGeneration:generation epoch:epoch success:success];
       }];
     }
     resolve(@YES);

@@ -115,6 +115,9 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		expect(iosSource).toContain('PubkyReportCryptoBridge');
 		expect(iosSource).toContain('PubkyPasskeySettingsBridge');
 		expect(iosSource).toContain('resyncStoredIdentitiesIfAvailable');
+		expect(iosSource).toContain('resyncStoredIdentitiesIfNeededWithCompletion');
+		expect(iosSource).toContain('UIApplicationDidBecomeActiveNotification');
+		expect(iosSource).toContain('UIApplicationWillResignActiveNotification');
 		expect(iosSource).toContain('[NSNull null]');
 		// On iOS, refusal reports are sealed natively in the extension (PasskeyReport.swift);
 		// the main-app bridge keeps the 4-arg method for H028 parity and fails closed.

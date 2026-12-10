@@ -4,20 +4,26 @@ import { EBackupPreference, Pubky } from '../src/types/pubky';
 import {
 	getPubkySecretKey,
 	signInToHomeserver,
+	signInToOtherHomeserver,
 	signUpToHomeserver,
 	signOutRingFromHomeserver,
 } from '../src/utils/pubky';
 import { setPubkyData } from '../src/store/slices/pubkysSlice';
-import { err } from '@synonymdev/result';
+import { err, ok } from '@synonymdev/result';
 import { HomeserverChangedError } from '../src/utils/homeserverChangedError';
+import { NoAccountError } from '../src/utils/noAccountError';
+import { resolveHomeserver } from '../src/utils/resolveHomeserver';
 
 jest.mock('../src/utils/pubky', () => ({
 	__esModule: true,
 	getPubkySecretKey: jest.fn(),
 	signInToHomeserver: jest.fn(),
+	signInToOtherHomeserver: jest.fn(),
 	signUpToHomeserver: jest.fn(),
 	signOutRingFromHomeserver: jest.fn(),
 }));
+
+jest.mock('../src/utils/resolveHomeserver', () => ({ resolveHomeserver: jest.fn() }));
 
 jest.mock('../src/store/slices/pubkysSlice', () => ({
 	__esModule: true,
@@ -28,7 +34,11 @@ const signOutMock = signOutRingFromHomeserver as jest.MockedFunction<typeof sign
 const getPubkySecretKeyMock = getPubkySecretKey as jest.MockedFunction<typeof getPubkySecretKey>;
 const signUpToHomeserverMock = signUpToHomeserver as jest.MockedFunction<typeof signUpToHomeserver>;
 const signInToHomeserverMock = signInToHomeserver as jest.MockedFunction<typeof signInToHomeserver>;
+const signInToOtherHomeserverMock = signInToOtherHomeserver as jest.MockedFunction<
+	typeof signInToOtherHomeserver
+>;
 const setPubkyDataMock = setPubkyData as jest.MockedFunction<typeof setPubkyData>;
+const resolveHomeserverMock = resolveHomeserver as jest.MockedFunction<typeof resolveHomeserver>;
 
 const okResult = <T>(value: T) => ({
 	isErr: () => false,
@@ -199,6 +209,114 @@ describe('submitEditPubky', () => {
 		expect(signUpToHomeserverMock).not.toHaveBeenCalled();
 		expect(setPubkyDataMock).not.toHaveBeenCalled();
 	});
+	it('signs in to an existing account on another homeserver without an invite', async () => {
+		getPubkySecretKeyMock.mockResolvedValue(okResult({ secretKey: 'secret-key' }) as never);
+		signInToOtherHomeserverMock.mockResolvedValue(okResult({}) as never);
+		const dispatch = jest.fn();
+		const result = await submitEditPubky({
+			pubky: 'pubky',
+			storedPubkyData: pubkyData({ homeserver: STAGING_HOMESERVER }),
+			name: 'Back home',
+			homeserver: PRODUCTION_HOMESERVER,
+			linkedHomeserver: STAGING_HOMESERVER,
+			signupToken: '',
+			signInExisting: true,
+			dispatch,
+		});
+		expect(result).toEqual({ success: true });
+		expect(signInToOtherHomeserverMock).toHaveBeenCalledWith({
+			pubky: 'pubky',
+			homeserver: PRODUCTION_HOMESERVER,
+			secretKey: 'secret-key',
+			dispatch,
+		});
+		expect(signUpToHomeserverMock).not.toHaveBeenCalled();
+		expect(signInToHomeserverMock).not.toHaveBeenCalled();
+		expect(setPubkyDataMock).toHaveBeenCalledWith({
+			pubky: 'pubky',
+			data: { name: 'Back home', homeserver: PRODUCTION_HOMESERVER, signupToken: '' },
+		});
+	});
+	it('reports a failed sign-in on another homeserver without signing up', async () => {
+		getPubkySecretKeyMock.mockResolvedValue(okResult({ secretKey: 'secret-key' }) as never);
+		signInToOtherHomeserverMock.mockResolvedValue(err(new NoAccountError('404 Not Found')));
+		const result = await submitEditPubky({
+			pubky: 'pubky',
+			storedPubkyData: pubkyData({ homeserver: STAGING_HOMESERVER }),
+			name: 'Back home',
+			homeserver: PRODUCTION_HOMESERVER,
+			linkedHomeserver: STAGING_HOMESERVER,
+			signupToken: '',
+			signInExisting: true,
+			dispatch: jest.fn(),
+		});
+		expect(result).toEqual({
+			success: false,
+			type: 'otherSignin',
+			message: '404 Not Found',
+			noAccount: true,
+		});
+		expect(signUpToHomeserverMock).not.toHaveBeenCalled();
+		expect(setPubkyDataMock).not.toHaveBeenCalled();
+	});
+	it('never repoints the record to sign in unless asked, even without an invite', async () => {
+		getPubkySecretKeyMock.mockResolvedValue(okResult({ secretKey: 'secret-key' }) as never);
+		signUpToHomeserverMock.mockResolvedValue(okResult({}) as never);
+		await submitEditPubky({
+			pubky: 'pubky',
+			storedPubkyData: pubkyData({ homeserver: STAGING_HOMESERVER }),
+			name: 'New home',
+			homeserver: PRODUCTION_HOMESERVER,
+			linkedHomeserver: STAGING_HOMESERVER,
+			signupToken: '',
+			dispatch: jest.fn(),
+		});
+		expect(signInToOtherHomeserverMock).not.toHaveBeenCalled();
+		expect(signUpToHomeserverMock).toHaveBeenCalledTimes(1);
+	});
+	it('reports a plain sign-in failure on another homeserver as not a missing account', async () => {
+		getPubkySecretKeyMock.mockResolvedValue(okResult({ secretKey: 'secret-key' }) as never);
+		signInToOtherHomeserverMock.mockResolvedValue(errResult('Offline') as never);
+		const result = await submitEditPubky({
+			pubky: 'pubky',
+			storedPubkyData: pubkyData({ homeserver: STAGING_HOMESERVER }),
+			name: 'Back home',
+			homeserver: PRODUCTION_HOMESERVER,
+			linkedHomeserver: STAGING_HOMESERVER,
+			signupToken: '',
+			signInExisting: true,
+			dispatch: jest.fn(),
+		});
+		expect(result).toEqual({ success: false, type: 'otherSignin', message: 'Offline', noAccount: false });
+	});
+	it.each([
+		{ live: PRODUCTION_HOMESERVER, expected: { success: false, type: 'signin', noAccount: true } },
+		{
+			live: STAGING_HOMESERVER,
+			expected: { success: false, type: 'homeserverChanged', homeserver: STAGING_HOMESERVER },
+		},
+		{ live: undefined, expected: { success: false, type: 'signin', noAccount: false } },
+	])(
+		'blames a reconnect 404 on the selected homeserver only if the live record names it ($live)',
+		async ({ live, expected }) => {
+			getPubkySecretKeyMock.mockResolvedValue(okResult({ secretKey: 'secret-key' }) as never);
+			signInToHomeserverMock.mockResolvedValue(
+				errResult('Server responded with an error: 404 Not Found') as never,
+			);
+			resolveHomeserverMock.mockResolvedValue(ok(live));
+			const result = await submitEditPubky({
+				pubky: 'pubky',
+				storedPubkyData: pubkyData({ signedUp: false }),
+				name: 'Draft',
+				homeserver: PRODUCTION_HOMESERVER,
+				linkedHomeserver: PRODUCTION_HOMESERVER,
+				signupToken: '',
+				dispatch: jest.fn(),
+			});
+			expect(result).toMatchObject(expected);
+			expect(signUpToHomeserverMock).not.toHaveBeenCalled();
+		},
+	);
 	it('passes the actual server to the form after a sign-in mismatch without signing up', async () => {
 		getPubkySecretKeyMock.mockResolvedValue(okResult({ secretKey: 'secret-key' }) as never);
 		signInToHomeserverMock.mockResolvedValue(err(new HomeserverChangedError(STAGING_HOMESERVER, 'Changed')));

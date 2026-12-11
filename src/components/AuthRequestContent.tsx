@@ -71,6 +71,8 @@ interface AuthRequestContentProps {
 	capabilities: AuthCapability[];
 	encryptionApproved: boolean;
 	onEncryptionApprovedChange: (approved: boolean) => void;
+	encryptionDescription?: string;
+	confirmDisabled?: boolean;
 	relay?: string;
 	authorizing: boolean;
 	testIDPrefix?: string;
@@ -93,6 +95,8 @@ const AuthRequestContent = ({
 	capabilities,
 	encryptionApproved,
 	onEncryptionApprovedChange,
+	encryptionDescription,
+	confirmDisabled,
 	relay,
 	authorizing,
 	testIDPrefix = 'ConfirmAuth',
@@ -221,6 +225,9 @@ const AuthRequestContent = ({
 								{hasEncryption && (
 									<PermissionCard>
 										<TextXsM style={styles.sectionTitle}>{t('auth.encryptedData')}</TextXsM>
+										{encryptionDescription && (
+											<TextSmM style={styles.sectionTitle}>{encryptionDescription}</TextSmM>
+										)}
 										<View style={styles.permissionRow}>
 											<Lock size={16} />
 											<TextSmM style={styles.path} colorName="foreground">
@@ -265,15 +272,21 @@ const AuthRequestContent = ({
 								)}
 							</View>
 							<View style={styles.spacer} />
-							<TextSmM>
-								{t(
-									identityOnly
-										? 'auth.identityVerificationWarning'
-										: hasEncryption
-											? 'auth.encryptionTrustWarning'
-											: 'auth.trustWarning',
-								)}
-							</TextSmM>
+							{confirmDisabled ? (
+								<TextSmM>{t('auth.parentEmptySelection')}</TextSmM>
+							) : (
+								!encryptionDescription && (
+									<TextSmM>
+										{t(
+											identityOnly
+												? 'auth.identityVerificationWarning'
+												: hasEncryption
+													? 'auth.encryptionTrustWarning'
+													: 'auth.trustWarning',
+										)}
+									</TextSmM>
+								)
+							)}
 						</>
 					) : (
 						<>
@@ -322,6 +335,7 @@ const AuthRequestContent = ({
 					/>
 				) : (
 					<SwipeToConfirm
+						disabled={confirmDisabled}
 						text={t(authorizing ? 'auth.authorizing' : 'auth.swipeToAuthorize')}
 						loading={authorizing}
 						testID={`${testIDPrefix}AuthorizeButton`}

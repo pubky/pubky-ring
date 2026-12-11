@@ -71,3 +71,12 @@ HOMESERVER_ADMIN_PASSWORD=... yarn e2e:android passkey-grant
 `.github/workflows/android-e2e.yml` builds the Android APK inside an emulator job, installs Maestro, installs the app, runs the non-passkey flows in `.maestro`, and then runs the three Android passkey flows (`passkey-enable-prompt`, `passkey-refusal`, and `passkey-grant`) plus staging relay verification via `.github/scripts/android-e2e.sh`.
 
 CI requests the staging invite code (and seeds the throwaway passkey test account) before invoking Maestro, so the homeserver admin password is not written into Maestro output. Uploaded Maestro results can include the generated single-run invite code.
+
+## Parent grants on a local testnet
+
+The parent-grant tests run against a disposable SDK 0.20 testnet and a debug build of Ring. The Rust fixture creates a fresh user and holder for each run. Maestro drives the real app, then the fixture checks the signed permissions, recipient and delivered key scopes.
+
+1. Start `pubky-testnet` with its local PostgreSQL instance and install the debug app on a disposable simulator or emulator.
+2. Start Metro from the repository root with `yarn start --config .maestro/parent-grants/metro.config.js`. This test configuration points Ring at the local testnet.
+3. On Android, forward `8081`, `15412` and `6287` with `adb -s DEVICE reverse tcp:PORT tcp:PORT` for Metro, the approval relay and the homeserver.
+4. With Maestro on your PATH, run `cargo run --manifest-path .maestro/parent-grants/fixture/Cargo.toml -- ios SIMULATOR_UDID` or replace the last two arguments with `android EMULATOR_SERIAL`. The flow clears Ring's local app data on the selected device.

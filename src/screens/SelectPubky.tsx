@@ -77,7 +77,7 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 			const parsed = await parseInput(deepLink, source);
 
 			if (parsed.action === InputAction.Auth && parsed.data.action === InputAction.Auth) {
-				if (getAutoAuthFromStore()) {
+				if (parsed.data.params.kind !== 'parent_grant' && getAutoAuthFromStore()) {
 					hideSheet('auth');
 					await routeInputWithContext(parsed, pubky, source, dispatch);
 					return;

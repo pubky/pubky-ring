@@ -26,6 +26,12 @@ Prefer SDK-generated auth links to manually assembled URLs. Grant links carry fi
 
 A `signin_grant` request can include `spk`, restricting approval to the specified signer. Ring validates this field against the requested public key rather than letting the user authorize it with another identity. See [expectedSigner.ts](../src/utils/expectedSigner.ts) for validation.
 
+### Approving Pubky Accounts
+
+Open or scan a `pubkyauth://parent_grant?...` request and select the pubky to use. Ring checks that its homeserver supports delegation and displays the requesting holder's identifier, public key and requested folders. The holder can choose first-party apps and give them access within those permissions without asking Ring again. Auto Auth always requires a review for this request.
+
+Key sharing starts off. Leave it off to approve storage access only, or enable it to share encryption keys for the requested encryption scopes. These keys cover existing and future data, and the holder can share narrower keys with its apps. Revocation cannot recover keys already delivered. Swipe to authorize the displayed selection or close the sheet to decline. The native SDK binds the signed grant to the holder's public key and delivers it through the request's relay. A parent first appears in the homeserver's grant list when the holder issues a child or reconnects.
+
 ### Callbacks
 
 Ring supports the native parser's `x-source`, `x-success`, `x-error`, and `x-cancel` parameters. For legacy invite URLs, `callback` is a fallback for `x-success`. Encode nested callback URLs as a single query value so their inner `?`, `&`, and `=` characters survive parsing.

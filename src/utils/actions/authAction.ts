@@ -6,7 +6,7 @@
  */
 
 import { Result, ok, err } from '@synonymdev/result';
-import { parseDeepLink } from '@synonymdev/react-native-pubky';
+import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
 import type { PubkyAuthDetails, PubkyDeepLinkDetails } from '@synonymdev/react-native-pubky';
 import { showToast } from '../toast';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
@@ -29,7 +29,13 @@ export type AuthActionData = {
 };
 
 const isAuthKind = (kind: PubkyDeepLinkDetails['kind']): kind is NonNullable<AuthParams['kind']> => {
-	return kind === 'signin' || kind === 'signup' || kind === 'signin_grant' || kind === 'signup_grant';
+	return (
+		kind === 'signin' ||
+		kind === 'signup' ||
+		kind === 'signin_grant' ||
+		kind === 'signup_grant' ||
+		kind === 'parent_grant'
+	);
 };
 
 const isAuthDetails = (details: PubkyDeepLinkDetails): details is PubkyDeepLinkDetails & PubkyAuthDetails => {
@@ -67,6 +73,11 @@ export const createConfirmAuthPayload = async ({
 	const authDetails = authResult.value;
 	if (!isAuthDetails(authDetails)) {
 		return err(i18n.t('errors.failedToParseAuth'));
+	}
+	if (authDetails.kind === 'parent_grant') {
+		const support = await grantDelegationSupport(pubky);
+		if (support.isErr() || support.value === 'unknown') return err(i18n.t('auth.delegationUnknown'));
+		if (support.value !== 'supported') return err(i18n.t('auth.delegationUnsupported'));
 	}
 
 	return ok({
@@ -117,7 +128,7 @@ export const handleAuthAction = async (
 
 	const { xCallback } = data.params;
 
-	if (autoAuth) {
+	if (autoAuth && confirmAuthPayload.value.authDetails.kind !== 'parent_grant') {
 		// Auto-auth flow - no confirmation modal
 		return handleAutoAuth({
 			pubky,

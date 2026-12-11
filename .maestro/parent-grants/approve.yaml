@@ -1,0 +1,91 @@
+appId: ${APP_ID}
+name: approve-parent-grants
+---
+# The holder creates a distinct signed request for each case.
+- launchApp:
+    clearState: true
+- runFlow: ../shared/onboarding.yaml
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: ${IMPORT_URL}
+- extendedWaitUntil:
+    visible:
+      id: import-success-title
+    timeout: 30000
+- runFlow: ../shared/close-sheet.yaml
+- extendedWaitUntil:
+    visible: Authorize
+    timeout: 90000
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: ${DENIED_URL}
+- assertVisible:
+    id: ParentGrantHolder
+- tapOn:
+    id: auth-back-button
+- assertNotVisible:
+    id: ConfirmAuthAuthorizeButton
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: ${INVALID_URL}
+- assertNotVisible:
+    id: ConfirmAuthAuthorizeButton
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: ${FAILED_URL}
+- assertVisible:
+    id: ParentGrantHolder
+- swipe:
+    from:
+      id: ConfirmAuthAuthorizeButton-Handle
+    direction: RIGHT
+    duration: 800
+- extendedWaitUntil:
+    visible:
+      id: auth-back-button
+    timeout: 30000
+- assertNotVisible:
+    id: ConfirmAuthSuccessButton
+- tapOn:
+    id: auth-back-button
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: ${STORAGE_ONLY_URL}
+- assertVisible:
+    id: ParentGrantHolder
+- swipe:
+    from:
+      id: ConfirmAuthAuthorizeButton-Handle
+    direction: RIGHT
+    duration: 800
+- extendedWaitUntil:
+    visible:
+      id: ConfirmAuthSuccessButton
+    timeout: 30000
+- tapOn:
+    id: ConfirmAuthSuccessButton
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: ${WITH_KEYS_URL}
+- scrollUntilVisible:
+    element:
+      id: AuthEncryptionToggle
+- tapOn:
+    id: AuthEncryptionToggle
+- swipe:
+    from:
+      id: ConfirmAuthAuthorizeButton-Handle
+    direction: RIGHT
+    duration: 800
+- extendedWaitUntil:
+    visible:
+      id: ConfirmAuthSuccessButton
+    timeout: 30000
+- tapOn:
+    id: ConfirmAuthSuccessButton

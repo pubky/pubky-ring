@@ -26,6 +26,32 @@ describe('parseInput', () => {
 		getPublicKeyFromSecretKeyMock.mockResolvedValue(err('not a secret key'));
 	});
 
+	it.each(['scan', 'deeplink'] as const)('preserves the original parent request from %s', async source => {
+		const url =
+			'pubkyauth://parent_grant?cid=accounts&cpk=holder&epk=recipient&caps=%2Fpub%2F%3Arw&relay=https%3A%2F%2Frelay.example%2Finbox%3Fa%3D1%26b%3D2';
+		mockDeepLink({
+			kind: 'parent_grant',
+			scheme: 'pubkyauth',
+			url,
+			relay: 'https://relay.example/inbox?a=1&b=2',
+			client_id: 'accounts',
+			client_public_key: 'holder',
+			ephemeral_public_key: 'recipient',
+			capabilities: [{ path: '/pub/', permission: 'rw' }],
+		});
+		expect(await parseInput(url, source)).toMatchObject({
+			action: InputAction.Auth,
+			data: { rawUrl: url, params: { kind: 'parent_grant' } },
+		});
+		expect(parseDeepLinkMock).toHaveBeenCalledWith(url);
+	});
+
+	it('rejects a parent that the native parser cannot validate', async () => {
+		expect((await parseInput('pubkyauth://parent_grant?cid=accounts', 'scan')).action).toBe(
+			InputAction.Unknown,
+		);
+	});
+
 	it('extracts invite codes from URLs without losing x-callback parameters', async () => {
 		const xSuccess = 'pubky://invite/accepted?token=abc&next=home';
 		const rawInput = `https://example.com/invite/ABCD-1234-WXYZ?x-success=${encodeURIComponent(xSuccess)}`;

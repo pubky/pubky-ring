@@ -66,7 +66,7 @@ const AuthScanner = ({
 			}
 
 			if (parsed.action === InputAction.Auth && parsed.data.action === InputAction.Auth) {
-				if (getAutoAuthFromStore()) {
+				if (parsed.data.params.kind !== 'parent_grant' && getAutoAuthFromStore()) {
 					hideSheet(SHEET_ID);
 					const result = await routeInput(parsed, { dispatch, pubky });
 

@@ -69,7 +69,7 @@ export interface AuthParams {
 	// are 'signin'. Well-formed signup links (with an hs param) are routed to
 	// InputAction.Signup instead, so 'signup' here means a malformed signup
 	// link that was missing its homeserver.
-	kind?: 'signin' | 'signup' | 'signin_grant' | 'signup_grant';
+	kind?: 'signin' | 'signup' | 'signin_grant' | 'signup_grant' | 'parent_grant';
 	homeserver?: string;
 	signupToken?: string;
 	// z32 pubky required by a signin_grant link's `spk`: only this pubky may
@@ -260,6 +260,14 @@ export const hasAuthRelayTransport = (
 	details: PubkyDeepLinkDetails,
 ): details is PubkyDeepLinkDetails & { relay: string } => {
 	if (!details.relay) return false;
+	if (details.kind === 'parent_grant') {
+		return Boolean(
+			details.ephemeral_public_key &&
+			details.client_id &&
+			details.client_public_key &&
+			details.capabilities?.length,
+		);
+	}
 	if (details.secret) return true;
 
 	const isGrant = details.kind === 'signin_grant' || details.kind === 'signup_grant';
@@ -291,7 +299,7 @@ const normalizePubkyDeepLinkInput = (input: string): string => {
 		}
 	}
 
-	for (const route of ['signin', 'signup', 'direct_signup', 'signin_grant', 'signup_grant']) {
+	for (const route of ['signin', 'signup', 'direct_signup', 'signin_grant', 'signup_grant', 'parent_grant']) {
 		normalized = normalized.replace(`pubkyauth://${route}/?`, `pubkyauth://${route}?`);
 	}
 
@@ -372,7 +380,10 @@ const parsePubkyDeepLink = async (
 		};
 	}
 
-	if ((details.kind === 'signin' || details.kind === 'signin_grant') && hasAuthRelayTransport(details)) {
+	if (
+		(details.kind === 'signin' || details.kind === 'signin_grant' || details.kind === 'parent_grant') &&
+		hasAuthRelayTransport(details)
+	) {
 		const expected =
 			details.kind === 'signin_grant'
 				? parseRequestExpectedSigner(rawInput.trim(), normalizedInput)
@@ -448,6 +459,8 @@ export const parseInput = async (rawInput: string, source: InputSource): Promise
 	// Try to decode URL encoding - may need multiple passes for double-encoded URLs
 	let decoded = processedInput;
 	for (let i = 0; i < 3; i++) {
+		// Once the envelope is open, leave encoded holder, scope and relay values to the SDK.
+		if (/^(?:pubkyring:\/\/)?(?:pubkyauth|pubkyring):\/\/parent_grant\/?\?/i.test(decoded)) break;
 		try {
 			const newDecoded = decodeURIComponent(decoded);
 			if (newDecoded === decoded) break; // No more encoding to decode

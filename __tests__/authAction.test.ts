@@ -1,5 +1,5 @@
 import { ok, err } from '@synonymdev/result';
-import { parseDeepLink } from '@synonymdev/react-native-pubky';
+import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
 import { createConfirmAuthPayload, handleAuthAction } from '../src/utils/actions/authAction';
 import { getAutoAuth } from '../src/store/selectors/settingsSelectors';
 import { initialState as settings } from '../src/store/shapes/settings';
@@ -401,4 +401,48 @@ describe('expected signer (spk)', () => {
 			expect.objectContaining({ type: 'error', description: 'auth.expectedSignerMismatch' }),
 		);
 	});
+});
+
+describe('parent-grant review', () => {
+	const rawUrl = 'pubkyauth://parent_grant?request=holder';
+	const data = {
+		action: InputAction.Auth as const,
+		params: { kind: 'parent_grant' as const, relay: 'https://relay.example', caps: ['/pub/:rw'] },
+		rawUrl,
+	};
+	beforeEach(() => {
+		jest.clearAllMocks();
+		jest.mocked(getAutoAuthFromStore).mockReturnValue(true);
+		parseDeepLinkMock.mockResolvedValue(
+			ok({
+				scheme: 'pubkyauth',
+				url: rawUrl,
+				kind: 'parent_grant',
+				relay: data.params.relay,
+				client_id: 'accounts',
+				client_public_key: 'holder',
+				ephemeral_public_key: 'recipient',
+				capabilities: [{ path: '/pub/', permission: 'rw' }],
+			}),
+		);
+	});
+	it('requires confirmation even with Auto Auth enabled', async () => {
+		jest.mocked(grantDelegationSupport).mockResolvedValue(ok('supported'));
+		const result = await handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() });
+		expect(result.isOk()).toBe(true);
+		expect(grantDelegationSupport).toHaveBeenCalledWith('selected-pubky');
+		expect(showSheet).toHaveBeenCalledWith('auth', expect.objectContaining({ screen: 'ConfirmAuth' }));
+		expect(performAuth).not.toHaveBeenCalled();
+	});
+	it.each([ok('unsupported' as const), ok('unknown' as const), err<never>('offline')])(
+		'requires confirmed homeserver support',
+		async support => {
+			jest.mocked(grantDelegationSupport).mockResolvedValue(support);
+			expect((await handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() })).isErr()).toBe(
+				true,
+			);
+			expect(showSheet).not.toHaveBeenCalled();
+			expect(performAuth).not.toHaveBeenCalled();
+		},
+	);
 });

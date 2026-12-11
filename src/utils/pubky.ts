@@ -1318,6 +1318,7 @@ export const performAuth = async ({
 	authUrl,
 	dispatch,
 	approvedCapabilities,
+	isParentGrant = false,
 	signal,
 	onDeviceAuthResult,
 	beforeSign,
@@ -1326,6 +1327,7 @@ export const performAuth = async ({
 	authUrl: string;
 	dispatch: Dispatch;
 	approvedCapabilities?: string;
+	isParentGrant?: boolean;
 	signal?: AbortSignal;
 	onDeviceAuthResult?: (verified: boolean) => void;
 	beforeSign?: () => Result<void> | void;
@@ -1352,6 +1354,7 @@ export const performAuth = async ({
 	};
 	try {
 		if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
+		if (isParentGrant && !approvedCapabilities) return err(i18n.t('errors.failedToParseAuth'));
 		checkActive();
 		const deviceAuthVerified = await requireDeviceAuthentication(
 			i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }),
@@ -1417,6 +1420,8 @@ export const performAuth = async ({
 			const authRes = await authorize();
 			checkActive();
 			if (authRes.isErr()) {
+				// A relay error may arrive after delivery. Let the user decide whether to retry.
+				if (isParentGrant) return err(authRes.error);
 				const signInRes = await signInToHomeserver({
 					pubky,
 					homeserver,

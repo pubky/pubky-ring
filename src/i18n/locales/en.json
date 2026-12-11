@@ -104,6 +104,8 @@
 		"encryptedData": "Encrypted data",
 		"allowEncryptedData": "Allow access to encrypted data",
 		"authorizeParent": "Authorize an app suite",
+		"parentSending": "Sending approved grant",
+		"parentApprovalInProgress": "Ring is already processing this parent grant.",
 		"holderId": "Holder ID (self-reported)",
 		"holderPublicKey": "Holder public key",
 		"parentDelegation": "The holder can choose which apps to sign you in to. Those apps can receive access within the permissions below without another Ring prompt.",

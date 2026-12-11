@@ -104,6 +104,8 @@
 		"encryptedData": "Datos cifrados",
 		"allowEncryptedData": "Permitir acceso a datos cifrados",
 		"authorizeParent": "Autorizar un conjunto de apps",
+		"parentSending": "Enviando la autorización aprobada",
+		"parentApprovalInProgress": "Ring ya está procesando esta autorización principal.",
 		"holderId": "ID declarado por el titular",
 		"holderPublicKey": "Clave pública del titular",
 		"parentDelegation": "El titular puede elegir en qué apps iniciar tu sesión. Esas apps pueden recibir acceso dentro de los permisos indicados sin que Ring vuelva a preguntarte.",

@@ -74,7 +74,7 @@ Run these on physical devices before releasing changes to authorization, device 
 - Android API 30+: strong fingerprint/face, credential-only devices, lockout, and devices with weak face unlock (use strong biometrics or credentials).
 - Android API 24–29: strong fingerprint, credential fallback, cancellation, and returning from the Keyguard activity without a duplicate prompt or approval.
 - Every authorization prompts, including immediately consecutive requests and adopted identities. Saved development Auto Auth cannot skip the check.
-- Dismiss, expire, or background a pending request; a late result cannot start authorization, retry signing, reveal secrets, or send a success callback.
+- Dismiss, expire, or background a request before signing starts. Verify that a late result cannot start authorization, retry signing, reveal secrets, or send a success callback.
 - Recovery phrase, encrypted backup, and migration QR all require approval when device authentication is enabled. Returning from the background requires a new reveal challenge.
 - Remove/re-enroll biometrics, remove/restore the screen lock, and restart Ring. An enabled preference remains enabled and failures remain closed.
 
@@ -82,10 +82,12 @@ For automated checks and native E2E instructions, see the [development guide](de
 
 ## Parent and child grants
 
-When you open a parent grant request, Ring checks that your homeserver supports delegation and shows the holder's ID, public key and requested permissions. Swipe to approve or close the request to decline. Ring sends the signed grant, bound to the holder's public key, through the request's relay. The holder can then issue child grants to its apps within the approved permissions without another prompt from Ring.
+When you open a parent grant request, Ring checks that your homeserver supports delegation and shows the holder's ID, public key and requested permissions. Swipe to approve or close the request to decline. You can still cancel during device authentication. Once Ring starts sending the approved grant to the relay, closing the sheet leaves delivery in progress. The calling app receives the delivery result if it supplied a callback.
+
+The grant is bound to the holder's public key. The holder can issue child grants to its apps within the approved permissions without another prompt from Ring. Identities adopted from Bitkit can approve parent grants in Ring. Their owning app manages their grants.
 
 Key sharing is off by default. If you enable it, the holder receives keys for the displayed scopes. It can decrypt existing and future data in those scopes and share narrower keys with its apps. Revocation cannot take back keys already delivered.
 
-Open a pubky's **Authorized Apps** list to see each parent with its child grants, alongside direct app grants. A parent first appears when its holder issues a child grant or reconnects. Tap a grant to inspect its permissions and expiration.
+For identities managed by Ring, open **Authorized Apps** to see each parent with its child grants, alongside direct app grants. A parent first appears when its holder issues a child grant or reconnects. Tap a grant to inspect its permissions and expiration.
 
 Revoking a child ends access for that child alone. Revoking a parent ends access for all its children, including any issued before revocation completes. Ring lists the known apps before you confirm and refreshes the list after the homeserver confirms revocation. If revocation fails, you can retry from the same screen.

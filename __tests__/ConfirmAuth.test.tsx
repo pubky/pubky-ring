@@ -1,10 +1,11 @@
 import React from 'react';
 import { AppState, BackHandler, NativeModules, Platform, StyleSheet } from 'react-native';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { act, cleanup, cleanupAsync, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
 import {
 	auth,
 	authWithCapabilities,
+	getPublicKeyFromSecretKey,
 	republishHomeserver,
 	signIn,
 	signUp,
@@ -20,6 +21,7 @@ import { publishPasskeyReadyHint } from '../src/passkey/readyHint';
 import { hideSheet } from '../src/sheets/sheetNavigation';
 import { defaultPubkyState } from '../src/store/shapes/pubky';
 import type { AuthCapability } from '../src/utils/authCapabilities';
+import type { XCallbackParams } from '../src/utils/inputParser';
 import { checkNetworkConnection } from '../src/utils/helpers';
 
 const mockDispatch = jest.fn();
@@ -35,6 +37,7 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	...jest.requireActual('@synonymdev/react-native-pubky'),
 	auth: jest.fn(),
 	authWithCapabilities: jest.fn(),
+	getPublicKeyFromSecretKey: jest.fn(),
 	signIn: jest.fn(),
 	signUp: jest.fn(),
 	republishHomeserver: jest.fn(),
@@ -211,7 +214,7 @@ const renderRequest = (
 const mountRequest = (
 	authUrl: string,
 	authDetails: PubkyAuthDetails,
-	xCallback?: { xSuccess?: string; xCancel?: string },
+	xCallback?: XCallbackParams,
 	isDeeplink?: boolean,
 ): string => {
 	render(
@@ -293,6 +296,17 @@ describe('ConfirmAuth v14 integration', () => {
 		],
 	} satisfies PubkyAuthDetails;
 	const parentUrl = 'pubkyauth://parent_grant?request=reviewed';
+	const callbacks = { xSuccess: 'accounts://done', xError: 'accounts://error', xCancel: 'accounts://cancel' };
+	type DeliveryResult = Awaited<ReturnType<typeof authWithCapabilities>>;
+	const delayDelivery = (): ((result: DeliveryResult) => void) => {
+		let finish!: (result: DeliveryResult) => void;
+		jest.mocked(authWithCapabilities).mockReturnValueOnce(
+			new Promise(resolve => {
+				finish = resolve;
+			}),
+		);
+		return finish;
+	};
 
 	it.each([false, true])(
 		'reviews the holder and signs the exact parent selection (share keys=%s)',
@@ -381,14 +395,125 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(auth).not.toHaveBeenCalled();
 	});
 
-	it('reports a parent signing error without automatic resubmission or a success callback', async () => {
+	it.each(['signin_grant', 'parent_grant'] as const)(
+		'approves %s with a Bitkit-adopted identity',
+		async kind => {
+			const secret = 'a'.repeat(64);
+			jest.mocked(getPubkyDataFromStore).mockReturnValue({ ...defaultPubkyState, sourceApp: 'to.bitkit' });
+			NativeModules.SharedPubky.getExternalSecret.mockResolvedValueOnce(secret);
+			jest.mocked(getPublicKeyFromSecretKey).mockResolvedValueOnce(ok({ public_key: 'test-pubky', uri: '' }));
+			const isParent = kind === 'parent_grant';
+			const url = isParent
+				? mountRequest(parentUrl, holderRequest)
+				: renderRequest(holderRequest.capabilities);
+			await approve();
+			expect(NativeModules.SharedPubky.getExternalSecret).toHaveBeenCalledWith('test-pubky', 'to.bitkit');
+			expect(authWithCapabilities).toHaveBeenCalledWith(
+				url,
+				secret,
+				isParent ? '/priv/:rw,/pub/:rw' : '/priv/:rwe,/pub/:rw',
+			);
+			expect(getPubkySigningSecret).not.toHaveBeenCalled();
+			expect(signUp).not.toHaveBeenCalled();
+			expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
+		},
+	);
+
+	it('can cancel parent approval while the signing key is still being read', async () => {
+		let finish!: (result: ReturnType<typeof ok<string>>) => void;
+		jest.mocked(getPubkySigningSecret).mockReturnValueOnce(
+			new Promise(resolve => {
+				finish = resolve;
+			}),
+		);
+		mountRequest(parentUrl, holderRequest, callbacks);
+		await approve();
+		const duplicate = await performAuth({
+			authUrl: parentUrl,
+			pubky: 'test-pubky',
+			dispatch: mockDispatch,
+			approvedCapabilities: '/priv/:rw',
+			isParentGrant: true,
+		});
+		expect(duplicate.isErr() && duplicate.error.message).toBe('auth.parentApprovalInProgress');
+		expect(getPubkySigningSecret).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			mockDismissSheet?.();
+			finish(ok('identity-secret'));
+		});
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+		expect(openXCancel).toHaveBeenCalledWith(callbacks);
+		expect(authWithCapabilities).not.toHaveBeenCalled();
+		expect(openXSuccess).not.toHaveBeenCalled();
+		expect(openXError).not.toHaveBeenCalled();
+	});
+
+	it('waits for native parent delivery through backgrounding and both deadlines', async () => {
+		const addListener = jest.spyOn(AppState, 'addEventListener');
+		const finish = delayDelivery();
+		mountRequest(parentUrl, holderRequest, callbacks);
+		await approve();
+		expect(screen.getByText('auth.parentSending')).toBeVisible();
+		expect(screen.queryByTestId('AuthHeaderProgress')).toBeNull();
+		const background = addListener.mock.calls.find(([event]) => event === 'change')![1];
+		await act(async () => {
+			background('background');
+			jest.advanceTimersByTime(61000);
+		});
+		expect(screen.getByTestId('ConfirmAuthAuthorizeButton')).toBeDisabled();
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledTimes(1);
+		expect(hideSheet).not.toHaveBeenCalled();
+		expect(openXCancel).not.toHaveBeenCalled();
+		expect(openXError).not.toHaveBeenCalled();
+		await act(async () => finish(ok('success')));
+		expect(openXSuccess).toHaveBeenCalledTimes(1);
+		expect(openXSuccess).toHaveBeenCalledWith(callbacks);
+	});
+
+	it.each([true, false])(
+		'returns the native result after dismissing a submitted parent (success=%s)',
+		async success => {
+			const finish = delayDelivery();
+			mountRequest(parentUrl, holderRequest, callbacks);
+			await approve();
+			act(() => mockDismissSheet?.());
+			await cleanupAsync();
+			renderRequest([]);
+
+			const duplicate = await performAuth({
+				authUrl: parentUrl,
+				pubky: 'test-pubky',
+				dispatch: mockDispatch,
+				approvedCapabilities: '/priv/:rw',
+				isParentGrant: true,
+			});
+			expect(duplicate.isErr()).toBe(true);
+			await act(async () => finish(success ? ok('success') : err('relay unavailable')));
+			expect(authWithCapabilities).toHaveBeenCalledTimes(1);
+			expect(openXCancel).not.toHaveBeenCalled();
+			expect(openXSuccess).toHaveBeenCalledTimes(success ? 1 : 0);
+			expect(openXError).toHaveBeenCalledTimes(success ? 0 : 1);
+			if (success) expect(openXSuccess).toHaveBeenCalledWith(callbacks);
+			else expect(openXError).toHaveBeenCalledWith(callbacks, 'AUTH_FAILED', 'relay unavailable');
+			expect(hideSheet).not.toHaveBeenCalled();
+			expect(screen.getByTestId('ConfirmAuthAuthorizeButton')).toBeVisible();
+		},
+	);
+
+	it('reports a parent signing error and waits for a fresh swipe to retry', async () => {
 		jest.mocked(authWithCapabilities).mockResolvedValueOnce(err('relay unavailable'));
-		mountRequest(parentUrl, holderRequest, { xSuccess: 'accounts://done' });
+		mountRequest(parentUrl, holderRequest, callbacks);
 		await approve();
 		expect(authWithCapabilities).toHaveBeenCalledTimes(1);
 		expect(openXSuccess).not.toHaveBeenCalled();
-		expect(openXError).toHaveBeenCalled();
+		expect(openXError).toHaveBeenCalledWith(callbacks, 'AUTH_FAILED', 'relay unavailable');
 		expect(screen.queryByTestId('ConfirmAuthSuccessButton')).toBeNull();
+		expect(screen.getByTestId('ConfirmAuthAuthorizeButton')).not.toBeDisabled();
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledTimes(2);
+		expect(openXSuccess).toHaveBeenCalledWith(callbacks);
+		expect(openXCancel).not.toHaveBeenCalled();
 	});
 
 	it.each([false, true])(

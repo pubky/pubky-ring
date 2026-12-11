@@ -12,7 +12,7 @@ import { showToast } from '../toast';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
 import { InputAction, AuthParams, XCallbackParams, hasAuthRelayTransport } from '../inputParser';
 import { ActionContext } from '../inputRouter';
-import { performAuth, truncatePubky } from '../pubky';
+import { isParentGrantPending, performAuth, truncatePubky } from '../pubky';
 import { expectedSignerOfUrl, isExpectedSigner, toZ32Pubky } from '../expectedSigner';
 import { getErrorMessage } from '../errorHandler';
 import { getAuthorizedGrantCountFromStore, getAutoAuthFromStore } from '../store-helpers';
@@ -82,6 +82,7 @@ export const createConfirmAuthPayload = async ({
 		const support = await grantDelegationSupport(toZ32Pubky(pubky));
 		if (support.isErr() || support.value === 'unknown') return err(i18n.t('auth.delegationUnknown'));
 		if (support.value !== 'supported') return err(i18n.t('auth.delegationUnsupported'));
+		if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
 	}
 
 	return ok({

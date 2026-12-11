@@ -6,7 +6,7 @@ import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import { hideSheet } from '../sheets/sheetNavigation.tsx';
-import { performAuth } from '../utils/pubky';
+import { isParentGrantPending, performAuth } from '../utils/pubky';
 import { DeviceAuthError } from '../utils/deviceAuth';
 import { sleep } from '../utils/helpers.ts';
 import type { RootState } from '../store';
@@ -37,10 +37,12 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const dispatch = useDispatch();
 	const alwaysShowDetails = useSelector(getAlwaysShowAuthDetails);
 	const [showDetails, setShowDetails] = useState(hasParent || alwaysShowDetails);
-	const [authorizing, setAuthorizing] = useState(false);
+	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent'>('idle');
+	const authorizing = progress !== 'idle';
+	const sendingParent = progress === 'sendingParent';
 	const [isAuthorized, setIsAuthorized] = useState(false);
 	const [encryptionApproved, setEncryptionApproved] = useState(!hasParent);
-	const request = useRef({ authorizing: false, finished: false });
+	const request = useRef({ authorizing: false, finished: false, parentSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
 	useEffect(
 		() => () => {
@@ -74,38 +76,41 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		activeAuth.current?.abort();
 		hideSheet('auth');
 	}, []);
-	const handleDeny = useCallback(() => {
-		if (!request.current.finished) {
-			request.current.finished = true;
-			openXCancel(xCallback);
-		}
-		handleClose();
-	}, [request, xCallback, handleClose]);
+	const dismissRequest = useCallback(() => {
+		activeAuth.current?.abort();
+		if (request.current.finished) return;
+		request.current.finished = true;
+		if (request.current.parentSubmitted) return;
+		if (hasParent && !request.current.authorizing && isParentGrantPending(authUrl)) return;
+		openXCancel(xCallback);
+	}, [authUrl, hasParent, xCallback]);
 
+	const handleDeny = useCallback(() => {
+		dismissRequest();
+		hideSheet('auth');
+	}, [dismissRequest]);
 	useEffect(
-		() =>
-			navigation.getParent()?.addListener('beforeRemove', () => {
-				if (!request.current.finished) {
-					activeAuth.current?.abort();
-					request.current.finished = true;
-					openXCancel(xCallback);
-				}
-			}),
-		[navigation, xCallback],
+		() => navigation.getParent()?.addListener('beforeRemove', dismissRequest),
+		[navigation, dismissRequest],
 	);
 
 	useEffect(() => {
-		if (isAuthorized) return;
-		const timeout = setTimeout(handleDeny, CONFIRM_AUTH_TIMEOUT_MS);
+		if (isAuthorized || sendingParent) return;
+		const timeout = setTimeout(() => {
+			if (request.current.authorizing && request.current.parentSubmitted) return;
+			handleDeny();
+		}, CONFIRM_AUTH_TIMEOUT_MS);
 		return () => clearTimeout(timeout);
-	}, [handleDeny, isAuthorized]);
+	}, [handleDeny, isAuthorized, sendingParent]);
 
 	const handleAuth = useCallback(async () => {
 		if (request.current.authorizing || request.current.finished || emptyParentApproval) return;
+		if (hasParent && isParentGrantPending(authUrl)) return;
 		request.current.authorizing = true;
+		request.current.parentSubmitted = false;
 		const controller = new AbortController();
 		activeAuth.current = controller;
-		setAuthorizing(true);
+		setProgress('authorizing');
 		try {
 			const approval =
 				hasParent || hasEncryption
@@ -118,8 +123,19 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				approvedCapabilities: approval,
 				isParentGrant: hasParent,
 				signal: controller.signal,
+				onParentGrantSubmit: () => {
+					request.current.parentSubmitted = true;
+					setProgress('sendingParent');
+				},
 			});
-			if (controller.signal.aborted || request.current.finished) return;
+			if (controller.signal.aborted || request.current.finished) {
+				// The sheet can close after submission. Return the result to its original caller.
+				if (request.current.parentSubmitted) {
+					if (res.isErr()) await openXError(xCallback, 'AUTH_FAILED', res.error.message);
+					else await openXSuccess(xCallback);
+				}
+				return;
+			}
 			if (res.isErr()) {
 				if (res.error instanceof DeviceAuthError && res.error.code === 'cancelled') return;
 				showToast({
@@ -142,7 +158,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			}).then();
 			if (xCallback?.xSuccess) {
 				await sleep(AUTH_SUCCESS_FADE_DURATION + 300);
-				handleClose();
+				if (!controller.signal.aborted) handleClose();
 				await openXSuccess(xCallback);
 			}
 		} catch (e: unknown) {
@@ -164,7 +180,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		} finally {
 			request.current.authorizing = false;
 			if (activeAuth.current === controller) activeAuth.current = null;
-			if (!request.current.finished) setAuthorizing(false);
+			if (!request.current.finished) setProgress('idle');
 		}
 	}, [
 		approvedCapabilities,
@@ -183,7 +199,11 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		request,
 	]);
 
-	const requestTitle = hasParent ? 'auth.authorizeParent' : 'auth.authorize';
+	const requestTitle = sendingParent
+		? 'auth.parentSending'
+		: hasParent
+			? 'auth.authorizeParent'
+			: 'auth.authorize';
 	const requestView = showDetails ? 'details' : 'basic';
 	const onDetailsBack = hasParent ? handleDeny : () => setShowDetails(false);
 
@@ -196,7 +216,9 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			showBackButton={!isAuthorized && !authorizing}
 			onBackPress={showDetails ? onDetailsBack : undefined}
 			headerRight={
-				!isAuthorized ? <CircularProgressBar duration={CONFIRM_AUTH_TIMEOUT_MS} size={24} drain /> : undefined
+				!isAuthorized && !sendingParent ? (
+					<CircularProgressBar duration={CONFIRM_AUTH_TIMEOUT_MS} size={24} drain />
+				) : undefined
 			}
 		>
 			<AuthRequestContent

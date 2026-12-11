@@ -6,7 +6,7 @@ import { initialState as settings } from '../src/store/shapes/settings';
 import { initialState as pubky } from '../src/store/shapes/pubky';
 import { initialState as ui } from '../src/store/shapes/ui';
 import { getAutoAuthFromStore } from '../src/utils/store-helpers';
-import { performAuth } from '../src/utils/pubky';
+import { isParentGrantPending, performAuth } from '../src/utils/pubky';
 import { showSheet } from '../src/sheets/sheetNavigation';
 import { showToast } from '@synonymdev/react-native-toast';
 import { syncAuthorizedGrantsAfterAuth } from '../src/utils/authorizedGrants';
@@ -45,6 +45,7 @@ jest.mock('../src/sheets/sheetNavigation.tsx', () => ({
 jest.mock('../src/utils/pubky', () => ({
 	__esModule: true,
 	performAuth: jest.fn(),
+	isParentGrantPending: jest.fn(() => false),
 	truncatePubky: (value: string) => `short(${value})`,
 }));
 
@@ -432,6 +433,15 @@ describe('parent-grant review', () => {
 		expect(result.isOk()).toBe(true);
 		expect(grantDelegationSupport).toHaveBeenCalledWith('selected-pubky');
 		expect(showSheet).toHaveBeenCalledWith('auth', expect.objectContaining({ screen: 'ConfirmAuth' }));
+		expect(performAuth).not.toHaveBeenCalled();
+	});
+	it('keeps a repeated link from opening another review while the grant is sending', async () => {
+		jest.mocked(grantDelegationSupport).mockResolvedValue(ok('supported'));
+		jest.mocked(isParentGrantPending).mockReturnValueOnce(true);
+		const result = await handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() });
+		expect(result.isErr() && result.error.message).toBe('auth.parentApprovalInProgress');
+		expect(isParentGrantPending).toHaveBeenCalledWith(rawUrl);
+		expect(showSheet).not.toHaveBeenCalled();
 		expect(performAuth).not.toHaveBeenCalled();
 	});
 	it.each([ok('unsupported' as const), ok('unknown' as const), err<never>('offline')])(

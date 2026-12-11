@@ -575,9 +575,40 @@ export const savePubkySecrets = ({
 			if (clearMnemonicRes.isErr()) {
 				return err(clearMnemonicRes.error);
 			}
+			if (!clearMnemonicRes.value) {
+				const remainingMnemonic = await readKeychainEntry({
+					key: getPubkyMnemonicKeyName(pubky),
+					scope: 'private',
+				});
+				if (remainingMnemonic.status !== 'not_found') {
+					return err(i18n.t('keychain.failedToResetValue'));
+				}
+			}
 		}
 
-		await resetKeychainValue({ key: pubky, scope: 'private' });
+		const legacyDeleteRes = await resetKeychainValue({ key: pubky, scope: 'private' });
+		if (legacyDeleteRes.isErr() || !legacyDeleteRes.value) {
+			const remainingLegacy = await readKeychainEntry({ key: pubky, scope: 'private' });
+			if (remainingLegacy.status === 'error') {
+				return err(
+					legacyDeleteRes.isErr()
+						? legacyDeleteRes.error
+						: i18n.t('keychain.failedToResetValue'),
+				);
+			}
+			if (remainingLegacy.status === 'found') {
+				// Overwrite with a secret-only value so a failed delete cannot leave an old
+				// recovery phrase behind or let later migration overwrite the split secret.
+				const overwriteLegacy = await writeAndVerifyKeychainValue({
+					key: pubky,
+					value: secretKey,
+					scope: 'private',
+				});
+				if (overwriteLegacy.status === 'error') {
+					return err(overwriteLegacy.message);
+				}
+			}
+		}
 		return ok(undefined);
 	});
 };

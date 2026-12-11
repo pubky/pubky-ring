@@ -17,6 +17,10 @@ const ANDROID_BRIDGE_PATH = path.join(
 	REPO_ROOT,
 	'android/app/src/main/java/com/pubkyring/passkey/PubkyPasskeyModule.kt',
 );
+const ANDROID_CONSENT_ACTIVITY_PATH = path.join(
+	REPO_ROOT,
+	'android/app/src/main/java/com/pubkyring/passkey/PasskeyConsentActivity.kt',
+);
 
 /**
  * Extracts exported React Native method names and JS parameter counts from Objective-C
@@ -148,6 +152,24 @@ describe('PubkyPasskey native bridge contract (H028)', () => {
 		const extSourcesMatch =
 			/63EB4FED45A91F6C94D6FB8D \/\* Sources \*\/ = \{[\s\S]*?files = \(([\s\S]*?)\);/.exec(pbxproj);
 		expect(extSourcesMatch?.[1]).not.toContain('PubkyPasskeySettings.swift');
+	});
+
+	it('resolves Android PasskeyConsentActivity by requestId via a weak-reference registry with atomic finish and lifecycle cleanup', () => {
+		const androidBridge = fs.readFileSync(ANDROID_BRIDGE_PATH, 'utf8');
+		const androidConsentActivity = fs.readFileSync(ANDROID_CONSENT_ACTIVITY_PATH, 'utf8');
+
+		expect(androidBridge).toContain('PasskeyConsentActivity.find(requestId)');
+		expect(androidConsentActivity).toContain(
+			'ConcurrentHashMap<String, WeakReference<PasskeyConsentActivity>>',
+		);
+		expect(androidConsentActivity).toContain('private val finished = AtomicBoolean(false)');
+		expect(androidConsentActivity).toContain('pending?.requestId?.let { register(it, this) }');
+		expect(androidConsentActivity).toMatch(
+			/override fun onDestroy\(\)[\s\S]*?pending\?\.requestId\?\.let \{ unregister\(it, this\) \}/,
+		);
+		expect(androidConsentActivity).toMatch(
+			/private fun finishWith\(result: Intent\): Boolean[\s\S]*?finished\.compareAndSet\(false, true\)[\s\S]*?unregister\(it, this\)[\s\S]*?runOnUiThread/,
+		);
 	});
 
 	it('declares matching iOS autofill-credential-provider entitlements and extension Info.plist', () => {

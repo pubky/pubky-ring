@@ -19,7 +19,10 @@ import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
+import java.lang.ref.WeakReference
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hosts the PubkyPasskeyConsent React Native surface (src/passkey/PasskeyConsentRoot.tsx)
@@ -33,11 +36,11 @@ class PasskeyConsentActivity : ReactActivity() {
       val clientDataHash: ByteArray,
   )
 
-  private var pending: Pending? = null
+  @Volatile private var pending: Pending? = null
   private var launchOptions: Bundle? = null
   /** Set when the caller failed the origin check: the surface only reports the refusal. */
-  private var refusal: String? = null
-  private var finished = false
+  @Volatile private var refusal: String? = null
+  private val finished = AtomicBoolean(false)
 
   override fun getMainComponentName(): String = COMPONENT_NAME
 
@@ -51,6 +54,9 @@ class PasskeyConsentActivity : ReactActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     val error = prepare()
+    if (error == null) {
+      pending?.requestId?.let { register(it, this) }
+    }
     super.onCreate(null)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       window.setHideOverlayWindows(true)
@@ -64,6 +70,7 @@ class PasskeyConsentActivity : ReactActivity() {
   }
 
   override fun onDestroy() {
+    pending?.requestId?.let { unregister(it, this) }
     window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(layoutFilterListener)
     super.onDestroy()
   }
@@ -149,7 +156,14 @@ class PasskeyConsentActivity : ReactActivity() {
 
   fun complete(requestId: String, pubky: String, userVerified: Boolean): Boolean {
     val request = pending ?: return false
-    if (finished || refusal != null || request.requestId != requestId || request.pubky != pubky) return false
+    if (finished.get() ||
+        isFinishing ||
+        isDestroyed ||
+        refusal != null ||
+        request.requestId != requestId ||
+        request.pubky != pubky) {
+      return false
+    }
     // Re-check the snapshot so a concurrently deleted or wiped identity cannot complete an assertion.
     if (!PasskeySnapshotStore(this).hasIdentity(pubky)) return false
     val credentialId = PubkyWebAuthn.credentialId(request.rpId, pubky)
@@ -158,20 +172,18 @@ class PasskeyConsentActivity : ReactActivity() {
     val json = PubkyWebAuthn.assertionJson(credentialId, authenticatorData, signature, pubky)
     val result = Intent()
     PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PublicKeyCredential(json)))
-    finishWith(result)
-    return true
+    return finishWith(result)
   }
 
   /** A refusal ends as a failure (NotReadableError in Chrome), anything else as a cancellation (NotAllowedError). */
   fun cancel(requestId: String, message: String, refused: Boolean): Boolean {
-    if (finished || pending?.requestId != requestId) return false
-    finishWithError(message, cancelled = !refused)
-    return true
+    if (finished.get() || isFinishing || isDestroyed || pending?.requestId != requestId) return false
+    return finishWithError(message, cancelled = !refused)
   }
 
   fun matches(requestId: String): Boolean = pending?.requestId == requestId
 
-  private fun finishWithError(message: String, cancelled: Boolean) {
+  private fun finishWithError(message: String, cancelled: Boolean): Boolean {
     val result = Intent()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       PendingIntentHandler.setGetCredentialException(
@@ -179,16 +191,19 @@ class PasskeyConsentActivity : ReactActivity() {
           if (cancelled) GetCredentialCancellationException(message) else GetCredentialUnknownException(message),
       )
     }
-    finishWith(result)
+    return finishWith(result)
   }
 
-  private fun finishWith(result: Intent) {
-    if (finished) return
-    finished = true
+  private fun finishWith(result: Intent): Boolean {
+    if (!finished.compareAndSet(false, true)) return false
+    pending?.requestId?.let { unregister(it, this) }
     runOnUiThread {
-      setResult(RESULT_OK, result)
-      finish()
+      if (!isFinishing && !isDestroyed) {
+        setResult(RESULT_OK, result)
+        finish()
+      }
     }
+    return true
   }
 
   companion object {
@@ -196,5 +211,40 @@ class PasskeyConsentActivity : ReactActivity() {
     const val EXTRA_PUBKY = "to.pubkyring.passkey.PUBKY"
     private const val PRIVILEGED_BROWSERS_ASSET = "passkey_privileged_browsers.json"
     private const val TAG = "PubkyPasskey"
+
+    private val activeRequests = ConcurrentHashMap<String, WeakReference<PasskeyConsentActivity>>()
+
+    internal fun register(requestId: String, activity: PasskeyConsentActivity) {
+      pruneClearedReferences()
+      activeRequests[requestId] = WeakReference(activity)
+    }
+
+    internal fun unregister(requestId: String, activity: PasskeyConsentActivity) {
+      val current = activeRequests[requestId] ?: return
+      val target = current.get()
+      if (target == null || target === activity) {
+        activeRequests.remove(requestId, current)
+      }
+    }
+
+    internal fun find(requestId: String): PasskeyConsentActivity? {
+      if (requestId.isBlank()) return null
+      val ref = activeRequests[requestId] ?: return null
+      val activity = ref.get()
+      if (activity == null || activity.isFinishing || activity.isDestroyed) {
+        activeRequests.remove(requestId, ref)
+        return null
+      }
+      return activity.takeIf { it.matches(requestId) }
+    }
+
+    private fun pruneClearedReferences() {
+      for ((id, ref) in activeRequests) {
+        val activity = ref.get()
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+          activeRequests.remove(id, ref)
+        }
+      }
+    }
   }
 }

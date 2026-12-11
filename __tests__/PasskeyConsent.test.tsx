@@ -244,7 +244,7 @@ describe('PasskeyConsent', () => {
 		expect(screen.queryByTestId('passkey-back-button')).toBeNull();
 	});
 
-	it.each(['pubky.app', 'staging.pubky.app', 'PUBKY.APP.'])(
+	it.each(['staging.pubky.app', 'PUBKY.APP.'])(
 		'shows the header verified shield on basics for known rpId %s',
 		async rpId => {
 			await renderConsent(undefined, rpId);

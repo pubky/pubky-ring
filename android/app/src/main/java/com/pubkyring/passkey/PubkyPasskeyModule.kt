@@ -95,7 +95,10 @@ class PubkyPasskeyModule(private val reactContext: ReactApplicationContext) :
   }
 
   private fun consentActivity(requestId: String): PasskeyConsentActivity? =
-      (reactContext.currentActivity as? PasskeyConsentActivity)?.takeIf { it.matches(requestId) }
+      PasskeyConsentActivity.find(requestId)
+          ?: (reactContext.currentActivity as? PasskeyConsentActivity)?.takeIf {
+            it.matches(requestId) && !it.isFinishing && !it.isDestroyed
+          }
 
   @ReactMethod
   fun completeRequest(requestId: String, pubky: String, userVerified: Boolean, promise: Promise) {

@@ -586,27 +586,43 @@ export const savePubky = async ({
 			pubky,
 			secretKey,
 			mnemonic,
-		}).then(response => {
-			if (
-				typeof isKeychainWipeActiveOrCompleted === 'function' &&
-				isKeychainWipeActiveOrCompleted(startEpoch)
-			) {
-				return;
-			}
-			if (response.isErr()) {
-				console.error('Failed to save keychain value');
+		})
+			.then(response => {
+				if (
+					typeof isKeychainWipeActiveOrCompleted === 'function' &&
+					isKeychainWipeActiveOrCompleted(startEpoch)
+				) {
+					return;
+				}
+				if (response.isErr()) {
+					console.error('Failed to save keychain value');
+					showToast({
+						type: 'error',
+						title: i18n.t('pubkyErrors.failedToSaveToKeychain'),
+						description: response.error.message,
+					});
+					deletePubky(pubky, dispatch).then();
+					return;
+				}
+				// Ring holds the secret now, so any earlier reference to an owning app is stale.
+				dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
+				publishOwnedPubky(pubky, secretKey);
+			})
+			.catch(error => {
+				if (
+					typeof isKeychainWipeActiveOrCompleted === 'function' &&
+					isKeychainWipeActiveOrCompleted(startEpoch)
+				) {
+					return;
+				}
+				console.error('Failed to save keychain value', error);
 				showToast({
 					type: 'error',
 					title: i18n.t('pubkyErrors.failedToSaveToKeychain'),
-					description: response.error.message,
+					description: error instanceof Error ? error.message : i18n.t('keychain.failedToSetValue'),
 				});
 				deletePubky(pubky, dispatch).then();
-				return;
-			}
-			// Ring holds the secret now, so any earlier reference to an owning app is stale.
-			dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
-			publishOwnedPubky(pubky, secretKey);
-		});
+			});
 		return ok(pubky);
 	} catch (e) {
 		console.error('Error saving pubky:', e);

@@ -6,14 +6,14 @@
  */
 
 import { Result, ok, err } from '@synonymdev/result';
-import { parseDeepLink } from '@synonymdev/react-native-pubky';
+import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
 import type { PubkyAuthDetails, PubkyDeepLinkDetails } from '@synonymdev/react-native-pubky';
 import { showToast } from '../toast';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
 import { InputAction, AuthParams, XCallbackParams, hasAuthRelayTransport } from '../inputParser';
 import { ActionContext } from '../inputRouter';
-import { performAuth, truncatePubky } from '../pubky';
-import { expectedSignerOfUrl, isExpectedSigner } from '../expectedSigner';
+import { isParentGrantPending, performAuth, truncatePubky } from '../pubky';
+import { expectedSignerOfUrl, isExpectedSigner, toZ32Pubky } from '../expectedSigner';
 import { getErrorMessage } from '../errorHandler';
 import { getAuthorizedGrantCountFromStore, getAutoAuthFromStore } from '../store-helpers';
 import { openXSuccess, openXError } from '../xCallback';
@@ -21,6 +21,7 @@ import i18n from '../../i18n';
 import type { ConfirmAuthPayload } from '../../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../authorizedGrants.ts';
 import { publishPasskeyReadyHint } from '../../passkey/readyHint.ts';
+import { beginAuthReview } from '../authReview';
 
 export type AuthActionData = {
 	action: InputAction.Auth;
@@ -28,8 +29,18 @@ export type AuthActionData = {
 	rawUrl: string;
 };
 
+// A parent grant lets its holder authorize other apps, so it always needs explicit review.
+export const canSkipAuthReview = (kind: AuthParams['kind']): boolean =>
+	kind !== 'parent_grant' && getAutoAuthFromStore();
+
 const isAuthKind = (kind: PubkyDeepLinkDetails['kind']): kind is NonNullable<AuthParams['kind']> => {
-	return kind === 'signin' || kind === 'signup' || kind === 'signin_grant' || kind === 'signup_grant';
+	return (
+		kind === 'signin' ||
+		kind === 'signup' ||
+		kind === 'signin_grant' ||
+		kind === 'signup_grant' ||
+		kind === 'parent_grant'
+	);
 };
 
 const isAuthDetails = (details: PubkyDeepLinkDetails): details is PubkyDeepLinkDetails & PubkyAuthDetails => {
@@ -68,6 +79,12 @@ export const createConfirmAuthPayload = async ({
 	if (!isAuthDetails(authDetails)) {
 		return err(i18n.t('errors.failedToParseAuth'));
 	}
+	if (authDetails.kind === 'parent_grant') {
+		const support = await grantDelegationSupport(toZ32Pubky(pubky));
+		if (support.isErr() || support.value === 'unknown') return err(i18n.t('auth.delegationUnknown'));
+		if (support.value !== 'supported') return err(i18n.t('auth.delegationUnsupported'));
+		if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
+	}
 
 	return ok({
 		pubky,
@@ -90,6 +107,7 @@ export const handleAuthAction = async (
 ): Promise<Result<string>> => {
 	const { pubky, dispatch, isDeeplink } = context;
 	const { rawUrl } = data;
+	const isCurrent = beginAuthReview();
 
 	// Auth requires a pubky
 	if (!pubky) {
@@ -102,6 +120,7 @@ export const handleAuthAction = async (
 	}
 
 	const confirmAuthPayload = await createConfirmAuthPayload({ data, pubky, isDeeplink });
+	if (!isCurrent()) return ok('superseded');
 	if (confirmAuthPayload.isErr()) {
 		const description = confirmAuthPayload.error.message;
 		showToast({
@@ -112,12 +131,9 @@ export const handleAuthAction = async (
 		return err(description);
 	}
 
-	// Check if auto-auth is enabled
-	const autoAuth = getAutoAuthFromStore();
-
 	const { xCallback } = data.params;
 
-	if (autoAuth) {
+	if (canSkipAuthReview(confirmAuthPayload.value.authDetails.kind)) {
 		// Auto-auth flow - no confirmation modal
 		return handleAutoAuth({
 			pubky,

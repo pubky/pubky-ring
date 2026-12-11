@@ -11,6 +11,7 @@ import Animated, {
 import { useTheme } from 'styled-components/native';
 import type { Theme } from '../theme';
 import { TextSmM, TextXsM } from '../theme/typography';
+import { escapeGrantText } from '../utils/sessionDisplay.ts';
 import { CheckCircle, Eye, Folder, Globe, List, Lock, Pencil, UserCheck } from '../icons/index.ts';
 import {
 	buildApprovedCapabilities,
@@ -40,6 +41,7 @@ const Permission = memo(
 		const read = capability.permission.includes('r');
 		const write = capability.permission.includes('w');
 		const encrypt = capability.permission.includes('e') && encryptionApproved;
+		const displayPath = escapeGrantText(capability.path);
 		const label = [read && t('common.read'), write && t('common.write'), encrypt && t('auth.encryptedData')]
 			.filter(Boolean)
 			.join(', ');
@@ -47,11 +49,11 @@ const Permission = memo(
 			<View
 				style={styles.permissionRow}
 				accessible
-				accessibilityLabel={`${capability.path}: ${label || t('activeSession.noPermissions')}`}
+				accessibilityLabel={`${displayPath}: ${label || t('activeSession.noPermissions')}`}
 			>
 				<Folder size={16} />
 				<TextSmM style={styles.path} colorName="foreground">
-					{capability.path}
+					{displayPath}
 				</TextSmM>
 				<View style={styles.permissions}>
 					<Eye size={16} colorName={read ? 'foreground' : 'border'} />
@@ -71,6 +73,8 @@ interface AuthRequestContentProps {
 	capabilities: AuthCapability[];
 	encryptionApproved: boolean;
 	onEncryptionApprovedChange: (approved: boolean) => void;
+	showParentKeySharingNotice?: boolean;
+	approvalError?: string;
 	relay?: string;
 	authorizing: boolean;
 	testIDPrefix?: string;
@@ -93,6 +97,8 @@ const AuthRequestContent = ({
 	capabilities,
 	encryptionApproved,
 	onEncryptionApprovedChange,
+	showParentKeySharingNotice,
+	approvalError,
 	relay,
 	authorizing,
 	testIDPrefix = 'ConfirmAuth',
@@ -112,6 +118,8 @@ const AuthRequestContent = ({
 		[capabilities, encryptionApproved],
 	);
 	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
+	const trustWarning =
+		hasEncryption && !showParentKeySharingNotice ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -221,6 +229,18 @@ const AuthRequestContent = ({
 								{hasEncryption && (
 									<PermissionCard>
 										<TextXsM style={styles.sectionTitle}>{t('auth.encryptedData')}</TextXsM>
+										{showParentKeySharingNotice && (
+											<View style={styles.sectionTitle} testID={`${testIDPrefix}KeySharingNotice`}>
+												<TextSmM style={styles.sectionTitle}>{t('auth.parentEncryption')}</TextSmM>
+												{capabilities
+													.filter(cap => cap.permission.includes('e'))
+													.map(({ path }, index) => (
+														<TextSmM key={`${path}:${index}`} colorName="foreground" selectable>
+															{escapeGrantText(path)}
+														</TextSmM>
+													))}
+											</View>
+										)}
 										<View style={styles.permissionRow}>
 											<Lock size={16} />
 											<TextSmM style={styles.path} colorName="foreground">
@@ -258,22 +278,15 @@ const AuthRequestContent = ({
 										<View style={styles.permissionRow}>
 											<Globe size={16} />
 											<TextSmM colorName="foreground" style={styles.path} selectable>
-												{relay}
+												{escapeGrantText(relay)}
 											</TextSmM>
 										</View>
 									</PermissionCard>
 								)}
 							</View>
 							<View style={styles.spacer} />
-							<TextSmM>
-								{t(
-									identityOnly
-										? 'auth.identityVerificationWarning'
-										: hasEncryption
-											? 'auth.encryptionTrustWarning'
-											: 'auth.trustWarning',
-								)}
-							</TextSmM>
+							<TextSmM>{t(identityOnly ? 'auth.identityVerificationWarning' : trustWarning)}</TextSmM>
+							{approvalError && <TextSmM accessibilityRole="alert">{approvalError}</TextSmM>}
 						</>
 					) : (
 						<>
@@ -322,6 +335,7 @@ const AuthRequestContent = ({
 					/>
 				) : (
 					<SwipeToConfirm
+						disabled={Boolean(approvalError)}
 						text={t(authorizing ? 'auth.authorizing' : 'auth.swipeToAuthorize')}
 						loading={authorizing}
 						testID={`${testIDPrefix}AuthorizeButton`}

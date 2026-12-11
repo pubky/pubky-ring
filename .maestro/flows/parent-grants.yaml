@@ -1,0 +1,172 @@
+appId: ${APP_ID}
+name: parent-grants
+tags:
+  - local-testnet
+---
+# The holder checks signed grants and live sessions between these steps.
+- assertTrue: ${['approve', 'revoke-child', 'revoke-parent'].includes(GRANT_STEP)}
+- runFlow:
+    when:
+      true: ${GRANT_STEP === 'approve'}
+    commands:
+      - launchApp:
+          clearState: true
+      - runFlow: ../shared/onboarding.yaml
+      - runFlow:
+          file: ../shared/open-link.yaml
+          env:
+            URL: ${IMPORT_URL}
+      - extendedWaitUntil:
+          visible:
+            id: import-success-title
+          timeout: 30000
+      - runFlow:
+          file: ../shared/dismiss-sheet.yaml
+          env:
+            SHEET_TITLE: import-success-title
+      - extendedWaitUntil:
+          visible: Authorize
+          timeout: 90000
+      - runFlow:
+          file: ../shared/open-link.yaml
+          env:
+            URL: ${DENIED_URL}
+      - assertVisible:
+          id: ParentGrantHolder
+      - tapOn:
+          id: auth-back-button
+      - assertNotVisible:
+          id: ConfirmAuthAuthorizeButton
+      - runFlow:
+          file: ../shared/open-link.yaml
+          env:
+            URL: ${DISMISSED_URL}
+      - assertVisible:
+          id: ParentGrantHolder
+      - runFlow:
+          file: ../shared/dismiss-sheet.yaml
+          env:
+            SHEET_TITLE: confirm-auth-title
+      - runFlow:
+          file: ../shared/open-link.yaml
+          env:
+            URL: ${FAILED_URL}
+      - assertVisible:
+          id: ParentGrantHolder
+      - swipe:
+          from:
+            id: ConfirmAuthAuthorizeButton-Handle
+          direction: RIGHT
+          duration: 800
+      - extendedWaitUntil:
+          visible:
+            text: '^Error$'
+          timeout: 30000
+      - assertNotVisible:
+          id: ConfirmAuthSuccessButton
+      - tapOn:
+          id: auth-back-button
+      - runFlow:
+          file: ../shared/open-link.yaml
+          env:
+            URL: ${STORAGE_ONLY_URL}
+      - assertVisible:
+          id: ParentGrantHolder
+      - swipe:
+          from:
+            id: ConfirmAuthAuthorizeButton-Handle
+          direction: RIGHT
+          duration: 800
+      - extendedWaitUntil:
+          visible:
+            id: ConfirmAuthSuccessButton
+          timeout: 30000
+      - tapOn:
+          id: ConfirmAuthSuccessButton
+      - runFlow:
+          file: ../shared/open-link.yaml
+          env:
+            URL: ${WITH_KEYS_URL}
+      - swipe:
+          from:
+            id: ConfirmAuthDetailsScrollView
+          direction: UP
+          duration: 500
+      - scrollUntilVisible:
+          element:
+            id: AuthEncryptionToggle
+          centerElement: true
+      - tapOn:
+          id: AuthEncryptionToggle
+          checked: false
+      - assertVisible:
+          id: AuthEncryptionToggle
+          checked: true
+      - swipe:
+          from:
+            id: ConfirmAuthAuthorizeButton-Handle
+          direction: RIGHT
+          duration: 800
+      - extendedWaitUntil:
+          visible:
+            id: ConfirmAuthSuccessButton
+          timeout: 30000
+      - tapOn:
+          id: ConfirmAuthSuccessButton
+      - runFlow:
+          file: ../shared/open-link.yaml
+          env:
+            URL: ${INVALID_URL}
+      - assertVisible: 'Unrecognized format.*'
+      - assertNotVisible:
+          id: ConfirmAuthAuthorizeButton
+- runFlow:
+    when:
+      true: ${GRANT_STEP === 'revoke-child'}
+    commands:
+      - tapOn:
+          id: PubkyBox-.*-0-Content
+      - scrollUntilVisible:
+          element:
+            id: AuthorizedGrantRow-${CHILD_ID}
+      - assertVisible:
+          id: GrantChildren-${PARENT_ID}
+      - tapOn:
+          id: AuthorizedGrantRow-${CHILD_ID}
+      - assertVisible: /pub/app/
+      - tapOn:
+          id: RevokeAuthorizedGrantButton
+      - assertVisible: 'Revoking this grant ends the app’s access through this suite.*'
+      - assertVisible: 'chat\.example'
+      - tapOn:
+          id: RevokeGrantConfirmButton
+      - extendedWaitUntil:
+          visible:
+            id: AuthorizedGrantRow-${SIBLING_ID}
+          timeout: 30000
+      - assertNotVisible:
+          id: AuthorizedGrantRow-${CHILD_ID}
+- runFlow:
+    when:
+      true: ${GRANT_STEP === 'revoke-parent'}
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: AuthorizedGrantRow-${PARENT_ID}
+      - tapOn:
+          id: AuthorizedGrantRow-${PARENT_ID}
+      - tapOn:
+          id: RevokeAuthorizedGrantButton
+      - assertVisible: photos.example
+      - assertNotVisible: chat.example
+      - assertVisible: 'Revocation cannot take back encryption keys already delivered.'
+      - tapOn:
+          id: RevokeGrantConfirmButton
+      - extendedWaitUntil:
+          visible:
+            id: AuthorizedGrantRow-${DIRECT_ID}
+          timeout: 30000
+      - assertNotVisible:
+          id: AuthorizedGrantRow-${SIBLING_ID}
+      - assertNotVisible:
+          id: AuthorizedGrantRow-${PARENT_ID}

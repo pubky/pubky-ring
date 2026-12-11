@@ -321,6 +321,8 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(keySharing.getByText('/priv/')).toBeVisible();
 			expect(keySharing.queryByText('/pub/')).toBeNull();
 			if (shareKeys) fireEvent.press(screen.getByRole('switch'));
+			expect(screen.getByText('auth.trustWarning')).toBeVisible();
+			expect(screen.queryByText('auth.encryptionTrustWarning')).toBeNull();
 			await approve();
 			expect(authWithCapabilities).toHaveBeenCalledWith(
 				parentUrl,
@@ -380,6 +382,8 @@ describe('ConfirmAuth v14 integration', () => {
 
 	it('declines a parent before signing and refuses an empty parent selection', async () => {
 		mountRequest(parentUrl, { ...holderRequest, capabilities: [{ path: '/priv/', permission: 'e' }] });
+		expect(screen.getByText('auth.trustWarning')).toBeVisible();
+		expect(screen.getByText('auth.parentEmptySelection')).toBeVisible();
 		await approve();
 		act(() => mockDismissSheet?.());
 		await approve();

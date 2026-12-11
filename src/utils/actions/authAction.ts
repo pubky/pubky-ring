@@ -21,6 +21,7 @@ import i18n from '../../i18n';
 import type { ConfirmAuthPayload } from '../../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../authorizedGrants.ts';
 import { publishPasskeyReadyHint } from '../../passkey/readyHint.ts';
+import { beginAuthReview } from '../authReview';
 
 export type AuthActionData = {
 	action: InputAction.Auth;
@@ -106,6 +107,7 @@ export const handleAuthAction = async (
 ): Promise<Result<string>> => {
 	const { pubky, dispatch, isDeeplink } = context;
 	const { rawUrl } = data;
+	const isCurrent = beginAuthReview();
 
 	// Auth requires a pubky
 	if (!pubky) {
@@ -118,6 +120,7 @@ export const handleAuthAction = async (
 	}
 
 	const confirmAuthPayload = await createConfirmAuthPayload({ data, pubky, isDeeplink });
+	if (!isCurrent()) return ok('superseded');
 	if (confirmAuthPayload.isErr()) {
 		const description = confirmAuthPayload.error.message;
 		showToast({

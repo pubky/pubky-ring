@@ -70,7 +70,7 @@ jest.mock('../src/components/Button.tsx', () => {
 
 beforeEach(() => jest.clearAllMocks());
 
-it.each([parent, child, direct])('keeps a failed $kind revocation open for retry', async grant => {
+const checkRevocationRetry = async (grant: GrantInfo): Promise<void> => {
 	jest
 		.mocked(revokeAuthorizedGrant)
 		.mockResolvedValueOnce(err('Network unavailable'))
@@ -106,7 +106,14 @@ it.each([parent, child, direct])('keeps a failed $kind revocation open for retry
 		forceReload: true,
 	});
 	expect(mockPop).toHaveBeenCalledWith(2);
-});
+};
+
+// The first render also transforms React Native components on a cold Jest cache.
+it.each([parent, child, direct])(
+	'keeps a failed $kind revocation open for retry',
+	checkRevocationRetry,
+	15_000,
+);
 
 it.each([parent, child])('keeps a stored $kind ID out of the revocation instructions', grant => {
 	render(

@@ -14,6 +14,7 @@ import { InputAction, parseInput } from '../utils/inputParser.ts';
 import { actionRequiresNetwork, routeInput } from '../utils/inputRouter.ts';
 import { getIsOnline } from '../utils/store-helpers.ts';
 import { canSkipAuthReview, createConfirmAuthPayload } from '../utils/actions/authAction.ts';
+import { beginAuthReview } from '../utils/authReview';
 
 const SHEET_ID = 'auth';
 
@@ -43,8 +44,13 @@ const AuthScanner = ({
 	);
 
 	const handleInput = useCallback(
-		async (input: string, source: 'scan' | 'clipboard'): Promise<void> => {
+		async (
+			input: string,
+			source: 'scan' | 'clipboard',
+			isCurrent = beginAuthReview(navigation.isFocused),
+		): Promise<void> => {
 			const parsed = await parseInput(input, source);
+			if (!isCurrent()) return;
 
 			if (actionRequiresNetwork(parsed.action) && !getIsOnline()) {
 				const connected = await checkNetworkConnection({
@@ -53,6 +59,7 @@ const AuthScanner = ({
 					displayToastIfOnline: false,
 					displayToastIfOffline: false,
 				});
+				if (!isCurrent()) return;
 
 				if (!connected) {
 					showToast({
@@ -80,6 +87,7 @@ const AuthScanner = ({
 					data: parsed.data,
 					pubky,
 				});
+				if (!isCurrent()) return;
 
 				if (confirmAuthPayload.isErr()) {
 					showToast({
@@ -105,7 +113,9 @@ const AuthScanner = ({
 	);
 
 	const onCopyClipboard = useCallback(async (): Promise<void> => {
+		const isCurrent = beginAuthReview(navigation.isFocused);
 		const clipboardContents = await readFromClipboard();
+		if (!isCurrent()) return;
 		if (!clipboardContents) {
 			showToast({
 				type: 'error',
@@ -115,8 +125,8 @@ const AuthScanner = ({
 			return;
 		}
 
-		await handleInput(clipboardContents, 'clipboard');
-	}, [handleInput, t]);
+		await handleInput(clipboardContents, 'clipboard', isCurrent);
+	}, [handleInput, navigation, t]);
 
 	return (
 		<SheetScreen id={SHEET_ID} title={title}>

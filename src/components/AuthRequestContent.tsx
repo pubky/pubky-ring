@@ -118,11 +118,8 @@ const AuthRequestContent = ({
 		[capabilities, encryptionApproved],
 	);
 	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
-	let detailsWarning = approvalError;
-	if (detailsWarning === undefined && !showParentKeySharingNotice) {
-		const trustWarning = hasEncryption ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
-		detailsWarning = t(identityOnly ? 'auth.identityVerificationWarning' : trustWarning);
-	}
+	const trustWarning =
+		hasEncryption && !showParentKeySharingNotice ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -288,7 +285,8 @@ const AuthRequestContent = ({
 								)}
 							</View>
 							<View style={styles.spacer} />
-							{detailsWarning && <TextSmM>{detailsWarning}</TextSmM>}
+							<TextSmM>{t(identityOnly ? 'auth.identityVerificationWarning' : trustWarning)}</TextSmM>
+							{approvalError && <TextSmM accessibilityRole="alert">{approvalError}</TextSmM>}
 						</>
 					) : (
 						<>

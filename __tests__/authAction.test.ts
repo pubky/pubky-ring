@@ -435,6 +435,51 @@ describe('parent-grant review', () => {
 		expect(showSheet).toHaveBeenCalledWith('auth', expect.objectContaining({ screen: 'ConfirmAuth' }));
 		expect(performAuth).not.toHaveBeenCalled();
 	});
+	it.each(['supported', 'unknown'] as const)(
+		'ignores a late %s result after a newer sign-in opens',
+		async support => {
+			let finishCheck!: (value: Awaited<ReturnType<typeof grantDelegationSupport>>) => void;
+			jest.mocked(grantDelegationSupport).mockReturnValueOnce(
+				new Promise(resolve => {
+					finishCheck = resolve;
+				}),
+			);
+			jest.mocked(getAutoAuthFromStore).mockReturnValue(false);
+			const context = { pubky: 'selected-pubky', isDeeplink: true, dispatch: jest.fn() };
+			const parentReview = handleAuthAction(data, context);
+			await Promise.resolve();
+			expect(grantDelegationSupport).toHaveBeenCalledTimes(1);
+
+			const nextUrl = 'pubkyauth://signin_grant?secret=second';
+			parseDeepLinkMock.mockResolvedValueOnce(
+				ok({
+					scheme: 'pubkyauth',
+					kind: 'signin_grant',
+					url: nextUrl,
+					relay: data.params.relay,
+					secret: 'second',
+				}),
+			);
+			await handleAuthAction(
+				{
+					action: InputAction.Auth,
+					params: { ...data.params, kind: 'signin_grant', secret: 'second' },
+					rawUrl: nextUrl,
+				},
+				context,
+			);
+			expect(showSheet).toHaveBeenCalledWith('auth', {
+				screen: 'ConfirmAuth',
+				params: expect.objectContaining({ authUrl: nextUrl }),
+			});
+			finishCheck(ok(support));
+			const superseded = await parentReview;
+			expect(superseded.isOk() && superseded.value).toBe('superseded');
+			expect(showSheet).toHaveBeenCalledTimes(1);
+			expect(showToast).not.toHaveBeenCalled();
+			expect(performAuth).not.toHaveBeenCalled();
+		},
+	);
 	it('keeps a repeated link from opening another review while the grant is sending', async () => {
 		jest.mocked(grantDelegationSupport).mockResolvedValue(ok('supported'));
 		jest.mocked(isParentGrantPending).mockReturnValueOnce(true);

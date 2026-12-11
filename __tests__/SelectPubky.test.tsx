@@ -1,6 +1,12 @@
 import React from 'react';
-import { render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { ok } from '@synonymdev/result';
 import SelectPubky from '../src/screens/SelectPubky';
+import { createConfirmAuthPayload } from '../src/utils/actions/authAction';
+import { InputAction, parseInput } from '../src/utils/inputParser';
+import type { ConfirmAuthPayload } from '../src/sheets/types';
+
+const mockNavigate = jest.fn();
 
 jest.mock('../src/components/Sheet.tsx', () => {
 	const ReactMock = require('react');
@@ -58,12 +64,14 @@ jest.mock('react-redux', () => ({
 }));
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('@react-navigation/native', () => ({ useNavigation: () => ({ navigate: jest.fn() }) }));
+jest.mock('@react-navigation/native', () => ({
+	useNavigation: () => ({ navigate: mockNavigate, isFocused: () => true }),
+}));
 jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ hideSheet: jest.fn() }));
 jest.mock('../src/store/selectors/pubkySelectors.ts', () => ({ getAuthorizablePubkys: jest.fn() }));
 jest.mock('../src/store/slices/pubkysSlice.ts', () => ({ setDeepLink: jest.fn() }));
-jest.mock('../src/utils/inputParser', () => ({ InputAction: {}, parseInput: jest.fn() }));
+jest.mock('../src/utils/inputParser', () => ({ InputAction: { Auth: 'auth' }, parseInput: jest.fn() }));
 jest.mock('../src/utils/actions/authAction.ts', () => ({
 	createConfirmAuthPayload: jest.fn(),
 	canSkipAuthReview: jest.fn(),
@@ -77,5 +85,57 @@ describe('SelectPubky', () => {
 		);
 
 		expect(getAllByTestId('PubkyCardName').map(name => name.props.children)).toEqual(['Work', 'pubky']);
+	});
+
+	it('keeps the latest identity selection when its delegation check finishes first', async () => {
+		const authUrl = 'pubkyauth://parent_grant?request=holder';
+		const relay = 'https://relay.example';
+		jest.mocked(parseInput).mockResolvedValue({
+			action: InputAction.Auth,
+			data: {
+				action: InputAction.Auth,
+				rawUrl: authUrl,
+				params: { kind: 'parent_grant', relay, caps: ['/pub/:rw'] },
+			},
+			source: 'deeplink',
+			rawInput: authUrl,
+		});
+		const first: ConfirmAuthPayload = {
+			pubky: 'named',
+			authUrl,
+			authDetails: {
+				kind: 'parent_grant',
+				relay,
+				client_id: 'accounts.example',
+				client_public_key: 'holder',
+				ephemeral_public_key: 'recipient',
+				capabilities: [{ path: '/pub/', permission: 'rw' }],
+			},
+		};
+		const second = { ...first, pubky: 'unnamed' };
+		let finishFirst!: (value: Awaited<ReturnType<typeof createConfirmAuthPayload>>) => void;
+		jest
+			.mocked(createConfirmAuthPayload)
+			.mockReturnValueOnce(
+				new Promise(resolve => {
+					finishFirst = resolve;
+				}),
+			)
+			.mockResolvedValueOnce(ok(second));
+		const { getByTestId } = render(
+			<SelectPubky
+				route={{ params: { deepLink: authUrl, source: 'deeplink' } } as never}
+				navigation={{} as never}
+			/>,
+		);
+		await act(async () => {
+			fireEvent.press(getByTestId('SelectPubkyRow-0'));
+		});
+		await act(async () => {
+			fireEvent.press(getByTestId('SelectPubkyRow-1'));
+		});
+		expect(mockNavigate).toHaveBeenCalledWith('ConfirmAuth', second);
+		await act(async () => finishFirst(ok(first)));
+		expect(mockNavigate).toHaveBeenCalledTimes(1);
 	});
 });

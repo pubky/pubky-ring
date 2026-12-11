@@ -17,6 +17,7 @@ import { SheetScreen } from '../components/Sheet.tsx';
 import { TextBaseM } from '../theme/typography.ts';
 import type { AuthStackParamList } from '../sheets/types.ts';
 import { canSkipAuthReview, createConfirmAuthPayload } from '../utils/actions/authAction.ts';
+import { beginAuthReview } from '../utils/authReview';
 import { routeInputWithContext } from '../utils/inputHandlerUtils.ts';
 import { getPubkyDisplayName } from '../utils/pubkyNames.ts';
 
@@ -73,7 +74,9 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 
 	const onPubkyPress = useCallback(
 		async (pubky: string) => {
+			const isCurrent = beginAuthReview(navigation.isFocused);
 			const parsed = await parseInput(deepLink, source);
+			if (!isCurrent()) return;
 
 			if (parsed.action === InputAction.Auth && parsed.data.action === InputAction.Auth) {
 				if (canSkipAuthReview(parsed.data.params.kind)) {
@@ -87,6 +90,7 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 					pubky,
 					isDeeplink: source === 'deeplink',
 				});
+				if (!isCurrent()) return;
 
 				if (payload.isErr()) {
 					showToast({

@@ -2,7 +2,7 @@ name: Android E2E Tests
 
 on:
   pull_request:
-    branches: [ main, cursor/passkey-mvp-d16a ]
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       commit-sha:

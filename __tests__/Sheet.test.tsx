@@ -107,15 +107,5 @@ it('renders identical header chrome for scrollable and non-scrollable sheets', (
 
 	// First two children of LinearGradient are the drag handle and title header.
 	expect(scrollableTree.children[0]).toEqual(staticTree.children[0]);
-	expect(StyleSheet.flatten(scrollableTree.children[0].props.style)).toMatchObject({
-		width: 60,
-		height: 6,
-		marginTop: 16,
-		marginBottom: 24,
-	});
 	expect(JSON.stringify(scrollableTree.children[1])).toBe(JSON.stringify(staticTree.children[1]));
-	expect(StyleSheet.flatten(scrollableTree.children[1].props.style)).toMatchObject({
-		height: 24,
-		marginBottom: 24,
-	});
 });

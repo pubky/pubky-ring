@@ -51,8 +51,23 @@ env:
 - tapOn:
     id: EditPubkyInviteCodeInput
 - inputText: ${output.INVITE_CODE_WITHOUT_HYPHENS}
-- tapOn:
-    id: EditPubkyHomeserverLabel
+# Dismiss the keyboard before tapping Sign up; EditPubkySaveButton sits behind the iOS keyboard.
+# EditPubkyNameInput's onSubmitEditing calls Keyboard.dismiss during signup, matching the
+# Return-key dismissal pattern in dismiss-server-form-keyboard.yaml.
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn:
+          id: EditPubkyNameInput
+      - waitForAnimationToEnd
+      - pressKey: Enter
+      - waitForAnimationToEnd
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - hideKeyboard
 - tapOn:
     id: EditPubkySaveButton
 - extendedWaitUntil:

@@ -52,6 +52,18 @@ jest.mock('../src/utils/pubky.ts', () => ({
 	publishAllOwnedPubkys: jest.fn(),
 }));
 
+jest.mock('../src/utils/keychain.ts', () => ({
+	__esModule: true,
+	getKeychainWipeEpoch: jest.fn(() => 0),
+	isKeychainWipeActiveOrCompleted: jest.fn(() => false),
+	migrateAllPubkyKeychainEntries: jest.fn(async () => ({
+		migrated: 0,
+		alreadyMigrated: 0,
+		deferred: 0,
+		failed: 0,
+	})),
+}));
+
 jest.mock('../src/utils/store-helpers.ts', () => ({
 	__esModule: true,
 	getAllPubkysFromStore: jest.fn(() => ({})),
@@ -60,6 +72,11 @@ jest.mock('../src/utils/store-helpers.ts', () => ({
 jest.mock('../src/utils/inputParser.ts', () => ({
 	__esModule: true,
 	parseInput: jest.fn(async input => ({ rawInput: input })),
+}));
+
+jest.mock('../src/passkey/usePasskeySnapshotSync.ts', () => ({
+	__esModule: true,
+	usePasskeySnapshotSync: jest.fn(),
 }));
 
 jest.mock('@react-native-community/netinfo', () => ({

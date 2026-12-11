@@ -50,6 +50,8 @@ export const useEditPubkyForm = (
 		setSelectedHomeserver,
 		signupTokensByHomeserver,
 		setSignupTokenForHomeserver,
+		existingAccountHomeserver,
+		setExistingAccountHomeserver,
 		error,
 		setError,
 		errorHomeserver,
@@ -80,6 +82,8 @@ export const useEditPubkyForm = (
 	const [newPubkyName, setNewPubkyName] = useState(fieldName);
 	const [expandedHomeserver, setExpandedHomeserver] = useState('');
 	const [requiredHomeserver, setRequiredHomeserver] = useState('');
+	// A homeserver that answered sign-in with "no account". A record naming it is no proof of an account there.
+	const [noAccountHomeserver, setNoAccountHomeserver] = useState('');
 	const submittingRef = useRef(false);
 	const confirmationOpenRef = useRef(false);
 	const isSelectedConfiguredServer = isConfigured && homeServer === storedHomeserver;
@@ -115,22 +119,36 @@ export const useEditPubkyForm = (
 		preferredHomeserver,
 	]);
 
+	const knownNoAccount = Boolean(homeServer) && homeServer === noAccountHomeserver;
 	const needsSignup =
-		lookupStatus === 'ready' && !isExternal && Boolean(homeServer) && homeServer !== linkedHomeserver;
+		lookupStatus === 'ready' &&
+		!isExternal &&
+		Boolean(homeServer) &&
+		(homeServer !== linkedHomeserver || knownNoAccount);
 	const needsSignin =
 		lookupStatus === 'ready' &&
 		!isExternal &&
 		Boolean(homeServer) &&
 		homeServer === linkedHomeserver &&
+		!knownNoAccount &&
 		!isConfigured;
 	const isSynonym = isSynonymHomeserver(homeServer);
-	const inviteRequired = needsSignup && (isSynonym || requiredHomeserver === homeServer);
+	// An existing key may have an account on the selected homeserver even when its record names another one,
+	// or none (e.g. moving back, or an imported key whose record lapsed). Signing in there repoints the
+	// key's public record, so it only happens when the user says so. A key created just now has no account.
+	const canSignInElsewhere = needsSignup && !justCreated && !knownNoAccount;
+	// An invite accepted for this homeserver (typed, pasted or scanned) always means signup.
+	const signsInElsewhere = canSignInElsewhere && existingAccountHomeserver === homeServer && !signupToken;
+	const inviteRequired = needsSignup && !signsInElsewhere && (isSynonym || requiredHomeserver === homeServer);
 	const isSignupTokenValid =
 		!needsSignup ||
+		signsInElsewhere ||
 		((!inviteRequired || Boolean(signupToken)) &&
 			(!signupToken || !isSynonym || isValidSignupTokenFormat(signupToken)));
 	const inviteVisible =
-		needsSignup && (inviteRequired || expandedHomeserver === homeServer || Boolean(signupToken));
+		needsSignup &&
+		!signsInElsewhere &&
+		(inviteRequired || expandedHomeserver === homeServer || Boolean(signupToken));
 	const nameChanged = newPubkyName.trim() !== fieldName;
 	// An untouched empty field keeps the stored name. A cleared one takes the current default.
 	const emptyFieldName = (!nameChanged && storedName) || defaultName;
@@ -140,7 +158,8 @@ export const useEditPubkyForm = (
 		() => nextDefaultPubkyName(store.getState().pubky.pubkys, pubky),
 		[store, pubky],
 	);
-	const connectionFieldsChanged = homeServer !== baselineHomeserver || Boolean(signupToken);
+	const connectionFieldsChanged =
+		homeServer !== baselineHomeserver || Boolean(signupToken) || signsInElsewhere;
 	const saveNameOnly = nameChanged && (!connectionFieldsChanged || (!needsSignup && !needsSignin));
 	const canConnect =
 		!loading && lookupStatus === 'ready' && isSignupTokenValid && (needsSignup || needsSignin);
@@ -148,7 +167,7 @@ export const useEditPubkyForm = (
 	const submitLabel =
 		saveNameOnly || isExternal || (lookupStatus === 'ready' && !needsSignup && !needsSignin)
 			? t('common.save')
-			: t(needsSignin ? 'homeservers.signIn' : 'homeservers.signUp');
+			: t(needsSignin || signsInElsewhere ? 'homeservers.signIn' : 'homeservers.signUp');
 
 	const handleSubmit = useCallback(async () => {
 		Keyboard.dismiss();
@@ -169,8 +188,10 @@ export const useEditPubkyForm = (
 				name: typedName,
 				getDefaultName,
 				homeserver: homeServer,
-				signupToken,
-				linkedHomeserver,
+				signupToken: signsInElsewhere ? '' : signupToken,
+				signInExisting: signsInElsewhere,
+				// After "no account" on the record's own homeserver, connecting there is a signup.
+				linkedHomeserver: knownNoAccount ? '' : linkedHomeserver,
 				dispatch,
 			});
 			if (!result.success) {
@@ -183,6 +204,8 @@ export const useEditPubkyForm = (
 					setSelectedHomeserver(homeserver);
 					setBaselineHomeserver(homeserver);
 					setSignupTokenForHomeserver(homeserver, '');
+					setNoAccountHomeserver('');
+					setExistingAccountHomeserver('');
 					showToast({
 						type: 'info',
 						title: t('homeservers.changedNotice'),
@@ -202,6 +225,24 @@ export const useEditPubkyForm = (
 						(result.message ? getSignupTokenErrorDescription(result.message) : undefined) ??
 							t('editPubkySheet.unableToSignUp'),
 					);
+				} else if (result.type === 'otherSignin') {
+					if (result.noAccount) {
+						// No account there: back to signup, with the invite field ready.
+						setExistingAccountHomeserver('');
+						setNoAccountHomeserver(homeServer);
+						setExpandedHomeserver(homeServer);
+						setError(t('editPubkySheet.noAccountOnHomeserver'));
+					} else
+						setError(
+							t('editPubkySheet.unableToSignInElsewhere', {
+								error: result.message?.replace(/\.+$/, '') ?? '',
+							}),
+						);
+				} else if (result.type === 'signin' && result.noAccount) {
+					// The record names this homeserver, but there is no account: offer signup there instead.
+					setNoAccountHomeserver(homeServer);
+					setExpandedHomeserver(homeServer);
+					setError(t('editPubkySheet.noAccountOnHomeserver'));
 				} else if (result.type === 'signin') {
 					setError(t('editPubkySheet.unableToSignIn', { error: result.message }));
 				} else setError(result.message ?? t('pubkyErrors.unableToGetSecretKey'));
@@ -210,7 +251,9 @@ export const useEditPubkyForm = (
 			onClose();
 		} catch {
 			setErrorHomeserver(homeServer);
-			setError(t(needsSignin ? 'homeservers.signInFailed' : 'editPubkySheet.unableToSignUp'));
+			setError(
+				t(needsSignin || signsInElsewhere ? 'homeservers.signInFailed' : 'editPubkySheet.unableToSignUp'),
+			);
 		} finally {
 			submittingRef.current = false;
 			setLoading(false);
@@ -226,6 +269,8 @@ export const useEditPubkyForm = (
 		signupToken,
 		linkedHomeserver,
 		needsSignin,
+		signsInElsewhere,
+		knownNoAccount,
 		dispatch,
 		onClose,
 		t,
@@ -235,6 +280,7 @@ export const useEditPubkyForm = (
 		setInviteRejected,
 		setSelectedHomeserver,
 		setSignupTokenForHomeserver,
+		setExistingAccountHomeserver,
 	]);
 
 	const handleSignOut = async (): Promise<void> => {
@@ -256,6 +302,8 @@ export const useEditPubkyForm = (
 			setSelectedHomeserver(homeserver);
 			setBaselineHomeserver(homeserver);
 			setSignupTokenForHomeserver(homeserver, '');
+			setNoAccountHomeserver('');
+			setExistingAccountHomeserver('');
 			const homeserverChanged = homeserver !== storedHomeserver;
 			if (homeserverChanged || result.value.cleanupPending) {
 				const description =
@@ -390,6 +438,14 @@ export const useEditPubkyForm = (
 		handleSubmit,
 		handlePaste,
 		showInvite: () => setExpandedHomeserver(homeServer),
+		canSignInElsewhere,
+		signsInElsewhere,
+		toggleExistingAccount: () => {
+			setError('');
+			setInviteRejected(false);
+			if (!signsInElsewhere) setSignupTokenForHomeserver(homeServer, '');
+			setExistingAccountHomeserver(signsInElsewhere ? '' : homeServer);
+		},
 		handleSignOutPress,
 		isSelectedConfiguredServer,
 	};

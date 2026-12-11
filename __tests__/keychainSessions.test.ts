@@ -26,9 +26,9 @@ it.each([true, false])(
 		});
 		expect(result.isOk()).toBe(true);
 		expect((Keychain.resetGenericPassword as jest.Mock).mock.calls).toEqual([
-			...(!keep ? [[{ service: 'pubky-session:user:pending' }]] : []),
-			[{ service: 'pubky-session:user:revoked' }],
-			[{ service: 'pubky-session:user:orphan' }],
+			...(!keep ? [[{ service: 'pubky-session:user:pending', accessGroup: 'app.pubkyring' }]] : []),
+			[{ service: 'pubky-session:user:revoked', accessGroup: 'app.pubkyring' }],
+			[{ service: 'pubky-session:user:orphan', accessGroup: 'app.pubkyring' }],
 		]);
 	},
 );

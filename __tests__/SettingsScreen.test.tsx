@@ -56,7 +56,12 @@ jest.mock('../src/theme/typography', () => {
 	return { TextBaseB: Text, TextBaseM: Text, TextSmM: Text, TextXsM: Text };
 });
 
-jest.mock('../src/icons/index.ts', () => ({ Info: () => null, Qrcode: () => null, Scan: () => null }));
+jest.mock('../src/icons/index.ts', () => ({
+	Info: () => null,
+	Lock: () => null,
+	Qrcode: () => null,
+	Scan: () => null,
+}));
 
 jest.mock('../src/store/selectors/pubkySelectors.ts', () => {
 	const pubkys = { 'test-pubky': { homeserver: 'homeserver.example' } };

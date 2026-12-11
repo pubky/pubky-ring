@@ -12,6 +12,8 @@ interface EditPubkyFlowContextValue {
 	setSelectedHomeserver: (homeserver: string) => void;
 	signupTokensByHomeserver: Record<string, string>;
 	setSignupTokenForHomeserver: (homeserver: string, signupToken: string) => void;
+	existingAccountHomeserver: string;
+	setExistingAccountHomeserver: (homeserver: string) => void;
 	error: string;
 	setError: (error: string) => void;
 	errorHomeserver: string;
@@ -31,6 +33,8 @@ export const EditPubkyFlowProvider = ({
 }): ReactElement => {
 	const [selectedHomeserver, setSelectedHomeserver] = useState(initialHomeserver);
 	const [signupTokensByHomeserver, setSignupTokensByHomeserver] = useState<Record<string, string>>({});
+	// The homeserver the user said they already have an account on, so Submit signs in there instead of signing up.
+	const [existingAccountHomeserver, setExistingAccountHomeserver] = useState('');
 	const [error, setError] = useState('');
 	const [errorHomeserver, setErrorHomeserver] = useState('');
 	const [inviteRejected, setInviteRejected] = useState(false);
@@ -45,6 +49,9 @@ export const EditPubkyFlowProvider = ({
 			}
 			return nextTokens;
 		});
+		if (signupToken) {
+			setExistingAccountHomeserver(current => (current === homeserver ? '' : current));
+		}
 		// All accepted draft input, including scans of the same code, clears previous validation.
 		setError('');
 		setErrorHomeserver('');
@@ -57,6 +64,8 @@ export const EditPubkyFlowProvider = ({
 			setSelectedHomeserver,
 			signupTokensByHomeserver,
 			setSignupTokenForHomeserver,
+			existingAccountHomeserver,
+			setExistingAccountHomeserver,
 			error,
 			setError,
 			errorHomeserver,
@@ -68,6 +77,7 @@ export const EditPubkyFlowProvider = ({
 			selectedHomeserver,
 			setSignupTokenForHomeserver,
 			signupTokensByHomeserver,
+			existingAccountHomeserver,
 			error,
 			errorHomeserver,
 			inviteRejected,

@@ -16,7 +16,13 @@ import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
 import { parseInput } from './src/utils/inputParser.ts';
 import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
 import { republishPkdnsPackets } from './src/utils/pkdns.ts';
+import {
+	getKeychainWipeEpoch,
+	isKeychainWipeActiveOrCompleted,
+	migrateAllPubkyKeychainEntries,
+} from './src/utils/keychain.ts';
 import { getAllPubkysFromStore } from './src/utils/store-helpers.ts';
+import { usePasskeySnapshotSync } from './src/passkey/usePasskeySnapshotSync.ts';
 import { showToast } from './src/utils/toast.ts';
 import './src/theme/toast';
 
@@ -28,6 +34,7 @@ function App(): React.JSX.Element {
 	isOnlineRef.current = isOnline;
 	const dispatch = useDispatch();
 	const { t } = useTranslation();
+	usePasskeySnapshotSync();
 
 	// Handle deep linking
 	useEffect(() => {
@@ -63,9 +70,38 @@ function App(): React.JSX.Element {
 		};
 	}, [dispatch]);
 
-	// Publish the pubkys this app owns so other apps can use them. The store is rehydrated by the time App mounts.
+	// Migrate legacy keychain entries into split device-only storage, then publish owned pubkys.
+	// Retry when returning to the foreground if any migration was deferred while the device was locked.
 	useEffect(() => {
-		publishAllOwnedPubkys(getAllPubkysFromStore());
+		let cancelled = false;
+		let pendingRetry = false;
+
+		const runKeychainStartup = async (): Promise<void> => {
+			const startEpoch = typeof getKeychainWipeEpoch === 'function' ? getKeychainWipeEpoch() : 0;
+			const summary = await migrateAllPubkyKeychainEntries(getAllPubkysFromStore());
+			if (
+				cancelled ||
+				(typeof isKeychainWipeActiveOrCompleted === 'function' &&
+					isKeychainWipeActiveOrCompleted(startEpoch))
+			) {
+				return;
+			}
+			pendingRetry = summary.deferred > 0;
+			await publishAllOwnedPubkys(getAllPubkysFromStore());
+		};
+
+		runKeychainStartup();
+
+		const subscription = AppState.addEventListener('change', nextState => {
+			if (nextState === 'active' && pendingRetry) {
+				runKeychainStartup();
+			}
+		});
+
+		return (): void => {
+			cancelled = true;
+			subscription.remove();
+		};
 	}, []);
 
 	// Keep each owned pubky's DNS packet, including its homeserver record, alive on the DHT.

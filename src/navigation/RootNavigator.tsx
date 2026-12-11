@@ -27,6 +27,7 @@ import { flushPendingSheetNavigation, navigationRef } from '../sheets/sheetNavig
 import { getSheetDetent } from '../sheets/sheetLayout.ts';
 import BackupSheet from '../sheets/BackupSheet.tsx';
 import AuthSheet from '../sheets/AuthSheet.tsx';
+import EnablePasskeySheet from '../sheets/EnablePasskeySheet.tsx';
 import DeletePubkySheet from '../sheets/DeletePubkySheet.tsx';
 import EditPubkySheet from '../sheets/EditPubkySheet.tsx';
 import AddPubkySheet from '../sheets/AddPubkySheet.tsx';
@@ -120,6 +121,7 @@ const RootNavigator = (): ReactElement => {
 				<Stack.Screen name="EditPubkySheet" component={EditPubkySheet} options={sheetScreenOptions} />
 				<Stack.Screen name="DeletePubkySheet" component={DeletePubkySheet} options={sheetScreenOptions} />
 				<Stack.Screen name="AuthSheet" component={AuthSheet} options={sheetScreenOptions} />
+				<Stack.Screen name="EnablePasskeySheet" component={EnablePasskeySheet} options={sheetScreenOptions} />
 				<Stack.Screen name="BackupSheet" component={BackupSheet} options={sheetScreenOptions} />
 				<Stack.Screen name="MigrateSheet" component={MigrateSheet} options={sheetScreenOptions} />
 				<Stack.Screen name="RevokeGrantSheet" component={RevokeGrantSheet} options={sheetScreenOptions} />

@@ -19,6 +19,7 @@ type ShowSheetArgs<TSheetId extends SheetId> = TSheetId extends OptionalSheetId
 const sheetRouteById: Record<SheetId, SheetRouteName> = {
 	backup: 'BackupSheet',
 	auth: 'AuthSheet',
+	'enable-passkey': 'EnablePasskeySheet',
 	'delete-pubky': 'DeletePubkySheet',
 	'edit-pubky': 'EditPubkySheet',
 	'add-pubky': 'AddPubkySheet',

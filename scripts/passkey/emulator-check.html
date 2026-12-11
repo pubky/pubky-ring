@@ -1,0 +1,151 @@
+<!doctype html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ring passkey emulator check</title>
+<style>
+body { font-family: sans-serif; padding: 16px; }
+button { font-size: 20px; padding: 14px; margin: 8px 0; width: 100%; }
+.status { font-size: 16px; font-weight: bold; margin: 8px 0; padding: 8px; background: #eef; }
+pre { white-space: pre-wrap; word-break: break-all; font-size: 14px; background: #eee; padding: 8px; }
+</style>
+</head>
+<body>
+<h2>Ring passkey emulator check</h2>
+<button id="ok" type="button">Sign in (cid = this host)</button>
+<button id="bad" type="button">Sign in (cid = evil.example)</button>
+<div id="result" class="status" role="status" aria-live="assertive" tabindex="0">RESULT: ready</div>
+<div id="user-handle" class="status" role="status" tabindex="0">USER_HANDLE: none</div>
+<div id="error-detail"></div>
+<pre id="out">ready</pre>
+<script>
+const params = new URLSearchParams(location.search);
+const relayBase = params.get('relay') || 'https://httprelay.staging.pubky.app/inbox';
+const epk = params.get('epk') || 'kN-sSW2BOQClhwV8qF4DVOq9xrQHJvhvF-zU_W-KbTQ';
+const cpk = params.get('cpk') || 'qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy';
+const caps = params.get('caps') || '/pub/pubky.app/:rw';
+
+const resultEl = document.getElementById('result');
+const userHandleEl = document.getElementById('user-handle');
+const errorDetailEl = document.getElementById('error-detail');
+const out = document.getElementById('out');
+const log = (t) => { out.textContent += '\n' + t; };
+const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+function reportResult(payload) {
+  fetch('/result', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
+// Chrome Android can drop WebView accessibility children after Credential Manager returns;
+// updating the same-origin path exposes the result reliably in Chrome's native url_bar.
+function publishResult(tag, payload) {
+  history.replaceState(null, '', '/emulator-check.html/result/' + tag);
+  reportResult(payload);
+}
+
+function envelope(url, exp) {
+  const urlBytes = new TextEncoder().encode(url);
+  const buf = new Uint8Array(6 + 1 + 1 + 4 + 16 + 2 + urlBytes.length);
+  buf.set(new TextEncoder().encode('PKYWA1'), 0);
+  buf[6] = 1; buf[7] = 0;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(8, exp);
+  buf.set(crypto.getRandomValues(new Uint8Array(16)), 12);
+  dv.setUint16(28, urlBytes.length);
+  buf.set(urlBytes, 30);
+  return buf;
+}
+
+async function run(cid) {
+  history.replaceState(null, '', '/emulator-check.html/pending');
+  resultEl.textContent = 'RESULT: pending';
+  userHandleEl.textContent = 'USER_HANDLE: none';
+  errorDetailEl.textContent = '';
+  out.textContent = 'cid=' + cid + ' rpId=' + location.hostname + ' relay=' + relayBase;
+  const url = 'pubkyauth://signin_grant?caps=' + encodeURIComponent(caps)
+    + '&relay=' + encodeURIComponent(relayBase)
+    + '&cid=' + encodeURIComponent(cid)
+    + '&cpk=' + encodeURIComponent(cpk)
+    + '&af=v1&epk=' + encodeURIComponent(epk);
+  const challenge = envelope(url, Math.floor(Date.now() / 1000) + 120);
+  try {
+    const cred = await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        rpId: location.hostname,
+        allowCredentials: [],
+        userVerification: 'preferred',
+        timeout: 120000,
+      },
+    });
+    const r = cred.response;
+    const credentialId = b64u(new Uint8Array(cred.rawId));
+    const userHandle = r.userHandle ? new TextDecoder().decode(r.userHandle) : 'null';
+    const clientDataJSON = new TextDecoder().decode(r.clientDataJSON);
+    resultEl.textContent = 'RESULT: assertion';
+    userHandleEl.textContent = 'USER_HANDLE: ' + userHandle;
+    resultEl.focus();
+    log('RESULT: assertion');
+    log('credentialId=' + credentialId);
+    log('userHandle=' + userHandle);
+    log('clientDataJSON=' + clientDataJSON);
+    log('authenticatorData bytes=' + r.authenticatorData.byteLength + ' sig bytes=' + r.signature.byteLength);
+    publishResult('assertion/' + encodeURIComponent(userHandle), {
+      cid,
+      rpId: location.hostname,
+      outcome: 'assertion',
+      credentialId,
+      userHandle,
+      clientDataJSON,
+    });
+  } catch (e) {
+    resultEl.textContent = 'RESULT: ' + e.name;
+    errorDetailEl.textContent = e.name + ': ' + e.message;
+    resultEl.focus();
+    log('RESULT: ' + e.name + ': ' + e.message);
+    publishResult(encodeURIComponent(e.name), {
+      cid,
+      rpId: location.hostname,
+      outcome: 'error',
+      errorName: e.name,
+      errorMessage: e.message,
+    });
+  }
+}
+
+const tapTarget = params.get('tap');
+let running = false;
+
+async function trigger(cid) {
+  if (running) return;
+  running = true;
+  try {
+    await run(cid);
+  } finally {
+    running = false;
+  }
+}
+
+document.getElementById('ok').onclick = (e) => {
+  e.stopPropagation();
+  trigger(location.hostname);
+};
+document.getElementById('bad').onclick = (e) => {
+  e.stopPropagation();
+  trigger('evil.example');
+};
+
+// Expose readiness in Chrome's native url_bar and accept any tap on the page when
+// ?tap=this-host|evil is set, avoiding Chrome Android's flaky WebView a11y tree.
+if (tapTarget === 'this-host' || tapTarget === 'evil') {
+  const targetCid = tapTarget === 'this-host' ? location.hostname : 'evil.example';
+  document.addEventListener('click', () => trigger(targetCid));
+  history.replaceState(null, '', '/emulator-check.html/ready' + location.search);
+}
+</script>
+</body>
+</html>

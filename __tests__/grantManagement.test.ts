@@ -26,9 +26,9 @@ jest.mock('../src/i18n', () => ({
 }));
 
 jest.mock('../src/utils/keychain.ts', () => ({
-	getKeychainValue: jest.fn(async () => {
+	getPubkySigningSecret: jest.fn(async () => {
 		const { ok: resultOk } = require('@synonymdev/result');
-		return resultOk(JSON.stringify({ secretKey: 'identity-secret', mnemonic: '' }));
+		return resultOk('identity-secret');
 	}),
 	getSessionSecret: jest.fn(),
 	resetSessionSecret: jest.fn(),

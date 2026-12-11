@@ -195,6 +195,7 @@
 		"recoveryPhrase": "Frase de recuperación",
 		"recoveryPhraseMessage": "Escriba estas 12 palabras en el orden correcto y guárdelas en un lugar seguro.",
 		"recoveryPhraseUnavailable": "Esta identidad no tiene frase de recuperación. Cree una copia de seguridad en un archivo cifrado.",
+		"recoveryPhraseCopied": "Frase de recuperación copiada al portapapeles.",
 		"tapToReveal": "Toque para revelar",
 		"recoveryWarning": "Nunca comparta su frase de recuperación con nadie, ya que podría perder el acceso a su perfil, datos e identidad en línea.",
 		"finishBackup": "Finalizar la copia de seguridad",
@@ -294,6 +295,8 @@
 		"inviteCodePlaceholder": "XXXX-XXXX-XXXX",
 		"unableToSignUp": "No es posible registrarse con el servidor doméstico. Por favor, actualice el servidor doméstico y/o el código de invitación e inténtelo de nuevo.",
 		"unableToSignIn": "No se puede iniciar sesión en el servidor doméstico: {{error}}",
+		"noAccountOnHomeserver": "Aún no tiene una cuenta en este servidor doméstico. Introduzca un código de invitación para registrarse.",
+		"unableToSignInElsewhere": "No se puede iniciar sesión en este servidor doméstico: {{error}}. Si aún no tiene una cuenta allí, seleccione «Registrarse en su lugar».",
 		"homeserverLabel": "Homeserver",
 		"serverButtonSelect": "Seleccionar homeserver",
 		"serverButtonChange": "Cambiar homeserver"
@@ -493,6 +496,7 @@
 		"signInFailed": "No se pudo iniciar sesión. Inténtelo de nuevo.",
 		"signInRequired": "Inicie sesión para ver las aplicaciones autorizadas.",
 		"accountChanged": "El homeserver de este pubky ha cambiado. Compruébelo e inténtelo de nuevo.",
+		"recordNotRestored": "No se pudo restaurar su registro público, que puede seguir apuntando a este homeserver.",
 		"changedNotice": "El homeserver ha cambiado",
 		"changedNoticeDescription": "Este pubky ahora usa otro homeserver. Inicie sesión de nuevo.",
 		"usedBy_one": "Utilizado por {{count}} pubky",
@@ -504,6 +508,8 @@
 		"keyReadOnly": "La clave pública identifica este servidor. Añada otro servidor para utilizar una clave diferente.",
 		"catalogHint": "Guarda un servidor en la lista compartida. No registra ni mueve ningún pubky.",
 		"haveInvite": "¿Tiene una invitación?",
+		"haveAccount": "Ya tengo una cuenta",
+		"signUpInstead": "Registrarse en su lugar",
 		"pasteInvite": "Pegar invitación",
 		"pasteLink": "Pegar enlace",
 		"scanInvite": "Escanear invitación",
@@ -522,5 +528,65 @@
 		"signOutAction": "Cerrar sesión",
 		"signedOut": "Sesión cerrada",
 		"cleanupPending": "No se pudo revocar parte del acceso anterior de Ring."
+	},
+	"passkey": {
+		"consentTitle": "Iniciar sesión con Pubky Ring",
+		"requestingSite": "SITIO SOLICITANTE",
+		"verifiedOrigin": "Origen verificado",
+		"verifiedByBrowser": "Tu navegador verificó el origen de esta solicitud.",
+		"rememberSite": "Recordar este sitio",
+		"rememberSiteHint": "Mostrar este pubky en la hoja de passkeys la próxima vez",
+		"errorTitle": "Solicitud de inicio de sesión rechazada",
+		"errors": {
+			"generic": "Pubky Ring no pudo completar este inicio de sesión.",
+			"malformed": "La solicitud de inicio de sesión no es válida.",
+			"expired": "La solicitud ha caducado. Vuelve a intentarlo desde el sitio web.",
+			"lifetime": "La solicitud de inicio de sesión dura demasiado.",
+			"replayed": "Esta solicitud de inicio de sesión ya se ha usado.",
+			"unsupported_link": "Este tipo de solicitud no es compatible con el inicio de sesión con passkey.",
+			"insecure_relay": "La solicitud usa un relay inseguro.",
+			"client_id_mismatch": "La app indicada en la solicitud no coincide con el sitio web.",
+			"origin_mismatch": "El origen del navegador no coincide con el sitio web.",
+			"unknown_pubky": "Este pubky no está disponible en Pubky Ring.",
+			"expected_signer_mismatch": "Esta solicitud de inicio de sesión es para otro pubky.",
+			"invalid_link": "Pubky Ring no pudo leer la solicitud de inicio de sesión.",
+			"not_pubky_request": "Esta solicitud no es un inicio de sesión de Pubky.",
+			"no_pubkys": "Abre Pubky Ring y añade un pubky primero.",
+			"request_not_found": "Pubky Ring no encontró la solicitud de inicio de sesión. Vuelve al sitio web e inténtalo de nuevo.",
+			"ios_too_old": "Esta versión de iOS no pasó la solicitud de inicio de sesión a Pubky Ring. Se necesita iOS 18 o posterior.",
+			"secret_unavailable": "Pubky Ring no pudo leer la clave de este pubky. Abre Pubky Ring e inténtalo de nuevo."
+		},
+		"register": {
+			"title": "Añadir sitio a Pubky Ring",
+			"message": "¿Permitir que este sitio muestre tu identidad de Pubky Ring en la hoja de passkeys?",
+			"swipeToConfirm": "Desliza para añadir sitio"
+		},
+		"mailbox": {
+			"defaultRelayNotice": "Usando el relay predeterminado de Ring ({{host}}).",
+			"authRequired": "La configuración del relay del sitio (/.well-known/pubky-auth.json) requiere contraseña o está prohibida.",
+			"httpError": "La configuración del relay del sitio devolvió HTTP {{status}}.",
+			"timeout": "Se agotó el tiempo al cargar la configuración del relay del sitio.",
+			"networkError": "No se pudo acceder a la configuración del relay del sitio.",
+			"responseTooLarge": "La configuración del relay del sitio es demasiado grande.",
+			"invalidJson": "La configuración del relay del sitio no es JSON válido.",
+			"missingRelay": "A la configuración del relay del sitio le falta mailboxRelay.",
+			"disallowedRelay": "La configuración del relay del sitio indica un relay no permitido."
+		},
+		"prompt": {
+			"title": "Inicio de sesión con passkey",
+			"headline": "Activa el\ninicio con\npasskey.",
+			"description": "Inicia sesión en sitios web y servicios de Pubky directamente desde tu navegador usando Pubky Ring como tu proveedor de passkeys.",
+			"enable": "Activar"
+		},
+		"settings": {
+			"title": "INICIO DE SESIÓN CON PASSKEY",
+			"description": "Inicia sesión en sitios web y servicios de Pubky directamente desde tu navegador usando Pubky Ring como tu proveedor de passkeys.",
+			"enabled": "Pubky Ring está activado como proveedor de passkeys.",
+			"androidHint": "Elige Pubky Ring en Contraseñas, llaves de acceso y cuentas.",
+			"iosHint": "Activa Pubky Ring en Autorrelleno y contraseñas.",
+			"iosPrfMissing": "El inicio de sesión con passkey funciona mejor en iOS 18 o posterior.",
+			"enable": "Activar inicio de sesión con passkey",
+			"open": "Abrir ajustes de passkeys"
+		}
 	}
 }

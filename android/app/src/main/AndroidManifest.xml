@@ -6,6 +6,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <permission
@@ -28,6 +29,8 @@
       android:icon="@mipmap/ic_launcher"
       android:roundIcon="@mipmap/ic_launcher_round"
       android:allowBackup="false"
+      android:fullBackupContent="@xml/backup_rules"
+      android:dataExtractionRules="@xml/data_extraction_rules"
       android:theme="@style/AppTheme"
       android:hardwareAccelerated="true"
       android:supportsRtl="true">
@@ -51,6 +54,32 @@
             <data android:scheme="pubkyauth" />
         </intent-filter>
       </activity>
+
+      <activity
+        android:name=".passkey.PasskeyConsentActivity"
+        android:label="@string/app_name"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+        android:excludeFromRecents="true"
+        android:exported="false"
+        android:screenOrientation="portrait"
+        android:taskAffinity=""
+        android:theme="@style/PasskeyConsentTheme"
+        android:windowSoftInputMode="adjustPan" />
+
+      <service
+        android:name=".passkey.RingCredentialProviderService"
+        android:enabled="@bool/credential_provider_supported"
+        android:exported="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+        <intent-filter>
+            <action android:name="android.service.credentials.CredentialProviderService" />
+        </intent-filter>
+        <meta-data
+            android:name="android.credentials.provider"
+            android:resource="@xml/pubky_credential_provider" />
+      </service>
 
       <provider
         android:name=".SharedPubkyProvider"

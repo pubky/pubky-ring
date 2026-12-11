@@ -122,7 +122,7 @@ const EditPubkyMain = ({
 								</View>
 							)}
 							<View style={[styles.inviteActions, form.inviteVisible && styles.inviteActionsBelowField]}>
-								{!form.inviteVisible ? (
+								{form.signsInElsewhere ? null : !form.inviteVisible ? (
 									<Button
 										text={t('homeservers.haveInvite')}
 										size="small"
@@ -148,6 +148,15 @@ const EditPubkyMain = ({
 											onPress={() => navigation.navigate('Scanner')}
 										/>
 									</>
+								)}
+								{form.canSignInElsewhere && (
+									<Button
+										text={t(form.signsInElsewhere ? 'homeservers.signUpInstead' : 'homeservers.haveAccount')}
+										size="small"
+										disabled={form.loading}
+										testID="EditPubkyExistingAccountButton"
+										onPress={form.toggleExistingAccount}
+									/>
 								)}
 							</View>
 						</View>

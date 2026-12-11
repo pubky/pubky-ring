@@ -1,0 +1,16 @@
+appId: ${APP_ID}
+---
+- extendedWaitUntil:
+    visible: '.*Pubky Ring.*'
+    timeout: 30000
+- runFlow:
+    when:
+      visible: '^Continue$'
+    commands:
+      - tapOn: '^Continue$'
+- runFlow:
+    when:
+      notVisible: '^Continue$'
+      visible: '.*Pubky Ring.*'
+    commands:
+      - tapOn: '.*Pubky Ring.*'

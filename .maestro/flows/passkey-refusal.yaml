@@ -1,0 +1,34 @@
+appId: ${APP_ID}
+name: passkey-refusal
+tags:
+  - passkey
+env:
+  RP_URL: http://localhost:8080/emulator-check.html?tap=evil
+---
+- runFlow:
+    file: ../shared/open-passkey-rp.yaml
+    env:
+      RP_URL: ${RP_URL}
+- extendedWaitUntil:
+    visible:
+      id: com.android.chrome:id/url_bar
+      text: '.*emulator-check\.html/ready.*'
+    timeout: 30000
+- tapOn:
+    id: com.android.chrome:id/compositor_view_holder
+- runFlow:
+    when:
+      visible:
+        id: com.android.chrome:id/url_bar
+        text: '.*emulator-check\.html/ready.*'
+    commands:
+      - tapOn:
+          id: com.android.chrome:id/compositor_view_holder
+- runFlow: ../shared/pick-ring-passkey.yaml
+- extendedWaitUntil:
+    visible:
+      id: com.android.chrome:id/url_bar
+      text: '.*result/NotReadableError.*'
+    timeout: 30000
+- assertNotVisible:
+    id: PasskeyConsentTitle

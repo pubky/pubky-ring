@@ -12,8 +12,8 @@ import { getErrorMessage } from '../utils/errorHandler.ts';
 import { checkNetworkConnection } from '../utils/helpers.ts';
 import { InputAction, parseInput } from '../utils/inputParser.ts';
 import { actionRequiresNetwork, routeInput } from '../utils/inputRouter.ts';
-import { getAutoAuthFromStore, getIsOnline } from '../utils/store-helpers.ts';
-import { createConfirmAuthPayload } from '../utils/actions/authAction.ts';
+import { getIsOnline } from '../utils/store-helpers.ts';
+import { canSkipAuthReview, createConfirmAuthPayload } from '../utils/actions/authAction.ts';
 
 const SHEET_ID = 'auth';
 
@@ -66,7 +66,7 @@ const AuthScanner = ({
 			}
 
 			if (parsed.action === InputAction.Auth && parsed.data.action === InputAction.Auth) {
-				if (getAutoAuthFromStore()) {
+				if (canSkipAuthReview(parsed.data.params.kind)) {
 					hideSheet(SHEET_ID);
 					const result = await routeInput(parsed, { dispatch, pubky });
 

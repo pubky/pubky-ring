@@ -64,8 +64,10 @@ jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ hideSheet: jest.fn() }))
 jest.mock('../src/store/selectors/pubkySelectors.ts', () => ({ getAuthorizablePubkys: jest.fn() }));
 jest.mock('../src/store/slices/pubkysSlice.ts', () => ({ setDeepLink: jest.fn() }));
 jest.mock('../src/utils/inputParser', () => ({ InputAction: {}, parseInput: jest.fn() }));
-jest.mock('../src/utils/actions/authAction.ts', () => ({ createConfirmAuthPayload: jest.fn() }));
-jest.mock('../src/utils/store-helpers.ts', () => ({ getAutoAuthFromStore: jest.fn() }));
+jest.mock('../src/utils/actions/authAction.ts', () => ({
+	createConfirmAuthPayload: jest.fn(),
+	canSkipAuthReview: jest.fn(),
+}));
 jest.mock('../src/utils/inputHandlerUtils.ts', () => ({ routeInputWithContext: jest.fn() }));
 
 describe('SelectPubky', () => {

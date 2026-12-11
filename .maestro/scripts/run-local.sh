@@ -7,9 +7,11 @@ flow="${2:-.maestro}"
 case "$platform" in
   android)
     app_id="to.pubky.ring"
+    device="${ANDROID_SERIAL:-}"
     ;;
   ios)
     app_id="app.pubkyring"
+    device="${SIM_UDID:-${IOS_SIM_UDID:-}}"
     ;;
   *)
     echo "Usage: $0 ios|android" >&2
@@ -71,9 +73,17 @@ fi
 
 bash .maestro/scripts/prepare-device-motion.sh "$platform"
 
+if [ "$(basename "$flow_target")" = "parent-grants.yaml" ]; then
+  target="--platform=$platform"
+  if [ -n "$device" ]; then
+    target="--device=$device"
+  fi
+  exec cargo run --manifest-path scripts/parent-grants/Cargo.toml -- "$target" "$app_id"
+fi
+
 extra_args=()
 if [ "$flow_target" = ".maestro" ]; then
-  extra_args+=(--exclude-tags=passkey)
+  extra_args+=(--exclude-tags=passkey,local-testnet)
 fi
 
 if [ "$(basename "$flow_target")" = "passkey-grant.yaml" ] || [ "$(basename "$flow_target")" = "passkey-enable-prompt.yaml" ]; then

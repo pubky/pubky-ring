@@ -198,6 +198,15 @@ const renderRequest = (
 		ephemeral_public_key: 'ephemeral-key',
 		capabilities,
 	};
+	return mountRequest(authUrl, authDetails, xCallback, isDeeplink);
+};
+
+const mountRequest = (
+	authUrl: string,
+	authDetails: PubkyAuthDetails,
+	xCallback?: { xSuccess?: string; xCancel?: string },
+	isDeeplink?: boolean,
+): string => {
 	render(
 		<ConfirmAuth
 			route={{ params: { pubky: 'test-pubky', authUrl, authDetails, xCallback, isDeeplink } } as never}
@@ -263,6 +272,71 @@ describe('ConfirmAuth v14 integration', () => {
 		jest.clearAllTimers();
 		jest.useRealTimers();
 		jest.restoreAllMocks();
+	});
+
+	const holderRequest = {
+		kind: 'parent_grant',
+		client_id: 'accounts.example',
+		client_public_key: 'holder-public-key',
+		ephemeral_public_key: 'approval-recipient',
+		relay: 'https://relay.example/inbox',
+		capabilities: [
+			{ path: '/priv/', permission: 'rwe' },
+			{ path: '/pub/', permission: 'rw' },
+		],
+	} satisfies PubkyAuthDetails;
+	const parentUrl = 'pubkyauth://parent_grant?request=reviewed';
+
+	it.each([false, true])(
+		'reviews the holder and signs the exact parent selection (share keys=%s)',
+		async shareKeys => {
+			mountRequest(parentUrl, holderRequest);
+			const holder = within(screen.getByTestId('ParentGrantHolder'));
+			expect(holder.getByText(holderRequest.client_id)).toBeVisible();
+			expect(holder.getByText(holderRequest.client_public_key)).toBeVisible();
+			expect(screen.getByRole('switch', { checked: false })).toBeVisible();
+			expect(screen.getByText('/priv/')).toBeVisible();
+			expect(screen.getByText(/auth\.parentEncryption.*"scopes":"\/priv\/"/)).toBeVisible();
+			if (shareKeys) fireEvent.press(screen.getByRole('switch'));
+			await approve();
+			expect(authWithCapabilities).toHaveBeenCalledWith(
+				parentUrl,
+				'identity-secret',
+				shareKeys ? '/priv/:rwe,/pub/:rw' : '/priv/:rw,/pub/:rw',
+			);
+			expect(auth).not.toHaveBeenCalled();
+			expect(publishPasskeyReadyHint).not.toHaveBeenCalled();
+			expect(syncAuthorizedGrantsAfterAuth).toHaveBeenCalledWith(
+				expect.objectContaining({ isGrantAuth: false }),
+			);
+		},
+	);
+
+	it('declines a parent before signing and refuses an empty parent selection', async () => {
+		mountRequest(parentUrl, { ...holderRequest, capabilities: [{ path: '/priv/', permission: 'e' }] });
+		await approve();
+		act(() => mockDismissSheet?.());
+		await approve();
+		expect(authWithCapabilities).not.toHaveBeenCalled();
+		expect(auth).not.toHaveBeenCalled();
+	});
+
+	it('signs the reviewed scopes when the parent requests only storage', async () => {
+		mountRequest(parentUrl, { ...holderRequest, capabilities: [{ path: '/pub/app/', permission: 'r' }] });
+		expect(screen.queryByRole('switch')).toBeNull();
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', '/pub/app/:r');
+		expect(auth).not.toHaveBeenCalled();
+	});
+
+	it('reports a parent signing error without automatic resubmission or a success callback', async () => {
+		jest.mocked(authWithCapabilities).mockResolvedValueOnce(err('relay unavailable'));
+		mountRequest(parentUrl, holderRequest, { xSuccess: 'accounts://done' });
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledTimes(1);
+		expect(openXSuccess).not.toHaveBeenCalled();
+		expect(openXError).toHaveBeenCalled();
+		expect(screen.queryByTestId('ConfirmAuthSuccessButton')).toBeNull();
 	});
 
 	it.each([false, true])(

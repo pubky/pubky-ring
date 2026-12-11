@@ -16,8 +16,7 @@ import Button from '../components/Button.tsx';
 import { SheetScreen } from '../components/Sheet.tsx';
 import { TextBaseM } from '../theme/typography.ts';
 import type { AuthStackParamList } from '../sheets/types.ts';
-import { createConfirmAuthPayload } from '../utils/actions/authAction.ts';
-import { getAutoAuthFromStore } from '../utils/store-helpers.ts';
+import { canSkipAuthReview, createConfirmAuthPayload } from '../utils/actions/authAction.ts';
 import { routeInputWithContext } from '../utils/inputHandlerUtils.ts';
 import { getPubkyDisplayName } from '../utils/pubkyNames.ts';
 
@@ -77,7 +76,7 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 			const parsed = await parseInput(deepLink, source);
 
 			if (parsed.action === InputAction.Auth && parsed.data.action === InputAction.Auth) {
-				if (getAutoAuthFromStore()) {
+				if (canSkipAuthReview(parsed.data.params.kind)) {
 					hideSheet('auth');
 					await routeInputWithContext(parsed, pubky, source, dispatch);
 					return;

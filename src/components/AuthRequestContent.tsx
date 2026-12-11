@@ -71,6 +71,8 @@ interface AuthRequestContentProps {
 	capabilities: AuthCapability[];
 	encryptionApproved: boolean;
 	onEncryptionApprovedChange: (approved: boolean) => void;
+	keySharingNotice?: string;
+	approvalError?: string;
 	relay?: string;
 	authorizing: boolean;
 	testIDPrefix?: string;
@@ -93,6 +95,8 @@ const AuthRequestContent = ({
 	capabilities,
 	encryptionApproved,
 	onEncryptionApprovedChange,
+	keySharingNotice,
+	approvalError,
 	relay,
 	authorizing,
 	testIDPrefix = 'ConfirmAuth',
@@ -112,6 +116,11 @@ const AuthRequestContent = ({
 		[capabilities, encryptionApproved],
 	);
 	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
+	let detailsWarning = approvalError;
+	if (detailsWarning === undefined && !keySharingNotice) {
+		const trustWarning = hasEncryption ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
+		detailsWarning = t(identityOnly ? 'auth.identityVerificationWarning' : trustWarning);
+	}
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -221,6 +230,7 @@ const AuthRequestContent = ({
 								{hasEncryption && (
 									<PermissionCard>
 										<TextXsM style={styles.sectionTitle}>{t('auth.encryptedData')}</TextXsM>
+										{keySharingNotice && <TextSmM style={styles.sectionTitle}>{keySharingNotice}</TextSmM>}
 										<View style={styles.permissionRow}>
 											<Lock size={16} />
 											<TextSmM style={styles.path} colorName="foreground">
@@ -265,15 +275,7 @@ const AuthRequestContent = ({
 								)}
 							</View>
 							<View style={styles.spacer} />
-							<TextSmM>
-								{t(
-									identityOnly
-										? 'auth.identityVerificationWarning'
-										: hasEncryption
-											? 'auth.encryptionTrustWarning'
-											: 'auth.trustWarning',
-								)}
-							</TextSmM>
+							{detailsWarning && <TextSmM>{detailsWarning}</TextSmM>}
 						</>
 					) : (
 						<>
@@ -322,6 +324,7 @@ const AuthRequestContent = ({
 					/>
 				) : (
 					<SwipeToConfirm
+						disabled={Boolean(approvalError)}
 						text={t(authorizing ? 'auth.authorizing' : 'auth.swipeToAuthorize')}
 						loading={authorizing}
 						testID={`${testIDPrefix}AuthorizeButton`}

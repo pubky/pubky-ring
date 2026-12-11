@@ -73,6 +73,12 @@ export const getGrantSubtitle = (t: TFunction, grant: GrantInfo): string => {
 	return t('activeSession.permissionCount', { count: capabilities.length });
 };
 
+export const getGrantListSubtitle = (t: TFunction, grant: GrantInfo): string => {
+	if (grant.kind === 'parent') return t('grants.appSuite');
+	if (grant.kind === 'child' && grant.capabilities) return grant.capabilities;
+	return getGrantSubtitle(t, grant);
+};
+
 export const formatGrantTimestamp = (timestamp: number): string => formatSessionTimestamp(timestamp * 1000);
 
 export const getGrantExpiryLabel = (t: TFunction, timestamp: number): string => {

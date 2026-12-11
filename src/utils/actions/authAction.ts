@@ -6,14 +6,14 @@
  */
 
 import { Result, ok, err } from '@synonymdev/result';
-import { parseDeepLink } from '@synonymdev/react-native-pubky';
+import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
 import type { PubkyAuthDetails, PubkyDeepLinkDetails } from '@synonymdev/react-native-pubky';
 import { showToast } from '../toast';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
 import { InputAction, AuthParams, XCallbackParams, hasAuthRelayTransport } from '../inputParser';
 import { ActionContext } from '../inputRouter';
 import { performAuth, truncatePubky } from '../pubky';
-import { expectedSignerOfUrl, isExpectedSigner } from '../expectedSigner';
+import { expectedSignerOfUrl, isExpectedSigner, toZ32Pubky } from '../expectedSigner';
 import { getErrorMessage } from '../errorHandler';
 import { getAuthorizedGrantCountFromStore, getAutoAuthFromStore } from '../store-helpers';
 import { openXSuccess, openXError } from '../xCallback';
@@ -28,8 +28,18 @@ export type AuthActionData = {
 	rawUrl: string;
 };
 
+// A parent grant lets its holder authorize other apps, so it always needs explicit review.
+export const canSkipAuthReview = (kind: AuthParams['kind']): boolean =>
+	kind !== 'parent_grant' && getAutoAuthFromStore();
+
 const isAuthKind = (kind: PubkyDeepLinkDetails['kind']): kind is NonNullable<AuthParams['kind']> => {
-	return kind === 'signin' || kind === 'signup' || kind === 'signin_grant' || kind === 'signup_grant';
+	return (
+		kind === 'signin' ||
+		kind === 'signup' ||
+		kind === 'signin_grant' ||
+		kind === 'signup_grant' ||
+		kind === 'parent_grant'
+	);
 };
 
 const isAuthDetails = (details: PubkyDeepLinkDetails): details is PubkyDeepLinkDetails & PubkyAuthDetails => {
@@ -67,6 +77,11 @@ export const createConfirmAuthPayload = async ({
 	const authDetails = authResult.value;
 	if (!isAuthDetails(authDetails)) {
 		return err(i18n.t('errors.failedToParseAuth'));
+	}
+	if (authDetails.kind === 'parent_grant') {
+		const support = await grantDelegationSupport(toZ32Pubky(pubky));
+		if (support.isErr() || support.value === 'unknown') return err(i18n.t('auth.delegationUnknown'));
+		if (support.value !== 'supported') return err(i18n.t('auth.delegationUnsupported'));
 	}
 
 	return ok({
@@ -112,12 +127,9 @@ export const handleAuthAction = async (
 		return err(description);
 	}
 
-	// Check if auto-auth is enabled
-	const autoAuth = getAutoAuthFromStore();
-
 	const { xCallback } = data.params;
 
-	if (autoAuth) {
+	if (canSkipAuthReview(confirmAuthPayload.value.authDetails.kind)) {
 		// Auto-auth flow - no confirmation modal
 		return handleAutoAuth({
 			pubky,

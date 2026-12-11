@@ -79,3 +79,13 @@ Run these on physical devices before releasing changes to authorization, device 
 - Remove/re-enroll biometrics, remove/restore the screen lock, and restart Ring. An enabled preference remains enabled and failures remain closed.
 
 For automated checks and native E2E instructions, see the [development guide](development.md) and [Maestro guide](../.maestro/README.md).
+
+## Parent and child grants
+
+When you open a parent grant request, Ring checks that your homeserver supports delegation and shows the holder's ID, public key and requested permissions. Swipe to approve or close the request to decline. Ring sends the signed grant, bound to the holder's public key, through the request's relay. The holder can then issue child grants to its apps within the approved permissions without another prompt from Ring.
+
+Key sharing is off by default. If you enable it, the holder receives keys for the displayed scopes. It can decrypt existing and future data in those scopes and share narrower keys with its apps. Revocation cannot take back keys already delivered.
+
+Open a pubky's **Authorized Apps** list to see each parent with its child grants, alongside direct app grants. A parent first appears when its holder issues a child grant or reconnects. Tap a grant to inspect its permissions and expiration.
+
+Revoking a child ends access for that child alone. Revoking a parent ends access for all its children, including any issued before revocation completes. Ring lists the known apps before you confirm and refreshes the list after the homeserver confirms revocation. If revocation fails, you can retry from the same screen.

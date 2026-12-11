@@ -17,6 +17,8 @@ import { SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
 import AuthRequestContent, { AUTH_SUCCESS_FADE_DURATION } from '../components/AuthRequestContent.tsx';
+import PermissionCard from '../components/PermissionCard.tsx';
+import { TextSmM, TextXsM } from '../theme/typography';
 import type { AuthStackParamList } from '../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
@@ -30,12 +32,13 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
 const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const { t } = useTranslation();
 	const { pubky, authUrl, authDetails, xCallback, isDeeplink } = route.params;
+	const hasParent = authDetails.kind === 'parent_grant';
 	const dispatch = useDispatch();
 	const alwaysShowDetails = useSelector(getAlwaysShowAuthDetails);
-	const [showDetails, setShowDetails] = useState(alwaysShowDetails);
+	const [showDetails, setShowDetails] = useState(hasParent || alwaysShowDetails);
 	const [authorizing, setAuthorizing] = useState(false);
 	const [isAuthorized, setIsAuthorized] = useState(false);
-	const [encryptionApproved, setEncryptionApproved] = useState(true);
+	const [encryptionApproved, setEncryptionApproved] = useState(!hasParent);
 	const request = useRef({ authorizing: false, finished: false });
 	const activeAuth = useRef<AbortController | null>(null);
 	useEffect(
@@ -53,16 +56,17 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		() => buildApprovedCapabilities(capabilities, encryptionApproved),
 		[capabilities, encryptionApproved],
 	);
+	const emptyParentApproval = hasParent && approvedCapabilities.length === 0;
 
 	useFocusEffect(
 		useCallback(() => {
-			if (!showDetails || isAuthorized || authorizing) return;
+			if (hasParent || !showDetails || isAuthorized || authorizing) return;
 			const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
 				setShowDetails(false);
 				return true;
 			});
 			return () => subscription.remove();
-		}, [showDetails, isAuthorized, authorizing]),
+		}, [hasParent, showDetails, isAuthorized, authorizing]),
 	);
 
 	const handleClose = useCallback(() => {
@@ -96,20 +100,22 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	}, [handleDeny, isAuthorized]);
 
 	const handleAuth = useCallback(async () => {
-		if (request.current.authorizing || request.current.finished) return;
+		if (request.current.authorizing || request.current.finished || emptyParentApproval) return;
 		request.current.authorizing = true;
 		const controller = new AbortController();
 		activeAuth.current = controller;
 		setAuthorizing(true);
 		try {
-			const approval = hasEncryption
-				? approvedCapabilities.map(({ path, permission }) => `${path}:${permission}`).join(',')
-				: undefined;
+			const approval =
+				hasParent || hasEncryption
+					? approvedCapabilities.map(({ path, permission }) => `${path}:${permission}`).join(',')
+					: undefined;
 			const res = await performAuth({
 				pubky,
 				authUrl,
 				dispatch,
 				approvedCapabilities: approval,
+				isParentGrant: hasParent,
 				signal: controller.signal,
 			});
 			if (controller.signal.aborted || request.current.finished) return;
@@ -126,7 +132,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			}
 			request.current.finished = true;
 			setIsAuthorized(true);
-			publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
+			if (!hasParent) publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
 			syncAuthorizedGrantsAfterAuth({
 				pubky,
 				dispatch,
@@ -165,6 +171,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		authUrl,
 		authorizedGrantCount,
 		hasEncryption,
+		hasParent,
+		emptyParentApproval,
 		isDeeplink,
 		xCallback,
 		dispatch,
@@ -174,25 +182,53 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		request,
 	]);
 
+	const requestTitle = hasParent ? 'auth.authorizeParent' : 'auth.authorize';
+	const requestView = showDetails ? 'details' : 'basic';
+	const onDetailsBack = hasParent ? handleDeny : () => setShowDetails(false);
+
 	return (
 		<SheetScreen
 			id="auth"
-			title={t(isAuthorized ? 'auth.authorizedTitle' : 'auth.authorize')}
+			title={t(isAuthorized ? 'auth.authorizedTitle' : requestTitle)}
 			titleTestID="confirm-auth-title"
 			showBottomSafeAreaInset={false}
 			showBackButton={!isAuthorized && !authorizing}
-			onBackPress={showDetails ? () => setShowDetails(false) : undefined}
+			onBackPress={showDetails ? onDetailsBack : undefined}
 			headerRight={
 				!isAuthorized ? <CircularProgressBar duration={CONFIRM_AUTH_TIMEOUT_MS} size={24} drain /> : undefined
 			}
 		>
 			<AuthRequestContent
-				view={isAuthorized ? 'success' : showDetails ? 'details' : 'basic'}
+				view={isAuthorized ? 'success' : requestView}
 				pubky={pubky}
 				name={pubkyName}
 				capabilities={capabilities}
 				encryptionApproved={encryptionApproved}
 				onEncryptionApprovedChange={setEncryptionApproved}
+				keySharingNotice={
+					hasParent && hasEncryption
+						? t('auth.parentEncryption', {
+								holder: authDetails.client_id,
+								scopes: capabilities
+									.filter(cap => cap.permission.includes('e'))
+									.map(cap => cap.path)
+									.join(', '),
+							})
+						: undefined
+				}
+				approvalError={emptyParentApproval ? t('auth.parentEmptySelection') : undefined}
+				detailsHeader={
+					hasParent && (
+						<PermissionCard testID="ParentGrantHolder">
+							<TextXsM>{t('auth.requestedBy')}</TextXsM>
+							<TextSmM colorName="foreground" selectable>
+								{authDetails.client_id}
+							</TextSmM>
+							<TextSmM selectable>{authDetails.client_public_key}</TextSmM>
+							<TextSmM>{t('auth.parentDelegation', { holder: authDetails.client_id })}</TextSmM>
+						</PermissionCard>
+					)
+				}
 				relay={authDetails.relay}
 				authorizing={authorizing}
 				onShowDetails={() => setShowDetails(true)}

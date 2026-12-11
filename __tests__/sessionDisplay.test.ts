@@ -2,6 +2,7 @@ import {
 	formatGrantTimestamp,
 	getGrantCapabilities,
 	getGrantExpiryLabel,
+	getGrantListSubtitle,
 	getGrantSubtitle,
 	getPermissionLabel,
 	parseGrantPermission,
@@ -53,6 +54,10 @@ describe('sessionDisplay', () => {
 
 		expect(getGrantCapabilities(grant)).toEqual(['/pub/example/:rw', '/pub/files/:r']);
 		expect(getGrantSubtitle(t, grant)).toBe('2 permissions');
+		expect(getGrantListSubtitle(t, grant)).toBe('2 permissions');
+		expect(getGrantListSubtitle(t, { ...grant, kind: 'parent' })).toBe('grants.appSuite');
+		expect(getGrantListSubtitle(t, { ...grant, kind: 'child' })).toBe(grant.capabilities);
+		expect(getGrantListSubtitle(t, { ...grant, kind: 'child', capabilities: '' })).toBe('No permissions');
 		expect(formatGrantTimestamp(grant.issued_at)).not.toBe('');
 	});
 

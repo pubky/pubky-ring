@@ -1,6 +1,12 @@
 import { GrantInfo } from '../types/pubky';
 import type { TFunction } from 'i18next';
 
+/** Keep controls visible in display text and distinguish their escapes from literal backslashes. */
+export const escapeGrantText = (value: string): string =>
+	value.replace(/[\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, character =>
+		character === '\\' ? '\\\\' : `\\u{${character.codePointAt(0)!.toString(16).toUpperCase()}}`,
+	);
+
 export const formatSessionTimestamp = (timestamp: number): string => {
 	const date = new Date(timestamp);
 
@@ -75,7 +81,7 @@ export const getGrantSubtitle = (t: TFunction, grant: GrantInfo): string => {
 
 export const getGrantListSubtitle = (t: TFunction, grant: GrantInfo): string => {
 	if (grant.kind === 'parent') return t('grants.appSuite');
-	if (grant.kind === 'child' && grant.capabilities) return grant.capabilities;
+	if (grant.kind === 'child' && grant.capabilities) return escapeGrantText(grant.capabilities);
 	return getGrantSubtitle(t, grant);
 };
 

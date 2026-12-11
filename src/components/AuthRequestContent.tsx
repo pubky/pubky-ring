@@ -11,6 +11,7 @@ import Animated, {
 import { useTheme } from 'styled-components/native';
 import type { Theme } from '../theme';
 import { TextSmM, TextXsM } from '../theme/typography';
+import { escapeGrantText } from '../utils/sessionDisplay.ts';
 import { CheckCircle, Eye, Folder, Globe, List, Lock, Pencil, UserCheck } from '../icons/index.ts';
 import {
 	buildApprovedCapabilities,
@@ -40,6 +41,7 @@ const Permission = memo(
 		const read = capability.permission.includes('r');
 		const write = capability.permission.includes('w');
 		const encrypt = capability.permission.includes('e') && encryptionApproved;
+		const displayPath = escapeGrantText(capability.path);
 		const label = [read && t('common.read'), write && t('common.write'), encrypt && t('auth.encryptedData')]
 			.filter(Boolean)
 			.join(', ');
@@ -47,11 +49,11 @@ const Permission = memo(
 			<View
 				style={styles.permissionRow}
 				accessible
-				accessibilityLabel={`${capability.path}: ${label || t('activeSession.noPermissions')}`}
+				accessibilityLabel={`${displayPath}: ${label || t('activeSession.noPermissions')}`}
 			>
 				<Folder size={16} />
 				<TextSmM style={styles.path} colorName="foreground">
-					{capability.path}
+					{displayPath}
 				</TextSmM>
 				<View style={styles.permissions}>
 					<Eye size={16} colorName={read ? 'foreground' : 'border'} />
@@ -71,7 +73,7 @@ interface AuthRequestContentProps {
 	capabilities: AuthCapability[];
 	encryptionApproved: boolean;
 	onEncryptionApprovedChange: (approved: boolean) => void;
-	keySharingNotice?: string;
+	showParentKeySharingNotice?: boolean;
 	approvalError?: string;
 	relay?: string;
 	authorizing: boolean;
@@ -95,7 +97,7 @@ const AuthRequestContent = ({
 	capabilities,
 	encryptionApproved,
 	onEncryptionApprovedChange,
-	keySharingNotice,
+	showParentKeySharingNotice,
 	approvalError,
 	relay,
 	authorizing,
@@ -117,7 +119,7 @@ const AuthRequestContent = ({
 	);
 	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
 	let detailsWarning = approvalError;
-	if (detailsWarning === undefined && !keySharingNotice) {
+	if (detailsWarning === undefined && !showParentKeySharingNotice) {
 		const trustWarning = hasEncryption ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
 		detailsWarning = t(identityOnly ? 'auth.identityVerificationWarning' : trustWarning);
 	}
@@ -230,7 +232,18 @@ const AuthRequestContent = ({
 								{hasEncryption && (
 									<PermissionCard>
 										<TextXsM style={styles.sectionTitle}>{t('auth.encryptedData')}</TextXsM>
-										{keySharingNotice && <TextSmM style={styles.sectionTitle}>{keySharingNotice}</TextSmM>}
+										{showParentKeySharingNotice && (
+											<View style={styles.sectionTitle} testID={`${testIDPrefix}KeySharingNotice`}>
+												<TextSmM style={styles.sectionTitle}>{t('auth.parentEncryption')}</TextSmM>
+												{capabilities
+													.filter(cap => cap.permission.includes('e'))
+													.map(({ path }, index) => (
+														<TextSmM key={`${path}:${index}`} colorName="foreground" selectable>
+															{escapeGrantText(path)}
+														</TextSmM>
+													))}
+											</View>
+										)}
 										<View style={styles.permissionRow}>
 											<Lock size={16} />
 											<TextSmM style={styles.path} colorName="foreground">
@@ -268,7 +281,7 @@ const AuthRequestContent = ({
 										<View style={styles.permissionRow}>
 											<Globe size={16} />
 											<TextSmM colorName="foreground" style={styles.path} selectable>
-												{relay}
+												{escapeGrantText(relay)}
 											</TextSmM>
 										</View>
 									</PermissionCard>

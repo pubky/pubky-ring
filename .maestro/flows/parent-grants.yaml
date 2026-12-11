@@ -136,7 +136,8 @@ tags:
       - assertVisible: /pub/app/
       - tapOn:
           id: RevokeAuthorizedGrantButton
-      - assertVisible: 'Revoking this grant ends access for chat.example.*'
+      - assertVisible: 'Revoking this grant ends the app’s access through this suite.*'
+      - assertVisible: 'chat\.example'
       - tapOn:
           id: RevokeGrantConfirmButton
       - extendedWaitUntil:

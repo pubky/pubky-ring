@@ -18,6 +18,7 @@ import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
 import AuthRequestContent, { AUTH_SUCCESS_FADE_DURATION } from '../components/AuthRequestContent.tsx';
 import PermissionCard from '../components/PermissionCard.tsx';
+import GrantClientId from '../components/GrantClientId';
 import { TextSmM, TextXsM } from '../theme/typography';
 import type { AuthStackParamList } from '../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants.ts';
@@ -205,28 +206,21 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				capabilities={capabilities}
 				encryptionApproved={encryptionApproved}
 				onEncryptionApprovedChange={setEncryptionApproved}
-				keySharingNotice={
-					hasParent && hasEncryption
-						? t('auth.parentEncryption', {
-								holder: authDetails.client_id,
-								scopes: capabilities
-									.filter(cap => cap.permission.includes('e'))
-									.map(cap => cap.path)
-									.join(', '),
-							})
-						: undefined
-				}
+				showParentKeySharingNotice={hasParent && hasEncryption}
 				approvalError={emptyParentApproval ? t('auth.parentEmptySelection') : undefined}
 				detailsHeader={
 					hasParent && (
-						<PermissionCard testID="ParentGrantHolder">
-							<TextXsM>{t('auth.requestedBy')}</TextXsM>
-							<TextSmM colorName="foreground" selectable>
-								{authDetails.client_id}
-							</TextSmM>
-							<TextSmM selectable>{authDetails.client_public_key}</TextSmM>
-							<TextSmM>{t('auth.parentDelegation', { holder: authDetails.client_id })}</TextSmM>
-						</PermissionCard>
+						<>
+							<PermissionCard testID="ParentGrantHolder">
+								<TextXsM>{t('auth.holderId')}</TextXsM>
+								<GrantClientId value={authDetails.client_id} />
+								<TextXsM>{t('auth.holderPublicKey')}</TextXsM>
+								<TextSmM colorName="foreground" selectable>
+									{authDetails.client_public_key}
+								</TextSmM>
+							</PermissionCard>
+							<TextSmM>{t('auth.parentDelegation')}</TextSmM>
+						</>
 					)
 				}
 				relay={authDetails.relay}

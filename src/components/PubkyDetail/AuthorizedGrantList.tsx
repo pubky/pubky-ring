@@ -3,11 +3,12 @@ import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import Button from '../Button';
+import GrantClientId from '../GrantClientId';
 import { ChevronRight, Key } from '../../icons';
 import { useTypedNavigation } from '../../navigation/hooks';
 import { PubkyData } from '../../navigation/types';
 import { ActivityIndicator, ThemedView } from '../../theme/components';
-import { Text2Xl, TextBaseB, TextSmM, TextXsSb } from '../../theme/typography';
+import { Text2Xl, TextSmM, TextXsSb } from '../../theme/typography';
 import { GrantInfo } from '../../types/pubky';
 import { getGrantListSubtitle } from '../../utils/sessionDisplay';
 import { groupGrantsByParent } from '../../utils/grantOrder';
@@ -45,7 +46,7 @@ const AuthorizedGrantRow = memo(({ grant, pubky, sessionId }: AuthorizedGrantRow
 				<Key />
 			</ThemedView>
 			<View style={styles.grantText}>
-				<TextBaseB numberOfLines={1}>{grant.client_id}</TextBaseB>
+				<GrantClientId value={grant.client_id} compact />
 				<TextSmM numberOfLines={2}>{getGrantListSubtitle(t, grant)}</TextSmM>
 			</View>
 			<ChevronRight colorName="foreground" />

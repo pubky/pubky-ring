@@ -5,12 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { showToast } from '../utils/toast';
 import Button from '../components/Button.tsx';
 import Card from '../components/Card.tsx';
+import GrantClientId from '../components/GrantClientId';
 import Sheet from '../components/Sheet.tsx';
 import { Key } from '../icons/index.ts';
 import type { RootStackParamList } from '../navigation/types.ts';
 import { useTypedNavigation } from '../navigation/hooks.ts';
 import { ThemedView } from '../theme/components.ts';
-import { TextBaseB, TextBaseM, TextSmM } from '../theme/typography.ts';
+import { TextBaseM, TextSmM } from '../theme/typography.ts';
 import { revokeAuthorizedGrant } from '../utils/pubky.ts';
 import { getGrantSubtitle } from '../utils/sessionDisplay.ts';
 import { hideSheet } from './sheetNavigation.tsx';
@@ -80,23 +81,27 @@ const RevokeGrantSheet = ({
 	return (
 		<Sheet id="revoke-grant" title={t('grants.revoke')} gradientType="brand" showBackButton={false}>
 			<ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-				<TextBaseM>{t(message, { app: grant.client_id })}</TextBaseM>
+				<TextBaseM>{t(message)}</TextBaseM>
 
 				<Card style={styles.appCard}>
 					<ThemedView style={styles.iconBox} colorName="muted">
 						<Key />
 					</ThemedView>
 					<View style={styles.appText}>
-						<TextBaseB numberOfLines={1}>{grant.client_id}</TextBaseB>
+						<TextSmM>{t(grant.kind === 'parent' ? 'auth.holderId' : 'grants.appId')}</TextSmM>
+						<GrantClientId value={grant.client_id} />
 						<TextSmM numberOfLines={1}>{getGrantSubtitle(t, grant)}</TextSmM>
 					</View>
 				</Card>
 
-				{children.map(child => (
-					<TextSmM key={child.grant_id} colorName="foreground">
-						{child.client_id}
-					</TextSmM>
-				))}
+				{children.length > 0 && (
+					<Card style={styles.childrenCard}>
+						<TextSmM>{t('grants.affectedApps')}</TextSmM>
+						{children.map(child => (
+							<GrantClientId key={child.grant_id} value={child.client_id} />
+						))}
+					</Card>
+				)}
 				<TextSmM>{t('grants.keysAfterRevoke')}</TextSmM>
 				{grant.kind !== 'parent' && (
 					<View style={styles.imageContainer}>
@@ -135,6 +140,7 @@ const styles = StyleSheet.create({
 	scroll: { flex: 1 },
 	scrollContent: { flexGrow: 1, gap: 12, paddingBottom: 16 },
 	failure: { marginVertical: 8 },
+	childrenCard: { gap: 8 },
 	appCard: {
 		minHeight: 96,
 		flexDirection: 'row',

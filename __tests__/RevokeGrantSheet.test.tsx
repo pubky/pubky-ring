@@ -29,7 +29,7 @@ const child: GrantInfo = {
 	client_id: 'chat',
 	parent_id: parent.grant_id,
 };
-const sibling = { ...child, grant_id: 'sibling', client_id: 'photos' };
+const sibling = { ...child, grant_id: 'sibling', client_id: 'photos\u2029app' };
 const direct: GrantInfo = { ...parent, kind: 'direct', grant_id: 'direct', client_id: 'independent' };
 const mockGrants = [parent, child, sibling, direct];
 
@@ -47,7 +47,12 @@ jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/utils/authorizedGrants.ts', () => ({ refreshAuthorizedGrants: jest.fn() }));
 jest.mock('../src/utils/pubky.ts', () => ({ revokeAuthorizedGrant: jest.fn() }));
 jest.mock('../src/i18n', () => ({ t: (key: string) => key }));
-jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('react-i18next', () => ({
+	useTranslation: () => ({
+		t: (key: string, options?: Record<string, unknown>) =>
+			options ? key + ' ' + JSON.stringify(options) : key,
+	}),
+}));
 jest.mock('../src/components/Sheet.tsx', () => require('react-native').View);
 jest.mock('../src/components/Card.tsx', () => require('react-native').View);
 jest.mock('../src/theme/components.ts', () => ({ ThemedView: require('react-native').View }));
@@ -79,7 +84,7 @@ it.each([parent, child, direct])('keeps a failed $kind revocation open for retry
 	expect(screen.getByText('grants.keysAfterRevoke')).toBeVisible();
 	if (grant === parent) {
 		expect(screen.getByText('chat')).toBeVisible();
-		expect(screen.getByText('photos')).toBeVisible();
+		expect(screen.getByText('photos\\u{2029}app')).toBeVisible();
 		expect(screen.queryByText('independent')).toBeNull();
 	}
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
@@ -101,6 +106,23 @@ it.each([parent, child, direct])('keeps a failed $kind revocation open for retry
 		forceReload: true,
 	});
 	expect(mockPop).toHaveBeenCalledWith(2);
+});
+
+it.each([parent, child])('keeps a stored $kind ID out of the revocation instructions', grant => {
+	render(
+		<RevokeGrantSheet
+			route={
+				{
+					params: { pubky: 'user', sessionId: 'session', grant: { ...grant, client_id: 'suite\u202e.id' } },
+				} as never
+			}
+			navigation={{} as never}
+		/>,
+	);
+	expect(
+		screen.getByText(grant.kind === 'parent' ? 'grants.revokeParent' : 'grants.revokeChild'),
+	).toBeVisible();
+	expect(screen.getByText('suite\\u{202E}.id')).toBeVisible();
 });
 
 it.each([

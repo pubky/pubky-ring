@@ -1,4 +1,5 @@
 import {
+	escapeGrantText,
 	formatGrantTimestamp,
 	getGrantCapabilities,
 	getGrantExpiryLabel,
@@ -21,6 +22,17 @@ const t = ((key: string, options?: { count?: number; date?: string }) => {
 }) as TFunction;
 
 describe('sessionDisplay', () => {
+	it('escapes grant formatting controls and literal backslashes while preserving printable Unicode', () => {
+		expect(escapeGrantText('Árbol/مثال.例')).toBe('Árbol/مثال.例');
+		expect(escapeGrantText('a\r\n\t\u0085\u2028\u2029b')).toBe(
+			'a\\u{D}\\u{A}\\u{9}\\u{85}\\u{2028}\\u{2029}b',
+		);
+		expect(escapeGrantText('\u061c\u200f\u202e\u2066\u2069')).toBe(
+			'\\u{61C}\\u{200F}\\u{202E}\\u{2066}\\u{2069}',
+		);
+		expect(escapeGrantText('\\u{202E}')).toBe('\\\\u{202E}');
+	});
+
 	it('keeps file and directory scopes distinct', () => {
 		expect(getPermissionLabel('/pub/example')).toBe('/pub/example');
 		expect(getPermissionLabel('/pub/example:r')).toBe('/pub/example');

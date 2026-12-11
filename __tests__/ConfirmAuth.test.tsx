@@ -156,7 +156,7 @@ jest.mock('../src/components/CircularProgressBar.tsx', () => ({
 }));
 jest.mock('../src/theme/typography', () => {
 	const { Text } = require('react-native');
-	return { TextSmM: Text, TextXsM: Text, TextLgSb: Text };
+	return { TextBaseB: Text, TextSmM: Text, TextXsM: Text, TextLgSb: Text };
 });
 jest.mock('../src/icons/index.ts', () => ({
 	ArrowLeft: () => null,
@@ -302,8 +302,10 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(holder.getByText(holderRequest.client_id)).toBeVisible();
 			expect(holder.getByText(holderRequest.client_public_key)).toBeVisible();
 			expect(screen.getByRole('switch', { checked: false })).toBeVisible();
-			expect(screen.getByText('/priv/')).toBeVisible();
-			expect(screen.getByText(/auth\.parentEncryption.*"scopes":"\/priv\/"/)).toBeVisible();
+			const keySharing = within(screen.getByTestId('ConfirmAuthKeySharingNotice'));
+			expect(keySharing.getByText('auth.parentEncryption')).toBeVisible();
+			expect(keySharing.getByText('/priv/')).toBeVisible();
+			expect(keySharing.queryByText('/pub/')).toBeNull();
 			if (shareKeys) fireEvent.press(screen.getByRole('switch'));
 			await approve();
 			expect(authWithCapabilities).toHaveBeenCalledWith(
@@ -318,6 +320,33 @@ describe('ConfirmAuth v14 integration', () => {
 			);
 		},
 	);
+
+	it('separates the displayed holder and paths from instructions and signs the original request', async () => {
+		const prefix = 'a'.repeat(230);
+		const path = '/priv/a\u2066b/';
+		mountRequest(parentUrl, {
+			...holderRequest,
+			client_id: `${prefix}\nid\u202e.example`,
+			capabilities: [{ path, permission: 're' }],
+		});
+
+		const holder = within(screen.getByTestId('ParentGrantHolder'));
+		expect(holder.getByText('auth.holderId')).toBeVisible();
+		const id = holder.getByText(`${prefix}\\u{A}id\\u{202E}.example`);
+		expect(id).toBeVisible();
+		expect(id).toHaveProp('numberOfLines', 1);
+		expect(id).toHaveProp('selectable', true);
+		expect(holder.queryByText('auth.parentDelegation')).toBeNull();
+		expect(screen.getByText('auth.parentDelegation')).toBeVisible();
+		const keySharing = within(screen.getByTestId('ConfirmAuthKeySharingNotice'));
+		expect(keySharing.getByText('auth.parentEncryption')).toBeVisible();
+		expect(keySharing.getByText('/priv/a\\u{2066}b/')).toBeVisible();
+		expect(screen.getByLabelText('/priv/a\\u{2066}b/: common.read')).toBeVisible();
+
+		fireEvent.press(screen.getByRole('switch'));
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', `${path}:re`);
+	});
 
 	it.each([true, false])(
 		'preserves the public homeserver when approving a parent with a stale cache (signedUp=%s)',

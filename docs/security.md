@@ -14,6 +14,17 @@ This is an application authorization/export gate. It does not migrate Keychain o
 
 A native authorization already submitted to the SDK cannot currently be recalled. Cancellation suppresses subsequent steps and UI/callback success, but does not undo a grant already issued by the server.
 
+## Key storage and recovery impact
+
+Pubky Ring stores each identity's signing secret separately from its recovery phrase (mnemonic):
+
+- **iOS Keychain isolation:** Signing secrets (`pubky-secret:<pubky>`) and passkey ceremony keys are stored in a dedicated keychain access group (`<AppIdentifierPrefix>app.pubkyring.passkey`) shared with the AutoFill credential provider extension. Recovery phrases (`pubky-mnemonic:<pubky>`) and session secrets remain in Ring's private access group (`<AppIdentifierPrefix>app.pubkyring`), which is omitted from the extension's entitlements. The extension can never read recovery phrases or session secrets.
+- **iOS device-only protection:** Ring keychain items use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and are never synchronised via iCloud Keychain. Keys are inaccessible while the device is locked and are excluded from iCloud and Finder/iTunes backups.
+- **Android Keystore and backup exclusion:** Ring stores secrets with Android Keystore AES-GCM (`KeystoreAESGCM_NoAuth`, `SECURE_SOFTWARE` minimum), prefers StrongBox with TEE fallback for native Keystore keys, and disables both cloud backup and device-to-device transfer (`android:allowBackup="false"`, `backup_rules.xml`, and `data_extraction_rules.xml`). Signing flows read only `pubky-secret:<pubky>` and never load the recovery phrase.
+- **Migration:** Existing combined keychain entries are migrated automatically when Ring starts while the device is unlocked. Ring writes the split items, verifies read-back of every written value, and deletes the legacy entry only after verification succeeds. If the device is locked or a write fails, the legacy entry is left untouched and migration retries when the app returns to the foreground.
+
+**Recovery impact:** Because keys are strictly device-only and excluded from OS backups and transfers, **restoring a phone from an iCloud backup, Finder/iTunes backup, iCloud Keychain, Android cloud backup, or device-to-device migration will not restore your pubky keys**. Always keep a separate copy of your recovery phrase or encrypted backup file. On iOS, after upgrading from an earlier Ring build, open the Ring app once while the phone is unlocked so legacy keys are migrated before signing in with the passkey extension.
+
 ## Verifying Android releases
 
 Download APKs from the [official releases page](https://github.com/pubky/pubky-ring/releases). A release may include a universal APK and/or APKs for particular CPU architectures. Check its asset list and release notes rather than assuming a particular filename or verification file exists.

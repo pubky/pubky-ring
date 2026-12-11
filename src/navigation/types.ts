@@ -5,6 +5,7 @@ import type {
 	BackupSheetParams,
 	DeletePubkySheetParams,
 	EditPubkySheetParams,
+	EnablePasskeySheetParams,
 	LegacySunsetSheetParams,
 	MigrateSheetParams,
 	RevokeGrantSheetParams,
@@ -34,6 +35,7 @@ export type RootStackParamList = {
 	};
 	BackupSheet: BackupSheetParams;
 	AuthSheet: AuthSheetParams;
+	EnablePasskeySheet: EnablePasskeySheetParams;
 	DeletePubkySheet: DeletePubkySheetParams;
 	EditPubkySheet: EditPubkySheetParams;
 	AddPubkySheet: AddPubkySheetParams;

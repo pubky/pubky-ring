@@ -527,5 +527,65 @@
 		"signOutAction": "Sign out",
 		"signedOut": "Signed out",
 		"cleanupPending": "Some earlier Ring access could not be revoked."
+	},
+	"passkey": {
+		"consentTitle": "Sign in with Pubky Ring",
+		"requestingSite": "REQUESTING SITE",
+		"verifiedOrigin": "Verified origin",
+		"verifiedByBrowser": "Your browser verified this request’s origin.",
+		"rememberSite": "Remember this site",
+		"rememberSiteHint": "Show this pubky in the passkey sheet next time",
+		"errorTitle": "Sign-in request refused",
+		"errors": {
+			"generic": "Pubky Ring could not complete this sign-in.",
+			"malformed": "The sign-in request is malformed.",
+			"expired": "The sign-in request has expired. Try again from the website.",
+			"lifetime": "The sign-in request is valid for too long.",
+			"replayed": "This sign-in request has already been used.",
+			"unsupported_link": "This sign-in request type is not supported for passkey sign-in.",
+			"insecure_relay": "The sign-in request uses an insecure relay.",
+			"client_id_mismatch": "The app named in the request does not match the website.",
+			"origin_mismatch": "The browser origin does not match the website.",
+			"unknown_pubky": "This pubky is not available in Pubky Ring.",
+			"expected_signer_mismatch": "This sign-in request is for a different pubky.",
+			"invalid_link": "Pubky Ring could not read the sign-in request.",
+			"not_pubky_request": "This request is not a Pubky sign-in.",
+			"no_pubkys": "Open Pubky Ring and add a pubky first.",
+			"request_not_found": "Pubky Ring could not find the sign-in request. Go back to the website and try again.",
+			"ios_too_old": "This version of iOS did not pass the sign-in request to Pubky Ring. iOS 18 or later is needed.",
+			"secret_unavailable": "Pubky Ring could not read this pubky's key. Open Pubky Ring and try again."
+		},
+		"register": {
+			"title": "Add site to Pubky Ring",
+			"message": "Allow this site to show your Pubky Ring identity in the passkey sheet?",
+			"swipeToConfirm": "Swipe to add site"
+		},
+		"mailbox": {
+			"defaultRelayNotice": "Using Ring's default relay ({{host}}).",
+			"authRequired": "Site relay config (/.well-known/pubky-auth.json) is password-protected or forbidden.",
+			"httpError": "Site relay config returned HTTP {{status}}.",
+			"timeout": "Timed out fetching site relay config.",
+			"networkError": "Could not reach site relay config.",
+			"responseTooLarge": "Site relay config is too large.",
+			"invalidJson": "Site relay config is not valid JSON.",
+			"missingRelay": "Site relay config is missing mailboxRelay.",
+			"disallowedRelay": "Site relay config names an unsupported relay."
+		},
+		"prompt": {
+			"title": "Passkey sign-in",
+			"headline": "Enable\nPasskey\nSign-in.",
+			"description": "Sign in to Pubky websites and services directly from your browser by using Pubky Ring as your passkey provider.",
+			"enable": "Enable"
+		},
+		"settings": {
+			"title": "PASSKEY SIGN-IN",
+			"description": "Sign in to Pubky websites and services directly from your browser by using Pubky Ring as your passkey provider.",
+			"enabled": "Pubky Ring is turned on as a passkey provider.",
+			"androidHint": "Choose Pubky Ring under Passwords, passkeys & accounts.",
+			"iosHint": "Turn on Pubky Ring under AutoFill & Passwords.",
+			"iosPrfMissing": "Passkey sign-in on websites works best on iOS 18 or later.",
+			"enable": "Enable passkey sign-in",
+			"open": "Open passkey settings"
+		}
 	}
 }

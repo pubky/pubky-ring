@@ -51,9 +51,11 @@ jest.mock('../src/utils/store-helpers', () => ({
 }));
 jest.mock('../src/utils/sharedPubky', () => ({ publishOwnedPubky: jest.fn() }));
 jest.mock('../src/utils/keychain', () => ({
-	getKeychainValue: jest.fn(async () => {
+	getKeychainWipeEpoch: jest.fn(() => 0),
+	isKeychainWipeActiveOrCompleted: jest.fn(() => false),
+	getPubkySigningSecret: jest.fn(async () => {
 		const { ok: resultOk } = require('@synonymdev/result');
-		return resultOk(JSON.stringify({ secretKey: 'identity-secret', mnemonic: '' }));
+		return resultOk('identity-secret');
 	}),
 	setSessionSecret: jest.fn(),
 	getSessionSecret: jest.fn(),
@@ -61,9 +63,13 @@ jest.mock('../src/utils/keychain', () => ({
 		const { ok: resultOk } = require('@synonymdev/result');
 		return resultOk(true);
 	}),
-	setKeychainValue: jest.fn(async () => {
+	savePubkySecrets: jest.fn(async () => {
 		const { ok: resultOk } = require('@synonymdev/result');
-		return resultOk('stored');
+		return resultOk(undefined);
+	}),
+	resetPubkyKeychainData: jest.fn(async () => {
+		const { ok: resultOk } = require('@synonymdev/result');
+		return resultOk(true);
 	}),
 	resetPubkySessionSecrets: jest.fn(),
 }));

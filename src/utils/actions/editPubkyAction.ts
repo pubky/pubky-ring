@@ -69,7 +69,7 @@ export const submitEditPubky = async ({
 		return { success: true };
 	}
 	if (!normalizeHomeserver(selectedHomeserver)) return { success: false, type: 'signup' };
-	const secretKeyRes = await getPubkySecretKey(pubky);
+	const secretKeyRes = await getPubkySecretKey(pubky, { includeMnemonic: false });
 	if (secretKeyRes.isErr()) return { success: false, type: 'secretKey', message: secretKeyRes.error.message };
 	const secretKey = secretKeyRes.value.secretKey;
 	const previousHomeserver = normalizeHomeserver(linkedHomeserver);

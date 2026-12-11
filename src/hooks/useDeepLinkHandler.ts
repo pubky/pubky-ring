@@ -19,6 +19,8 @@ import {
 	handleNoPubkysAvailable,
 	handleExpectedSignerUnavailable,
 } from '../utils/inputHandlerUtils';
+import { showSheet } from '../sheets/sheetNavigation.tsx';
+import { markPasskeyEnablePromptSeen, shouldShowEnablePasskeyPrompt } from '../passkey/enablePrompt.ts';
 
 /**
  * Hook for handling deeplinks using the unified input system
@@ -32,6 +34,25 @@ export const useDeepLinkHandler = (): void => {
 
 	useEffect(() => {
 		if (!deepLink) return;
+		let cancelled = false;
+
+		const maybePromptPasskeyEnable = async (
+			parsedInput: ParsedInput,
+			resolvedPubky: string | undefined,
+		): Promise<boolean> => {
+			if (parsedInput.data.action !== InputAction.Auth) return false;
+			const shouldPrompt = await shouldShowEnablePasskeyPrompt({
+				authUrl: parsedInput.data.rawUrl,
+				isDeeplink: parsedInput.source === 'deeplink',
+			});
+			if (cancelled || !shouldPrompt) return false;
+			markPasskeyEnablePromptSeen();
+			dispatch(setDeepLink(''));
+			showSheet('enable-passkey', {
+				pendingAuth: { parsedInput, pubky: resolvedPubky },
+			});
+			return true;
+		};
 
 		const processDeepLink = async (): Promise<void> => {
 			// Parse the stored deeplink (App.tsx stores ParsedInput as JSON)
@@ -58,6 +79,8 @@ export const useDeepLinkHandler = (): void => {
 					// The request names its pubky: use it without asking, or explain why not.
 					const pubky = findStoredPubky(authorizablePubkys, expectedSigner);
 					if (pubky) {
+						if (await maybePromptPasskeyEnable(parsedInput, pubky)) return;
+						if (cancelled) return;
 						await routeInputWithContext(parsedInput, pubky, 'deeplink', dispatch);
 						return;
 					}
@@ -78,13 +101,17 @@ export const useDeepLinkHandler = (): void => {
 					return;
 				}
 
-				if (authorizablePubkyKeys.length > 1) {
+				const resolvedPubky = authorizablePubkyKeys.length === 1 ? authorizablePubkyKeys[0] : undefined;
+				if (await maybePromptPasskeyEnable(parsedInput, resolvedPubky)) return;
+				if (cancelled) return;
+
+				if (!resolvedPubky) {
 					showAuthPubkySelection(parsedInput, 'deeplink');
 					return;
 				}
 
 				// Single pubky - use it directly
-				await routeInputWithContext(parsedInput, authorizablePubkyKeys[0], 'deeplink', dispatch);
+				await routeInputWithContext(parsedInput, resolvedPubky, 'deeplink', dispatch);
 				return;
 			}
 
@@ -93,6 +120,9 @@ export const useDeepLinkHandler = (): void => {
 		};
 
 		processDeepLink();
+		return () => {
+			cancelled = true;
+		};
 		// Note: allPubkys is intentionally excluded to prevent re-triggering when new pubkys are created
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [deepLink, dispatch, authorizablePubkys]);

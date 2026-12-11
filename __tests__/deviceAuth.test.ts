@@ -32,13 +32,13 @@ afterEach(() => {
 
 it('leaves upgraded/default-off installations usable without a native prompt', async () => {
 	mockRequired = false;
-	await requireDeviceAuthentication('authorize');
+	await expect(requireDeviceAuthentication('authorize')).resolves.toBe(false);
 	expect(NativeModules.DeviceAuthentication.authenticate).not.toHaveBeenCalled();
 });
 
 it('requires a fresh challenge for each operation, including immediately consecutive ones', async () => {
-	await requireDeviceAuthentication('first identity');
-	await requireDeviceAuthentication('second identity');
+	await expect(requireDeviceAuthentication('first identity')).resolves.toBe(true);
+	await expect(requireDeviceAuthentication('second identity')).resolves.toBe(true);
 	const calls = NativeModules.DeviceAuthentication.authenticate.mock.calls;
 	expect(calls).toHaveLength(2);
 	expect(calls[0][0]).not.toBe(calls[1][0]);

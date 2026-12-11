@@ -28,14 +28,18 @@ import {
 } from '@synonymdev/react-native-pubky';
 import * as ReactNativePubky from '@synonymdev/react-native-pubky';
 import {
-	setKeychainValue,
-	resetKeychainValue,
-	getKeychainValue,
+	getKeychainWipeEpoch,
+	isKeychainWipeActiveOrCompleted,
+	savePubkySecrets,
+	resetPubkyKeychainData,
+	getPubkySigningSecret,
+	getPubkyKeychainData,
 	setSessionSecret,
 	getSessionSecret,
 	resetSessionSecret,
 	resetPubkySessionSecrets,
 } from './keychain';
+import { prunePasskeyIdentity } from '../passkey/native';
 import { Dispatch } from 'redux';
 import {
 	addProcessing,
@@ -214,12 +218,12 @@ export const republishHomeserver = async ({
 	}
 	console.log(`[republish] Starting for ${pubky} via ${homeserver}`);
 	if (!secretKey) {
-		const secretKeyRes = await getPubkySecretKey(pubky);
+		const secretKeyRes = await getPubkySigningKey(pubky);
 		if (secretKeyRes.isErr()) {
 			console.error(`[republish] Failed to load secret key for ${pubky}:`, secretKeyRes.error.message);
 			return err(secretKeyRes.error.message);
 		}
-		secretKey = secretKeyRes.value.secretKey;
+		secretKey = secretKeyRes.value;
 	}
 	const res = await _republishHomeserver(secretKey, homeserver);
 	if (res.isErr()) {
@@ -576,29 +580,49 @@ export const savePubky = async ({
 		// A stored default name keeps the label stable when pubkys are reordered or deleted.
 		const name = nextDefaultPubkyName(getAllPubkysFromStore());
 		dispatch(addPubky({ pubky, backupPreference, isBackedUp, signupToken, name }));
-		const keychainData: IKeychainData = {
+		const startEpoch = typeof getKeychainWipeEpoch === 'function' ? getKeychainWipeEpoch() : 0;
+		// Don't await this, we don't want to block the UI for devices with slower Keychains.
+		savePubkySecrets({
+			pubky,
 			secretKey,
 			mnemonic,
-		};
-		// Don't await this, we don't want to block the UI for devices with slower Keychains.
-		setKeychainValue({
-			key: pubky,
-			value: JSON.stringify(keychainData),
-		}).then(response => {
-			if (response.isErr()) {
-				console.error('Failed to save keychain value');
+		})
+			.then(response => {
+				if (
+					typeof isKeychainWipeActiveOrCompleted === 'function' &&
+					isKeychainWipeActiveOrCompleted(startEpoch)
+				) {
+					return;
+				}
+				if (response.isErr()) {
+					console.error('Failed to save keychain value');
+					showToast({
+						type: 'error',
+						title: i18n.t('pubkyErrors.failedToSaveToKeychain'),
+						description: response.error.message,
+					});
+					deletePubky(pubky, dispatch).then();
+					return;
+				}
+				// Ring holds the secret now, so any earlier reference to an owning app is stale.
+				dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
+				publishOwnedPubky(pubky, secretKey);
+			})
+			.catch(error => {
+				if (
+					typeof isKeychainWipeActiveOrCompleted === 'function' &&
+					isKeychainWipeActiveOrCompleted(startEpoch)
+				) {
+					return;
+				}
+				console.error('Failed to save keychain value', error);
 				showToast({
 					type: 'error',
 					title: i18n.t('pubkyErrors.failedToSaveToKeychain'),
-					description: response.error.message,
+					description: error instanceof Error ? error.message : i18n.t('keychain.failedToSetValue'),
 				});
 				deletePubky(pubky, dispatch).then();
-				return;
-			}
-			// Ring holds the secret now, so any earlier reference to an owning app is stale.
-			dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
-			publishOwnedPubky(pubky, secretKey);
-		});
+			});
 		return ok(pubky);
 	} catch (e) {
 		console.error('Error saving pubky:', e);
@@ -606,22 +630,10 @@ export const savePubky = async ({
 	}
 };
 
-/**
- * Checks if a keychain value is in the new JSON format for mnemonic phrases
- */
-const isNewFormat = (value: string): boolean => {
-	try {
-		const parsed = JSON.parse(value);
-		return 'secretKey' in parsed && 'mnemonic' in parsed;
-	} catch {
-		return false;
-	}
-};
-
-/** The key belongs to another app, so only the reference and the Ring-owned session secrets are ours to clear. */
+/** The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear. */
 const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	dispatch(removePubky(pubky));
-	await resetPubkySessionSecrets({ pubky });
+	await Promise.all([resetPubkySessionSecrets({ pubky }), prunePasskeyIdentity(pubky)]);
 };
 
 export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Result<string>> => {
@@ -638,7 +650,7 @@ export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Re
 		}
 		dispatch(removePubky(pubky));
 		// Don't await this, we don't want to block the UI for devices with slower Keychains.
-		Promise.all([resetKeychainValue({ key: pubky }), resetPubkySessionSecrets({ pubky })])
+		Promise.all([resetPubkyKeychainData(pubky), resetPubkySessionSecrets({ pubky })])
 			.then(([keychainRes, sessionRes]) => {
 				const error = [keychainRes, sessionRes].find(result => result.isErr());
 				if (error?.isErr()) {
@@ -665,14 +677,21 @@ export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Re
  * Runs on every app start and is idempotent.
  */
 export const publishAllOwnedPubkys = async (pubkys: TPubkys): Promise<void> => {
+	const startEpoch = typeof getKeychainWipeEpoch === 'function' ? getKeychainWipeEpoch() : 0;
 	await Promise.all(
 		Object.entries(pubkys).map(async ([pubky, { sourceApp }]) => {
 			if (sourceApp) {
 				return;
 			}
-			const secretKeyRes = await getPubkySecretKey(pubky);
+			const secretKeyRes = await getPubkySigningKey(pubky);
+			if (
+				typeof isKeychainWipeActiveOrCompleted === 'function' &&
+				isKeychainWipeActiveOrCompleted(startEpoch)
+			) {
+				return;
+			}
 			if (secretKeyRes.isOk()) {
-				await publishOwnedPubky(pubky, secretKeyRes.value.secretKey);
+				await publishOwnedPubky(pubky, secretKeyRes.value);
 			}
 		}),
 	);
@@ -704,33 +723,40 @@ export const pruneMissingExternalPubkys = async (pubkys: TPubkys, dispatch: Disp
 };
 
 /**
- * Migrates a single keychain entry from old format to new format
+ * Loads only the signing secret key for a pubky without reading its mnemonic entry.
  */
-const migrateKeychainEntry = async (pubky: string, oldSecretKey: string): Promise<Result<IKeychainData>> => {
+export const getPubkySigningKey = async (pubky: string): Promise<Result<string>> => {
+	const sourceApp = getPubkyDataFromStore(pubky)?.sourceApp;
+	if (sourceApp) {
+		const externalRes = await getExternalSecretKey(pubky, sourceApp);
+		return externalRes.isErr() ? err(externalRes.error.message) : ok(externalRes.value);
+	}
 	try {
-		// Create new format data
-		const keychainData: IKeychainData = {
-			secretKey: oldSecretKey,
-			mnemonic: '', // Empty mnemonic for migrated entries
-		};
-
-		// Save in new format
-		const saveRes = await setKeychainValue({
-			key: pubky,
-			value: JSON.stringify(keychainData),
-		});
-
-		if (saveRes.isErr()) {
-			return err(`Failed to migrate keychain entry for ${pubky}: ${saveRes.error.message}`);
+		const res = await getPubkySigningSecret(pubky);
+		if (res.isErr()) {
+			console.error('Failed to get secret key from keychain');
+			return err(i18n.t('pubkyErrors.failedToGetSecretKeyFromKeychain'));
 		}
-
-		return ok(keychainData);
-	} catch (error) {
-		return err(`Error migrating keychain entry: ${error}`);
+		if (!res.value) {
+			console.error('Secret key not found in keychain');
+			return err(i18n.t('pubkyErrors.secretKeyNotFoundInKeychain'));
+		}
+		return ok(res.value);
+	} catch {
+		return err(i18n.t('pubkyErrors.unableToGetSecretKey'));
 	}
 };
 
-export const getPubkySecretKey = async (pubky: string): Promise<Result<IKeychainData>> => {
+export const getPubkySecretKey = async (
+	pubky: string,
+	options: { includeMnemonic?: boolean } = {},
+): Promise<Result<IKeychainData>> => {
+	if (options.includeMnemonic === false) {
+		const signingKeyRes = await getPubkySigningKey(pubky);
+		return signingKeyRes.isErr()
+			? err(signingKeyRes.error.message)
+			: ok({ secretKey: signingKeyRes.value, mnemonic: '' });
+	}
 	const sourceApp = getPubkyDataFromStore(pubky)?.sourceApp;
 	if (sourceApp) {
 		const externalRes = await getExternalSecretKey(pubky, sourceApp);
@@ -739,21 +765,16 @@ export const getPubkySecretKey = async (pubky: string): Promise<Result<IKeychain
 			: ok({ secretKey: externalRes.value, mnemonic: '' });
 	}
 	try {
-		const res = await getKeychainValue({ key: pubky });
+		const res = await getPubkyKeychainData(pubky);
 		if (res.isErr()) {
 			console.error('Failed to get secret key from keychain');
 			return err(i18n.t('pubkyErrors.failedToGetSecretKeyFromKeychain'));
 		}
-		if (!res?.value) {
+		if (!res.value?.secretKey) {
 			console.error('Secret key not found in keychain');
 			return err(i18n.t('pubkyErrors.secretKeyNotFoundInKeychain'));
 		}
-		const isMigrated = isNewFormat(res.value);
-		if (isMigrated) {
-			return ok(JSON.parse(res.value));
-		}
-
-		return await migrateKeychainEntry(pubky, res.value);
+		return ok(res.value);
 	} catch {
 		return err(i18n.t('pubkyErrors.unableToGetSecretKey'));
 	}
@@ -776,11 +797,11 @@ export const signUpToHomeserver = async ({
 		return err(i18n.t('sharedPubky.homeserverUnsupported'));
 	}
 	if (!secretKey) {
-		const secretKeyRes = await getPubkySecretKey(pubky);
+		const secretKeyRes = await getPubkySigningKey(pubky);
 		if (secretKeyRes.isErr()) {
 			return err(secretKeyRes.error.message);
 		}
-		secretKey = secretKeyRes.value.secretKey;
+		secretKey = secretKeyRes.value;
 	}
 	const signUpRes = await signUp(secretKey, homeserver, signupToken, appApplicationId);
 	if (signUpRes.isErr()) {
@@ -847,11 +868,11 @@ export const signInToHomeserver = async ({
 		}
 	}
 	if (!secretKey) {
-		const secretKeyRes = await getPubkySecretKey(pubky);
+		const secretKeyRes = await getPubkySigningKey(pubky);
 		if (secretKeyRes.isErr()) {
 			return err(getErrorMessage(secretKeyRes.error, i18n.t('errors.failedToGetSecretKey')));
 		}
-		secretKey = secretKeyRes.value.secretKey;
+		secretKey = secretKeyRes.value;
 	}
 	let response: SessionInfo;
 	const signInRes = allowRepublish
@@ -1136,10 +1157,10 @@ const signOutRingFromHomeserverOnce = async ({
 	if (!grantManagementBindings.listGrants || !grantManagementBindings.revokeGrant) {
 		return err(grantManagementUnavailable('revokeGrant'));
 	}
-	const secret = await getPubkySecretKey(pubky);
+	const secret = await getPubkySigningKey(pubky);
 	if (secret.isErr()) return err(secret.error);
 	// Follow the public mapping without republishing it, including moves made in another client.
-	const signedIn = await signInWithResolutionRetries(secret.value.secretKey);
+	const signedIn = await signInWithResolutionRetries(secret.value);
 	if (signedIn.isErr()) return err(signedIn.error);
 	const management = signedIn.value;
 	const mappedHomeserver = normalizeHomeserver(management.homeserver);
@@ -1298,12 +1319,16 @@ export const performAuth = async ({
 	dispatch,
 	approvedCapabilities,
 	signal,
+	onDeviceAuthResult,
+	beforeSign,
 }: {
 	pubky?: string;
 	authUrl: string;
 	dispatch: Dispatch;
 	approvedCapabilities?: string;
 	signal?: AbortSignal;
+	onDeviceAuthResult?: (verified: boolean) => void;
+	beforeSign?: () => Result<void> | void;
 }): Promise<Result<string>> => {
 	const request = new AbortController();
 	const abort = (): void => request.abort();
@@ -1328,10 +1353,11 @@ export const performAuth = async ({
 	try {
 		if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
 		checkActive();
-		await requireDeviceAuthentication(
+		const deviceAuthVerified = await requireDeviceAuthentication(
 			i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }),
 			request.signal,
 		);
+		onDeviceAuthResult?.(deviceAuthVerified === true);
 		checkActive();
 		// The network deadline begins after the user completes the OS challenge.
 		timer = setTimeout(() => {
@@ -1354,7 +1380,7 @@ export const performAuth = async ({
 				return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
 			}
 			checkActive();
-			const secretKeyRes = await getPubkySecretKey(pubky);
+			const secretKeyRes = await getPubkySigningKey(pubky);
 			checkActive();
 			if (secretKeyRes.isErr()) {
 				return err(i18n.t('pubkyErrors.failedToGetSecretKey'));
@@ -1362,23 +1388,32 @@ export const performAuth = async ({
 			const pubkyData = getPubkyDataFromStore(pubky);
 			const { signedUp, homeserver } = pubkyData;
 			let republishedDuringSignup = false;
+			const secretKey = secretKeyRes.value;
 			if (!signedUp) {
 				const signUpRes = await signUpToHomeserver({
 					pubky,
-					secretKey: secretKeyRes.value.secretKey,
+					secretKey,
 					homeserver,
 					dispatch,
 				});
 				republishedDuringSignup = signUpRes.isOk();
 			}
 			checkActive();
-			const secretKey = secretKeyRes.value.secretKey;
+			const preSignError = (): Result<string> | null => {
+				if (!beforeSign) return null;
+				const precheck = beforeSign();
+				return precheck?.isErr() ? err(precheck.error) : null;
+			};
 			const authorize = (): Promise<Result<string>> | Promise<Result<string[]>> => {
 				checkActive();
 				return approvedCapabilities === undefined
 					? auth(authUrl, secretKey)
 					: authWithCapabilities(authUrl, secretKey, approvedCapabilities);
 			};
+			const precheckErr = preSignError();
+			if (precheckErr) {
+				return precheckErr;
+			}
 			const authRes = await authorize();
 			checkActive();
 			if (authRes.isErr()) {
@@ -1391,6 +1426,10 @@ export const performAuth = async ({
 				checkActive();
 				if (signInRes.isErr()) {
 					return err(getErrorMessage(signInRes.error, i18n.t('errors.signInFailed')));
+				}
+				const retryPrecheckErr = preSignError();
+				if (retryPrecheckErr) {
+					return retryPrecheckErr;
 				}
 				const authRetryRes = await authorize();
 				checkActive();

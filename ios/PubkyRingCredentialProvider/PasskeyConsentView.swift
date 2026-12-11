@@ -13,8 +13,6 @@ final class PasskeyConsentModel: ObservableObject {
     case authorising
     /// Relay discovery failed; the sheet briefly displays the error banner before dismissing.
     case failed
-    /// The extension was opened from Settings to finish setting it up.
-    case info
   }
 
   struct Banner: Equatable {
@@ -138,7 +136,6 @@ struct PasskeyConsentView: View {
 
   private var title: String {
     switch model.phase {
-    case .info: return t("passkey.setup.title", [:])
     case .choosing: return t("pubky.selectPubky", [:])
     case .registering: return t("passkey.register.title", [:])
     case .loading, .consent, .authorising, .failed: return t("auth.authorize", [:])
@@ -197,8 +194,6 @@ struct PasskeyConsentView: View {
       ProgressView().tint(RingColour.foreground).frame(maxWidth: .infinity, maxHeight: .infinity)
     case .failed:
       Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-    case .info:
-      messageLayout(t("passkey.setup.message", [:]), button: t("common.done", [:]))
     case .choosing:
       picker
     case .registering:
@@ -222,16 +217,6 @@ struct PasskeyConsentView: View {
           text: t("passkey.register.swipeToConfirm", [:]), loading: false, onConfirm: onApprove)
       }
       .padding(.bottom, 12)
-    }
-  }
-
-  private func messageLayout(_ text: String, button: String) -> some View {
-    VStack(spacing: 0) {
-      ScrollView {
-        RingLabel(text, .baseM).frame(maxWidth: .infinity, alignment: .leading)
-      }
-      .scrollBounceBehavior(.basedOnSize)
-      RingButton(title: button, action: onDeny).padding(.bottom, 12)
     }
   }
 

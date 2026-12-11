@@ -32,8 +32,6 @@
 				<true/>
 				<key>ProvidesPasswords</key>
 				<false/>
-				<key>ShowsConfigurationUI</key>
-				<true/>
 			</dict>
 		</dict>
 		<key>NSExtensionPointIdentifier</key>

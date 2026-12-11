@@ -390,7 +390,7 @@ flowchart LR
 - **Info.plist `NSExtensionAttributes > ASCredentialProviderExtensionCapabilities`:**
   - `ProvidesPasskeys = YES`
   - `ProvidesPasswords = NO`
-  - `ShowsConfigurationUI = YES`
+  - `ShowsConfigurationUI` omitted (defaults to `NO`, so enabling Ring in iOS Settings presents no configuration sheet)
   - `SupportsConditionalPasskeyRegistration = NO`
 
   **[Verified]**, [docs](https://developer.apple.com/documentation/bundleresources/information-property-list/nsextension/nsextensionattributes/ascredentialproviderextensioncapabilities).
@@ -413,7 +413,6 @@ flowchart LR
 | `prepareInterfaceToProvideCredential(for: ASPasskeyCredentialRequest)` | The main path. The identity the user tapped gives the pubky and rpId. Read the PRF input from `extensionInput`, fetch and decrypt `E` from the mailbox, validate it, show consent, sign, POST to the relay, then build the assertion and call `completeAssertionRequest(using:)`. |
 | `prepareCredentialList(for:requestParameters:)` | The list path, used when the user opens Ring's own list. Show a pubky picker. If `allowedCredentials` contains an envelope (the section 4.5 alternative), use it. Otherwise use the PRF mailbox from `requestParameters.extensionInput`. |
 | `prepareInterface(forPasskeyRegistration:)` | Enrolment (section 4.6). |
-| `prepareInterfaceForExtensionConfiguration()` | Shown when the user enables Ring in Settings. It explains the feature and triggers an identity sync request to the app. |
 | Errors | `cancelRequest(withError:)` with `.userCanceled` for deny or timeout, and `.failed` for anything else. The page sees `NotAllowedError` in every case (section 9). |
 
 ### 5.3 Building the assertion

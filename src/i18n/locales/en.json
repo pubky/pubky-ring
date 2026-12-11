@@ -555,10 +555,6 @@
 			"ios_too_old": "This version of iOS did not pass the sign-in request to Pubky Ring. iOS 18 or later is needed.",
 			"secret_unavailable": "Pubky Ring could not read this pubky's key. Open Pubky Ring and try again."
 		},
-		"setup": {
-			"title": "Pubky Ring passkeys",
-			"message": "Pubky Ring can now sign you in to Pubky websites from the passkey sheet. Open Pubky Ring once so it can list your pubkys here."
-		},
 		"register": {
 			"title": "Add site to Pubky Ring",
 			"message": "Allow this site to show your Pubky Ring identity in the passkey sheet?",

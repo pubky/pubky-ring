@@ -35,7 +35,6 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
   private var pending: PendingRequest?
   private var pendingRegistration: PendingRegistration?
   private var listRequest: ListRequest?
-  private var isConfiguring = false
   private var isFinished = false
   private weak var sheetView: UIView?
   /// The scroll view under the touch that started the drag, if any.
@@ -354,10 +353,6 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
   }
 
   private func deny() {
-    if isConfiguring {
-      extensionContext.completeExtensionConfigurationRequest()
-      return
-    }
     guard !isFinished else { return }
     isFinished = true
     extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
@@ -480,13 +475,6 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
       isFinished = true
       extensionContext.cancelRequest(withError: ASExtensionError(.failed))
     }
-  }
-
-  // MARK: Configuration
-
-  override func prepareInterfaceForExtensionConfiguration() {
-    isConfiguring = true
-    model.phase = .info
   }
 }
 

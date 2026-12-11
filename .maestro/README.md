@@ -80,3 +80,5 @@ The parent-grant tests run against a disposable SDK 0.20 testnet and a debug bui
 2. Start Metro from the repository root with `yarn start --config .maestro/parent-grants/metro.config.js`. This test configuration points Ring at the local testnet.
 3. On Android, forward `8081`, `15412` and `6287` with `adb -s DEVICE reverse tcp:PORT tcp:PORT` for Metro, the approval relay and the homeserver.
 4. With Maestro on your PATH, run `cargo run --manifest-path .maestro/parent-grants/fixture/Cargo.toml -- ios SIMULATOR_UDID` or replace the last two arguments with `android EMULATOR_SERIAL`. The flow clears Ring's local app data on the selected device.
+
+Append `manage` to the fixture command to test revocation. The fixture issues two child grants and a separate direct grant. It revalidates the sessions against the homeserver between the child and parent revocations and after the parent cascade.

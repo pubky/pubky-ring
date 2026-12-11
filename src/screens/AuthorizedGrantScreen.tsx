@@ -40,7 +40,7 @@ const AuthorizedGrantScreen = (): ReactElement => {
 
 	return (
 		<View style={styles.container}>
-			<AppHeader title={t('grants.authorizedApp')} />
+			<AppHeader title={t(grant.kind === 'parent' ? 'grants.appSuite' : 'grants.authorizedApp')} />
 			<ScrollView contentContainerStyle={styles.scrollContent}>
 				<TextXsM style={styles.sectionTitle}>
 					{t('activeSession.authorizedOn', { date: formatGrantTimestamp(grant.issued_at) })}

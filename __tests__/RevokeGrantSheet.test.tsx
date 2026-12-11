@@ -1,0 +1,117 @@
+import React from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { err, ok } from '@synonymdev/result';
+import RevokeGrantSheet from '../src/sheets/RevokeGrantSheet';
+import { revokeAuthorizedGrant } from '../src/utils/pubky';
+import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
+import reducer, { removeAuthorizedGrant } from '../src/store/slices/authorizedGrantsSlice';
+import type { AuthorizedGrantsState } from '../src/store/slices/authorizedGrantsSlice';
+import type { GrantInfo } from '../src/types/pubky';
+import { hideSheet } from '../src/sheets/sheetNavigation';
+
+const mockDispatch = jest.fn();
+const parent: GrantInfo = {
+	grant_id: 'parent',
+	client_id: 'suite',
+	kind: 'parent',
+	capabilities: '/pub/:rw',
+	issued_at: 1,
+	expires_at: 0,
+};
+const child: GrantInfo = {
+	...parent,
+	kind: 'child',
+	grant_id: 'child',
+	client_id: 'chat',
+	parent_id: parent.grant_id,
+};
+const sibling = { ...child, grant_id: 'sibling', client_id: 'photos' };
+const direct: GrantInfo = { ...parent, kind: 'direct', grant_id: 'direct', client_id: 'independent' };
+const mockGrants = [parent, child, sibling, direct];
+
+jest.mock('react-redux', () => ({ useDispatch: () => mockDispatch, useSelector: () => mockGrants }));
+jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
+jest.mock('../src/store/slices/pubkysSlice.ts', () => {
+	const { createAction } = require('@reduxjs/toolkit');
+	return { removePubky: createAction('pubky/remove'), resetPubkys: createAction('pubky/reset') };
+});
+jest.mock('../src/navigation/hooks.ts', () => ({
+	useTypedNavigation: () => ({ isFocused: () => true, goBack: jest.fn() }),
+}));
+jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ hideSheet: jest.fn() }));
+jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
+jest.mock('../src/utils/authorizedGrants.ts', () => ({ refreshAuthorizedGrants: jest.fn() }));
+jest.mock('../src/utils/pubky.ts', () => ({ revokeAuthorizedGrant: jest.fn() }));
+jest.mock('../src/i18n', () => ({ t: (key: string) => key }));
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+jest.mock('../src/components/Sheet.tsx', () => require('react-native').View);
+jest.mock('../src/components/Card.tsx', () => require('react-native').View);
+jest.mock('../src/theme/components.ts', () => ({ ThemedView: require('react-native').View }));
+jest.mock('../src/theme/typography.ts', () => {
+	const { Text } = require('react-native');
+	return { TextBaseB: Text, TextBaseM: Text, TextSmM: Text };
+});
+jest.mock('../src/icons/index.ts', () => ({ Key: () => null }));
+jest.mock('../src/components/Button.tsx', () => {
+	const ReactMock = require('react');
+	const { Pressable, Text } = require('react-native');
+	return ({ text, ...props }: { text: string }) =>
+		ReactMock.createElement(Pressable, props, ReactMock.createElement(Text, null, text));
+});
+
+beforeEach(() => jest.clearAllMocks());
+
+it.each([parent, child, direct])('keeps a failed $kind revocation open for retry', async grant => {
+	jest
+		.mocked(revokeAuthorizedGrant)
+		.mockResolvedValueOnce(err('Network unavailable'))
+		.mockResolvedValueOnce(ok('revoked'));
+	render(
+		<RevokeGrantSheet
+			route={{ params: { pubky: 'user', sessionId: 'session', grant } } as never}
+			navigation={{} as never}
+		/>,
+	);
+	expect(screen.getByText('grants.keysAfterRevoke')).toBeVisible();
+	if (grant === parent) {
+		expect(screen.getByText('chat')).toBeVisible();
+		expect(screen.getByText('photos')).toBeVisible();
+		expect(screen.queryByText('independent')).toBeNull();
+	}
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(mockDispatch).not.toHaveBeenCalled();
+	expect(hideSheet).not.toHaveBeenCalled();
+	expect(screen.getByText('Network unavailable')).toBeVisible();
+	await act(async () => fireEvent.press(screen.getByText('common.retry')));
+	expect(revokeAuthorizedGrant).toHaveBeenLastCalledWith({
+		pubky: 'user',
+		sessionId: 'session',
+		grantId: grant.grant_id,
+	});
+	expect(mockDispatch).toHaveBeenCalledWith(
+		removeAuthorizedGrant({ pubky: 'user', grantId: grant.grant_id }),
+	);
+	expect(refreshAuthorizedGrants).toHaveBeenCalledWith({
+		pubky: 'user',
+		dispatch: mockDispatch,
+		forceReload: true,
+	});
+	expect(hideSheet).toHaveBeenCalledWith('revoke-grant');
+});
+
+it.each([
+	[child, ['parent', 'sibling', 'direct']],
+	[parent, ['direct']],
+] as const)(
+	'removes only the affected grants and updates the count after confirmed revocation',
+	(grant, remaining) => {
+		const state: AuthorizedGrantsState = {
+			byPubky: { user: { hasLoaded: true, count: 4, grants: mockGrants, status: 'success', requestId: 1 } },
+		};
+		const entry = reducer(state, removeAuthorizedGrant({ pubky: 'user', grantId: grant.grant_id })).byPubky
+			.user;
+		expect(entry.grants.map(row => row.grant_id)).toEqual(remaining);
+		expect(entry.count).toBe(remaining.length);
+		expect(entry.requestId).toBeUndefined();
+	},
+);

@@ -130,6 +130,10 @@
 		"expectedSignerNotSetUp": "Esta solicitud es para {{pubky}}, que aún no está configurado en este Ring."
 	},
 	"grants": {
+		"appSuite": "Conjunto de apps",
+		"revokeParent": "Revocar el acceso de {{app}} también retira el acceso de todas las apps que autorizó con este permiso.",
+		"revokeChild": "Revocar este permiso retira el acceso de {{app}}. El conjunto y los demás permisos conservan su acceso.",
+		"keysAfterRevoke": "Revocar el acceso no retira las claves de cifrado ya entregadas.",
 		"title": "Aplicaciones autorizadas",
 		"authorizedApp": "Aplicación autorizada",
 		"loading": "Cargando aplicaciones autorizadas...",

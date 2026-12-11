@@ -1,0 +1,39 @@
+appId: ${APP_ID}
+name: revoke-child-grant
+---
+- launchApp:
+    clearState: true
+- runFlow: ../shared/onboarding.yaml
+- runFlow:
+    file: ../shared/open-link.yaml
+    env:
+      URL: ${IMPORT_URL}
+- extendedWaitUntil:
+    visible:
+      id: import-success-title
+    timeout: 30000
+- runFlow: ../shared/close-sheet.yaml
+- extendedWaitUntil:
+    visible: Authorize
+    timeout: 90000
+- tapOn:
+    id: PubkyBox-.*-0-Content
+- scrollUntilVisible:
+    element:
+      id: AuthorizedGrantRow-${CHILD_ID}
+- assertVisible:
+    id: GrantChildren-${PARENT_ID}
+- tapOn:
+    id: AuthorizedGrantRow-${CHILD_ID}
+- assertVisible: /pub/app/
+- tapOn:
+    id: RevokeAuthorizedGrantButton
+- assertVisible: 'Revoking this grant ends access for chat.example.*'
+- tapOn:
+    id: RevokeGrantConfirmButton
+- extendedWaitUntil:
+    visible:
+      id: AuthorizedGrantRow-${SIBLING_ID}
+    timeout: 30000
+- assertNotVisible:
+    id: AuthorizedGrantRow-${CHILD_ID}

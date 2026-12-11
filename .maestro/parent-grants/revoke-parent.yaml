@@ -1,0 +1,23 @@
+appId: ${APP_ID}
+name: revoke-parent-grant
+---
+- scrollUntilVisible:
+    element:
+      id: AuthorizedGrantRow-${PARENT_ID}
+- tapOn:
+    id: AuthorizedGrantRow-${PARENT_ID}
+- tapOn:
+    id: RevokeAuthorizedGrantButton
+- assertVisible: photos.example
+- assertNotVisible: chat.example
+- assertVisible: 'Revocation cannot take back encryption keys already delivered.'
+- tapOn:
+    id: RevokeGrantConfirmButton
+- extendedWaitUntil:
+    visible:
+      id: AuthorizedGrantRow-${DIRECT_ID}
+    timeout: 30000
+- assertNotVisible:
+    id: AuthorizedGrantRow-${SIBLING_ID}
+- assertNotVisible:
+    id: AuthorizedGrantRow-${PARENT_ID}

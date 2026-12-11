@@ -79,3 +79,9 @@ Run these on physical devices before releasing changes to authorization, device 
 - Remove/re-enroll biometrics, remove/restore the screen lock, and restart Ring. An enabled preference remains enabled and failures remain closed.
 
 For automated checks and native E2E instructions, see the [development guide](development.md) and [Maestro guide](../.maestro/README.md).
+
+## Managing Accounts and app grants
+
+Open a pubky and scroll to **Authorized Apps**. An app suite shows the child grants it issued, grouped by the parent grant ID. Each child displays its app and requested scopes. Tap a row to inspect its permissions and expiration. Direct authorizations appear alongside the suites.
+
+Revoke a child to end access for that grant. Its suite and siblings keep their access. Revoking the suite revokes its parent grant and all children, including any issued before revocation completes. The confirmation lists the currently known apps. Keys already delivered remain with their holders. Ring refreshes its list after the homeserver confirms success. If revocation fails, the confirmation stays open for another attempt.

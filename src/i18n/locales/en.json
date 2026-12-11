@@ -130,6 +130,10 @@
 		"expectedSignerNotSetUp": "This request is for {{pubky}}, which isn't set up in this Ring yet."
 	},
 	"grants": {
+		"appSuite": "App suite",
+		"revokeParent": "Revoking access for {{app}} also ends access for every app it authorized through this grant.",
+		"revokeChild": "Revoking this grant ends access for {{app}}. Its suite and sibling grants keep their access.",
+		"keysAfterRevoke": "Revocation cannot take back encryption keys already delivered.",
 		"title": "Authorized Apps",
 		"authorizedApp": "Authorized App",
 		"loading": "Loading authorized apps...",

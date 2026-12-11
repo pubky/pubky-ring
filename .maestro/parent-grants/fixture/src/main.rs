@@ -1,4 +1,6 @@
 //! Disposable holder for the on-device Ring flow. All traffic uses the local testnet.
+mod management;
+
 use pubky::{AuthFlowKind, ClientId, Keypair, Pubky, PubkyGrantAuthFlow, PubkyHttpClient};
 use std::{env, error::Error, path::Path, process::Command, time::Duration};
 use tokio::time::timeout;
@@ -30,9 +32,11 @@ fn request(
 #[tokio::main]
 async fn main() -> TestResult<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let [platform, device] = args.as_slice() else {
-        return Err("Usage: ring-grant-fixture <ios|android> <device-id>".into());
-    };
+    if !(2..=3).contains(&args.len()) {
+        return Err("Usage: ring-grant-fixture <ios|android> <device-id> [manage]".into());
+    }
+    let platform = &args[0];
+    let device = &args[1];
     let app = match platform.as_str() {
         "ios" => "app.pubkyring",
         "android" => "to.pubky.ring",
@@ -42,36 +46,37 @@ async fn main() -> TestResult<()> {
     let user = Keypair::random();
     let signer = Pubky::with_client(client.clone()).signer(user.clone());
     signer.signup(&HOMESERVER.try_into()?, None).await?;
+    if let Some(mode) = args.get(2) {
+        if mode != "manage" {
+            return Err("Expected manage".into());
+        }
+        return management::verify(&user, app, device, &client).await;
+    }
     let holder = Keypair::random();
     let with_keys = request(&client, &holder, RELAY)?;
     let storage = request(&client, &holder, RELAY)?;
     let denied = request(&client, &holder, RELAY)?;
 
     let failed = request(&client, &holder, "http://127.0.0.1:1/inbox")?;
-    let mut maestro = Command::new("maestro");
-    maestro.args(["--device", device, "test"]);
-    for (key, value) in [
-        ("APP_ID", app.to_owned()),
-        (
-            "IMPORT_URL",
-            format!("pubkyring://{}", hex::encode(user.secret_key())),
-        ),
-        ("WITH_KEYS_URL", with_keys.authorization_url().to_string()),
-        ("STORAGE_ONLY_URL", storage.authorization_url().to_string()),
-        ("DENIED_URL", denied.authorization_url().to_string()),
-        ("FAILED_URL", failed.authorization_url().to_string()),
-        (
-            "INVALID_URL",
-            "pubkyauth://parent_grant?cid=missing-keys".into(),
-        ),
-    ] {
-        maestro.arg("-e").arg(format!("{key}={value}"));
-    }
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let status = maestro.arg(directory.join("approve.yaml")).status()?;
-    if !status.success() {
-        return Err("Ring approval flow failed".into());
-    }
+    run_flow(
+        device,
+        app,
+        "approve.yaml",
+        &[
+            (
+                "IMPORT_URL",
+                format!("pubkyring://{}", hex::encode(user.secret_key())),
+            ),
+            ("WITH_KEYS_URL", with_keys.authorization_url().to_string()),
+            ("STORAGE_ONLY_URL", storage.authorization_url().to_string()),
+            ("DENIED_URL", denied.authorization_url().to_string()),
+            ("FAILED_URL", failed.authorization_url().to_string()),
+            (
+                "INVALID_URL",
+                "pubkyauth://parent_grant?cid=missing-keys".into(),
+            ),
+        ],
+    )?;
     for (flow, caps, keys) in [
         (storage, STORAGE, vec![]),
         (with_keys, REQUESTED, vec!["/priv/"]),
@@ -98,5 +103,18 @@ async fn main() -> TestResult<()> {
             .is_err()
     );
     println!("Verified signed scopes, holder binding, key delivery and denial on {platform}.");
+    Ok(())
+}
+
+fn run_flow(device: &str, app: &str, file: &str, inputs: &[(&str, String)]) -> TestResult<()> {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut maestro = Command::new("maestro");
+    maestro.args(["--device", device, "test", "-e", &format!("APP_ID={app}")]);
+    for (key, value) in inputs {
+        maestro.arg("-e").arg(format!("{key}={value}"));
+    }
+    if !maestro.arg(directory.join(file)).status()?.success() {
+        return Err(format!("Ring flow failed: {file}").into());
+    }
     Ok(())
 }

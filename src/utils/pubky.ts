@@ -857,15 +857,13 @@ export const signInToHomeserver = async ({
 	secretKey?: string;
 	allowRepublish?: boolean;
 }): Promise<Result<SessionInfo>> => {
-	if (getPubkyDataFromStore(pubky)?.sourceApp) {
+	const pubkyData = getPubkyDataFromStore(pubky);
+	if (pubkyData?.sourceApp) {
 		return err(i18n.t('sharedPubky.homeserverUnsupported'));
 	}
-	if (!homeserver) {
-		const pubkyData = getPubkyDataFromStore(pubky);
-		homeserver = pubkyData?.homeserver ?? DEFAULT_HOMESERVER;
-		if (!homeserver) {
-			return err(i18n.t('pubkyErrors.homeserverNotFound'));
-		}
+	const republishTarget = homeserver || (pubkyData?.homeserver ?? DEFAULT_HOMESERVER);
+	if (allowRepublish && !republishTarget) {
+		return err(i18n.t('pubkyErrors.homeserverNotFound'));
 	}
 	if (!secretKey) {
 		const secretKeyRes = await getPubkySigningKey(pubky);
@@ -883,7 +881,7 @@ export const signInToHomeserver = async ({
 		const republishRes = await republishHomeserver({
 			pubky,
 			secretKey,
-			homeserver,
+			homeserver: republishTarget,
 			dispatch,
 		});
 		if (republishRes.isErr()) {
@@ -900,7 +898,7 @@ export const signInToHomeserver = async ({
 		response = signInRes.value;
 	}
 	const actualHomeserver = normalizeHomeserver(response.homeserver);
-	if (!allowRepublish && actualHomeserver !== normalizeHomeserver(homeserver)) {
+	if (!allowRepublish && homeserver && actualHomeserver !== normalizeHomeserver(homeserver)) {
 		const cleanup = await revokeUnsavedHomeserverSession(response.grant_secret);
 		if (cleanup.isErr()) {
 			const saved = await saveHomeserverSession({
@@ -1086,7 +1084,8 @@ export const listAuthorizedGrants = async ({
 		}
 
 		const homeserverBeforeSignIn = getPubkyDataFromStore(pubky)?.homeserver;
-		const signInRes = await signInToHomeserver({ pubky, dispatch });
+		// Refresh follows the public mapping. This device may still cache a previous homeserver.
+		const signInRes = await signInToHomeserver({ pubky, dispatch, allowRepublish: false });
 		if (signInRes.isErr()) {
 			return err(signInRes.error);
 		}
@@ -1392,7 +1391,7 @@ export const performAuth = async ({
 			const { signedUp, homeserver } = pubkyData;
 			let republishedDuringSignup = false;
 			const secretKey = secretKeyRes.value;
-			if (!signedUp) {
+			if (!isParentGrant && !signedUp) {
 				const signUpRes = await signUpToHomeserver({
 					pubky,
 					secretKey,
@@ -1419,9 +1418,11 @@ export const performAuth = async ({
 			}
 			const authRes = await authorize();
 			checkActive();
+			if (isParentGrant) {
+				// Parent approval only sends to the relay, which may accept the grant even if its response is lost.
+				return authRes.isErr() ? err(authRes.error) : ok('success');
+			}
 			if (authRes.isErr()) {
-				// A relay error may arrive after delivery. Let the user decide whether to retry.
-				if (isParentGrant) return err(authRes.error);
 				const signInRes = await signInToHomeserver({
 					pubky,
 					homeserver,

@@ -2,7 +2,13 @@ import React from 'react';
 import { AppState, BackHandler, NativeModules, Platform, StyleSheet } from 'react-native';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
-import { auth, authWithCapabilities, republishHomeserver, signIn } from '@synonymdev/react-native-pubky';
+import {
+	auth,
+	authWithCapabilities,
+	republishHomeserver,
+	signIn,
+	signUp,
+} from '@synonymdev/react-native-pubky';
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
 import ConfirmAuth from '../src/screens/ConfirmAuth';
 import { performAuth } from '../src/utils/pubky';
@@ -30,6 +36,7 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	auth: jest.fn(),
 	authWithCapabilities: jest.fn(),
 	signIn: jest.fn(),
+	signUp: jest.fn(),
 	republishHomeserver: jest.fn(),
 }));
 jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
@@ -309,6 +316,22 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(syncAuthorizedGrantsAfterAuth).toHaveBeenCalledWith(
 				expect.objectContaining({ isGrantAuth: false }),
 			);
+		},
+	);
+
+	it.each([true, false])(
+		'preserves the public homeserver when approving a parent with a stale cache (signedUp=%s)',
+		async signedUp => {
+			jest.mocked(getPubkyDataFromStore).mockReturnValue({
+				...defaultPubkyState,
+				signedUp,
+				homeserver: 'previous-homeserver.example',
+			});
+			mountRequest(parentUrl, holderRequest);
+			await approve();
+			expect(signUp).not.toHaveBeenCalled();
+			expect(republishHomeserver).not.toHaveBeenCalled();
+			expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
 		},
 	);
 

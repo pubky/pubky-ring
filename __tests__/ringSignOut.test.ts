@@ -268,6 +268,17 @@ describe('refresh and sign-out ordering', () => {
 		expect(store.getState().pubkys.user.homeserver).toBe(STAGING_HOMESERVER);
 	});
 
+	it('does not republish the cached homeserver when a grant refresh cannot sign in', async () => {
+		const store = createStore();
+		native.signIn.mockResolvedValue(err('Offline'));
+
+		const result = await refreshAuthorizedGrants({ pubky: 'user', dispatch: store.dispatch });
+
+		expect(result.isErr()).toBe(true);
+		expect(native.signIn).toHaveBeenCalledTimes(1);
+		expect(native.republishHomeserver).not.toHaveBeenCalled();
+	});
+
 	it.each(['sign-in', 'keychain'])(
 		'waits for a refresh held at %s, revokes its grant, and rejects queued refreshes',
 		async phase => {

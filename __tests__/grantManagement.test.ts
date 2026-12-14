@@ -91,11 +91,12 @@ const rootSession = {
 	capabilities: ['/:rw'],
 	created_at: 1,
 };
+const mockGetHomeserver = jest.mocked(ReactNativePubky.getHomeserver);
 
 describe('grant management', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
-		jest.mocked(ReactNativePubky.getHomeserver).mockResolvedValue(ok(PRODUCTION_HOMESERVER));
+		mockGetHomeserver.mockResolvedValue(ok(PRODUCTION_HOMESERVER));
 		getPubkyDataFromStoreMock.mockReturnValue({
 			signedUp: true,
 			homeserver: PRODUCTION_HOMESERVER,
@@ -162,7 +163,7 @@ describe('grant management', () => {
 	});
 
 	it('reuses the mapped server’s session after another device switches servers', async () => {
-		jest.mocked(ReactNativePubky.getHomeserver).mockResolvedValue(ok(STAGING_HOMESERVER));
+		mockGetHomeserver.mockResolvedValue(ok(STAGING_HOMESERVER));
 		getPubkyDataFromStoreMock.mockReturnValue({
 			signedUp: true,
 			homeserver: PRODUCTION_HOMESERVER,
@@ -188,7 +189,7 @@ describe('grant management', () => {
 	});
 
 	it('returns a lookup error without listing stale grants or signing in', async () => {
-		jest.mocked(ReactNativePubky.getHomeserver).mockResolvedValue(err('Lookup failed'));
+		mockGetHomeserver.mockResolvedValue(err('Lookup failed'));
 		const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
 		expect(result.isErr() && result.error.message).toBe('Lookup failed');
 		expect(mockListGrants).not.toHaveBeenCalled();
@@ -283,44 +284,29 @@ describe('grant management', () => {
 		isCurrent: () => true,
 	};
 
-	it('refuses to revoke on the old server after a move on another device', async () => {
-		jest.mocked(ReactNativePubky.getHomeserver).mockResolvedValueOnce(ok(STAGING_HOMESERVER));
-
+	it.each([
+		{ mapping: ok(STAGING_HOMESERVER), error: 'homeservers.accountChanged' },
+		{ mapping: err<string>('Lookup failed'), error: 'Lookup failed' },
+	])('rejects an unverified homeserver before reading the session ($error)', async ({ mapping, error }) => {
+		mockGetHomeserver.mockResolvedValueOnce(mapping);
 		const result = await revokeAuthorizedGrant(revocation);
-
-		expect(result.isErr() && result.error.message).toBe('homeservers.accountChanged');
-		expect(mockRevokeGrant).not.toHaveBeenCalled();
-	});
-
-	it('does not fall back to a cached session if homeserver discovery fails', async () => {
-		jest.mocked(ReactNativePubky.getHomeserver).mockResolvedValueOnce(err('Lookup failed'));
-
-		const result = await revokeAuthorizedGrant(revocation);
-
-		expect(result.isErr() && result.error.message).toBe('Lookup failed');
-		expect(mockRevokeGrant).not.toHaveBeenCalled();
-	});
-
-	it('stops before reading the secret if the grant list changes during homeserver discovery', async () => {
-		let current = true;
-		jest.mocked(ReactNativePubky.getHomeserver).mockImplementationOnce(async () => {
-			current = false;
-			return ok(PRODUCTION_HOMESERVER);
-		});
-		const result = await revokeAuthorizedGrant({ ...revocation, isCurrent: () => current });
-		expect(result.isErr()).toBe(true);
+		expect(result.isErr() && result.error.message).toBe(error);
 		expect(getSessionSecretMock).not.toHaveBeenCalled();
 		expect(mockRevokeGrant).not.toHaveBeenCalled();
 	});
 
-	it('skips native revocation if the grant list changes while reading the secret', async () => {
+	it.each([
+		['homeserver discovery', mockGetHomeserver, PRODUCTION_HOMESERVER],
+		['keychain access', getSessionSecretMock, 'root-grant-secret'],
+	] as const)('stops when the reviewed list changes during %s', async (phase, operation, value) => {
 		let current = true;
-		getSessionSecretMock.mockImplementationOnce(async () => {
+		operation.mockImplementationOnce(async () => {
 			current = false;
-			return ok('root-grant-secret');
+			return ok(value);
 		});
 		const result = await revokeAuthorizedGrant({ ...revocation, isCurrent: () => current });
-		expect(result.isErr()).toBe(true);
+		expect(result.isErr() && result.error.message).toBe('grants.listChanged');
+		if (phase === 'homeserver discovery') expect(getSessionSecretMock).not.toHaveBeenCalled();
 		expect(mockRevokeGrant).not.toHaveBeenCalled();
 	});
 

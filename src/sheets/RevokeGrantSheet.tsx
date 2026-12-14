@@ -22,25 +22,11 @@ import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSel
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
-import type { GrantInfo } from '../types/pubky';
 
 const hasGrant = (entry: AuthorizedGrantsEntry, sessionId: string, grantId: string): boolean =>
 	entry.status === 'success' &&
 	entry.sessionId === sessionId &&
 	entry.grants.some(item => item.grant_id === grantId);
-
-const getRevocationDetails = (grant: GrantInfo, grants: GrantInfo[]) => {
-	if (grant.kind === 'parent') {
-		return {
-			message: 'grants.revokeParent',
-			children: grants.filter(child => child.kind === 'child' && child.parent_id === grant.grant_id),
-		} as const;
-	}
-	return {
-		message: grant.kind === 'child' ? 'grants.revokeChild' : 'grants.revokeConfirm',
-		children: [],
-	} as const;
-};
 
 const RevokeGrantSheet = ({
 	route,
@@ -55,7 +41,16 @@ const RevokeGrantSheet = ({
 	const inFlight = useRef(false);
 	const entry = useSelector((state: RootState) => getAuthorizedGrantsEntry(state, pubky));
 	const canRevoke = hasGrant(entry, sessionId, grant.grant_id);
-	const { message, children } = getRevocationDetails(grant, canRevoke ? entry.grants : []);
+	const isParent = grant.kind === 'parent';
+	const message = isParent
+		? 'grants.revokeParent'
+		: grant.kind === 'child'
+			? 'grants.revokeChild'
+			: 'grants.revokeConfirm';
+	const children =
+		isParent && canRevoke
+			? entry.grants.filter(child => child.kind === 'child' && child.parent_id === grant.grant_id)
+			: [];
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
 	usePreventRemove(isRevoking, ({ data }) => {
@@ -113,7 +108,7 @@ const RevokeGrantSheet = ({
 						<Key />
 					</ThemedView>
 					<View style={styles.appText}>
-						<TextSmM>{t(grant.kind === 'parent' ? 'auth.holderId' : 'grants.appId')}</TextSmM>
+						<TextSmM>{t(isParent ? 'auth.holderId' : 'grants.appId')}</TextSmM>
 						<GrantClientId value={grant.client_id} />
 						<TextSmM numberOfLines={1}>{getGrantSubtitle(t, grant)}</TextSmM>
 					</View>
@@ -128,7 +123,7 @@ const RevokeGrantSheet = ({
 					</Card>
 				)}
 				<TextSmM>{t('grants.keysAfterRevoke')}</TextSmM>
-				{grant.kind !== 'parent' && (
+				{!isParent && (
 					<View style={styles.imageContainer}>
 						<Image
 							source={require('../images/exclamation-mark.png')}

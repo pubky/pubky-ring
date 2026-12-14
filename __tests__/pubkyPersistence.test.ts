@@ -4,19 +4,13 @@ import { EBackupPreference, PubkyState } from '../src/types/pubky';
 
 describe('pubky persistence', () => {
 	it('keeps a pending migration link in memory without writing its key to storage', () => {
-		const key = 'test-migration-key';
-		const deepLink = JSON.stringify({
-			action: 'migrate',
-			data: { action: 'migrate', params: { index: 0, total: 1, key } },
-			source: 'deeplink',
-			rawInput: `pubkyring://migrate?index=0&total=1&key=${key}`,
-		});
+		const deepLink = JSON.stringify({ action: 'migrate', key: 'test-migration-key' });
 		const state = { ...initialState, deepLink };
 
 		const persisted = sanitizePubkySessions(state);
 
 		expect(persisted.deepLink).toBe('');
-		expect(JSON.stringify(persisted)).not.toContain(key);
+		expect(JSON.stringify(persisted)).not.toContain('test-migration-key');
 		expect(state.deepLink).toBe(deepLink);
 	});
 

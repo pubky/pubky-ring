@@ -73,7 +73,7 @@ interface AuthRequestContentProps {
 	capabilities: AuthCapability[];
 	encryptionApproved: boolean;
 	onEncryptionApprovedChange: (approved: boolean) => void;
-	showParentKeySharingNotice?: boolean;
+	isParentGrant?: boolean;
 	approvalError?: string;
 	relay?: string;
 	authorizing: boolean;
@@ -97,7 +97,7 @@ const AuthRequestContent = ({
 	capabilities,
 	encryptionApproved,
 	onEncryptionApprovedChange,
-	showParentKeySharingNotice,
+	isParentGrant,
 	approvalError,
 	relay,
 	authorizing,
@@ -118,8 +118,7 @@ const AuthRequestContent = ({
 		[capabilities, encryptionApproved],
 	);
 	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
-	const trustWarning =
-		hasEncryption && !showParentKeySharingNotice ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
+	const trustWarning = hasEncryption && !isParentGrant ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -141,7 +140,7 @@ const AuthRequestContent = ({
 
 	const { fontScale } = useWindowDimensions();
 	const showEncryptionToggle = view === 'details' && hasEncryption;
-	const parentKeySharing = showEncryptionToggle && showParentKeySharingNotice;
+	const parentKeySharing = showEncryptionToggle && isParentGrant;
 	// At larger text sizes keep only the switch pinned so the review has room to scroll.
 	const scrollActions = parentKeySharing && fontScale > 1;
 	const encryptionToggle = showEncryptionToggle && (
@@ -317,7 +316,7 @@ const AuthRequestContent = ({
 										</>
 									)}
 								</PermissionCard>
-								{hasEncryption && !showParentKeySharingNotice && (
+								{hasEncryption && !isParentGrant && (
 									<PermissionCard>
 										<TextXsM style={styles.sectionTitle}>{t('auth.encryptedData')}</TextXsM>
 										{encryptionToggle}

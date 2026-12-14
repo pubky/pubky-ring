@@ -113,14 +113,10 @@ describe('SelectPubky', () => {
 			},
 		};
 		const second = { ...first, pubky: 'unnamed' };
-		let finishFirst!: (value: Awaited<ReturnType<typeof createConfirmAuthPayload>>) => void;
+		const firstReview = Promise.withResolvers<Awaited<ReturnType<typeof createConfirmAuthPayload>>>();
 		jest
 			.mocked(createConfirmAuthPayload)
-			.mockReturnValueOnce(
-				new Promise(resolve => {
-					finishFirst = resolve;
-				}),
-			)
+			.mockReturnValueOnce(firstReview.promise)
 			.mockResolvedValueOnce(ok(second));
 		const { getByTestId } = render(
 			<SelectPubky
@@ -135,7 +131,7 @@ describe('SelectPubky', () => {
 			fireEvent.press(getByTestId('SelectPubkyRow-1'));
 		});
 		expect(mockNavigate).toHaveBeenCalledWith('ConfirmAuth', second);
-		await act(async () => finishFirst(ok(first)));
+		await act(async () => firstReview.resolve(ok(first)));
 		expect(mockNavigate).toHaveBeenCalledTimes(1);
 	});
 });

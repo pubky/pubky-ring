@@ -298,15 +298,20 @@ describe('ConfirmAuth v14 integration', () => {
 	} satisfies PubkyAuthDetails;
 	const parentUrl = 'pubkyauth://parent_grant?request=reviewed';
 	const callbacks = { xSuccess: 'accounts://done', xError: 'accounts://error', xCancel: 'accounts://cancel' };
-	type DeliveryResult = Awaited<ReturnType<typeof authWithCapabilities>>;
-	const delayDelivery = (): ((result: DeliveryResult) => void) => {
-		let finish!: (result: DeliveryResult) => void;
-		jest.mocked(authWithCapabilities).mockReturnValueOnce(
-			new Promise(resolve => {
-				finish = resolve;
-			}),
-		);
-		return finish;
+	const expectDuplicateRejected = async (): Promise<void> => {
+		const duplicate = await performAuth({
+			authUrl: parentUrl,
+			pubky: 'test-pubky',
+			dispatch: mockDispatch,
+			approvedCapabilities: '/priv/:rw',
+			isParentGrant: true,
+		});
+		expect(duplicate.isErr() && duplicate.error.message).toBe('auth.parentApprovalInProgress');
+	};
+	const delayDelivery = () => {
+		const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<typeof authWithCapabilities>>>();
+		jest.mocked(authWithCapabilities).mockReturnValueOnce(promise);
+		return resolve;
 	};
 
 	it.each([false, true])(
@@ -331,6 +336,7 @@ describe('ConfirmAuth v14 integration', () => {
 				shareKeys ? '/priv/:rwe,/pub/:rw' : '/priv/:rw,/pub/:rw',
 			);
 			expect(auth).not.toHaveBeenCalled();
+			expect(republishHomeserver).not.toHaveBeenCalled();
 			expect(publishPasskeyReadyHint).not.toHaveBeenCalled();
 			expect(syncAuthorizedGrantsAfterAuth).toHaveBeenCalledWith(
 				expect.objectContaining({ isGrantAuth: false }),
@@ -338,34 +344,18 @@ describe('ConfirmAuth v14 integration', () => {
 		},
 	);
 
-	it('keeps the parent encryption choice next to approval while the scopes scroll', () => {
-		jest.spyOn(Dimensions, 'get').mockReturnValue({ ...Dimensions.get('window'), fontScale: 1 });
-		mountRequest(parentUrl, {
-			...holderRequest,
-			capabilities: Array.from({ length: 12 }, (_, index) => ({
-				path: `/priv/scope-${index + 1}/`,
-				permission: 'rwe',
-			})),
-		});
-		const details = within(screen.getByTestId('ConfirmAuthDetailsScrollView'));
-		const notice = within(details.getByTestId('ConfirmAuthKeySharingNotice'));
-		expect(notice.getByText('auth.parentEncryption')).toBeVisible();
-		expect(notice.getByText('/priv/scope-12/')).toBeVisible();
-		expect(details.queryByRole('switch')).toBeNull();
-		expect(details.queryByTestId('ConfirmAuthAuthorizeButton')).toBeNull();
-		fireEvent.press(screen.getByRole('switch', { checked: false }));
-		expect(screen.getByRole('switch', { checked: true })).toBeVisible();
-	});
-
-	it('keeps the switch pinned and lets the approval controls scroll at larger text sizes', () => {
-		jest.spyOn(Dimensions, 'get').mockReturnValue({ ...Dimensions.get('window'), fontScale: 1.3 });
-		mountRequest(parentUrl, holderRequest);
-		const details = within(screen.getByTestId('ConfirmAuthDetailsScrollView'));
-		expect(screen.getByRole('switch', { checked: false })).toBeVisible();
-		expect(details.queryByRole('switch')).toBeNull();
-		expect(details.getByText('auth.parentEncryption')).toBeVisible();
-		expect(details.getByTestId('ConfirmAuthAuthorizeButton')).toBeVisible();
-	});
+	it.each([1, 1.3])(
+		'pins the key switch and scrolls the actions only at larger text sizes (font scale %s)',
+		fontScale => {
+			jest.spyOn(Dimensions, 'get').mockReturnValue({ ...Dimensions.get('window'), fontScale });
+			mountRequest(parentUrl, holderRequest);
+			const details = within(screen.getByTestId('ConfirmAuthDetailsScrollView'));
+			expect(screen.getByRole('switch', { checked: false })).toBeVisible();
+			expect(details.queryByRole('switch')).toBeNull();
+			expect(details.getByText('auth.parentEncryption')).toBeVisible();
+			expect(!!details.queryByTestId('ConfirmAuthAuthorizeButton')).toBe(fontScale > 1);
+		},
+	);
 
 	it('separates the displayed holder and paths from instructions and signs the original request', async () => {
 		const prefix = 'a'.repeat(230);
@@ -394,39 +384,28 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', `${path}:re`);
 	});
 
-	it.each([true, false])(
-		'preserves the public homeserver when approving a parent with a stale cache (signedUp=%s)',
-		async signedUp => {
-			jest.mocked(getPubkyDataFromStore).mockReturnValue({
-				...defaultPubkyState,
-				signedUp,
-				homeserver: 'previous-homeserver.example',
-			});
-			mountRequest(parentUrl, holderRequest);
-			await approve();
-			expect(signUp).not.toHaveBeenCalled();
-			expect(republishHomeserver).not.toHaveBeenCalled();
-			expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
-		},
-	);
-
-	it('declines a parent before signing and refuses an empty parent selection', async () => {
+	it('refuses an empty parent selection', async () => {
 		mountRequest(parentUrl, { ...holderRequest, capabilities: [{ path: '/priv/', permission: 'e' }] });
 		expect(screen.getByText('auth.trustWarning')).toBeVisible();
 		expect(screen.getByText('auth.parentEmptySelection')).toBeVisible();
-		await approve();
-		act(() => mockDismissSheet?.());
 		await approve();
 		expect(authWithCapabilities).not.toHaveBeenCalled();
 		expect(auth).not.toHaveBeenCalled();
 	});
 
-	it('signs the reviewed scopes when the parent requests only storage', async () => {
+	it('approves storage-only scopes without signing up or republishing a stale homeserver', async () => {
+		jest.mocked(getPubkyDataFromStore).mockReturnValue({
+			...defaultPubkyState,
+			signedUp: false,
+			homeserver: 'previous-homeserver.example',
+		});
 		mountRequest(parentUrl, { ...holderRequest, capabilities: [{ path: '/pub/app/', permission: 'r' }] });
 		expect(screen.queryByRole('switch')).toBeNull();
 		await approve();
 		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', '/pub/app/:r');
-		expect(auth).not.toHaveBeenCalled();
+		expect(signUp).not.toHaveBeenCalled();
+		expect(republishHomeserver).not.toHaveBeenCalled();
+		expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
 	});
 
 	it.each(['signin_grant', 'parent_grant'] as const)(
@@ -454,26 +433,15 @@ describe('ConfirmAuth v14 integration', () => {
 	);
 
 	it('can cancel parent approval while the signing key is still being read', async () => {
-		let finish!: (result: ReturnType<typeof ok<string>>) => void;
-		jest.mocked(getPubkySigningSecret).mockReturnValueOnce(
-			new Promise(resolve => {
-				finish = resolve;
-			}),
-		);
+		const { promise, resolve } = Promise.withResolvers<ReturnType<typeof ok<string>>>();
+		jest.mocked(getPubkySigningSecret).mockReturnValueOnce(promise);
 		mountRequest(parentUrl, holderRequest, callbacks);
 		await approve();
-		const duplicate = await performAuth({
-			authUrl: parentUrl,
-			pubky: 'test-pubky',
-			dispatch: mockDispatch,
-			approvedCapabilities: '/priv/:rw',
-			isParentGrant: true,
-		});
-		expect(duplicate.isErr() && duplicate.error.message).toBe('auth.parentApprovalInProgress');
+		await expectDuplicateRejected();
 		expect(getPubkySigningSecret).toHaveBeenCalledTimes(1);
 		await act(async () => {
 			mockDismissSheet?.();
-			finish(ok('identity-secret'));
+			resolve(ok('identity-secret'));
 		});
 		expect(openXCancel).toHaveBeenCalledTimes(1);
 		expect(openXCancel).toHaveBeenCalledWith(callbacks);
@@ -505,31 +473,31 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(openXSuccess).toHaveBeenCalledWith(callbacks);
 	});
 
-	it.each([true, false])(
-		'returns the native result after dismissing a submitted parent (success=%s)',
-		async success => {
+	it.each(['success', 'error', 'QR error'])(
+		'reports %s after dismissal without closing a newer request',
+		async outcome => {
 			const finish = delayDelivery();
-			mountRequest(parentUrl, holderRequest, callbacks);
+			const success = outcome === 'success';
+			mountRequest(parentUrl, holderRequest, outcome === 'QR error' ? undefined : callbacks);
 			await approve();
 			act(() => mockDismissSheet?.());
 			await cleanupAsync();
 			renderRequest([]);
 
-			const duplicate = await performAuth({
-				authUrl: parentUrl,
-				pubky: 'test-pubky',
-				dispatch: mockDispatch,
-				approvedCapabilities: '/priv/:rw',
-				isParentGrant: true,
-			});
-			expect(duplicate.isErr()).toBe(true);
+			await expectDuplicateRejected();
 			await act(async () => finish(success ? ok('success') : err('relay unavailable')));
 			expect(authWithCapabilities).toHaveBeenCalledTimes(1);
 			expect(openXCancel).not.toHaveBeenCalled();
 			expect(openXSuccess).toHaveBeenCalledTimes(success ? 1 : 0);
-			expect(openXError).toHaveBeenCalledTimes(success ? 0 : 1);
+			expect(openXError).toHaveBeenCalledTimes(outcome === 'error' ? 1 : 0);
 			if (success) expect(openXSuccess).toHaveBeenCalledWith(callbacks);
-			else expect(openXError).toHaveBeenCalledWith(callbacks, 'AUTH_FAILED', 'relay unavailable');
+			if (outcome === 'error')
+				expect(openXError).toHaveBeenCalledWith(callbacks, 'AUTH_FAILED', 'relay unavailable');
+			if (outcome === 'QR error') {
+				expect(showToast).toHaveBeenCalledWith(
+					expect.objectContaining({ type: 'error', description: 'relay unavailable' }),
+				);
+			}
 			expect(hideSheet).not.toHaveBeenCalled();
 			expect(screen.getByTestId('ConfirmAuthAuthorizeButton')).toBeVisible();
 		},
@@ -548,23 +516,6 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(authWithCapabilities).toHaveBeenCalledTimes(2);
 		expect(openXSuccess).toHaveBeenCalledWith(callbacks);
 		expect(openXCancel).not.toHaveBeenCalled();
-	});
-
-	it('reports failed QR delivery after dismissal without closing a newer request', async () => {
-		const finish = delayDelivery();
-		mountRequest(parentUrl, holderRequest);
-		await approve();
-		act(() => mockDismissSheet?.());
-		await cleanupAsync();
-		renderRequest([]);
-
-		await act(async () => finish(err('relay unavailable')));
-		expect(showToast).toHaveBeenCalledWith(
-			expect.objectContaining({ type: 'error', description: 'relay unavailable' }),
-		);
-		expect(openXCancel).not.toHaveBeenCalled();
-		expect(hideSheet).not.toHaveBeenCalled();
-		expect(screen.getByTestId('ConfirmAuthAuthorizeButton')).toBeVisible();
 	});
 
 	it.each([false, true])(

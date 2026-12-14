@@ -33,15 +33,15 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
 const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const { t } = useTranslation();
 	const { pubky, authUrl, authDetails, xCallback, isDeeplink } = route.params;
-	const hasParent = authDetails.kind === 'parent_grant';
+	const isParentGrant = authDetails.kind === 'parent_grant';
 	const dispatch = useDispatch();
 	const alwaysShowDetails = useSelector(getAlwaysShowAuthDetails);
-	const [showDetails, setShowDetails] = useState(hasParent || alwaysShowDetails);
+	const [showDetails, setShowDetails] = useState(isParentGrant || alwaysShowDetails);
 	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent'>('idle');
 	const authorizing = progress !== 'idle';
 	const sendingParent = progress === 'sendingParent';
 	const [isAuthorized, setIsAuthorized] = useState(false);
-	const [encryptionApproved, setEncryptionApproved] = useState(!hasParent);
+	const [encryptionApproved, setEncryptionApproved] = useState(!isParentGrant);
 	const request = useRef({ authorizing: false, finished: false, parentSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
 	useEffect(
@@ -59,7 +59,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		() => buildApprovedCapabilities(capabilities, encryptionApproved),
 		[capabilities, encryptionApproved],
 	);
-	const emptyParentApproval = hasParent && approvedCapabilities.length === 0;
+	const emptyParentApproval = isParentGrant && approvedCapabilities.length === 0;
 
 	const handleClose = useCallback(() => {
 		activeAuth.current?.abort();
@@ -70,26 +70,26 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		if (request.current.finished) return;
 		request.current.finished = true;
 		if (request.current.parentSubmitted) return;
-		if (hasParent && !request.current.authorizing && isParentGrantPending(authUrl)) return;
+		if (isParentGrant && !request.current.authorizing && isParentGrantPending(authUrl)) return;
 		openXCancel(xCallback);
-	}, [authUrl, hasParent, xCallback]);
+	}, [authUrl, isParentGrant, xCallback]);
 
 	const handleDeny = useCallback(() => {
 		dismissRequest();
 		hideSheet('auth');
 	}, [dismissRequest]);
 	const onDetailsBack = useCallback(() => {
-		if (hasParent) handleDeny();
+		if (isParentGrant) handleDeny();
 		else setShowDetails(false);
 		return true;
-	}, [hasParent, handleDeny]);
+	}, [isParentGrant, handleDeny]);
 
 	useFocusEffect(
 		useCallback(() => {
-			if (!hasParent && (!showDetails || isAuthorized || authorizing)) return;
+			if (!isParentGrant && (!showDetails || isAuthorized || authorizing)) return;
 			const subscription = BackHandler.addEventListener('hardwareBackPress', onDetailsBack);
 			return () => subscription.remove();
-		}, [hasParent, showDetails, isAuthorized, authorizing, onDetailsBack]),
+		}, [isParentGrant, showDetails, isAuthorized, authorizing, onDetailsBack]),
 	);
 
 	useEffect(
@@ -108,7 +108,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 
 	const handleAuth = useCallback(async () => {
 		if (request.current.authorizing || request.current.finished || emptyParentApproval) return;
-		if (hasParent && isParentGrantPending(authUrl)) return;
+		if (isParentGrant && isParentGrantPending(authUrl)) return;
 		request.current.authorizing = true;
 		request.current.parentSubmitted = false;
 		const controller = new AbortController();
@@ -116,7 +116,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		setProgress('authorizing');
 		try {
 			const approval =
-				hasParent || hasEncryption
+				isParentGrant || hasEncryption
 					? approvedCapabilities.map(({ path, permission }) => `${path}:${permission}`).join(',')
 					: undefined;
 			const res = await performAuth({
@@ -124,7 +124,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				authUrl,
 				dispatch,
 				approvedCapabilities: approval,
-				isParentGrant: hasParent,
+				isParentGrant,
 				signal: controller.signal,
 				onParentGrantSubmit: () => {
 					request.current.parentSubmitted = true;
@@ -156,7 +156,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			}
 			request.current.finished = true;
 			setIsAuthorized(true);
-			if (!hasParent) publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
+			if (!isParentGrant) publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
 			syncAuthorizedGrantsAfterAuth({
 				pubky,
 				dispatch,
@@ -195,7 +195,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		authUrl,
 		authorizedGrantCount,
 		hasEncryption,
-		hasParent,
+		isParentGrant,
 		emptyParentApproval,
 		isDeeplink,
 		xCallback,
@@ -208,7 +208,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 
 	const requestTitle = sendingParent
 		? 'auth.parentSending'
-		: hasParent
+		: isParentGrant
 			? 'auth.authorizeParent'
 			: 'auth.authorize';
 	const requestView = showDetails ? 'details' : 'basic';
@@ -234,10 +234,10 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				capabilities={capabilities}
 				encryptionApproved={encryptionApproved}
 				onEncryptionApprovedChange={setEncryptionApproved}
-				showParentKeySharingNotice={hasParent && hasEncryption}
+				isParentGrant={isParentGrant}
 				approvalError={emptyParentApproval ? t('auth.parentEmptySelection') : undefined}
 				detailsHeader={
-					hasParent && (
+					isParentGrant && (
 						<>
 							<PermissionCard testID="ParentGrantHolder">
 								<TextXsM>{t('auth.holderId')}</TextXsM>

@@ -136,13 +136,19 @@ describe('useDeepLinkHandler without an expected signer', () => {
 		expect(routeInputWithContext).not.toHaveBeenCalled();
 	});
 
-	it('uses the only pubky, as before', async () => {
+	it('keeps a single-identity link pending until the revocation sheet closes', async () => {
 		const parsed = authLink();
-		run(parsed, { [OTHER]: signedUp });
+		mockState = { pubky: { pubkys: { [OTHER]: signedUp }, deepLink: JSON.stringify(parsed) } };
+		const { rerender } = renderHook(useDeepLinkHandler, { initialProps: true });
+		expect(shouldShowEnablePasskeyPrompt).not.toHaveBeenCalled();
+		expect(routeInputWithContext).not.toHaveBeenCalled();
+		expect(mockDispatch).not.toHaveBeenCalled();
 
+		rerender(false);
 		await waitFor(() =>
 			expect(routeInputWithContext).toHaveBeenCalledWith(parsed, OTHER, 'deeplink', mockDispatch),
 		);
+		expect(routeInputWithContext).toHaveBeenCalledTimes(1);
 		expect(showAuthPubkySelection).not.toHaveBeenCalled();
 	});
 });

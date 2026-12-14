@@ -27,14 +27,14 @@ import { markPasskeyEnablePromptSeen, shouldShowEnablePasskeyPrompt } from '../p
  * Hook for handling deeplinks using the unified input system
  *
  */
-export const useDeepLinkHandler = (): void => {
+export const useDeepLinkHandler = (paused = false): void => {
 	const dispatch = useDispatch();
 	const deepLink = useSelector(getDeepLink);
 	const authorizablePubkys = useSelector(getAuthorizablePubkys);
 	const allPubkys = useSelector(getAllPubkys);
 
 	useEffect(() => {
-		if (!deepLink) return;
+		if (paused || !deepLink) return;
 		let cancelled = false;
 		const isCurrent = beginAuthReview(() => !cancelled);
 
@@ -127,5 +127,5 @@ export const useDeepLinkHandler = (): void => {
 		};
 		// Note: allPubkys is intentionally excluded to prevent re-triggering when new pubkys are created
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [deepLink, dispatch, authorizablePubkys]);
+	}, [paused, deepLink, dispatch, authorizablePubkys]);
 };

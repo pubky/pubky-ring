@@ -719,6 +719,22 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(screen.queryByTestId('auth-back-button')).toBeNull();
 	});
 
+	it('declines a nested parent review once on Android hardware back', () => {
+		jest.replaceProperty(Platform, 'OS', 'android');
+		mockStackIndex = 1;
+		const addListener = jest.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove: jest.fn() });
+		mountRequest(parentUrl, holderRequest, callbacks);
+		const handler = addListener.mock.calls[0][1];
+		act(() => {
+			expect(handler({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
+		});
+		expect(hideSheet).toHaveBeenCalledWith('auth');
+		expect(openXCancel).toHaveBeenCalledWith(callbacks);
+		mockDismissSheet?.();
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+		expect(authWithCapabilities).not.toHaveBeenCalled();
+	});
+
 	it('handles Android hardware back in details without leaving the request', () => {
 		jest.replaceProperty(Platform, 'OS', 'android');
 		const remove = jest.fn();

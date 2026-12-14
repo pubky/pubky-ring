@@ -1,5 +1,6 @@
 import React, { memo, ReactElement, useCallback, useRef, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
+import { usePreventRemove } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
 import { showToast } from '../utils/toast';
@@ -49,6 +50,11 @@ const RevokeGrantSheet = ({
 	const grants = useSelector((state: RootState) => getAuthorizedGrantsEntry(state, pubky).grants);
 	const { message, children } = getRevocationDetails(grant, grants);
 
+	usePreventRemove(isRevoking, ({ data }) => {
+		// The success pop can run before React renders isRevoking = false.
+		if (!inFlight.current) navigation.dispatch(data.action);
+	});
+
 	const closeSheet = useCallback((): void => {
 		hideSheet('revoke-grant');
 	}, []);
@@ -60,22 +66,19 @@ const RevokeGrantSheet = ({
 		setFailure('');
 		try {
 			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id });
-			if (result.isErr()) {
-				setFailure(getErrorMessage(result.error, t('grants.revokeFailed')));
-				return;
-			}
-			dispatch(removeAuthorizedGrant({ pubky, grantId: grant.grant_id }));
-			refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
-			if (navigation.isFocused()) {
-				navigation.pop(2);
-			}
-			showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
+			if (result.isErr()) throw result.error;
 		} catch (error) {
 			setFailure(getErrorMessage(error, t('grants.revokeFailed')));
+			return;
 		} finally {
 			inFlight.current = false;
 			setIsRevoking(false);
 		}
+
+		dispatch(removeAuthorizedGrant({ pubky, grantId: grant.grant_id }));
+		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
+		if (navigation.isFocused()) navigation.pop(2);
+		showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
 	}, [dispatch, grant.grant_id, navigation, pubky, sessionId, t]);
 
 	return (

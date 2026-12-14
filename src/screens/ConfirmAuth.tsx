@@ -61,17 +61,6 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	);
 	const emptyParentApproval = hasParent && approvedCapabilities.length === 0;
 
-	useFocusEffect(
-		useCallback(() => {
-			if (hasParent || !showDetails || isAuthorized || authorizing) return;
-			const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-				setShowDetails(false);
-				return true;
-			});
-			return () => subscription.remove();
-		}, [hasParent, showDetails, isAuthorized, authorizing]),
-	);
-
 	const handleClose = useCallback(() => {
 		activeAuth.current?.abort();
 		hideSheet('auth');
@@ -89,6 +78,20 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		dismissRequest();
 		hideSheet('auth');
 	}, [dismissRequest]);
+	const onDetailsBack = useCallback(() => {
+		if (hasParent) handleDeny();
+		else setShowDetails(false);
+		return true;
+	}, [hasParent, handleDeny]);
+
+	useFocusEffect(
+		useCallback(() => {
+			if (!hasParent && (!showDetails || isAuthorized || authorizing)) return;
+			const subscription = BackHandler.addEventListener('hardwareBackPress', onDetailsBack);
+			return () => subscription.remove();
+		}, [hasParent, showDetails, isAuthorized, authorizing, onDetailsBack]),
+	);
+
 	useEffect(
 		() => navigation.getParent()?.addListener('beforeRemove', dismissRequest),
 		[navigation, dismissRequest],
@@ -205,7 +208,6 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			? 'auth.authorizeParent'
 			: 'auth.authorize';
 	const requestView = showDetails ? 'details' : 'basic';
-	const onDetailsBack = hasParent ? handleDeny : () => setShowDetails(false);
 
 	return (
 		<SheetScreen

@@ -159,12 +159,24 @@ const createStore = (overrides: Partial<Pubky> = {}) => {
 };
 
 describe('refresh and sign-out ordering', () => {
-	it.each(['sign-in', 'keychain'])(
+	beforeEach(() => {
+		native.getHomeserver.mockResolvedValue(ok(STAGING_HOMESERVER));
+	});
+
+	it.each(['lookup', 'sign-in', 'keychain'])(
 		'does not overwrite a completed homeserver switch when refresh is held at %s',
 		async phase => {
-			const store = createStore();
+			const previous = { ...sessions[0], grant_id: 'temporary', homeserver: PRODUCTION_HOMESERVER };
+			const store = createStore({ sessions: phase === 'lookup' ? [previous] : [] });
 			const entered = deferred<void>();
 			const release = deferred<void>();
+			if (phase === 'lookup') {
+				native.getHomeserver.mockImplementationOnce(async () => {
+					entered.resolve();
+					await release.promise;
+					return ok(STAGING_HOMESERVER);
+				});
+			}
 			native.signIn.mockImplementationOnce(async () => {
 				if (phase === 'sign-in') {
 					entered.resolve();
@@ -210,13 +222,13 @@ describe('refresh and sign-out ordering', () => {
 			const next = await listAuthorizedGrants({ pubky: 'user', dispatch: store.dispatch });
 			expect(next.isOk()).toBe(true);
 			if (next.isOk()) expect(next.value.grants).toEqual([{ grant_id: 'app-on-new-server' }]);
-			expect(native.signIn).toHaveBeenCalledTimes(1);
+			expect(native.signIn).toHaveBeenCalledTimes(phase === 'lookup' ? 0 : 1);
 			expect(native.listGrants.mock.calls).toEqual([['switch-secret']]);
 			expect(native.republishHomeserver.mock.calls).toEqual([['identity-secret', STAGING_HOMESERVER]]);
 		},
 	);
 
-	it.each(['invalid', 'cleanup-only', 'absent'])(
+	it.each(['still valid', 'invalid', 'cleanup-only', 'absent'])(
 		'reuses the mapped-server session across refreshes when the old session is %s',
 		async state => {
 			const previous = {
@@ -226,15 +238,19 @@ describe('refresh and sign-out ordering', () => {
 			};
 			const store = createStore({ sessions: state === 'absent' ? [] : [previous] });
 			native.signIn.mockResolvedValue(ok({ ...temporary, homeserver: STAGING_HOMESERVER }));
-			native.revalidateSession.mockResolvedValue(err('Session is no longer valid'));
 			(getSessionSecret as jest.Mock).mockImplementation(async ({ sessionId }) =>
 				ok(sessionId === 'temporary-session' ? 'temporary-secret' : 'old-secret'),
 			);
 			native.listGrants.mockImplementation(async (token: string) =>
 				token === 'old-secret'
-					? err('Session is no longer valid')
+					? ok([{ grant_id: previous.grant_id }])
 					: ok([{ grant_id: 'temporary' }, { grant_id: 'another-app' }]),
 			);
+			if (state === 'invalid') {
+				native.getHomeserver.mockResolvedValueOnce(ok(PRODUCTION_HOMESERVER));
+				native.listGrants.mockResolvedValueOnce(err('Session is no longer valid'));
+				native.revalidateSession.mockResolvedValueOnce(err('Session is no longer valid'));
+			}
 
 			for (let i = 0; i < 5; i++) {
 				const result = await listAuthorizedGrants({ pubky: 'user', dispatch: store.dispatch });
@@ -250,8 +266,12 @@ describe('refresh and sign-out ordering', () => {
 					signedUp: true,
 				}),
 			);
-			expect(store.getState().pubkys.user.sessions).toHaveLength(state === 'cleanup-only' ? 2 : 1);
-			if (state === 'cleanup-only') expect(store.getState().pubkys.user.sessions).toContainEqual(previous);
+			if (state === 'still valid' || state === 'cleanup-only') {
+				expect(native.listGrants).not.toHaveBeenCalledWith('old-secret');
+				expect(store.getState().pubkys.user.sessions).toContainEqual(previous);
+			} else {
+				expect(store.getState().pubkys.user.sessions).toHaveLength(1);
+			}
 			expect(native.publish).not.toHaveBeenCalled();
 			expect(native.republishHomeserver).not.toHaveBeenCalled();
 		},

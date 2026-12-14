@@ -1026,16 +1026,14 @@ const discardStoredSession = async ({
 const listGrantsWithStoredSession = async (
 	pubky: string,
 	dispatch: Dispatch,
+	sessions: PubkySession[],
+	homeserver: string,
 ): Promise<Result<AuthorizedGrants> | undefined> => {
-	const data = getPubkyDataFromStore(pubky);
-	const sessions = data?.sessions ?? [];
-	const homeserver = normalizeHomeserver(data?.homeserver);
 	const storedGrantIds = sessions.map(session => session.grant_id);
 	let transientError: Error | undefined;
 
 	for (const session of sessions) {
-		const sessionHomeserver = normalizeHomeserver(session.homeserver);
-		if (session.cleanupOnly || (sessionHomeserver && sessionHomeserver !== homeserver)) continue;
+		if (session.cleanupOnly || normalizeHomeserver(session.homeserver) !== homeserver) continue;
 		const sessionSecretRes = await getSessionSecret({ pubky, sessionId: session.id });
 		if (sessionSecretRes.isErr()) {
 			transientError = sessionSecretRes.error;
@@ -1071,27 +1069,39 @@ export const listAuthorizedGrants = async ({
 }): Promise<Result<AuthorizedGrants>> => {
 	if (pendingSignOuts.has(pubky)) return err(i18n.t('homeservers.signInRequired'));
 	return withHomeserverOperation(pubky, async () => {
-		if (pendingSignOuts.has(pubky) || !getPubkyDataFromStore(pubky)?.signedUp) {
+		const data = getPubkyDataFromStore(pubky);
+		if (pendingSignOuts.has(pubky) || !data?.signedUp) {
 			return err(i18n.t('homeservers.signInRequired'));
 		}
 		if (!grantManagementBindings.listGrants) {
 			return err(grantManagementUnavailable('listGrants'));
 		}
 
-		const storedResult = await listGrantsWithStoredSession(pubky, dispatch);
-		if (storedResult) {
-			return storedResult;
+		const sessions = data.sessions ?? [];
+		// A session can still list the old server's grants after a move on another device.
+		if (sessions.some(session => !session.cleanupOnly && session.homeserver)) {
+			const mapping = await resolveHomeserver(pubky);
+			if (mapping.isErr()) return err(mapping.error);
+			const homeserver = mapping.value;
+			if (!homeserver) return err(i18n.t('pubkyErrors.homeserverNotFound'));
+
+			const storedResult = await listGrantsWithStoredSession(pubky, dispatch, sessions, homeserver);
+			if (getPubkyDataFromStore(pubky)?.homeserver !== data.homeserver) {
+				return err(i18n.t('homeservers.accountChanged'));
+			}
+			if (storedResult?.isOk() && homeserver !== data.homeserver) {
+				dispatch(setPubkyData({ pubky, data: { homeserver, lastKnownHomeserver: homeserver } }));
+			}
+			if (storedResult) return storedResult;
 		}
 
-		const homeserverBeforeSignIn = getPubkyDataFromStore(pubky)?.homeserver;
-		// Refresh follows the public mapping. This device may still cache a previous homeserver.
 		const signInRes = await signInToHomeserver({ pubky, dispatch, allowRepublish: false });
 		if (signInRes.isErr()) {
 			return err(signInRes.error);
 		}
 		// A manual server switch can complete while native sign-in or Keychain
 		// writes are pending. Keep its choice and discard this stale refresh result.
-		if (getPubkyDataFromStore(pubky)?.homeserver !== homeserverBeforeSignIn) {
+		if (getPubkyDataFromStore(pubky)?.homeserver !== data.homeserver) {
 			return err(i18n.t('homeservers.accountChanged'));
 		}
 		// Native sign-in follows the public mapping. Reuse that server's session on

@@ -1,4 +1,5 @@
 import React from 'react';
+import { usePreventRemove } from '@react-navigation/native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
 import RevokeGrantSheet from '../src/sheets/RevokeGrantSheet';
@@ -34,6 +35,7 @@ const direct: GrantInfo = { ...parent, kind: 'direct', grant_id: 'direct', clien
 const mockGrants = [parent, child, sibling, direct];
 
 jest.mock('react-redux', () => ({ useDispatch: () => mockDispatch, useSelector: () => mockGrants }));
+jest.mock('@react-navigation/native', () => ({ usePreventRemove: jest.fn() }));
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('../src/store/slices/pubkysSlice.ts', () => {
 	const { createAction } = require('@reduxjs/toolkit');
@@ -87,10 +89,12 @@ const checkRevocationRetry = async (grant: GrantInfo): Promise<void> => {
 		expect(screen.getByText('photos\\u{2029}app')).toBeVisible();
 		expect(screen.queryByText('independent')).toBeNull();
 	}
-	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton'));
+	expect(usePreventRemove).toHaveBeenLastCalledWith(true, expect.any(Function));
+	expect(await screen.findByText('Network unavailable')).toBeVisible();
+	expect(usePreventRemove).toHaveBeenLastCalledWith(false, expect.any(Function));
 	expect(mockDispatch).not.toHaveBeenCalled();
 	expect(hideSheet).not.toHaveBeenCalled();
-	expect(screen.getByText('Network unavailable')).toBeVisible();
 	await act(async () => fireEvent.press(screen.getByText('common.retry')));
 	expect(revokeAuthorizedGrant).toHaveBeenLastCalledWith({
 		pubky: 'user',

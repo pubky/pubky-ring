@@ -1130,21 +1130,45 @@ export const revokeAuthorizedGrant = async ({
 	pubky,
 	sessionId,
 	grantId,
+	isCurrent,
 }: {
 	pubky: string;
 	sessionId: string;
 	grantId: string;
+	isCurrent: () => boolean;
 }): Promise<Result<string>> => {
 	if (!grantManagementBindings.revokeGrant) {
 		return err(grantManagementUnavailable('revokeGrant'));
 	}
+
+	// A session on the previous homeserver can still successfully revoke there.
+	const mapping = await resolveHomeserver(pubky);
+	if (mapping.isErr()) return err(mapping.error);
+	if (!mapping.value) return err(i18n.t('pubkyErrors.homeserverNotFound'));
+	if (!isCurrent()) return err(i18n.t('grants.listChanged'));
+
+	const matchesHomeserver = (): boolean => {
+		const data = getPubkyDataFromStore(pubky);
+		if (!data?.signedUp || data.sourceApp || pendingSignOuts.has(pubky)) return false;
+		const session = data.sessions?.find(item => item.id === sessionId);
+		if (!session || session.cleanupOnly) return false;
+		return (
+			normalizeHomeserver(data.homeserver) === mapping.value &&
+			normalizeHomeserver(session.homeserver) === mapping.value
+		);
+	};
+	if (!matchesHomeserver()) return err(i18n.t('homeservers.accountChanged'));
 
 	const sessionSecretRes = await getSessionSecret({ pubky, sessionId });
 	if (sessionSecretRes.isErr()) {
 		return sessionSecretRes;
 	}
 
-	return revokeGrant(sessionSecretRes.value, grantId);
+	if (!isCurrent()) return err(i18n.t('grants.listChanged'));
+	if (!matchesHomeserver()) return err(i18n.t('homeservers.accountChanged'));
+	const result = await revokeGrant(sessionSecretRes.value, grantId);
+	if (result.isOk() && !matchesHomeserver()) return err(i18n.t('homeservers.accountChanged'));
+	return result;
 };
 
 type HomeserverSignOutArgs = { pubky: string; homeserver: string; dispatch: Dispatch };

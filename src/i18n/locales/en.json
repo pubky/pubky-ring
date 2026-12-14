@@ -105,6 +105,7 @@
 		"allowEncryptedData": "Allow access to encrypted data",
 		"authorizeParent": "Authorize an app suite",
 		"parentSending": "Sending approved grant",
+		"parentDeliveryFailed": "Couldn’t send the approved grant",
 		"parentApprovalInProgress": "Ring is already processing this parent grant.",
 		"holderId": "Holder ID (self-reported)",
 		"holderPublicKey": "Holder public key",
@@ -149,7 +150,8 @@
 		"revokeConfirm": "Are you sure you want to revoke this authorization?",
 		"revoked": "Access revoked",
 		"revokedDescription": "This authorization can no longer access your Pubky.",
-		"revokeFailed": "Unable to revoke access"
+		"revokeFailed": "Unable to revoke access",
+		"listChanged": "Return to Authorized Apps and select the app again to review its current access."
 	},
 	"republish": {
 		"title": "Republish records",

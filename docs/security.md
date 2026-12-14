@@ -82,7 +82,7 @@ For automated checks and native E2E instructions, see the [development guide](de
 
 ## Parent and child grants
 
-When you open a parent grant request, Ring checks that your homeserver supports delegation and shows the holder's ID, public key and requested permissions. Swipe to approve or close the request to decline. You can still cancel during device authentication. Once Ring starts sending the approved grant to the relay, closing the sheet leaves delivery in progress. The calling app receives the delivery result if it supplied a callback.
+When you open a parent grant request, Ring checks that your homeserver supports delegation and shows the holder's ID, public key and requested permissions. Swipe to approve or close the request to decline. You can still cancel during device authentication. Once Ring starts sending the approved grant to the relay, closing the sheet leaves delivery in progress. The calling app receives the delivery result if it supplied a callback. If delivery fails and the request has no error callback, Ring shows the error even after you close the sheet.
 
 The grant is bound to the holder's public key. The holder can issue child grants to its apps within the approved permissions without another prompt from Ring. Identities adopted from Bitkit can approve parent grants in Ring. Their owning app manages their grants.
 
@@ -90,4 +90,4 @@ Key sharing is off by default. If you enable it, the holder receives keys for th
 
 For identities managed by Ring, open **Authorized Apps** to see each parent with its child grants, alongside direct app grants. A parent first appears when its holder issues a child grant or reconnects. Tap a grant to inspect its permissions and expiration.
 
-Revoking a child ends access for that child alone. Revoking a parent ends access for all its children, including any issued before revocation completes. Ring lists the known apps before you confirm and refreshes the list after the homeserver confirms revocation. If revocation fails, you can retry from the same screen.
+Revoking a child ends access for that child alone. Revoking a parent ends access for all its children, including any issued before revocation completes. Ring lists the known apps before you confirm and refreshes the list after the homeserver confirms revocation. If revocation fails, you can retry from the same screen. If your homeserver changes, return to **Authorized Apps** and select the app again.

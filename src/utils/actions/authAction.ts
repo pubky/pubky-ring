@@ -9,7 +9,7 @@ import { Result, ok, err } from '@synonymdev/result';
 import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
 import type { PubkyAuthDetails, PubkyDeepLinkDetails } from '@synonymdev/react-native-pubky';
 import { showToast } from '../toast';
-import { showSheet } from '../../sheets/sheetNavigation.tsx';
+import { showSheet, waitForSheetToClose } from '../../sheets/sheetNavigation.tsx';
 import { InputAction, AuthParams, XCallbackParams, hasAuthRelayTransport } from '../inputParser';
 import { ActionContext } from '../inputRouter';
 import { isParentGrantPending, performAuth, truncatePubky } from '../pubky';
@@ -68,6 +68,8 @@ export const createConfirmAuthPayload = async ({
 		return err(i18n.t('auth.expectedSignerMismatch', { pubky: truncatePubky(expectedSigner) }));
 	}
 
+	// A pending delivery can finish during parsing or the homeserver support check.
+	if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
 	const authResult = await parseDeepLink(data.rawUrl);
 
 	if (authResult.isErr()) {
@@ -80,6 +82,7 @@ export const createConfirmAuthPayload = async ({
 		return err(i18n.t('errors.failedToParseAuth'));
 	}
 	if (authDetails.kind === 'parent_grant') {
+		if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
 		const support = await grantDelegationSupport(toZ32Pubky(pubky));
 		if (support.isErr() || support.value === 'unknown') return err(i18n.t('auth.delegationUnknown'));
 		if (support.value !== 'supported') return err(i18n.t('auth.delegationUnsupported'));
@@ -147,7 +150,12 @@ export const handleAuthAction = async (
 		});
 	}
 
-	// Manual auth flow - show confirmation modal
+	// The link has already left Redux. A revocation that opened during validation
+	// would block the navigation reset and silently drop this confirmation.
+	if (isDeeplink) {
+		await waitForSheetToClose('revoke-grant');
+		if (!isCurrent()) return ok('superseded');
+	}
 	return showAuthConfirmation(confirmAuthPayload.value);
 };
 

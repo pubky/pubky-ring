@@ -1,13 +1,14 @@
 import { ok, err } from '@synonymdev/result';
 import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
 import { createConfirmAuthPayload, handleAuthAction } from '../src/utils/actions/authAction';
+import { beginAuthReview } from '../src/utils/authReview';
 import { getAutoAuth } from '../src/store/selectors/settingsSelectors';
 import { initialState as settings } from '../src/store/shapes/settings';
 import { initialState as pubky } from '../src/store/shapes/pubky';
 import { initialState as ui } from '../src/store/shapes/ui';
 import { getAutoAuthFromStore } from '../src/utils/store-helpers';
 import { isParentGrantPending, performAuth } from '../src/utils/pubky';
-import { showSheet } from '../src/sheets/sheetNavigation';
+import { navigationRef, showSheet } from '../src/sheets/sheetNavigation';
 import { showToast } from '@synonymdev/react-native-toast';
 import { syncAuthorizedGrantsAfterAuth } from '../src/utils/authorizedGrants';
 import { publishPasskeyReadyHint } from '../src/passkey/readyHint';
@@ -37,10 +38,19 @@ jest.mock('@synonymdev/react-native-toast', () => ({
 	showToast: jest.fn(),
 }));
 
-jest.mock('../src/sheets/sheetNavigation.tsx', () => ({
-	__esModule: true,
-	showSheet: jest.fn(),
+jest.mock('@react-navigation/native', () => ({
+	createNavigationContainerRef: () => ({
+		isReady: () => true,
+		getRootState: jest.fn(() => ({ index: 0, routes: [{ name: 'Home' }] })),
+		addListener: jest.fn(),
+		dispatch: jest.fn(),
+	}),
+	CommonActions: { reset: (payload: unknown) => ({ type: 'RESET', payload }) },
 }));
+jest.mock('../src/sheets/sheetNavigation.tsx', () => {
+	const sheets = jest.requireActual('../src/sheets/sheetNavigation.tsx');
+	return { ...sheets, showSheet: jest.fn(sheets.showSheet) };
+});
 
 jest.mock('../src/utils/pubky', () => ({
 	__esModule: true,
@@ -414,6 +424,7 @@ describe('parent-grant review', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		jest.mocked(getAutoAuthFromStore).mockReturnValue(true);
+		jest.mocked(isParentGrantPending).mockReturnValue(false);
 		parseDeepLinkMock.mockResolvedValue(
 			ok({
 				scheme: 'pubkyauth',
@@ -480,12 +491,74 @@ describe('parent-grant review', () => {
 			expect(performAuth).not.toHaveBeenCalled();
 		},
 	);
-	it('keeps a repeated link from opening another review while the grant is sending', async () => {
+	it.each([false, true])(
+		'defers a validated link until revocation closes (superseded=%s)',
+		async superseded => {
+			const home = { name: 'Home' };
+			const getState = navigationRef.getRootState as jest.Mock;
+			const addListener = navigationRef.addListener as jest.Mock;
+			const unsubscribe = jest.fn();
+			addListener.mockReturnValueOnce(unsubscribe);
+			jest.mocked(grantDelegationSupport).mockImplementationOnce(async () => {
+				getState.mockReturnValue({ index: 1, routes: [home, { name: 'RevokeGrantSheet' }] });
+				return ok('supported' as const);
+			});
+			const review = handleAuthAction(data, {
+				pubky: 'selected-pubky',
+				dispatch: jest.fn(),
+				isDeeplink: true,
+			});
+			await new Promise(resolve => setImmediate(resolve));
+			expect(navigationRef.dispatch).not.toHaveBeenCalled();
+			if (superseded) beginAuthReview();
+
+			const closed = { index: 0, routes: [home] };
+			getState.mockReturnValue(closed);
+			expect(addListener).toHaveBeenCalledWith('state', expect.any(Function));
+			const [, onStateChange] = addListener.mock.calls[0];
+			onStateChange({ data: { state: closed } });
+			const result = await review;
+			expect(unsubscribe).toHaveBeenCalled();
+			if (superseded) {
+				expect(result.isOk() && result.value).toBe('superseded');
+				expect(navigationRef.dispatch).not.toHaveBeenCalled();
+				return;
+			}
+			expect(result.isOk()).toBe(true);
+			expect(navigationRef.dispatch).toHaveBeenCalledTimes(1);
+			expect(showSheet).toHaveBeenCalledWith('auth', {
+				screen: 'ConfirmAuth',
+				params: expect.objectContaining({ authUrl: rawUrl, pubky: 'selected-pubky', isDeeplink: true }),
+			});
+		},
+	);
+	it('rejects a repeated URL before awaiting the native parser', async () => {
+		jest.mocked(isParentGrantPending).mockReturnValue(true);
 		jest.mocked(grantDelegationSupport).mockResolvedValue(ok('supported'));
-		jest.mocked(isParentGrantPending).mockReturnValueOnce(true);
-		const result = await handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() });
+		const review = handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() });
+		jest.mocked(isParentGrantPending).mockReturnValue(false);
+
+		const result = await review;
+		expect(result.isErr() && result.error.message).toBe('auth.parentApprovalInProgress');
+		expect(parseDeepLinkMock).not.toHaveBeenCalled();
+		expect(grantDelegationSupport).not.toHaveBeenCalled();
+		expect(showSheet).not.toHaveBeenCalled();
+	});
+	it.each([
+		{ timing: 'finishes', alreadyPending: true },
+		{ timing: 'starts', alreadyPending: false },
+	])('rejects a duplicate if delivery $timing during support lookup', async ({ alreadyPending }) => {
+		jest.mocked(grantDelegationSupport).mockImplementation(async () => {
+			jest.mocked(isParentGrantPending).mockReturnValue(!alreadyPending);
+			return ok('supported' as const);
+		});
+		const review = handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() });
+		// The native parser has started, but the support lookup hasn't.
+		jest.mocked(isParentGrantPending).mockReturnValue(alreadyPending);
+		const result = await review;
 		expect(result.isErr() && result.error.message).toBe('auth.parentApprovalInProgress');
 		expect(isParentGrantPending).toHaveBeenCalledWith(rawUrl);
+		expect(grantDelegationSupport).toHaveBeenCalledTimes(alreadyPending ? 0 : 1);
 		expect(showSheet).not.toHaveBeenCalled();
 		expect(performAuth).not.toHaveBeenCalled();
 	});

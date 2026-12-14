@@ -132,10 +132,14 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				},
 			});
 			if (controller.signal.aborted || request.current.finished) {
-				// The sheet can close after submission. Return the result to its original caller.
-				if (request.current.parentSubmitted) {
-					if (res.isErr()) await openXError(xCallback, 'AUTH_FAILED', res.error.message);
-					else await openXSuccess(xCallback);
+				if (!request.current.parentSubmitted) return;
+				// Delivery continues after dismissal. A QR request may have no error callback.
+				if (res.isOk()) {
+					await openXSuccess(xCallback);
+				} else if (xCallback?.xError) {
+					await openXError(xCallback, 'AUTH_FAILED', res.error.message);
+				} else {
+					showToast({ type: 'error', title: t('auth.parentDeliveryFailed'), description: res.error.message });
 				}
 				return;
 			}

@@ -105,6 +105,7 @@
 		"allowEncryptedData": "Permitir acceso a datos cifrados",
 		"authorizeParent": "Autorizar grupo de apps",
 		"parentSending": "Enviando autorización",
+		"parentDeliveryFailed": "No se pudo enviar la autorización",
 		"parentApprovalInProgress": "Ring ya está procesando esta autorización principal.",
 		"holderId": "ID declarado por el titular",
 		"holderPublicKey": "Clave pública del titular",
@@ -149,7 +150,8 @@
 		"revokeConfirm": "¿Seguro que quiere revocar esta autorización?",
 		"revoked": "Acceso revocado",
 		"revokedDescription": "Esta autorización ya no puede acceder a su Pubky.",
-		"revokeFailed": "No se pudo revocar el acceso"
+		"revokeFailed": "No se pudo revocar el acceso",
+		"listChanged": "Vuelve a Aplicaciones autorizadas y selecciona la app de nuevo para revisar su acceso actual."
 	},
 	"republish": {
 		"title": "Republicar registros",

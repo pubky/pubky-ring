@@ -34,9 +34,11 @@ export const useDeepLinkHandler = (paused = false): void => {
 	const allPubkys = useSelector(getAllPubkys);
 
 	useEffect(() => {
-		if (paused || !deepLink) return;
+		if (!deepLink) return;
 		let cancelled = false;
 		const isCurrent = beginAuthReview(() => !cancelled);
+		// A queued link supersedes reviews that are waiting for the revoke sheet to close.
+		if (paused) return;
 
 		const maybePromptPasskeyEnable = async (
 			parsedInput: ParsedInput,

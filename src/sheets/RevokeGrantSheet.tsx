@@ -16,13 +16,18 @@ import { TextBaseM, TextSmM } from '../theme/typography.ts';
 import { revokeAuthorizedGrant } from '../utils/pubky.ts';
 import { getGrantSubtitle } from '../utils/sessionDisplay.ts';
 import { hideSheet } from './sheetNavigation.tsx';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { RootState } from '../types';
 import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSelectors';
 import { getErrorMessage } from '../utils/errorHandler';
-import { removeAuthorizedGrant } from '../store/slices/authorizedGrantsSlice.ts';
+import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import type { GrantInfo } from '../types/pubky';
+
+const hasGrant = (entry: AuthorizedGrantsEntry, sessionId: string, grantId: string): boolean =>
+	entry.status === 'success' &&
+	entry.sessionId === sessionId &&
+	entry.grants.some(item => item.grant_id === grantId);
 
 const getRevocationDetails = (grant: GrantInfo, grants: GrantInfo[]) => {
 	if (grant.kind === 'parent') {
@@ -42,13 +47,16 @@ const RevokeGrantSheet = ({
 }: NativeStackScreenProps<RootStackParamList, 'RevokeGrantSheet'>): ReactElement => {
 	const { t } = useTranslation();
 	const dispatch = useDispatch();
+	const store = useStore<RootState>();
 	const navigation = useTypedNavigation();
 	const { pubky, sessionId, grant } = route.params;
 	const [isRevoking, setIsRevoking] = useState(false);
 	const [failure, setFailure] = useState('');
 	const inFlight = useRef(false);
-	const grants = useSelector((state: RootState) => getAuthorizedGrantsEntry(state, pubky).grants);
-	const { message, children } = getRevocationDetails(grant, grants);
+	const entry = useSelector((state: RootState) => getAuthorizedGrantsEntry(state, pubky));
+	const canRevoke = hasGrant(entry, sessionId, grant.grant_id);
+	const { message, children } = getRevocationDetails(grant, canRevoke ? entry.grants : []);
+	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
 	usePreventRemove(isRevoking, ({ data }) => {
 		// The success pop can run before React renders isRevoking = false.
@@ -60,13 +68,18 @@ const RevokeGrantSheet = ({
 	}, []);
 
 	const revoke = useCallback(async (): Promise<void> => {
-		if (inFlight.current) return;
+		if (inFlight.current || !canRevoke) return;
 		inFlight.current = true;
+		const currentEntry = (): AuthorizedGrantsEntry => getAuthorizedGrantsEntry(store.getState(), pubky);
+		// Before submission the list must still be the one the user reviewed.
+		const isCurrent = (): boolean => currentEntry() === entry;
 		setIsRevoking(true);
 		setFailure('');
 		try {
-			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id });
+			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id, isCurrent });
 			if (result.isErr()) throw result.error;
+			// After submission a refresh may have returned the same grant on the same session.
+			if (!hasGrant(currentEntry(), sessionId, grant.grant_id)) throw new Error(t('grants.listChanged'));
 		} catch (error) {
 			setFailure(getErrorMessage(error, t('grants.revokeFailed')));
 			return;
@@ -79,12 +92,21 @@ const RevokeGrantSheet = ({
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
 		showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
-	}, [dispatch, grant.grant_id, navigation, pubky, sessionId, t]);
+	}, [canRevoke, dispatch, entry, grant.grant_id, navigation, pubky, sessionId, store, t]);
 
 	return (
 		<Sheet id="revoke-grant" title={t('grants.revoke')} gradientType="brand" showBackButton={false}>
-			<ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-				<TextBaseM>{t(message)}</TextBaseM>
+			<ScrollView
+				testID="RevokeGrantScrollView"
+				style={styles.scroll}
+				contentContainerStyle={styles.scrollContent}
+			>
+				<TextBaseM>{t(canRevoke ? message : unavailableMessage)}</TextBaseM>
+				{canRevoke && !!failure && (
+					<TextSmM accessibilityRole="alert" accessibilityLiveRegion="polite">
+						{failure}
+					</TextSmM>
+				)}
 
 				<Card style={styles.appCard}>
 					<ThemedView style={styles.iconBox} colorName="muted">
@@ -116,11 +138,6 @@ const RevokeGrantSheet = ({
 					</View>
 				)}
 			</ScrollView>
-			{!!failure && (
-				<TextSmM accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.failure}>
-					{failure}
-				</TextSmM>
-			)}
 
 			<View style={styles.buttonContainer}>
 				<Button
@@ -134,6 +151,7 @@ const RevokeGrantSheet = ({
 					text={t(failure ? 'common.retry' : 'grants.revokeAction')}
 					size="large"
 					variant="secondary"
+					disabled={!canRevoke}
 					loading={isRevoking}
 					testID="RevokeGrantConfirmButton"
 					onPress={revoke}
@@ -146,7 +164,6 @@ const RevokeGrantSheet = ({
 const styles = StyleSheet.create({
 	scroll: { flex: 1 },
 	scrollContent: { flexGrow: 1, gap: 12, paddingBottom: 16 },
-	failure: { marginVertical: 8 },
 	childrenCard: { gap: 8 },
 	appCard: {
 		minHeight: 96,

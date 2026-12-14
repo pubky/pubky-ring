@@ -105,6 +105,7 @@ describe('grant management', () => {
 		resetSessionSecretMock.mockResolvedValue(ok(true));
 		setSessionSecretMock.mockResolvedValue(ok('replacement-grant-secret'));
 		mockRevalidateSession.mockResolvedValue(ok({ grant_id: 'current-ring-grant' }));
+		mockRevokeGrant.mockResolvedValue(ok('Grant revoked'));
 	});
 
 	it('excludes every grant backed by a local Ring session', async () => {
@@ -275,14 +276,85 @@ describe('grant management', () => {
 		expect(mockSignIn).not.toHaveBeenCalled();
 	});
 
-	it('revokes a grant with the selected management session', async () => {
-		mockRevokeGrant.mockResolvedValue(ok('Grant revoked'));
+	const revocation = {
+		pubky: 'user-pubky',
+		sessionId: rootSession.id,
+		grantId: thirdPartyGrant.grant_id,
+		isCurrent: () => true,
+	};
 
-		const result = await revokeAuthorizedGrant({
-			pubky: 'user-pubky',
-			sessionId: 'root-session',
-			grantId: thirdPartyGrant.grant_id,
+	it('refuses to revoke on the old server after a move on another device', async () => {
+		jest.mocked(ReactNativePubky.getHomeserver).mockResolvedValueOnce(ok(STAGING_HOMESERVER));
+
+		const result = await revokeAuthorizedGrant(revocation);
+
+		expect(result.isErr() && result.error.message).toBe('homeservers.accountChanged');
+		expect(mockRevokeGrant).not.toHaveBeenCalled();
+	});
+
+	it('does not fall back to a cached session if homeserver discovery fails', async () => {
+		jest.mocked(ReactNativePubky.getHomeserver).mockResolvedValueOnce(err('Lookup failed'));
+
+		const result = await revokeAuthorizedGrant(revocation);
+
+		expect(result.isErr() && result.error.message).toBe('Lookup failed');
+		expect(mockRevokeGrant).not.toHaveBeenCalled();
+	});
+
+	it('stops before reading the secret if the grant list changes during homeserver discovery', async () => {
+		let current = true;
+		jest.mocked(ReactNativePubky.getHomeserver).mockImplementationOnce(async () => {
+			current = false;
+			return ok(PRODUCTION_HOMESERVER);
 		});
+		const result = await revokeAuthorizedGrant({ ...revocation, isCurrent: () => current });
+		expect(result.isErr()).toBe(true);
+		expect(getSessionSecretMock).not.toHaveBeenCalled();
+		expect(mockRevokeGrant).not.toHaveBeenCalled();
+	});
+
+	it('skips native revocation if the grant list changes while reading the secret', async () => {
+		let current = true;
+		getSessionSecretMock.mockImplementationOnce(async () => {
+			current = false;
+			return ok('root-grant-secret');
+		});
+		const result = await revokeAuthorizedGrant({ ...revocation, isCurrent: () => current });
+		expect(result.isErr()).toBe(true);
+		expect(mockRevokeGrant).not.toHaveBeenCalled();
+	});
+
+	it('does not report success if the account changed during native revocation', async () => {
+		mockRevokeGrant.mockImplementationOnce(async () => {
+			getPubkyDataFromStoreMock.mockReturnValue({
+				signedUp: true,
+				homeserver: STAGING_HOMESERVER,
+				sessions: [rootSession],
+			} as ReturnType<typeof getPubkyDataFromStore>);
+			return ok('Grant revoked');
+		});
+		const result = await revokeAuthorizedGrant(revocation);
+		expect(result.isErr() && result.error.message).toBe('homeservers.accountChanged');
+	});
+
+	it.each([{ cleanupOnly: true }, { homeserver: STAGING_HOMESERVER }, { homeserver: undefined }])(
+		'refuses to revoke with an inactive management session (%j)',
+		async overrides => {
+			getPubkyDataFromStoreMock.mockReturnValue({
+				signedUp: true,
+				homeserver: PRODUCTION_HOMESERVER,
+				sessions: [{ ...rootSession, ...overrides }],
+			} as ReturnType<typeof getPubkyDataFromStore>);
+
+			const result = await revokeAuthorizedGrant(revocation);
+
+			expect(result.isErr()).toBe(true);
+			expect(mockRevokeGrant).not.toHaveBeenCalled();
+		},
+	);
+
+	it('revokes a grant with the selected management session', async () => {
+		const result = await revokeAuthorizedGrant(revocation);
 
 		expect(result.isOk()).toBe(true);
 		expect(mockRevokeGrant).toHaveBeenCalledWith('root-grant-secret', thirdPartyGrant.grant_id);

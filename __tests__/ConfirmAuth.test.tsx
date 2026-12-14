@@ -2,6 +2,7 @@ import React from 'react';
 import { AppState, BackHandler, Dimensions, NativeModules, Platform, StyleSheet } from 'react-native';
 import { act, cleanup, cleanupAsync, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
+import { showToast } from '@synonymdev/react-native-toast';
 import {
 	auth,
 	authWithCapabilities,
@@ -547,6 +548,23 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(authWithCapabilities).toHaveBeenCalledTimes(2);
 		expect(openXSuccess).toHaveBeenCalledWith(callbacks);
 		expect(openXCancel).not.toHaveBeenCalled();
+	});
+
+	it('reports failed QR delivery after dismissal without closing a newer request', async () => {
+		const finish = delayDelivery();
+		mountRequest(parentUrl, holderRequest);
+		await approve();
+		act(() => mockDismissSheet?.());
+		await cleanupAsync();
+		renderRequest([]);
+
+		await act(async () => finish(err('relay unavailable')));
+		expect(showToast).toHaveBeenCalledWith(
+			expect.objectContaining({ type: 'error', description: 'relay unavailable' }),
+		);
+		expect(openXCancel).not.toHaveBeenCalled();
+		expect(hideSheet).not.toHaveBeenCalled();
+		expect(screen.getByTestId('ConfirmAuthAuthorizeButton')).toBeVisible();
 	});
 
 	it.each([false, true])(

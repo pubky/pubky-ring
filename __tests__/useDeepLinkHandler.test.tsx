@@ -137,9 +137,11 @@ describe('useDeepLinkHandler without an expected signer', () => {
 	});
 
 	it('keeps a single-identity link pending until the revocation sheet closes', async () => {
+		const olderReviewIsCurrent = beginAuthReview();
 		const parsed = authLink();
 		mockState = { pubky: { pubkys: { [OTHER]: signedUp }, deepLink: JSON.stringify(parsed) } };
 		const { rerender } = renderHook(useDeepLinkHandler, { initialProps: true });
+		expect(olderReviewIsCurrent()).toBe(false);
 		expect(shouldShowEnablePasskeyPrompt).not.toHaveBeenCalled();
 		expect(routeInputWithContext).not.toHaveBeenCalled();
 		expect(mockDispatch).not.toHaveBeenCalled();

@@ -4,6 +4,8 @@ type PubkySliceState = typeof pubkyInitialState;
 
 export const sanitizePubkySessions = (state: PubkySliceState): PubkySliceState => ({
 	...state,
+	// Pending links can contain private keys or recovery phrases.
+	deepLink: pubkyInitialState.deepLink,
 	pubkys: Object.fromEntries(
 		Object.entries(state.pubkys ?? {}).map(([pubky, pubkyState]) => [
 			pubky,

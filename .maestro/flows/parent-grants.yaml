@@ -53,6 +53,9 @@ tags:
             URL: ${FAILED_URL}
       - assertVisible:
           id: ParentGrantHolder
+      - scrollUntilVisible:
+          element:
+            id: ConfirmAuthAuthorizeButton
       - swipe:
           from:
             id: ConfirmAuthAuthorizeButton-Handle
@@ -72,6 +75,9 @@ tags:
             URL: ${STORAGE_ONLY_URL}
       - assertVisible:
           id: ParentGrantHolder
+      - scrollUntilVisible:
+          element:
+            id: ConfirmAuthAuthorizeButton
       - swipe:
           from:
             id: ConfirmAuthAuthorizeButton-Handle
@@ -87,21 +93,23 @@ tags:
           file: ../shared/open-link.yaml
           env:
             URL: ${WITH_KEYS_URL}
+      - assertVisible:
+          id: AuthEncryptionToggle
+          checked: false
       - swipe:
           from:
             id: ConfirmAuthDetailsScrollView
           direction: UP
           duration: 500
-      - scrollUntilVisible:
-          element:
-            id: AuthEncryptionToggle
-          centerElement: true
       - tapOn:
           id: AuthEncryptionToggle
           checked: false
       - assertVisible:
           id: AuthEncryptionToggle
           checked: true
+      - scrollUntilVisible:
+          element:
+            id: ConfirmAuthAuthorizeButton
       - swipe:
           from:
             id: ConfirmAuthAuthorizeButton-Handle

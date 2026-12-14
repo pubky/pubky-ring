@@ -1,5 +1,5 @@
 import React from 'react';
-import { AppState, BackHandler, NativeModules, Platform, StyleSheet } from 'react-native';
+import { AppState, BackHandler, Dimensions, NativeModules, Platform, StyleSheet } from 'react-native';
 import { act, cleanup, cleanupAsync, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
 import {
@@ -336,6 +336,35 @@ describe('ConfirmAuth v14 integration', () => {
 			);
 		},
 	);
+
+	it('keeps the parent encryption choice next to approval while the scopes scroll', () => {
+		jest.spyOn(Dimensions, 'get').mockReturnValue({ ...Dimensions.get('window'), fontScale: 1 });
+		mountRequest(parentUrl, {
+			...holderRequest,
+			capabilities: Array.from({ length: 12 }, (_, index) => ({
+				path: `/priv/scope-${index + 1}/`,
+				permission: 'rwe',
+			})),
+		});
+		const details = within(screen.getByTestId('ConfirmAuthDetailsScrollView'));
+		const notice = within(details.getByTestId('ConfirmAuthKeySharingNotice'));
+		expect(notice.getByText('auth.parentEncryption')).toBeVisible();
+		expect(notice.getByText('/priv/scope-12/')).toBeVisible();
+		expect(details.queryByRole('switch')).toBeNull();
+		expect(details.queryByTestId('ConfirmAuthAuthorizeButton')).toBeNull();
+		fireEvent.press(screen.getByRole('switch', { checked: false }));
+		expect(screen.getByRole('switch', { checked: true })).toBeVisible();
+	});
+
+	it('keeps the switch pinned and lets the approval controls scroll at larger text sizes', () => {
+		jest.spyOn(Dimensions, 'get').mockReturnValue({ ...Dimensions.get('window'), fontScale: 1.3 });
+		mountRequest(parentUrl, holderRequest);
+		const details = within(screen.getByTestId('ConfirmAuthDetailsScrollView'));
+		expect(screen.getByRole('switch', { checked: false })).toBeVisible();
+		expect(details.queryByRole('switch')).toBeNull();
+		expect(details.getByText('auth.parentEncryption')).toBeVisible();
+		expect(details.getByTestId('ConfirmAuthAuthorizeButton')).toBeVisible();
+	});
 
 	it('separates the displayed holder and paths from instructions and signs the original request', async () => {
 		const prefix = 'a'.repeat(230);

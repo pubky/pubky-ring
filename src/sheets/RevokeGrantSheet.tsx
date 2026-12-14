@@ -108,7 +108,11 @@ const RevokeGrantSheet = ({
 				<TextSmM>{t('grants.keysAfterRevoke')}</TextSmM>
 				{grant.kind !== 'parent' && (
 					<View style={styles.imageContainer}>
-						<Image source={require('../images/exclamation-mark.png')} style={styles.image} />
+						<Image
+							source={require('../images/exclamation-mark.png')}
+							style={styles.image}
+							resizeMode="contain"
+						/>
 					</View>
 				)}
 			</ScrollView>
@@ -166,8 +170,10 @@ const styles = StyleSheet.create({
 		justifyContent: 'center',
 	},
 	image: {
-		width: 288,
-		height: 288,
+		width: '100%',
+		height: '100%',
+		maxWidth: 288,
+		maxHeight: 288,
 	},
 	buttonContainer: {
 		flexDirection: 'row',

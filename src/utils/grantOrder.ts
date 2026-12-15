@@ -15,3 +15,18 @@ export const sortGrantsForDisplay = (grants: GrantInfo[]): GrantInfo[] =>
 			b.issued_at - a.issued_at ||
 			compareStrings(a.grant_id, b.grant_id),
 	);
+
+/** Keep the list's display order within each family. A missing parent leaves its child visible. */
+export const groupGrantsByParent = (grants: GrantInfo[]): { grant: GrantInfo; children: GrantInfo[] }[] => {
+	const families = new Map<string, GrantInfo[]>();
+	for (const grant of grants) {
+		if (grant.kind === 'parent') families.set(grant.grant_id, []);
+	}
+	const roots: GrantInfo[] = [];
+	for (const grant of grants) {
+		const siblings = grant.kind === 'child' && grant.parent_id ? families.get(grant.parent_id) : undefined;
+		if (siblings) siblings.push(grant);
+		else roots.push(grant);
+	}
+	return roots.map(grant => ({ grant, children: families.get(grant.grant_id) ?? [] }));
+};

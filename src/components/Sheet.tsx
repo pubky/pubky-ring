@@ -9,7 +9,7 @@ import {
 	View,
 	ViewStyle,
 } from 'react-native';
-import { useIsFocused, useNavigation, useNavigationState } from '@react-navigation/native';
+import { useIsFocused, useNavigation, useNavigationState, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureDetector, type PanGesture, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
@@ -175,7 +175,8 @@ export const SheetCard = ({ children, onBackdropPress, onDragDismiss }: SheetCar
 };
 
 export const SheetFrame = ({ children }: SheetFrameProps): ReactElement => {
-	if (shouldUseAndroidSheetFallback()) {
+	const route = useRoute();
+	if (shouldUseAndroidSheetFallback(route.name)) {
 		return <SheetCard onBackdropPress={hideActiveSheet}>{children}</SheetCard>;
 	}
 

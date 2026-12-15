@@ -95,11 +95,14 @@ const authorizedGrantsSlice = createSlice({
 			const { pubky, grantId } = action.payload;
 			const entry = state.byPubky[pubky];
 			if (entry) {
-				const hadGrant = entry.grants.some(grant => grant.grant_id === grantId);
-				entry.grants = entry.grants.filter(grant => grant.grant_id !== grantId);
-				if (hadGrant) {
-					entry.count = Math.max(0, (entry.count ?? entry.grants.length + 1) - 1);
-				}
+				const previousLength = entry.grants.length;
+				entry.grants = entry.grants.filter(
+					grant => grant.grant_id !== grantId && !(grant.kind === 'child' && grant.parent_id === grantId),
+				);
+				const removed = previousLength - entry.grants.length;
+				entry.count = Math.max(0, (entry.count ?? previousLength) - removed);
+				// Ignore a list response started before the server confirmed this revocation.
+				entry.requestId = undefined;
 			}
 		},
 	},

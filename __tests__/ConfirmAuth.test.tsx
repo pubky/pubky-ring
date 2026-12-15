@@ -1,8 +1,16 @@
 import React from 'react';
-import { AppState, BackHandler, NativeModules, Platform, StyleSheet } from 'react-native';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { AppState, BackHandler, Dimensions, NativeModules, Platform, StyleSheet } from 'react-native';
+import { act, cleanup, cleanupAsync, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
-import { auth, authWithCapabilities, republishHomeserver, signIn } from '@synonymdev/react-native-pubky';
+import { showToast } from '@synonymdev/react-native-toast';
+import {
+	auth,
+	authWithCapabilities,
+	getPublicKeyFromSecretKey,
+	republishHomeserver,
+	signIn,
+	signUp,
+} from '@synonymdev/react-native-pubky';
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
 import ConfirmAuth from '../src/screens/ConfirmAuth';
 import { performAuth } from '../src/utils/pubky';
@@ -14,6 +22,7 @@ import { publishPasskeyReadyHint } from '../src/passkey/readyHint';
 import { hideSheet } from '../src/sheets/sheetNavigation';
 import { defaultPubkyState } from '../src/store/shapes/pubky';
 import type { AuthCapability } from '../src/utils/authCapabilities';
+import type { XCallbackParams } from '../src/utils/inputParser';
 import { checkNetworkConnection } from '../src/utils/helpers';
 
 const mockDispatch = jest.fn();
@@ -29,7 +38,9 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	...jest.requireActual('@synonymdev/react-native-pubky'),
 	auth: jest.fn(),
 	authWithCapabilities: jest.fn(),
+	getPublicKeyFromSecretKey: jest.fn(),
 	signIn: jest.fn(),
+	signUp: jest.fn(),
 	republishHomeserver: jest.fn(),
 }));
 jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
@@ -149,7 +160,7 @@ jest.mock('../src/components/CircularProgressBar.tsx', () => ({
 }));
 jest.mock('../src/theme/typography', () => {
 	const { Text } = require('react-native');
-	return { TextSmM: Text, TextXsM: Text, TextLgSb: Text };
+	return { TextBaseB: Text, TextSmM: Text, TextXsM: Text, TextLgSb: Text };
 });
 jest.mock('../src/icons/index.ts', () => ({
 	ArrowLeft: () => null,
@@ -198,6 +209,15 @@ const renderRequest = (
 		ephemeral_public_key: 'ephemeral-key',
 		capabilities,
 	};
+	return mountRequest(authUrl, authDetails, xCallback, isDeeplink);
+};
+
+const mountRequest = (
+	authUrl: string,
+	authDetails: PubkyAuthDetails,
+	xCallback?: XCallbackParams,
+	isDeeplink?: boolean,
+): string => {
 	render(
 		<ConfirmAuth
 			route={{ params: { pubky: 'test-pubky', authUrl, authDetails, xCallback, isDeeplink } } as never}
@@ -263,6 +283,239 @@ describe('ConfirmAuth v14 integration', () => {
 		jest.clearAllTimers();
 		jest.useRealTimers();
 		jest.restoreAllMocks();
+	});
+
+	const holderRequest = {
+		kind: 'parent_grant',
+		client_id: 'accounts.example',
+		client_public_key: 'holder-public-key',
+		ephemeral_public_key: 'approval-recipient',
+		relay: 'https://relay.example/inbox',
+		capabilities: [
+			{ path: '/priv/', permission: 'rwe' },
+			{ path: '/pub/', permission: 'rw' },
+		],
+	} satisfies PubkyAuthDetails;
+	const parentUrl = 'pubkyauth://parent_grant?request=reviewed';
+	const callbacks = { xSuccess: 'accounts://done', xError: 'accounts://error', xCancel: 'accounts://cancel' };
+	const expectDuplicateRejected = async (): Promise<void> => {
+		const duplicate = await performAuth({
+			authUrl: parentUrl,
+			pubky: 'test-pubky',
+			dispatch: mockDispatch,
+			approvedCapabilities: '/priv/:rw',
+			isParentGrant: true,
+		});
+		expect(duplicate.isErr() && duplicate.error.message).toBe('auth.parentApprovalInProgress');
+	};
+	const delayDelivery = () => {
+		const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<typeof authWithCapabilities>>>();
+		jest.mocked(authWithCapabilities).mockReturnValueOnce(promise);
+		return resolve;
+	};
+
+	it.each([false, true])(
+		'reviews the holder and signs the exact parent selection (share keys=%s)',
+		async shareKeys => {
+			mountRequest(parentUrl, holderRequest);
+			const holder = within(screen.getByTestId('ParentGrantHolder'));
+			expect(holder.getByText(holderRequest.client_id)).toBeVisible();
+			expect(holder.getByText(holderRequest.client_public_key)).toBeVisible();
+			expect(screen.getByRole('switch', { checked: false })).toBeVisible();
+			const keySharing = within(screen.getByTestId('ConfirmAuthKeySharingNotice'));
+			expect(keySharing.getByText('auth.parentEncryption')).toBeVisible();
+			expect(keySharing.getByText('/priv/')).toBeVisible();
+			expect(keySharing.queryByText('/pub/')).toBeNull();
+			if (shareKeys) fireEvent.press(screen.getByRole('switch'));
+			expect(screen.getByText('auth.trustWarning')).toBeVisible();
+			expect(screen.queryByText('auth.encryptionTrustWarning')).toBeNull();
+			await approve();
+			expect(authWithCapabilities).toHaveBeenCalledWith(
+				parentUrl,
+				'identity-secret',
+				shareKeys ? '/priv/:rwe,/pub/:rw' : '/priv/:rw,/pub/:rw',
+			);
+			expect(auth).not.toHaveBeenCalled();
+			expect(republishHomeserver).not.toHaveBeenCalled();
+			expect(publishPasskeyReadyHint).not.toHaveBeenCalled();
+			expect(syncAuthorizedGrantsAfterAuth).toHaveBeenCalledWith(
+				expect.objectContaining({ isGrantAuth: false }),
+			);
+		},
+	);
+
+	it.each([1, 1.3])(
+		'pins the key switch and scrolls the actions only at larger text sizes (font scale %s)',
+		fontScale => {
+			jest.spyOn(Dimensions, 'get').mockReturnValue({ ...Dimensions.get('window'), fontScale });
+			mountRequest(parentUrl, holderRequest);
+			const details = within(screen.getByTestId('ConfirmAuthDetailsScrollView'));
+			expect(screen.getByRole('switch', { checked: false })).toBeVisible();
+			expect(details.queryByRole('switch')).toBeNull();
+			expect(details.getByText('auth.parentEncryption')).toBeVisible();
+			expect(!!details.queryByTestId('ConfirmAuthAuthorizeButton')).toBe(fontScale > 1);
+		},
+	);
+
+	it('separates the displayed holder and paths from instructions and signs the original request', async () => {
+		const prefix = 'a'.repeat(230);
+		const path = '/priv/a\u2066b/';
+		mountRequest(parentUrl, {
+			...holderRequest,
+			client_id: `${prefix}\nid\u202e.example`,
+			capabilities: [{ path, permission: 're' }],
+		});
+
+		const holder = within(screen.getByTestId('ParentGrantHolder'));
+		expect(holder.getByText('auth.holderId')).toBeVisible();
+		const id = holder.getByText(`${prefix}\\u{A}id\\u{202E}.example`);
+		expect(id).toBeVisible();
+		expect(id).toHaveProp('numberOfLines', 1);
+		expect(id).toHaveProp('selectable', true);
+		expect(holder.queryByText('auth.parentDelegation')).toBeNull();
+		expect(screen.getByText('auth.parentDelegation')).toBeVisible();
+		const keySharing = within(screen.getByTestId('ConfirmAuthKeySharingNotice'));
+		expect(keySharing.getByText('auth.parentEncryption')).toBeVisible();
+		expect(keySharing.getByText('/priv/a\\u{2066}b/')).toBeVisible();
+		expect(screen.getByLabelText('/priv/a\\u{2066}b/: common.read')).toBeVisible();
+
+		fireEvent.press(screen.getByRole('switch'));
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', `${path}:re`);
+	});
+
+	it('refuses an empty parent selection', async () => {
+		mountRequest(parentUrl, { ...holderRequest, capabilities: [{ path: '/priv/', permission: 'e' }] });
+		expect(screen.getByText('auth.trustWarning')).toBeVisible();
+		expect(screen.getByText('auth.parentEmptySelection')).toBeVisible();
+		await approve();
+		expect(authWithCapabilities).not.toHaveBeenCalled();
+		expect(auth).not.toHaveBeenCalled();
+	});
+
+	it('approves storage-only scopes without signing up or republishing a stale homeserver', async () => {
+		jest.mocked(getPubkyDataFromStore).mockReturnValue({
+			...defaultPubkyState,
+			signedUp: false,
+			homeserver: 'previous-homeserver.example',
+		});
+		mountRequest(parentUrl, { ...holderRequest, capabilities: [{ path: '/pub/app/', permission: 'r' }] });
+		expect(screen.queryByRole('switch')).toBeNull();
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', '/pub/app/:r');
+		expect(signUp).not.toHaveBeenCalled();
+		expect(republishHomeserver).not.toHaveBeenCalled();
+		expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
+	});
+
+	it.each(['signin_grant', 'parent_grant'] as const)(
+		'approves %s with a Bitkit-adopted identity',
+		async kind => {
+			const secret = 'a'.repeat(64);
+			jest.mocked(getPubkyDataFromStore).mockReturnValue({ ...defaultPubkyState, sourceApp: 'to.bitkit' });
+			NativeModules.SharedPubky.getExternalSecret.mockResolvedValueOnce(secret);
+			jest.mocked(getPublicKeyFromSecretKey).mockResolvedValueOnce(ok({ public_key: 'test-pubky', uri: '' }));
+			const isParent = kind === 'parent_grant';
+			const url = isParent
+				? mountRequest(parentUrl, holderRequest)
+				: renderRequest(holderRequest.capabilities);
+			await approve();
+			expect(NativeModules.SharedPubky.getExternalSecret).toHaveBeenCalledWith('test-pubky', 'to.bitkit');
+			expect(authWithCapabilities).toHaveBeenCalledWith(
+				url,
+				secret,
+				isParent ? '/priv/:rw,/pub/:rw' : '/priv/:rwe,/pub/:rw',
+			);
+			expect(getPubkySigningSecret).not.toHaveBeenCalled();
+			expect(signUp).not.toHaveBeenCalled();
+			expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
+		},
+	);
+
+	it('can cancel parent approval while the signing key is still being read', async () => {
+		const { promise, resolve } = Promise.withResolvers<ReturnType<typeof ok<string>>>();
+		jest.mocked(getPubkySigningSecret).mockReturnValueOnce(promise);
+		mountRequest(parentUrl, holderRequest, callbacks);
+		await approve();
+		await expectDuplicateRejected();
+		expect(getPubkySigningSecret).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			mockDismissSheet?.();
+			resolve(ok('identity-secret'));
+		});
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+		expect(openXCancel).toHaveBeenCalledWith(callbacks);
+		expect(authWithCapabilities).not.toHaveBeenCalled();
+		expect(openXSuccess).not.toHaveBeenCalled();
+		expect(openXError).not.toHaveBeenCalled();
+	});
+
+	it('waits for native parent delivery through backgrounding and both deadlines', async () => {
+		const addListener = jest.spyOn(AppState, 'addEventListener');
+		const finish = delayDelivery();
+		mountRequest(parentUrl, holderRequest, callbacks);
+		await approve();
+		expect(screen.getByText('auth.parentSending')).toBeVisible();
+		expect(screen.queryByTestId('AuthHeaderProgress')).toBeNull();
+		const background = addListener.mock.calls.find(([event]) => event === 'change')![1];
+		await act(async () => {
+			background('background');
+			jest.advanceTimersByTime(61000);
+		});
+		expect(screen.getByTestId('ConfirmAuthAuthorizeButton')).toBeDisabled();
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledTimes(1);
+		expect(hideSheet).not.toHaveBeenCalled();
+		expect(openXCancel).not.toHaveBeenCalled();
+		expect(openXError).not.toHaveBeenCalled();
+		await act(async () => finish(ok('success')));
+		expect(openXSuccess).toHaveBeenCalledTimes(1);
+		expect(openXSuccess).toHaveBeenCalledWith(callbacks);
+	});
+
+	it.each(['success', 'error', 'QR error'])(
+		'reports %s after dismissal without closing a newer request',
+		async outcome => {
+			const finish = delayDelivery();
+			const success = outcome === 'success';
+			mountRequest(parentUrl, holderRequest, outcome === 'QR error' ? undefined : callbacks);
+			await approve();
+			act(() => mockDismissSheet?.());
+			await cleanupAsync();
+			renderRequest([]);
+
+			await expectDuplicateRejected();
+			await act(async () => finish(success ? ok('success') : err('relay unavailable')));
+			expect(authWithCapabilities).toHaveBeenCalledTimes(1);
+			expect(openXCancel).not.toHaveBeenCalled();
+			expect(openXSuccess).toHaveBeenCalledTimes(success ? 1 : 0);
+			expect(openXError).toHaveBeenCalledTimes(outcome === 'error' ? 1 : 0);
+			if (success) expect(openXSuccess).toHaveBeenCalledWith(callbacks);
+			if (outcome === 'error')
+				expect(openXError).toHaveBeenCalledWith(callbacks, 'AUTH_FAILED', 'relay unavailable');
+			if (outcome === 'QR error') {
+				expect(showToast).toHaveBeenCalledWith(
+					expect.objectContaining({ type: 'error', description: 'relay unavailable' }),
+				);
+			}
+			expect(hideSheet).not.toHaveBeenCalled();
+			expect(screen.getByTestId('ConfirmAuthAuthorizeButton')).toBeVisible();
+		},
+	);
+
+	it('reports a parent signing error and waits for a fresh swipe to retry', async () => {
+		jest.mocked(authWithCapabilities).mockResolvedValueOnce(err('relay unavailable'));
+		mountRequest(parentUrl, holderRequest, callbacks);
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledTimes(1);
+		expect(openXSuccess).not.toHaveBeenCalled();
+		expect(openXError).toHaveBeenCalledWith(callbacks, 'AUTH_FAILED', 'relay unavailable');
+		expect(screen.queryByTestId('ConfirmAuthSuccessButton')).toBeNull();
+		expect(screen.getByTestId('ConfirmAuthAuthorizeButton')).not.toBeDisabled();
+		await approve();
+		expect(authWithCapabilities).toHaveBeenCalledTimes(2);
+		expect(openXSuccess).toHaveBeenCalledWith(callbacks);
+		expect(openXCancel).not.toHaveBeenCalled();
 	});
 
 	it.each([false, true])(
@@ -462,6 +715,22 @@ describe('ConfirmAuth v14 integration', () => {
 	it('does not show a back button in basics when the auth request is the root screen', () => {
 		renderRequest([]);
 		expect(screen.queryByTestId('auth-back-button')).toBeNull();
+	});
+
+	it('declines a nested parent review once on Android hardware back', () => {
+		jest.replaceProperty(Platform, 'OS', 'android');
+		mockStackIndex = 1;
+		const addListener = jest.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove: jest.fn() });
+		mountRequest(parentUrl, holderRequest, callbacks);
+		const handler = addListener.mock.calls[0][1];
+		act(() => {
+			expect(handler({ type: 'hardwareBackPress', timeStamp: 0 })).toBe(true);
+		});
+		expect(hideSheet).toHaveBeenCalledWith('auth');
+		expect(openXCancel).toHaveBeenCalledWith(callbacks);
+		mockDismissSheet?.();
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+		expect(authWithCapabilities).not.toHaveBeenCalled();
 	});
 
 	it('handles Android hardware back in details without leaving the request', () => {

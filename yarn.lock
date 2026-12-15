@@ -2233,10 +2233,10 @@
   dependencies:
     fetch-cookie "^3.0.1"
 
-"@synonymdev/react-native-pubky@0.15.0":
-  version "0.15.0"
-  resolved "https://registry.yarnpkg.com/@synonymdev/react-native-pubky/-/react-native-pubky-0.15.0.tgz#56c11e2aa873d2a25d0d3898c432aad4ca360281"
-  integrity sha512-g0k/kAD7z2QvNhE00/IwPi4pv7RuGA9beomEN4vm/hzbAMWDou9pfsTrYTd2g3mQ5Tr3D3S5Es8YDs4GHwx0Ww==
+"@synonymdev/react-native-pubky@0.16.0":
+  version "0.16.0"
+  resolved "https://registry.yarnpkg.com/@synonymdev/react-native-pubky/-/react-native-pubky-0.16.0.tgz#b4b8720a5a1b4bb5990f377dd34437950447df64"
+  integrity sha512-z1pWoywkcFbzhJ6YtVHk02cM60xsTPLplgwcij0+4+yx3rll2NjVP1qISnB0T3KzyFRC6UPuFWRgWq4blHU/ig==
   dependencies:
     "@synonymdev/result" "^0.0.2"
 

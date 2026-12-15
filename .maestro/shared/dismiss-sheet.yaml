@@ -1,0 +1,18 @@
+appId: ${APP_ID}
+---
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - swipe:
+          from:
+            id: ${SHEET_TITLE}
+          direction: DOWN
+          duration: 500
+- assertNotVisible:
+    id: ${SHEET_TITLE}

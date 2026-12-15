@@ -4,6 +4,7 @@ import { Trans, useTranslation } from 'react-i18next';
 import type { ParseKeys } from 'i18next';
 import { TextBaseB, TextBaseM } from '../theme/typography';
 import type { AuthCapability } from '../utils/authCapabilities';
+import { escapeGrantText } from '../utils/sessionDisplay';
 
 interface AuthSummaryProps {
 	capabilities: AuthCapability[];
@@ -26,7 +27,9 @@ const AuthSummary = ({ capabilities, authorized }: AuthSummaryProps): ReactEleme
 		),
 	];
 	const scopes = [
-		...new Set(active.map(({ path }) => path.match(/^\/(?:pub|priv)\/([^/]+)\//)?.[1] ?? path)),
+		...new Set(
+			active.map(({ path }) => escapeGrantText(path.match(/^\/(?:pub|priv)\/([^/]+)\//)?.[1] ?? path)),
+		),
 	];
 	const scopeList =
 		scopes.length > 1

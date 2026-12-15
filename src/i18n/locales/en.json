@@ -103,6 +103,17 @@
 		"permissions": "Permissions",
 		"encryptedData": "Encrypted data",
 		"allowEncryptedData": "Allow access to encrypted data",
+		"authorizeParent": "Authorize an app suite",
+		"parentSending": "Sending approved grant",
+		"parentDeliveryFailed": "Couldn’t send the approved grant",
+		"parentApprovalInProgress": "Ring is already processing this parent grant.",
+		"holderId": "Holder ID (self-reported)",
+		"holderPublicKey": "Holder public key",
+		"parentDelegation": "The holder can sign you in to apps and grant them these permissions without asking you again.",
+		"parentEncryption": "Shared keys let the holder decrypt existing and future data at these paths and give apps narrower keys. Revoking access won’t take back shared keys.",
+		"parentEmptySelection": "This request only asks for encryption keys. Enable key sharing to approve it or go back to decline.",
+		"delegationUnsupported": "This pubky’s homeserver needs an update to support parent grants.",
+		"delegationUnknown": "Ring couldn’t check this homeserver’s support for parent grants. Open or scan the request again to retry.",
 		"identityRequestSummary": "A service wants to verify your pubky identity.",
 		"identitySuccessSummary": "You gave the service permission to verify your pubky identity.",
 		"dataRequestSummary": "A service is requesting permission to {{access}} <data/><encryption/>.",
@@ -123,6 +134,12 @@
 		"expectedSignerNotSetUp": "This request is for {{pubky}}, which isn't set up in this Ring yet."
 	},
 	"grants": {
+		"appSuite": "App suite",
+		"appId": "App ID",
+		"affectedApps": "Affected apps",
+		"revokeParent": "Revoking this suite’s access also ends access for every app it authorized through this grant.",
+		"revokeChild": "Revoking this grant ends the app’s access through this suite. The suite and its other apps keep their access.",
+		"keysAfterRevoke": "Revocation cannot take back encryption keys already delivered.",
 		"title": "Authorized Apps",
 		"authorizedApp": "Authorized App",
 		"loading": "Loading authorized apps...",
@@ -133,7 +150,8 @@
 		"revokeConfirm": "Are you sure you want to revoke this authorization?",
 		"revoked": "Access revoked",
 		"revokedDescription": "This authorization can no longer access your Pubky.",
-		"revokeFailed": "Unable to revoke access"
+		"revokeFailed": "Unable to revoke access",
+		"listChanged": "Return to Authorized Apps and select the app again to review its current access."
 	},
 	"republish": {
 		"title": "Republish records",

@@ -1,3 +1,5 @@
+import type { GrantInfo as NativeGrantInfo } from '@synonymdev/react-native-pubky';
+
 export interface PubkySession {
 	id: string;
 	grant_id: string;
@@ -9,12 +11,9 @@ export interface PubkySession {
 	homeserver?: string;
 }
 
-export interface GrantInfo {
-	grant_id: string;
-	client_id: string;
-	capabilities: string;
-	issued_at: number;
-	expires_at: number;
+export interface GrantInfo extends Omit<NativeGrantInfo, 'kind'> {
+	// Older grant lists contain only direct grants and omit this field.
+	kind?: NativeGrantInfo['kind'];
 }
 
 export interface Pubky {

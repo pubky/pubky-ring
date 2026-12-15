@@ -3,6 +3,7 @@ const { err } = require('@synonymdev/result');
 module.exports = {
 	__esModule: true,
 	parseDeepLink: jest.fn(async () => err('not a deeplink')),
+	grantDelegationSupport: jest.fn(),
 	mnemonicPhraseToKeypair: jest.fn(async () => err('not a mnemonic')),
 	getPublicKeyFromSecretKey: jest.fn(async () => err('not a secret key')),
 	generateMnemonicPhraseAndKeypair: jest.fn(async () =>

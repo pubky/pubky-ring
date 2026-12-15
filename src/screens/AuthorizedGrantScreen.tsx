@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import AppHeader, { HEADER_HEIGHT } from '../components/AppHeader';
 import Button from '../components/Button';
 import Card from '../components/Card';
+import GrantClientId from '../components/GrantClientId';
 import ProfileAvatar from '../components/ProfileAvatar';
 import SafeAreaInset from '../components/SafeAreaInset';
 import { Folder, Key, XLogo } from '../icons';
@@ -12,9 +13,10 @@ import { useTypedRoute } from '../navigation/hooks';
 import { RootState } from '../store';
 import { getPubky } from '../store/selectors/pubkySelectors';
 import { ThemedView } from '../theme/components';
-import { TextBaseB, TextSmB, TextSmM, TextXsB, TextXsM } from '../theme/typography';
+import { TextSmB, TextSmM, TextXsB, TextXsM } from '../theme/typography';
 import { truncateStr } from '../utils/pubky';
 import {
+	escapeGrantText,
 	formatGrantTimestamp,
 	getEncryptionPermissionLabel,
 	getGrantCapabilities,
@@ -40,7 +42,7 @@ const AuthorizedGrantScreen = (): ReactElement => {
 
 	return (
 		<View style={styles.container}>
-			<AppHeader title={t('grants.authorizedApp')} />
+			<AppHeader title={t(grant.kind === 'parent' ? 'grants.appSuite' : 'grants.authorizedApp')} />
 			<ScrollView contentContainerStyle={styles.scrollContent}>
 				<TextXsM style={styles.sectionTitle}>
 					{t('activeSession.authorizedOn', { date: formatGrantTimestamp(grant.issued_at) })}
@@ -50,7 +52,7 @@ const AuthorizedGrantScreen = (): ReactElement => {
 						<Key />
 					</ThemedView>
 					<View style={styles.cardText}>
-						<TextBaseB numberOfLines={2}>{grant.client_id}</TextBaseB>
+						<GrantClientId value={grant.client_id} />
 						<TextSmM numberOfLines={1}>{getGrantSubtitle(t, grant)}</TextSmM>
 					</View>
 				</Card>
@@ -75,7 +77,7 @@ const AuthorizedGrantScreen = (): ReactElement => {
 								<View style={styles.permissionRow}>
 									<Folder size={16} />
 									<TextXsB style={styles.permissionPath} numberOfLines={1} ellipsizeMode="middle">
-										{path}
+										{escapeGrantText(path)}
 									</TextXsB>
 									<TextXsM style={styles.permissionActions}>{actionLabels.join(', ')}</TextXsM>
 								</View>

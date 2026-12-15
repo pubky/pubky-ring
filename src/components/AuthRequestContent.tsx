@@ -1,5 +1,5 @@
 import React, { memo, ReactElement, ReactNode, useContext, useEffect, useMemo } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { ScrollView as GestureScrollView } from 'react-native-gesture-handler';
 import { useTranslation } from 'react-i18next';
 import Animated, {
@@ -11,6 +11,7 @@ import Animated, {
 import { useTheme } from 'styled-components/native';
 import type { Theme } from '../theme';
 import { TextSmM, TextXsM } from '../theme/typography';
+import { escapeGrantText } from '../utils/sessionDisplay.ts';
 import { CheckCircle, Eye, Folder, Globe, List, Lock, Pencil, UserCheck } from '../icons/index.ts';
 import {
 	buildApprovedCapabilities,
@@ -40,6 +41,7 @@ const Permission = memo(
 		const read = capability.permission.includes('r');
 		const write = capability.permission.includes('w');
 		const encrypt = capability.permission.includes('e') && encryptionApproved;
+		const displayPath = escapeGrantText(capability.path);
 		const label = [read && t('common.read'), write && t('common.write'), encrypt && t('auth.encryptedData')]
 			.filter(Boolean)
 			.join(', ');
@@ -47,11 +49,11 @@ const Permission = memo(
 			<View
 				style={styles.permissionRow}
 				accessible
-				accessibilityLabel={`${capability.path}: ${label || t('activeSession.noPermissions')}`}
+				accessibilityLabel={`${displayPath}: ${label || t('activeSession.noPermissions')}`}
 			>
 				<Folder size={16} />
 				<TextSmM style={styles.path} colorName="foreground">
-					{capability.path}
+					{displayPath}
 				</TextSmM>
 				<View style={styles.permissions}>
 					<Eye size={16} colorName={read ? 'foreground' : 'border'} />
@@ -71,6 +73,8 @@ interface AuthRequestContentProps {
 	capabilities: AuthCapability[];
 	encryptionApproved: boolean;
 	onEncryptionApprovedChange: (approved: boolean) => void;
+	isParentGrant?: boolean;
+	approvalError?: string;
 	relay?: string;
 	authorizing: boolean;
 	testIDPrefix?: string;
@@ -93,6 +97,8 @@ const AuthRequestContent = ({
 	capabilities,
 	encryptionApproved,
 	onEncryptionApprovedChange,
+	isParentGrant,
+	approvalError,
 	relay,
 	authorizing,
 	testIDPrefix = 'ConfirmAuth',
@@ -112,6 +118,7 @@ const AuthRequestContent = ({
 		[capabilities, encryptionApproved],
 	);
 	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
+	const trustWarning = hasEncryption && !isParentGrant ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -130,6 +137,43 @@ const AuthRequestContent = ({
 	useEffect(() => {
 		sheetDrag?.scrollOffset.set(0);
 	}, [sheetDrag, view]);
+
+	const { fontScale } = useWindowDimensions();
+	const showEncryptionToggle = view === 'details' && hasEncryption;
+	const parentKeySharing = showEncryptionToggle && isParentGrant;
+	// At larger text sizes keep only the switch pinned so the review has room to scroll.
+	const scrollActions = parentKeySharing && fontScale > 1;
+	const encryptionToggle = showEncryptionToggle && (
+		<View style={styles.permissionRow}>
+			<Lock size={16} />
+			<TextSmM style={styles.path} colorName="foreground">
+				{t('auth.allowEncryptedData')}
+			</TextSmM>
+			<Pressable
+				testID="AuthEncryptionToggle"
+				accessibilityRole="switch"
+				accessibilityLabel={t('auth.allowEncryptedData')}
+				accessibilityState={{ checked: encryptionApproved, disabled: authorizing }}
+				disabled={authorizing}
+				hitSlop={12}
+				style={[
+					styles.encryptionSwitch,
+					{ backgroundColor: encryptionApproved ? theme.colors.blue : theme.colors.input },
+				]}
+				onPress={() => onEncryptionApprovedChange(!encryptionApproved)}
+			>
+				<View
+					style={[
+						styles.switchThumb,
+						{
+							backgroundColor: theme.colors.background,
+							transform: [{ translateX: encryptionApproved ? 16 : 0 }],
+						},
+					]}
+				/>
+			</Pressable>
+		</View>
+	);
 
 	const bodyProps = { testID: `${testIDPrefix}DetailsScrollView`, onAccessibilityEscape: onEscape };
 	// In a draggable sheet the basic view does not scroll, so a drag anywhere on it closes the
@@ -164,8 +208,47 @@ const AuthRequestContent = ({
 			</View>
 		);
 
+	const footer = (
+		<View style={[styles.footer, parentKeySharing && styles.keySharingFooter]}>
+			{parentKeySharing && !scrollActions && encryptionToggle}
+			{!isAuthorized &&
+				(view === 'details' ? (
+					<AuthIdentity name={name} pubky={pubky} fullWidth />
+				) : (
+					<Button
+						text={t('auth.showDetails')}
+						size="large"
+						style={styles.fullWidthButton}
+						icon={<List size={16} />}
+						testID={`${testIDPrefix}ShowDetailsButton`}
+						disabled={authorizing}
+						onPress={onShowDetails}
+					/>
+				))}
+			{isAuthorized ? (
+				<Button
+					text={t('common.ok')}
+					size="large"
+					style={styles.fullWidthButton}
+					variant="secondary"
+					testID={`${testIDPrefix}SuccessButton`}
+					onPress={onDone}
+				/>
+			) : (
+				<SwipeToConfirm
+					disabled={Boolean(approvalError)}
+					text={t(authorizing ? 'auth.authorizing' : 'auth.swipeToAuthorize')}
+					loading={authorizing}
+					testID={`${testIDPrefix}AuthorizeButton`}
+					onConfirm={onConfirm}
+				/>
+			)}
+		</View>
+	);
+
 	return (
 		<>
+			{scrollActions && <View style={styles.keySharingHeader}>{encryptionToggle}</View>}
 			{renderBody(
 				<>
 					{!isAuthorized && notice}
@@ -181,8 +264,23 @@ const AuthRequestContent = ({
 						</>
 					) : view === 'details' ? (
 						<>
-							<View style={styles.cards}>
+							<View style={[styles.cards, parentKeySharing && styles.parentCards]}>
 								{detailsHeader}
+								{parentKeySharing && (
+									<View style={styles.keySharingNotice} testID={`${testIDPrefix}KeySharingNotice`}>
+										<TextSmM>{t('auth.parentEncryption')}</TextSmM>
+										{capabilities
+											.filter(cap => cap.permission.includes('e'))
+											.map(({ path }, index) => (
+												<View key={`${path}:${index}`} style={styles.permissionRow}>
+													<Lock size={16} />
+													<TextSmM style={styles.path} colorName="foreground" selectable>
+														{escapeGrantText(path)}
+													</TextSmM>
+												</View>
+											))}
+									</View>
+								)}
 								<PermissionCard
 									testID={
 										identityOnly
@@ -218,38 +316,10 @@ const AuthRequestContent = ({
 										</>
 									)}
 								</PermissionCard>
-								{hasEncryption && (
+								{hasEncryption && !isParentGrant && (
 									<PermissionCard>
 										<TextXsM style={styles.sectionTitle}>{t('auth.encryptedData')}</TextXsM>
-										<View style={styles.permissionRow}>
-											<Lock size={16} />
-											<TextSmM style={styles.path} colorName="foreground">
-												{t('auth.allowEncryptedData')}
-											</TextSmM>
-											<Pressable
-												testID="AuthEncryptionToggle"
-												accessibilityRole="switch"
-												accessibilityLabel={t('auth.allowEncryptedData')}
-												accessibilityState={{ checked: encryptionApproved, disabled: authorizing }}
-												disabled={authorizing}
-												hitSlop={12}
-												style={[
-													styles.encryptionSwitch,
-													{ backgroundColor: encryptionApproved ? theme.colors.blue : theme.colors.input },
-												]}
-												onPress={() => onEncryptionApprovedChange(!encryptionApproved)}
-											>
-												<View
-													style={[
-														styles.switchThumb,
-														{
-															backgroundColor: theme.colors.background,
-															transform: [{ translateX: encryptionApproved ? 16 : 0 }],
-														},
-													]}
-												/>
-											</Pressable>
-										</View>
+										{encryptionToggle}
 									</PermissionCard>
 								)}
 								{!!relay && (
@@ -258,22 +328,15 @@ const AuthRequestContent = ({
 										<View style={styles.permissionRow}>
 											<Globe size={16} />
 											<TextSmM colorName="foreground" style={styles.path} selectable>
-												{relay}
+												{escapeGrantText(relay)}
 											</TextSmM>
 										</View>
 									</PermissionCard>
 								)}
 							</View>
 							<View style={styles.spacer} />
-							<TextSmM>
-								{t(
-									identityOnly
-										? 'auth.identityVerificationWarning'
-										: hasEncryption
-											? 'auth.encryptionTrustWarning'
-											: 'auth.trustWarning',
-								)}
-							</TextSmM>
+							<TextSmM>{t(identityOnly ? 'auth.identityVerificationWarning' : trustWarning)}</TextSmM>
+							{approvalError && <TextSmM accessibilityRole="alert">{approvalError}</TextSmM>}
 						</>
 					) : (
 						<>
@@ -293,42 +356,10 @@ const AuthRequestContent = ({
 							</View>
 						</>
 					)}
+					{scrollActions && footer}
 				</>,
 			)}
-
-			<View style={styles.footer}>
-				{!isAuthorized &&
-					(view === 'details' ? (
-						<AuthIdentity name={name} pubky={pubky} fullWidth />
-					) : (
-						<Button
-							text={t('auth.showDetails')}
-							size="large"
-							style={styles.fullWidthButton}
-							icon={<List size={16} />}
-							testID={`${testIDPrefix}ShowDetailsButton`}
-							disabled={authorizing}
-							onPress={onShowDetails}
-						/>
-					))}
-				{isAuthorized ? (
-					<Button
-						text={t('common.ok')}
-						size="large"
-						style={styles.fullWidthButton}
-						variant="secondary"
-						testID={`${testIDPrefix}SuccessButton`}
-						onPress={onDone}
-					/>
-				) : (
-					<SwipeToConfirm
-						text={t(authorizing ? 'auth.authorizing' : 'auth.swipeToAuthorize')}
-						loading={authorizing}
-						testID={`${testIDPrefix}AuthorizeButton`}
-						onConfirm={onConfirm}
-					/>
-				)}
-			</View>
+			{!scrollActions && footer}
 		</>
 	);
 };
@@ -345,6 +376,10 @@ const styles = StyleSheet.create({
 	scroll: { flex: 1 },
 	scrollContent: { flexGrow: 1, paddingBottom: 24 },
 	cards: { gap: 24 },
+	parentCards: { gap: 16 },
+	keySharingNotice: { gap: 8 },
+	keySharingHeader: { paddingBottom: 16 },
+	keySharingFooter: { gap: 16, paddingTop: 16 },
 	permissionHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
 	permissionList: { gap: 8 },
 	permissions: { flexDirection: 'row', gap: 12 },

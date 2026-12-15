@@ -84,7 +84,7 @@ echo "::add-mask::$INVITE_CODE"
 echo "::add-mask::$INVITE_CODE_COMPACT"
 
 EXISTING_STATUS=0
-maestro --platform=android test --exclude-tags=passkey -e APP_ID=to.pubky.ring -e INVITE_CODE="$INVITE_CODE" .maestro || EXISTING_STATUS=$?
+maestro --platform=android test --exclude-tags=passkey,local-testnet -e APP_ID=to.pubky.ring -e INVITE_CODE="$INVITE_CODE" .maestro || EXISTING_STATUS=$?
 
 echo "=== Configuring emulator for Android passkey e2e ==="
 echo "Build type: $(adb shell getprop ro.build.type | tr -d '\r'), debuggable: $(adb shell getprop ro.debuggable | tr -d '\r')"

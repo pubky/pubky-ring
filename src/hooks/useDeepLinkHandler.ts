@@ -10,6 +10,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { getAllPubkys, getAuthorizablePubkys, getDeepLink } from '../store/selectors/pubkySelectors';
 import { setDeepLink } from '../store/slices/pubkysSlice';
 import { InputAction, ParsedInput } from '../utils/inputParser';
+import { beginAuthReview } from '../utils/authReview';
 import { findStoredPubky } from '../utils/expectedSigner';
 import { truncatePubky } from '../utils/pubky';
 import { actionRequiresPubky } from '../utils/inputRouter';
@@ -26,7 +27,7 @@ import { markPasskeyEnablePromptSeen, shouldShowEnablePasskeyPrompt } from '../p
  * Hook for handling deeplinks using the unified input system
  *
  */
-export const useDeepLinkHandler = (): void => {
+export const useDeepLinkHandler = (paused = false): void => {
 	const dispatch = useDispatch();
 	const deepLink = useSelector(getDeepLink);
 	const authorizablePubkys = useSelector(getAuthorizablePubkys);
@@ -35,6 +36,9 @@ export const useDeepLinkHandler = (): void => {
 	useEffect(() => {
 		if (!deepLink) return;
 		let cancelled = false;
+		const isCurrent = beginAuthReview(() => !cancelled);
+		// A queued link supersedes reviews that are waiting for the revoke sheet to close.
+		if (paused) return;
 
 		const maybePromptPasskeyEnable = async (
 			parsedInput: ParsedInput,
@@ -45,7 +49,7 @@ export const useDeepLinkHandler = (): void => {
 				authUrl: parsedInput.data.rawUrl,
 				isDeeplink: parsedInput.source === 'deeplink',
 			});
-			if (cancelled || !shouldPrompt) return false;
+			if (!isCurrent() || !shouldPrompt) return false;
 			markPasskeyEnablePromptSeen();
 			dispatch(setDeepLink(''));
 			showSheet('enable-passkey', {
@@ -80,7 +84,7 @@ export const useDeepLinkHandler = (): void => {
 					const pubky = findStoredPubky(authorizablePubkys, expectedSigner);
 					if (pubky) {
 						if (await maybePromptPasskeyEnable(parsedInput, pubky)) return;
-						if (cancelled) return;
+						if (!isCurrent()) return;
 						await routeInputWithContext(parsedInput, pubky, 'deeplink', dispatch);
 						return;
 					}
@@ -103,7 +107,7 @@ export const useDeepLinkHandler = (): void => {
 
 				const resolvedPubky = authorizablePubkyKeys.length === 1 ? authorizablePubkyKeys[0] : undefined;
 				if (await maybePromptPasskeyEnable(parsedInput, resolvedPubky)) return;
-				if (cancelled) return;
+				if (!isCurrent()) return;
 
 				if (!resolvedPubky) {
 					showAuthPubkySelection(parsedInput, 'deeplink');
@@ -125,5 +129,5 @@ export const useDeepLinkHandler = (): void => {
 		};
 		// Note: allPubkys is intentionally excluded to prevent re-triggering when new pubkys are created
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [deepLink, dispatch, authorizablePubkys]);
+	}, [paused, deepLink, dispatch, authorizablePubkys]);
 };

@@ -66,8 +66,19 @@ HOMESERVER_ADMIN_PASSWORD=... yarn e2e:android passkey-grant
 
 ## Continuous Integration
 
-`.github/workflows/ios-e2e.yml` builds the iOS simulator app, installs Maestro, boots an iPhone 17 simulator, installs the app, and runs the non-passkey flows in `.maestro`.
+`.github/workflows/ios-e2e.yml` builds the iOS simulator app, installs Maestro, boots an iPhone 17 simulator, installs the app, and runs the staging flows in `.maestro`.
 
-`.github/workflows/android-e2e.yml` builds the Android APK inside an emulator job, installs Maestro, installs the app, runs the non-passkey flows in `.maestro`, and then runs the three Android passkey flows (`passkey-enable-prompt`, `passkey-refusal`, and `passkey-grant`) plus staging relay verification via `.github/scripts/android-e2e.sh`.
+`.github/workflows/android-e2e.yml` builds the Android APK inside an emulator job, installs Maestro, installs the app, runs the staging flows in `.maestro`, and then runs the three Android passkey flows (`passkey-enable-prompt`, `passkey-refusal`, and `passkey-grant`) plus staging relay verification via `.github/scripts/android-e2e.sh`.
 
 CI requests the staging invite code (and seeds the throwaway passkey test account) before invoking Maestro, so the homeserver admin password is not written into Maestro output. Uploaded Maestro results can include the generated single-run invite code.
+
+## Parent grants on a local testnet
+
+The [parent grant flow](flows/parent-grants.yaml) runs against a disposable SDK 0.20 testnet and a debug build of Ring. Its `local-testnet` tag excludes it from the default staging suite.
+
+1. Start the SDK 0.20 `pubky-testnet` with a local PostgreSQL instance. Set `TEST_PUBKY_CONNECTION_STRING` to its maintenance database URL so the testnet can create a temporary database. Install a debug build of Ring on a disposable simulator or emulator.
+2. Start Metro from the repository root with `yarn start --config scripts/parent-grants/metro.config.js`. This test configuration points Ring at the local testnet.
+3. On Android, forward `8081`, `15412` and `6287` with `adb -s DEVICE reverse tcp:PORT tcp:PORT` for Metro, the approval relay and the homeserver.
+4. With Cargo and Maestro on your PATH, run `SIM_UDID=<simulator-id> yarn e2e:ios parent-grants` or `ANDROID_SERIAL=<emulator-id> yarn e2e:android parent-grants`. The flow clears Ring's local app data on the selected device.
+
+The [test holder](../scripts/parent-grants/src/main.rs) creates a fresh user, supplies the request links and checks the signed permissions, recipient and delivered key scopes. It uses the parent grant approved in Ring to issue two child grants. After each revocation it checks those sessions and an independent direct grant against the homeserver.

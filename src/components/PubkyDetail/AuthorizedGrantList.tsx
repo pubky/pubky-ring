@@ -1,15 +1,17 @@
-import React, { Fragment, memo, ReactElement, useCallback } from 'react';
+import React, { Fragment, memo, ReactElement, useCallback, useMemo } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import Button from '../Button';
+import GrantClientId from '../GrantClientId';
 import { ChevronRight, Key } from '../../icons';
 import { useTypedNavigation } from '../../navigation/hooks';
 import { PubkyData } from '../../navigation/types';
 import { ActivityIndicator, ThemedView } from '../../theme/components';
-import { Text2Xl, TextBaseB, TextSmM, TextXsSb } from '../../theme/typography';
+import { Text2Xl, TextSmM, TextXsSb } from '../../theme/typography';
 import { GrantInfo } from '../../types/pubky';
-import { getGrantSubtitle } from '../../utils/sessionDisplay';
+import { getGrantListSubtitle } from '../../utils/sessionDisplay';
+import { groupGrantsByParent } from '../../utils/grantOrder';
 import { RootState } from '../../store';
 import { getAuthorizedGrantsEntry } from '../../store/selectors/authorizedGrantsSelectors.ts';
 import { refreshAuthorizedGrants } from '../../utils/authorizedGrants.ts';
@@ -44,8 +46,8 @@ const AuthorizedGrantRow = memo(({ grant, pubky, sessionId }: AuthorizedGrantRow
 				<Key />
 			</ThemedView>
 			<View style={styles.grantText}>
-				<TextBaseB numberOfLines={1}>{grant.client_id}</TextBaseB>
-				<TextSmM numberOfLines={1}>{getGrantSubtitle(t, grant)}</TextSmM>
+				<GrantClientId value={grant.client_id} compact />
+				<TextSmM numberOfLines={2}>{getGrantListSubtitle(t, grant)}</TextSmM>
 			</View>
 			<ChevronRight colorName="foreground" />
 		</TouchableOpacity>
@@ -62,6 +64,7 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 	const reconciling = status === 'loading' && count > grants.length;
 	const showLoading = loading || reconciling;
 	const showError = status === 'error';
+	const groups = useMemo(() => groupGrantsByParent(grants), [grants]);
 
 	const loadGrants = useCallback(async (): Promise<void> => {
 		await refreshAuthorizedGrants({ pubky: pubkyData.pubky, dispatch, forceReload: true });
@@ -96,10 +99,22 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 				</View>
 			) : sessionId ? (
 				<View style={styles.list}>
-					{grants.map((grant, grantIndex) => (
+					{groups.map(({ grant, children }, grantIndex) => (
 						<Fragment key={grant.grant_id}>
 							<AuthorizedGrantRow grant={grant} pubky={pubkyData.pubky} sessionId={sessionId} />
-							{grantIndex < grants.length - 1 && (
+							{children.length > 0 && (
+								<View style={styles.children} testID={`GrantChildren-${grant.grant_id}`}>
+									{children.map(child => (
+										<AuthorizedGrantRow
+											key={child.grant_id}
+											grant={child}
+											pubky={pubkyData.pubky}
+											sessionId={sessionId}
+										/>
+									))}
+								</View>
+							)}
+							{grantIndex < groups.length - 1 && (
 								<ThemedView style={styles.grantRowDivider} colorName="border" />
 							)}
 						</Fragment>
@@ -140,6 +155,10 @@ const styles = StyleSheet.create({
 	},
 	list: {
 		gap: 16,
+	},
+	children: {
+		gap: 16,
+		marginStart: 24,
 	},
 	grantRow: {
 		flexDirection: 'row',

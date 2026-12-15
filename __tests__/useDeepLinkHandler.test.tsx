@@ -1,5 +1,6 @@
 import { renderHook, waitFor } from '@testing-library/react-native';
 import { useDeepLinkHandler } from '../src/hooks/useDeepLinkHandler';
+import { beginAuthReview } from '../src/utils/authReview';
 import { InputAction, type ParsedInput } from '../src/utils/inputParser';
 import {
 	handleExpectedSignerUnavailable,
@@ -125,21 +126,31 @@ describe('useDeepLinkHandler without an expected signer', () => {
 		jest.clearAllMocks();
 	});
 
-	it('shows the picker for several pubkys, as before', async () => {
+	it('supersedes a pending auth review when a newer link opens the picker', async () => {
+		const olderReviewIsCurrent = beginAuthReview();
 		const parsed = authLink();
 		run(parsed, { [OTHER]: signedUp, [USER]: signedUp });
 
 		await waitFor(() => expect(showAuthPubkySelection).toHaveBeenCalledWith(parsed, 'deeplink'));
+		expect(olderReviewIsCurrent()).toBe(false);
 		expect(routeInputWithContext).not.toHaveBeenCalled();
 	});
 
-	it('uses the only pubky, as before', async () => {
+	it('keeps a single-identity link pending until the revocation sheet closes', async () => {
+		const olderReviewIsCurrent = beginAuthReview();
 		const parsed = authLink();
-		run(parsed, { [OTHER]: signedUp });
+		mockState = { pubky: { pubkys: { [OTHER]: signedUp }, deepLink: JSON.stringify(parsed) } };
+		const { rerender } = renderHook(useDeepLinkHandler, { initialProps: true });
+		expect(olderReviewIsCurrent()).toBe(false);
+		expect(shouldShowEnablePasskeyPrompt).not.toHaveBeenCalled();
+		expect(routeInputWithContext).not.toHaveBeenCalled();
+		expect(mockDispatch).not.toHaveBeenCalled();
 
+		rerender(false);
 		await waitFor(() =>
 			expect(routeInputWithContext).toHaveBeenCalledWith(parsed, OTHER, 'deeplink', mockDispatch),
 		);
+		expect(routeInputWithContext).toHaveBeenCalledTimes(1);
 		expect(showAuthPubkySelection).not.toHaveBeenCalled();
 	});
 });

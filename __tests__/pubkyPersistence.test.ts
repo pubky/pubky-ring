@@ -1,7 +1,19 @@
+import { initialState } from '../src/store/shapes/pubky';
 import { sanitizePubkySessions } from '../src/store/transforms/pubkyPersistence';
 import { EBackupPreference, PubkyState } from '../src/types/pubky';
 
 describe('pubky persistence', () => {
+	it('keeps a pending migration link in memory without writing its key to storage', () => {
+		const deepLink = JSON.stringify({ action: 'migrate', key: 'test-migration-key' });
+		const state = { ...initialState, deepLink };
+
+		const persisted = sanitizePubkySessions(state);
+
+		expect(persisted.deepLink).toBe('');
+		expect(JSON.stringify(persisted)).not.toContain('test-migration-key');
+		expect(state.deepLink).toBe(deepLink);
+	});
+
 	it('persists session metadata without bearer secrets', () => {
 		const state = {
 			deepLink: '',

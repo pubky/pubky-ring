@@ -1,9 +1,12 @@
 import React from 'react';
-import { ScrollView, StyleProp, StyleSheet, Text, ViewStyle } from 'react-native';
+import { Platform, ScrollView, StyleProp, StyleSheet, Text, ViewStyle } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { SheetScreen } from '../src/components/Sheet';
+import { SheetFrame, SheetScreen } from '../src/components/Sheet';
+
+let mockRouteName = 'AuthSheet';
 
 jest.mock('@react-navigation/native', () => ({
+	useRoute: () => ({ name: mockRouteName }),
 	useNavigation: () => ({ goBack: jest.fn() }),
 	useIsFocused: () => true,
 	useNavigationState: (selector: (state: unknown) => unknown) =>
@@ -29,6 +32,20 @@ jest.mock('../src/components/LinearGradient.tsx', () => ({
 jest.mock('../src/theme/typography.ts', () => ({ TextLgSb: require('react-native').Text }));
 jest.mock('../src/theme/components.ts', () => ({ ThemedView: require('react-native').View }));
 jest.mock('../src/icons/index.ts', () => ({ ArrowLeft: () => null }));
+
+afterEach(() => jest.restoreAllMocks());
+
+it('uses the fallback only for revocation on Android 35', () => {
+	jest.replaceProperty(Platform, 'OS', 'android');
+	jest.spyOn(Platform, 'Version', 'get').mockReturnValue(35);
+	mockRouteName = 'RevokeGrantSheet';
+	const { rerender } = render(<SheetFrame>{null}</SheetFrame>);
+	expect(screen.getByTestId('SheetBackdrop')).toBeVisible();
+
+	mockRouteName = 'AuthSheet';
+	rerender(<SheetFrame>{null}</SheetFrame>);
+	expect(screen.queryByTestId('SheetBackdrop')).toBeNull();
+});
 
 it('runs the sheet back action only after a completed press', () => {
 	const onBackPress = jest.fn();

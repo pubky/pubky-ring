@@ -1,4 +1,4 @@
-import React, { ReactElement, useMemo } from 'react';
+import React, { ReactElement, useCallback, useMemo, useState } from 'react';
 import { DefaultTheme, NavigationContainer, type Theme as NavigationTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { NativeStackNavigationOptions } from '@react-navigation/native-stack';
@@ -49,7 +49,9 @@ const RootNavigator = (): ReactElement => {
 	const reducedMotionEnabled = useReducedMotion();
 	const theme = useTheme();
 
-	useDeepLinkHandler();
+	// Keep the link in Redux until the revocation succeeds or the user closes the sheet.
+	const [revokeSheetOpen, setRevokeSheetOpen] = useState(false);
+	useDeepLinkHandler(revokeSheetOpen);
 
 	const initialRoute = useMemo(() => {
 		return !signedTermsOfUse ? 'TermsOfUse' : showOnboarding ? 'Onboarding' : 'Home';
@@ -59,27 +61,30 @@ const RootNavigator = (): ReactElement => {
 		return getSheetDetent(windowHeight, insets.top, insets.bottom);
 	}, [insets.top, insets.bottom, windowHeight]);
 
-	const sheetScreenOptions: NativeStackNavigationOptions = useMemo(() => {
-		if (shouldUseAndroidSheetFallback()) {
+	const sheetScreenOptions = useCallback(
+		({ route }: { route: { name: string } }): NativeStackNavigationOptions => {
+			if (shouldUseAndroidSheetFallback(route.name)) {
+				return {
+					presentation: 'transparentModal',
+					animation: reducedMotionEnabled ? 'none' : 'slide_from_bottom',
+					contentStyle: {
+						backgroundColor: 'transparent',
+					},
+				};
+			}
+
 			return {
-				presentation: 'transparentModal',
-				animation: reducedMotionEnabled ? 'none' : 'slide_from_bottom',
+				presentation: 'formSheet',
+				sheetAllowedDetents: [fixedSheetDetent],
+				sheetCornerRadius: 32,
+				sheetExpandsWhenScrolledToEdge: false,
 				contentStyle: {
-					backgroundColor: 'transparent',
+					backgroundColor: '#000000',
 				},
 			};
-		}
-
-		return {
-			presentation: 'formSheet',
-			sheetAllowedDetents: [fixedSheetDetent],
-			sheetCornerRadius: 32,
-			sheetExpandsWhenScrolledToEdge: false,
-			contentStyle: {
-				backgroundColor: '#000000',
-			},
-		};
-	}, [fixedSheetDetent, reducedMotionEnabled]);
+		},
+		[fixedSheetDetent, reducedMotionEnabled],
+	);
 
 	const navTheme: NavigationTheme = useMemo(
 		() => ({
@@ -95,7 +100,12 @@ const RootNavigator = (): ReactElement => {
 	);
 
 	return (
-		<NavigationContainer ref={navigationRef} theme={navTheme} onReady={flushPendingSheetNavigation}>
+		<NavigationContainer
+			ref={navigationRef}
+			theme={navTheme}
+			onReady={flushPendingSheetNavigation}
+			onStateChange={state => setRevokeSheetOpen(state?.routes[state.index]?.name === 'RevokeGrantSheet')}
+		>
 			<Stack.Navigator
 				initialRouteName={initialRoute}
 				screenOptions={{

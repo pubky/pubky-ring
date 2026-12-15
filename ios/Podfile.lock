@@ -1496,7 +1496,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - react-native-pubky (0.15.0):
+  - react-native-pubky (0.16.0):
     - hermes-engine
     - RCTRequired
     - RCTTypeSafety
@@ -2900,7 +2900,7 @@ SPEC CHECKSUMS:
   react-native-document-picker: 563c2b3168f8fee4a44bca6fdaa2fc8d7d377ad3
   react-native-image-picker: 19a3b13c7e56e95ebdcfb6600ffb018771f10c90
   react-native-netinfo: 687391ecedb199c6d67fbc46c87cbae3277de967
-  react-native-pubky: 9f8fd0b85bc88d498b57851ab051a98b17aa320b
+  react-native-pubky: d6f591a3d752fcba6b0ff7c2002c7a8b0f020741
   react-native-safe-area-context: df13a2a5a3cabab9c5ddf455b25f5ff340ee4f71
   react-native-skia: 4ed213886ac12497de4283586bac3f4aea5bbaf4
   React-NativeModulesApple: 8cfb2f308f48c48068c96b932e7f0e4297c23342

@@ -14,7 +14,11 @@ const AuthSheet = (): ReactElement => {
 			<Stack.Navigator screenOptions={{ headerShown: false }}>
 				<Stack.Screen name="Scanner" component={AuthScanner} />
 				<Stack.Screen name="SelectPubky" component={SelectPubky} />
-				<Stack.Screen name="ConfirmAuth" component={ConfirmAuth} />
+				<Stack.Screen
+					name="ConfirmAuth"
+					component={ConfirmAuth}
+					options={({ route }) => ({ gestureEnabled: route.params.authDetails.kind !== 'parent_grant' })}
+				/>
 			</Stack.Navigator>
 		</SheetFrame>
 	);

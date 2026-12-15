@@ -857,15 +857,13 @@ export const signInToHomeserver = async ({
 	secretKey?: string;
 	allowRepublish?: boolean;
 }): Promise<Result<SessionInfo>> => {
-	if (getPubkyDataFromStore(pubky)?.sourceApp) {
+	const pubkyData = getPubkyDataFromStore(pubky);
+	if (pubkyData?.sourceApp) {
 		return err(i18n.t('sharedPubky.homeserverUnsupported'));
 	}
-	if (!homeserver) {
-		const pubkyData = getPubkyDataFromStore(pubky);
-		homeserver = pubkyData?.homeserver ?? DEFAULT_HOMESERVER;
-		if (!homeserver) {
-			return err(i18n.t('pubkyErrors.homeserverNotFound'));
-		}
+	const republishTarget = homeserver || (pubkyData?.homeserver ?? DEFAULT_HOMESERVER);
+	if (allowRepublish && !republishTarget) {
+		return err(i18n.t('pubkyErrors.homeserverNotFound'));
 	}
 	if (!secretKey) {
 		const secretKeyRes = await getPubkySigningKey(pubky);
@@ -883,7 +881,7 @@ export const signInToHomeserver = async ({
 		const republishRes = await republishHomeserver({
 			pubky,
 			secretKey,
-			homeserver,
+			homeserver: republishTarget,
 			dispatch,
 		});
 		if (republishRes.isErr()) {
@@ -900,7 +898,7 @@ export const signInToHomeserver = async ({
 		response = signInRes.value;
 	}
 	const actualHomeserver = normalizeHomeserver(response.homeserver);
-	if (!allowRepublish && actualHomeserver !== normalizeHomeserver(homeserver)) {
+	if (!allowRepublish && homeserver && actualHomeserver !== normalizeHomeserver(homeserver)) {
 		const cleanup = await revokeUnsavedHomeserverSession(response.grant_secret);
 		if (cleanup.isErr()) {
 			const saved = await saveHomeserverSession({
@@ -1028,16 +1026,14 @@ const discardStoredSession = async ({
 const listGrantsWithStoredSession = async (
 	pubky: string,
 	dispatch: Dispatch,
+	sessions: PubkySession[],
+	homeserver: string,
 ): Promise<Result<AuthorizedGrants> | undefined> => {
-	const data = getPubkyDataFromStore(pubky);
-	const sessions = data?.sessions ?? [];
-	const homeserver = normalizeHomeserver(data?.homeserver);
 	const storedGrantIds = sessions.map(session => session.grant_id);
 	let transientError: Error | undefined;
 
 	for (const session of sessions) {
-		const sessionHomeserver = normalizeHomeserver(session.homeserver);
-		if (session.cleanupOnly || (sessionHomeserver && sessionHomeserver !== homeserver)) continue;
+		if (session.cleanupOnly || normalizeHomeserver(session.homeserver) !== homeserver) continue;
 		const sessionSecretRes = await getSessionSecret({ pubky, sessionId: session.id });
 		if (sessionSecretRes.isErr()) {
 			transientError = sessionSecretRes.error;
@@ -1073,26 +1069,39 @@ export const listAuthorizedGrants = async ({
 }): Promise<Result<AuthorizedGrants>> => {
 	if (pendingSignOuts.has(pubky)) return err(i18n.t('homeservers.signInRequired'));
 	return withHomeserverOperation(pubky, async () => {
-		if (pendingSignOuts.has(pubky) || !getPubkyDataFromStore(pubky)?.signedUp) {
+		const data = getPubkyDataFromStore(pubky);
+		if (pendingSignOuts.has(pubky) || !data?.signedUp) {
 			return err(i18n.t('homeservers.signInRequired'));
 		}
 		if (!grantManagementBindings.listGrants) {
 			return err(grantManagementUnavailable('listGrants'));
 		}
 
-		const storedResult = await listGrantsWithStoredSession(pubky, dispatch);
-		if (storedResult) {
-			return storedResult;
+		const sessions = data.sessions ?? [];
+		// A session can still list the old server's grants after a move on another device.
+		if (sessions.some(session => !session.cleanupOnly && session.homeserver)) {
+			const mapping = await resolveHomeserver(pubky);
+			if (mapping.isErr()) return err(mapping.error);
+			const homeserver = mapping.value;
+			if (!homeserver) return err(i18n.t('pubkyErrors.homeserverNotFound'));
+
+			const storedResult = await listGrantsWithStoredSession(pubky, dispatch, sessions, homeserver);
+			if (getPubkyDataFromStore(pubky)?.homeserver !== data.homeserver) {
+				return err(i18n.t('homeservers.accountChanged'));
+			}
+			if (storedResult?.isOk() && homeserver !== data.homeserver) {
+				dispatch(setPubkyData({ pubky, data: { homeserver, lastKnownHomeserver: homeserver } }));
+			}
+			if (storedResult) return storedResult;
 		}
 
-		const homeserverBeforeSignIn = getPubkyDataFromStore(pubky)?.homeserver;
-		const signInRes = await signInToHomeserver({ pubky, dispatch });
+		const signInRes = await signInToHomeserver({ pubky, dispatch, allowRepublish: false });
 		if (signInRes.isErr()) {
 			return err(signInRes.error);
 		}
 		// A manual server switch can complete while native sign-in or Keychain
 		// writes are pending. Keep its choice and discard this stale refresh result.
-		if (getPubkyDataFromStore(pubky)?.homeserver !== homeserverBeforeSignIn) {
+		if (getPubkyDataFromStore(pubky)?.homeserver !== data.homeserver) {
 			return err(i18n.t('homeservers.accountChanged'));
 		}
 		// Native sign-in follows the public mapping. Reuse that server's session on
@@ -1121,21 +1130,45 @@ export const revokeAuthorizedGrant = async ({
 	pubky,
 	sessionId,
 	grantId,
+	isCurrent,
 }: {
 	pubky: string;
 	sessionId: string;
 	grantId: string;
+	isCurrent: () => boolean;
 }): Promise<Result<string>> => {
 	if (!grantManagementBindings.revokeGrant) {
 		return err(grantManagementUnavailable('revokeGrant'));
 	}
+
+	// A session on the previous homeserver can still successfully revoke there.
+	const mapping = await resolveHomeserver(pubky);
+	if (mapping.isErr()) return err(mapping.error);
+	if (!mapping.value) return err(i18n.t('pubkyErrors.homeserverNotFound'));
+	if (!isCurrent()) return err(i18n.t('grants.listChanged'));
+
+	const matchesHomeserver = (): boolean => {
+		const data = getPubkyDataFromStore(pubky);
+		if (!data?.signedUp || data.sourceApp || pendingSignOuts.has(pubky)) return false;
+		const session = data.sessions?.find(item => item.id === sessionId);
+		if (!session || session.cleanupOnly) return false;
+		return (
+			normalizeHomeserver(data.homeserver) === mapping.value &&
+			normalizeHomeserver(session.homeserver) === mapping.value
+		);
+	};
+	if (!matchesHomeserver()) return err(i18n.t('homeservers.accountChanged'));
 
 	const sessionSecretRes = await getSessionSecret({ pubky, sessionId });
 	if (sessionSecretRes.isErr()) {
 		return sessionSecretRes;
 	}
 
-	return revokeGrant(sessionSecretRes.value, grantId);
+	if (!isCurrent()) return err(i18n.t('grants.listChanged'));
+	if (!matchesHomeserver()) return err(i18n.t('homeservers.accountChanged'));
+	const result = await revokeGrant(sessionSecretRes.value, grantId);
+	if (result.isOk() && !matchesHomeserver()) return err(i18n.t('homeservers.accountChanged'));
+	return result;
 };
 
 type HomeserverSignOutArgs = { pubky: string; homeserver: string; dispatch: Dispatch };
@@ -1312,24 +1345,34 @@ export const truncatePubky = (pubky: string): string => {
 };
 
 const TIMEOUT_MS = 20000;
+const pendingParentGrants = new Set<string>();
+
+export const isParentGrantPending = (authUrl: string): boolean => pendingParentGrants.has(authUrl);
 
 export const performAuth = async ({
 	pubky,
 	authUrl,
 	dispatch,
 	approvedCapabilities,
+	isParentGrant = false,
 	signal,
 	onDeviceAuthResult,
 	beforeSign,
+	onParentGrantSubmit,
 }: {
 	pubky?: string;
 	authUrl: string;
 	dispatch: Dispatch;
 	approvedCapabilities?: string;
+	isParentGrant?: boolean;
 	signal?: AbortSignal;
 	onDeviceAuthResult?: (verified: boolean) => void;
 	beforeSign?: () => Result<void> | void;
+	onParentGrantSubmit?: () => void;
 }): Promise<Result<string>> => {
+	if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
+	if (isParentGrant && !approvedCapabilities) return err(i18n.t('errors.failedToParseAuth'));
+	if (isParentGrant && isParentGrantPending(authUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
 	const request = new AbortController();
 	const abort = (): void => request.abort();
 	signal?.addEventListener('abort', abort, { once: true });
@@ -1351,7 +1394,7 @@ export const performAuth = async ({
 		if (pubky && !getPubkyDataFromStore(pubky)) throw new DeviceAuthError('cancelled');
 	};
 	try {
-		if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
+		if (isParentGrant) pendingParentGrants.add(authUrl);
 		checkActive();
 		const deviceAuthVerified = await requireDeviceAuthentication(
 			i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }),
@@ -1375,20 +1418,26 @@ export const performAuth = async ({
 			return err(i18n.t('network.offlineDescription'));
 		}
 		checkActive();
+		const secretKeyRes = await waitForActiveRequest(getPubkySigningKey(pubky), request.signal);
+		checkActive();
+		if (secretKeyRes.isErr()) return err(i18n.t('pubkyErrors.failedToGetSecretKey'));
+		const secretKey = secretKeyRes.value;
+
+		if (isParentGrant && approvedCapabilities) {
+			const precheck = beforeSign?.();
+			if (precheck?.isErr()) return err(precheck.error);
+			checkActive();
+			// Native signs and sends in one call. Only its result can settle this approval.
+			clearTimeout(timer);
+			onParentGrantSubmit?.();
+			const result = await authWithCapabilities(authUrl, secretKey, approvedCapabilities);
+			return result.isErr() ? err(result.error) : ok('success');
+		}
+
 		const authPromise = (async (): Promise<Result<string>> => {
-			if (!pubky) {
-				return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
-			}
-			checkActive();
-			const secretKeyRes = await getPubkySigningKey(pubky);
-			checkActive();
-			if (secretKeyRes.isErr()) {
-				return err(i18n.t('pubkyErrors.failedToGetSecretKey'));
-			}
 			const pubkyData = getPubkyDataFromStore(pubky);
 			const { signedUp, homeserver } = pubkyData;
 			let republishedDuringSignup = false;
-			const secretKey = secretKeyRes.value;
 			if (!signedUp) {
 				const signUpRes = await signUpToHomeserver({
 					pubky,
@@ -1452,6 +1501,7 @@ export const performAuth = async ({
 		const errorMessage = error instanceof Error ? error.message : i18n.t('pubkyErrors.authorizationError');
 		return err(`Auth Error: ${errorMessage}`);
 	} finally {
+		if (isParentGrant) pendingParentGrants.delete(authUrl);
 		clearTimeout(timer);
 		signal?.removeEventListener('abort', abort);
 		subscription.remove();

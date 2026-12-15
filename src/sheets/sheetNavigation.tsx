@@ -82,6 +82,19 @@ const getRootSheetRouteIndex = (routeName: SheetRouteName): number => {
 	return -1;
 };
 
+export const waitForSheetToClose = (id: SheetId): Promise<void> => {
+	const isOpen = (): boolean => getRootSheetRouteIndex(sheetRouteById[id]) !== -1;
+	if (!isOpen()) return Promise.resolve();
+
+	return new Promise(resolve => {
+		const unsubscribe = navigationRef.addListener('state', () => {
+			if (isOpen()) return;
+			unsubscribe();
+			resolve();
+		});
+	});
+};
+
 const closeRootSheetRoute = (routeName: SheetRouteName): boolean => {
 	if (!navigationRef.isReady()) {
 		return false;

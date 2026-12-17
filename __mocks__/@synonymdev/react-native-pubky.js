@@ -16,4 +16,10 @@ module.exports = {
 	getHomeserver: jest.fn(async () =>
 		err('Mocked react-native-pubky.getHomeserver was not configured for this test'),
 	),
+	publicStats: jest.fn(async () =>
+		err('Mocked react-native-pubky.publicStats was not configured for this test'),
+	),
+	publicGetBytes: jest.fn(async () =>
+		err('Mocked react-native-pubky.publicGetBytes was not configured for this test'),
+	),
 };

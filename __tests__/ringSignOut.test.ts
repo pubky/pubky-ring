@@ -37,7 +37,8 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	signUp: jest.fn(),
 	getPublicKeyFromSecretKey: jest.fn(),
 	getHomeserver: jest.fn(),
-	get: jest.fn(),
+	publicStats: jest.fn(),
+	publicGetBytes: jest.fn(),
 }));
 jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
 jest.mock('uuid', () => ({
@@ -77,6 +78,7 @@ jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addSession: (payload: unknown) => ({ type: 'pubky/addSession', payload }),
 	removeSession: (payload: unknown) => ({ type: 'pubky/removeSession', payload }),
 	setPubkyData: (payload: unknown) => ({ type: 'pubky/setPubkyData', payload }),
+	setImage: (payload: unknown) => ({ type: 'pubky/setImage', payload }),
 	setSignedUp: (payload: unknown) => ({ type: 'pubky/setSignedUp', payload }),
 	addPubky: (payload: unknown) => ({ type: 'pubky/addPubky', payload }),
 	setHomeserver: (payload: unknown) => ({ type: 'pubky/setHomeserver', payload }),
@@ -918,12 +920,16 @@ describe('default names for new keys', () => {
 			first: { ...defaultPubkyState, name: 'pubky #1' },
 			third: { ...defaultPubkyState, name: 'pubky #3' },
 		});
-		const importWithProfileName = async (profileName: unknown) => {
-			native.getHomeserver.mockResolvedValueOnce(ok(PRODUCTION_HOMESERVER));
-			native.signIn.mockResolvedValueOnce(ok(temporary));
-			native.get.mockResolvedValueOnce(ok(JSON.stringify({ name: profileName })));
+		const importWithProfileName = async (profileName: unknown, homeserver = PRODUCTION_HOMESERVER) => {
+			const encodedProfile = Buffer.from(JSON.stringify({ name: profileName }), 'utf8').toString('base64');
+			native.getHomeserver.mockResolvedValueOnce(ok(homeserver));
+			native.signIn.mockResolvedValueOnce(ok({ ...temporary, homeserver }));
+			native.publicStats.mockResolvedValueOnce(ok({ contentLength: String(encodedProfile.length) }));
+			native.publicGetBytes.mockResolvedValueOnce(ok(encodedProfile));
 			const dispatch = jest.fn();
 			expect((await importPubky({ secretKey: 'identity-secret', dispatch })).isOk()).toBe(true);
+			expect(native.publicStats).toHaveBeenCalledWith('pubky://user/pub/social/v1/profile.json');
+			expect(native.publicGetBytes).toHaveBeenCalledWith('pubky://user/pub/social/v1/profile.json');
 			expect(dispatch).toHaveBeenCalledWith({
 				type: 'pubky/addPubky',
 				payload: expect.objectContaining({ pubky: 'user', name: 'pubky #2' }),
@@ -935,6 +941,8 @@ describe('default names for new keys', () => {
 		};
 
 		expect(await importWithProfileName('  Alice ')).toEqual(['Alice']);
+		// Works with custom homeservers too via social-specs v1 profile.json.
+		expect(await importWithProfileName('Bob', 'y'.repeat(52))).toEqual(['Bob']);
 		// Another key's number, a blank name and a non-string name all keep the allocated "pubky #2".
 		for (const rejected of ['Pubky #3', '   ', 42]) {
 			expect(await importWithProfileName(rejected)).toEqual([]);

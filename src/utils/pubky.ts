@@ -19,7 +19,6 @@ import {
 	getSignupToken as _getSignupToken,
 	republishHomeserver as _republishHomeserver,
 	getHomeserver,
-	get,
 	auth,
 	authWithCapabilities,
 	generateMnemonicPhraseAndKeypair,
@@ -54,20 +53,14 @@ import {
 } from '../store/slices/pubkysSlice';
 import { Result, err, ok } from '@synonymdev/result';
 import { v5 as uuid } from 'uuid';
-import { defaultProfile, defaultPubkyState } from '../store/shapes/pubky';
+import { defaultPubkyState } from '../store/shapes/pubky';
 import { checkNetworkConnection } from './helpers.ts';
 import { showToast } from './toast';
 import { getErrorMessage } from './errorHandler.ts';
 import { getAllPubkysFromStore, getPubkyDataFromStore } from './store-helpers.ts';
 import { EBackupPreference, GrantInfo, IKeychainData, PubkySession, TProfile } from '../types/pubky.ts';
 import type { TPubkys } from '../types/pubky.ts';
-import {
-	DEFAULT_HOMESERVER,
-	PRODUCTION_APP_HOST,
-	PRODUCTION_HOMESERVER,
-	STAGING_APP_HOST,
-	STAGING_HOMESERVER,
-} from './constants.ts';
+import { DEFAULT_HOMESERVER } from './constants.ts';
 import { appApplicationId } from './appInfo.ts';
 import {
 	getExternalSecretKey,
@@ -77,6 +70,13 @@ import {
 } from './sharedPubky.ts';
 import i18n from '../i18n';
 import { nextDefaultPubkyName, nextExternalPubkyName, usableProfileName } from './pubkyNames.ts';
+import {
+	clearCachedProfileAvatar,
+	fetchV1Profile,
+	getExternalAvatarUri,
+	refreshProfileAvatar,
+	syncProfileAvatarFromProfile,
+} from './profileAvatar.ts';
 
 type GrantManagementBindings = {
 	listGrants?: (sessionSecret: string) => Promise<Result<GrantInfo[]>>;
@@ -392,53 +392,15 @@ export const createPubkyWithInviteCode = async (
 	}
 };
 
-export const getProfileAvatar = async (pubky: string, app: string = 'pubky.app'): Promise<Result<string>> => {
-	try {
-		const profileUrl = `pubky://${pubky}/pub/${app}/profile.json`;
-		let profile = await get(profileUrl);
-		if (profile.isErr()) {
-			return err(profile.error.message);
-		}
-		const profileData = JSON.parse(profile.value);
-
-		const imageSrc = await get(profileData.image);
-		if (imageSrc.isErr()) {
-			return err(imageSrc.error.message);
-		}
-		const imageSrcData = JSON.parse(imageSrc.value);
-
-		const image = await get(imageSrcData.src);
-		if (image.isErr()) {
-			return err(image.error.message);
-		}
-
-		if (image.value.startsWith('base64:')) {
-			// Handle binary data (image)
-			const base64Data = image.value.substring(7); // Remove "base64:" prefix
-			const dataUri = `data:image/jpeg;base64,${base64Data}`;
-			return ok(dataUri);
-		}
-		return err(i18n.t('pubkyErrors.expectedImageData'));
-	} catch (e) {
-		return err(JSON.stringify(e));
+export const getProfileInfo = async (pubky: string): Promise<Result<TProfile>> => {
+	const profileResult = await fetchV1Profile(pubky);
+	if (profileResult.status === 'ok') {
+		return ok(profileResult.profile);
 	}
-};
-
-export const getProfileInfo = async (pubky: string, app: string = 'pubky.app'): Promise<Result<TProfile>> => {
-	try {
-		const profileUrl = `pubky://${pubky}/pub/${app}/profile.json`;
-		let profile = await get(profileUrl);
-		if (profile.isErr()) {
-			return err(profile.error.message);
-		}
-		const profileData = JSON.parse(profile.value);
-		if (!profileData.name) {
-			return ok(defaultProfile);
-		}
-		return ok(profileData);
-	} catch (e) {
-		return err(JSON.stringify(e));
+	if (profileResult.status === 'transient_error') {
+		return err(profileResult.message);
 	}
+	return err(i18n.t('pubkyErrors.unexpectedError'));
 };
 
 const lookupHomeserver = async (pubky: string): Promise<string> => {
@@ -485,17 +447,24 @@ export const importPubky = async ({
 			if (lookup.isErr() || !lookup.value) return savePubkyRes;
 			const homeserver = lookup.value;
 			dispatch(setHomeserver({ pubky, homeserver }));
-			await signInToHomeserver({ pubky, homeserver, dispatch, secretKey, allowRepublish: false });
-			// If they're using Synonym's default or staging homeserver, fetch the profile name and set it accordingly.
-			if (homeserver === PRODUCTION_HOMESERVER || homeserver === STAGING_HOMESERVER) {
-				const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;
-				const profileInfo = await getProfileInfo(pubky, app);
-				// Keep the allocated default unless the profile name is usable and does not reuse another key's number.
-				const profileName = profileInfo.isOk()
-					? usableProfileName(getAllPubkysFromStore(), pubky, profileInfo.value.name)
-					: undefined;
-				if (profileName) {
-					dispatch(setPubkyData({ pubky, data: { name: profileName } }));
+			const signInRes = await signInToHomeserver({
+				pubky,
+				homeserver,
+				dispatch,
+				secretKey,
+				allowRepublish: false,
+			});
+			if (signInRes.isOk()) {
+				const profileResult = await fetchV1Profile(pubky);
+				if (profileResult.status === 'ok') {
+					// Keep the allocated default unless the profile name is usable and does not reuse another key's number.
+					const profileName = usableProfileName(getAllPubkysFromStore(), pubky, profileResult.profile.name);
+					if (profileName) {
+						dispatch(setPubkyData({ pubky, data: { name: profileName } }));
+					}
+					if (profileResult.profile.image) {
+						syncProfileAvatarFromProfile({ pubky, profile: profileResult.profile, dispatch }).then();
+					}
 				}
 			}
 		}
@@ -529,6 +498,7 @@ export const adoptExternalPubky = async ({
 		return;
 	}
 	const name = nextExternalPubkyName(getAllPubkysFromStore());
+	const cachedImage = getExternalAvatarUri(pubky);
 	dispatch(addPubky({ pubky, backupPreference: EBackupPreference.unknown, isBackedUp: true }));
 	dispatch(
 		setPubkyData({
@@ -538,9 +508,13 @@ export const adoptExternalPubky = async ({
 				name,
 				signedUp: !!homeserver,
 				homeserver,
+				...(cachedImage ? { image: cachedImage } : {}),
 			},
 		}),
 	);
+	if (homeserver) {
+		refreshProfileAvatar({ pubky, dispatch }).then();
+	}
 };
 
 export const savePubky = async ({
@@ -633,7 +607,11 @@ export const savePubky = async ({
 /** The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear. */
 const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	dispatch(removePubky(pubky));
-	await Promise.all([resetPubkySessionSecrets({ pubky }), prunePasskeyIdentity(pubky)]);
+	await Promise.all([
+		resetPubkySessionSecrets({ pubky }),
+		prunePasskeyIdentity(pubky),
+		clearCachedProfileAvatar(pubky),
+	]);
 };
 
 export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Result<string>> => {
@@ -649,6 +627,7 @@ export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Re
 			return err(i18n.t('pubkyErrors.errorDeletingPubky'));
 		}
 		dispatch(removePubky(pubky));
+		clearCachedProfileAvatar(pubky).catch(() => undefined);
 		// Don't await this, we don't want to block the UI for devices with slower Keychains.
 		Promise.all([resetPubkyKeychainData(pubky), resetPubkySessionSecrets({ pubky })])
 			.then(([keychainRes, sessionRes]) => {

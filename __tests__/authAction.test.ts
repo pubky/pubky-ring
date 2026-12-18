@@ -1,6 +1,6 @@
 import { ok, err } from '@synonymdev/result';
 import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
-import { createConfirmAuthPayload, handleAuthAction } from '../src/utils/actions/authAction';
+import { canSkipAuthReview, createConfirmAuthPayload, handleAuthAction } from '../src/utils/actions/authAction';
 import { beginAuthReview } from '../src/utils/authReview';
 import { getAutoAuth } from '../src/store/selectors/settingsSelectors';
 import { initialState as settings } from '../src/store/shapes/settings';
@@ -524,4 +524,15 @@ describe('parent-grant review', () => {
 			expect(performAuth).not.toHaveBeenCalled();
 		},
 	);
+});
+
+describe('canSkipAuthReview', () => {
+	it('always reviews a Paykit enrollment, even with Auto Auth on', () => {
+		jest.mocked(getAutoAuthFromStore).mockReturnValue(true);
+		const plain = 'pubkyauth://signin_grant?caps=/pub/app/:rw';
+		expect(canSkipAuthReview('signin_grant', plain)).toBe(true);
+		expect(canSkipAuthReview('signin_grant', `${plain}&x-pubky-dispatch-request=e30`)).toBe(false);
+		expect(canSkipAuthReview('signin_grant', `pubkyring://signin_grant?x-pubky-dispatch-request=e30`)).toBe(false);
+		expect(canSkipAuthReview('parent_grant', plain)).toBe(false);
+	});
 });

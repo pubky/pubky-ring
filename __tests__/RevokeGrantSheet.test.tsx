@@ -5,7 +5,7 @@ import { usePreventRemove } from '@react-navigation/native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
 import RevokeGrantSheet from '../src/sheets/RevokeGrantSheet';
-import { revokeAuthorizedGrant } from '../src/utils/pubky';
+import { revokeAuthorizedGrant, revokeDispatchEnrollment } from '../src/utils/pubky';
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
 import reducer, {
 	loadAuthorizedGrantsStarted,
@@ -51,7 +51,7 @@ jest.mock('../src/navigation/hooks.ts', () => ({ useTypedNavigation: () => mockN
 jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ hideSheet: jest.fn() }));
 jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/utils/authorizedGrants.ts', () => ({ refreshAuthorizedGrants: jest.fn() }));
-jest.mock('../src/utils/pubky.ts', () => ({ revokeAuthorizedGrant: jest.fn() }));
+jest.mock('../src/utils/pubky.ts', () => ({ revokeAuthorizedGrant: jest.fn(), revokeDispatchEnrollment: jest.fn() }));
 jest.mock('../src/i18n', () => ({ t: (key: string) => key }));
 jest.mock('react-i18next', () => ({
 	useTranslation: () => ({
@@ -75,6 +75,7 @@ jest.mock('../src/components/Button.tsx', () => {
 
 beforeEach(() => {
 	jest.clearAllMocks();
+	jest.mocked(revokeDispatchEnrollment).mockResolvedValue(ok(false));
 });
 
 const renderSheet = (grant = parent) => {
@@ -198,3 +199,26 @@ it.each(['session', 'new-session'])(
 		expect(screen.getByTestId('RevokeGrantCancelButton')).toBeEnabled();
 	},
 );
+
+it('revokes Paykit enrollments of the app and its children before its access', async () => {
+	const order: string[] = [];
+	jest.mocked(revokeDispatchEnrollment).mockImplementation(async ({ clientId }) => {
+		order.push(`paykit:${clientId}`);
+		return ok(true);
+	});
+	jest.mocked(revokeAuthorizedGrant).mockImplementation(async () => {
+		order.push('grant');
+		return ok('revoked');
+	});
+	renderSheet();
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(order).toEqual(['paykit:suite', 'paykit:chat', 'paykit:photos\u2029app', 'grant']);
+});
+
+it('keeps the access when its Paykit enrollment could not be revoked', async () => {
+	jest.mocked(revokeDispatchEnrollment).mockResolvedValueOnce(err('Dispatch unreachable'));
+	renderSheet(direct);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(await screen.findByRole('alert')).toHaveTextContent('Dispatch unreachable');
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+});

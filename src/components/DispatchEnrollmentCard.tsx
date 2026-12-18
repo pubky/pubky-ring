@@ -40,6 +40,12 @@ const DispatchEnrollmentCard = ({ review }: { review: DispatchEnrollmentReview }
 						</View>
 					))}
 				</View>
+				{review.keyedScopes.length > 0 && (
+					<View style={[authRequestStyles.permissionRow, styles.notice]} testID="DispatchEnrollmentKeys">
+						<Info size={16} />
+						<TextSmM style={authRequestStyles.path}>{t('auth.dispatchKeys')}</TextSmM>
+					</View>
+				)}
 			</PermissionCard>
 			<PermissionCard testID="DispatchEnrollmentServer">
 				<TextXsM style={authRequestStyles.sectionTitle}>{t('auth.dispatchServer')}</TextXsM>

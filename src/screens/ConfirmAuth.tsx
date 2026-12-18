@@ -27,6 +27,7 @@ import { buildApprovedCapabilities, hasEncryptionCapabilities } from '../utils/a
 import { publishPasskeyReadyHint } from '../passkey/readyHint.ts';
 import DispatchEnrollmentCard from '../components/DispatchEnrollmentCard.tsx';
 import {
+	dispatchErrorMessage,
 	isDispatchEnrollmentUrl,
 	reviewDispatchEnrollment,
 	type DispatchEnrollmentReview,
@@ -80,7 +81,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			.then(res => {
 				if (!active) return;
 				if (res.isOk()) setDispatchReview(res.value);
-				else setDispatchError(res.error.message);
+				else setDispatchError(dispatchErrorMessage(res.error));
 			})
 			.catch((e: unknown) => {
 				if (active) setDispatchError(e instanceof Error ? e.message : String(e));
@@ -99,9 +100,10 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		if (request.current.finished) return;
 		request.current.finished = true;
 		if (request.current.parentSubmitted) return;
-		if (isParentGrant && !request.current.authorizing && isParentGrantPending(authUrl)) return;
+		if ((isParentGrant || isDispatchEnrollment) && !request.current.authorizing && isParentGrantPending(authUrl))
+			return;
 		openXCancel(xCallback);
-	}, [authUrl, isParentGrant, xCallback]);
+	}, [authUrl, isParentGrant, isDispatchEnrollment, xCallback]);
 
 	const handleDeny = useCallback(() => {
 		dismissRequest();
@@ -137,7 +139,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 
 	const handleAuth = useCallback(async () => {
 		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked) return;
-		if (isParentGrant && isParentGrantPending(authUrl)) return;
+		if ((isParentGrant || isDispatchEnrollment) && isParentGrantPending(authUrl)) return;
 		request.current.authorizing = true;
 		request.current.parentSubmitted = false;
 		const controller = new AbortController();
@@ -266,6 +268,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				capabilities={capabilities}
 				encryptionApproved={encryptionApproved}
 				onEncryptionApprovedChange={setEncryptionApproved}
+				encryptionFixed={isDispatchEnrollment}
 				isParentGrant={isParentGrant}
 				approvalError={
 					emptyParentApproval

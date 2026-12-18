@@ -89,6 +89,8 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	isDispatchEnrollmentUrl: (url: string) => url.includes('x-pubky-dispatch-request='),
 	reviewDispatchEnrollment: jest.fn(),
 	approveDispatchEnrollment: jest.fn(),
+	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
+	dispatchErrorMessage: (error: Error) => error.message,
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
 }));
 jest.mock('uuid', () => ({ v5: () => 'replacement-session' }));
@@ -431,9 +433,67 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(server.getByText('auth.dispatchFirstEnrollment')).toBeVisible();
 
 			await approve();
-			expect(approveDispatchEnrollment).toHaveBeenCalledWith(dispatchUrl, 'identity-secret');
+			expect(approveDispatchEnrollment).toHaveBeenCalledWith(dispatchUrl, 'identity-secret', { dir: '/d', key: 'k' });
 			expect(auth).not.toHaveBeenCalled();
 			expect(authWithCapabilities).not.toHaveBeenCalled();
+		});
+
+		const reviewed = (keyedScopes: string[] = []) =>
+			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(
+				ok({
+					appId: 'app',
+					clientId: 'to.bitkit',
+					scopes: ['paykit_contacts'],
+					permissions: [],
+					keyedScopes,
+					grantPaths: [],
+					capabilities: '/pub/app/:rw',
+					dispatchOrigin: 'https://dispatch.example',
+					enrolled: true,
+				}),
+			);
+
+		it('says when the app also gets Paykit data keys', async () => {
+			reviewed(['paykit_contacts']);
+			mountRequest(dispatchUrl, dispatchDetails);
+			await act(async () => undefined);
+			expect(screen.getByText('auth.dispatchKeys')).toBeVisible();
+		});
+
+		it('refuses a request that also asks for encrypted data, with no switch to change it', async () => {
+			reviewed();
+			mountRequest(dispatchUrl, {
+				...dispatchDetails,
+				capabilities: [...dispatchDetails.capabilities!, { path: '/pub/app/', permission: 'e' }],
+			});
+			await act(async () => undefined);
+			expect(screen.getByText('auth.dispatchEncryptionUnsupported')).toBeVisible();
+			expect(screen.queryByRole('switch')).toBeNull();
+			await approve();
+			expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+		});
+
+		it('waits for the native approval through backgrounding and both deadlines', async () => {
+			reviewed();
+			const addListener = jest.spyOn(AppState, 'addEventListener');
+			const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<typeof approveDispatchEnrollment>>>();
+			jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(promise);
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			expect(screen.getByText('auth.parentSending')).toBeVisible();
+			const background = addListener.mock.calls.find(([event]) => event === 'change')![1];
+			await act(async () => {
+				background('background');
+				jest.advanceTimersByTime(61000);
+			});
+			await approve();
+			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+			expect(openXCancel).not.toHaveBeenCalled();
+			expect(openXError).not.toHaveBeenCalled();
+			await act(async () => resolve(ok('success')));
+			expect(openXSuccess).toHaveBeenCalledTimes(1);
+			expect(openXSuccess).toHaveBeenCalledWith(callbacks);
 		});
 
 		it('blocks approval while the request does not check out', async () => {

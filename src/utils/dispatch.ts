@@ -3,21 +3,26 @@ import { Platform } from 'react-native';
 import { err, ok, Result } from '@synonymdev/result';
 import i18n from '../i18n';
 import {
+	dispatchAppEnrolled,
 	dispatchApproveRequest,
+	dispatchRefusal,
 	dispatchResume,
 	dispatchReviewRequest,
+	dispatchRevokeApp,
 	generateSecretKey,
+	isDispatchEnrollmentUrl,
 	type DispatchEnrollmentReview,
 } from '@synonymdev/react-native-pubky';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 
+export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
 
-/** Whether a Pubky Auth URL asks to enroll an app in Pubky Dispatch (Paykit, from Bitkit). */
-export const isDispatchEnrollmentUrl = (authUrl: string): boolean => {
-	const [beforeFragment = ''] = authUrl.split('#');
-	return authUrl.startsWith('pubkyauth:') && /[?&]x-pubky-dispatch-request=/.test(beforeFragment);
+/** A Dispatch call's error in the user's language when it is a known refusal, else as it came. */
+export const dispatchErrorMessage = (error: Error): string => {
+	const refusal = dispatchRefusal(error);
+	return refusal ? i18n.t(`auth.dispatchRefused.${refusal}`) : error.message;
 };
 
 // The Dispatch signer keeps its records in an encrypted store on this device. Its key lives in
@@ -30,7 +35,8 @@ const storeDir = (): string =>
 		? `${RNFS.LibraryDirectoryPath}/Application Support/dispatch-signer`
 		: `${RNFS.DocumentDirectoryPath}/dispatch-signer`;
 
-type Store = { dir: string; key: string };
+export type DispatchStore = { dir: string; key: string };
+type Store = DispatchStore;
 
 // `undefined` when no key is saved and `create` is off.
 const loadStore = async (create: boolean): Promise<Result<Store | undefined>> => {
@@ -66,22 +72,49 @@ const requireStore = async (): Promise<Result<Store>> => {
 	return store.value ? ok(store.value) : err(i18n.t('keychain.failedToGetValue'));
 };
 
-/** What approving a Dispatch enrollment request grants. Needs no secret key. */
+/**
+ * What approving a Dispatch enrollment request grants. Needs no secret key, and makes no store
+ * key: a device that never approved one reviews with none.
+ */
 export const reviewDispatchEnrollment = async (
 	authUrl: string,
 	pubky: string,
 ): Promise<Result<DispatchEnrollmentReview>> => {
-	const store = await requireStore();
+	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
-	return dispatchReviewRequest(authUrl, toZ32Pubky(pubky), store.value.dir, store.value.key);
+	return dispatchReviewRequest(authUrl, toZ32Pubky(pubky), storeDir(), store.value?.key ?? '');
 };
 
-/** Enroll the identity if needed, approve the app, hand it the approval, then grant its access. */
-export const approveDispatchEnrollment = async (authUrl: string, secretKey: string): Promise<Result<string>> => {
-	const store = await requireStore();
+/** The signer's store, made on the first approval. Open it before the approval starts. */
+export const openDispatchStore = (): Promise<Result<DispatchStore>> => requireStore();
+
+/**
+ * Enroll the identity if needed, approve the app, hand it the approval, then grant its access.
+ * One native call that can't be stopped: only its result settles the request.
+ */
+export const approveDispatchEnrollment = async (
+	authUrl: string,
+	secretKey: string,
+	store: DispatchStore,
+): Promise<Result<string>> => {
+	const res = await dispatchApproveRequest(authUrl, secretKey, store.dir, store.key);
+	return res.isErr() ? err(dispatchErrorMessage(res.error)) : ok('success');
+};
+
+/** Whether an approval on this device enrolled the app `clientId` for `pubky`. */
+export const isDispatchAppEnrolled = async (clientId: string, pubky: string): Promise<Result<boolean>> => {
+	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
-	const res = await dispatchApproveRequest(authUrl, secretKey, store.value.dir, store.value.key);
-	return res.isErr() ? err(res.error) : ok('success');
+	if (!store.value) return ok(false);
+	return dispatchAppEnrolled(clientId, toZ32Pubky(pubky), store.value.dir, store.value.key);
+};
+
+/** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
+export const revokeDispatchApp = async (clientId: string, secretKey: string): Promise<Result<boolean>> => {
+	const store = await getStore(false);
+	if (store.isErr()) return err(store.error);
+	if (!store.value) return ok(false);
+	return dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key);
 };
 
 /**

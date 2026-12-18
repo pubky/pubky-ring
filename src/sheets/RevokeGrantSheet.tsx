@@ -1,4 +1,4 @@
-import React, { memo, ReactElement, useCallback, useRef, useState } from 'react';
+import React, { memo, ReactElement, useCallback, useMemo, useRef, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { usePreventRemove } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -13,7 +13,7 @@ import type { RootStackParamList } from '../navigation/types.ts';
 import { useTypedNavigation } from '../navigation/hooks.ts';
 import { ThemedView } from '../theme/components.ts';
 import { TextBaseM, TextSmM } from '../theme/typography.ts';
-import { revokeAuthorizedGrant } from '../utils/pubky.ts';
+import { revokeAuthorizedGrant, revokeDispatchEnrollment } from '../utils/pubky.ts';
 import { getGrantSubtitle } from '../utils/sessionDisplay.ts';
 import { hideSheet } from './sheetNavigation.tsx';
 import { useDispatch, useSelector, useStore } from 'react-redux';
@@ -47,10 +47,13 @@ const RevokeGrantSheet = ({
 		: grant.kind === 'child'
 			? 'grants.revokeChild'
 			: 'grants.revokeConfirm';
-	const children =
-		isParent && canRevoke
-			? entry.grants.filter(child => child.kind === 'child' && child.parent_id === grant.grant_id)
-			: [];
+	const children = useMemo(
+		() =>
+			isParent && canRevoke
+				? entry.grants.filter(child => child.kind === 'child' && child.parent_id === grant.grant_id)
+				: [],
+		[canRevoke, entry, grant.grant_id, isParent],
+	);
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
 	usePreventRemove(isRevoking, ({ data }) => {
@@ -71,6 +74,13 @@ const RevokeGrantSheet = ({
 		setIsRevoking(true);
 		setFailure('');
 		try {
+			// An app this device enrolled in Paykit loses its payment permissions first: its
+			// Dispatch certificate stays valid after the Homeserver grant goes.
+			if (!isCurrent()) throw new Error(t('grants.listChanged'));
+			for (const clientId of new Set([grant.client_id, ...children.map(child => child.client_id)])) {
+				const paykit = await revokeDispatchEnrollment({ pubky, clientId });
+				if (paykit.isErr()) throw paykit.error;
+			}
 			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id, isCurrent });
 			if (result.isErr()) throw result.error;
 			// After submission a refresh may have returned the same grant on the same session.
@@ -87,7 +97,7 @@ const RevokeGrantSheet = ({
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
 		showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
-	}, [canRevoke, dispatch, entry, grant.grant_id, navigation, pubky, sessionId, store, t]);
+	}, [canRevoke, children, dispatch, entry, grant.client_id, grant.grant_id, navigation, pubky, sessionId, store, t]);
 
 	return (
 		<Sheet id="revoke-grant" title={t('grants.revoke')} gradientType="brand" showBackButton={false}>

@@ -73,6 +73,8 @@ interface AuthRequestContentProps {
 	capabilities: AuthCapability[];
 	encryptionApproved: boolean;
 	onEncryptionApprovedChange: (approved: boolean) => void;
+	/** Hides the encryption switch: the request is granted as asked or not at all. */
+	encryptionFixed?: boolean;
 	isParentGrant?: boolean;
 	approvalError?: string;
 	relay?: string;
@@ -97,6 +99,7 @@ const AuthRequestContent = ({
 	capabilities,
 	encryptionApproved,
 	onEncryptionApprovedChange,
+	encryptionFixed = false,
 	isParentGrant,
 	approvalError,
 	relay,
@@ -139,7 +142,7 @@ const AuthRequestContent = ({
 	}, [sheetDrag, view]);
 
 	const { fontScale } = useWindowDimensions();
-	const showEncryptionToggle = view === 'details' && hasEncryption;
+	const showEncryptionToggle = view === 'details' && hasEncryption && !encryptionFixed;
 	const parentKeySharing = showEncryptionToggle && isParentGrant;
 	// At larger text sizes keep only the switch pinned so the review has room to scroll.
 	const scrollActions = parentKeySharing && fontScale > 1;

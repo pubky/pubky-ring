@@ -1,17 +1,22 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import {
+	dispatchAppEnrolled,
 	dispatchApproveRequest,
 	dispatchResume,
 	dispatchReviewRequest,
+	dispatchRevokeApp,
 	generateSecretKey,
 } from '@synonymdev/react-native-pubky';
-import { ok } from '@synonymdev/result';
+import { err, ok } from '@synonymdev/result';
 import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
 import {
 	approveDispatchEnrollment,
-	isDispatchEnrollmentUrl,
+	dispatchErrorMessage,
+	isDispatchAppEnrolled,
+	openDispatchStore,
 	resumeDispatch,
 	reviewDispatchEnrollment,
+	revokeDispatchApp,
 } from '../src/utils/dispatch';
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
@@ -22,9 +27,12 @@ jest.mock('@dr.pogodin/react-native-fs', () => ({
 	unlink: jest.fn(async () => undefined),
 }));
 jest.mock('@synonymdev/react-native-pubky', () => ({
+	dispatchAppEnrolled: jest.fn(),
 	dispatchApproveRequest: jest.fn(),
+	dispatchRefusal: (error: Error) => /dispatch-refused\/([a-z-]+):/.exec(error.message)?.[1],
 	dispatchResume: jest.fn(),
 	dispatchReviewRequest: jest.fn(),
+	dispatchRevokeApp: jest.fn(),
 	generateSecretKey: jest.fn(),
 	isDispatchEnrollmentUrl: jest.fn(),
 }));
@@ -43,6 +51,8 @@ const review = dispatchReviewRequest as jest.Mock;
 const random = generateSecretKey as jest.Mock;
 const approve = dispatchApproveRequest as jest.Mock;
 const resume = dispatchResume as jest.Mock;
+const enrolled = dispatchAppEnrolled as jest.Mock;
+const revoke = dispatchRevokeApp as jest.Mock;
 
 beforeEach(() => {
 	jest.clearAllMocks();
@@ -61,14 +71,25 @@ it('opens the store with the saved key', async () => {
 	expect(setValue).not.toHaveBeenCalled();
 });
 
-it('starts a fresh store only when no key is saved', async () => {
+it('reviews without a key, and makes none, on a device that never approved', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
 
 	await reviewDispatchEnrollment('pubkyauth://x', 'pk');
 
+	expect(review).toHaveBeenCalledWith('pubkyauth://x', 'pk', expect.stringMatching(/dispatch-signer$/), '');
+	expect(random).not.toHaveBeenCalled();
+	expect(setValue).not.toHaveBeenCalled();
+	expect(RNFS.unlink).not.toHaveBeenCalled();
+});
+
+it('starts a fresh store at the first approval when no key is saved', async () => {
+	readEntry.mockResolvedValue({ status: 'not_found' });
+
+	const store = await openDispatchStore();
+
 	expect(RNFS.unlink).toHaveBeenCalledWith(expect.stringMatching(/dispatch-signer$/));
 	expect(setValue).toHaveBeenCalledWith({ key: 'dispatch-signer-store-key', value: 'b'.repeat(64) });
-	expect(review).toHaveBeenCalledWith('pubkyauth://x', 'pk', expect.any(String), 'b'.repeat(64));
+	expect(store.isOk() && store.value.key).toBe('b'.repeat(64));
 });
 
 it('keeps the store when the keychain read fails', async () => {
@@ -90,10 +111,10 @@ it('makes one key for first calls made together', async () => {
 		return ok(value);
 	});
 
-	await Promise.all([reviewDispatchEnrollment('pubkyauth://x', 'pk'), reviewDispatchEnrollment('pubkyauth://y', 'pk')]);
+	const [first, second] = await Promise.all([openDispatchStore(), openDispatchStore()]);
 
 	expect(random).toHaveBeenCalledTimes(1);
-	expect(review).toHaveBeenNthCalledWith(2, 'pubkyauth://y', 'pk', expect.any(String), 'b'.repeat(64));
+	expect(first.isOk() && second.isOk() && second.value.key).toBe('b'.repeat(64));
 });
 
 it('reviews with the pubky in z-base-32 and approves with the saved key', async () => {
@@ -101,7 +122,8 @@ it('reviews with the pubky in z-base-32 and approves with the saved key', async 
 	approve.mockResolvedValue(ok(undefined));
 
 	await reviewDispatchEnrollment('pubkyauth://x', 'pk:abc');
-	const approved = await approveDispatchEnrollment('pubkyauth://x', 'secret');
+	const store = await openDispatchStore();
+	const approved = await approveDispatchEnrollment('pubkyauth://x', 'secret', store.isOk() ? store.value : never());
 
 	expect(review).toHaveBeenCalledWith('pubkyauth://x', 'abc', expect.any(String), 'a'.repeat(64));
 	expect(approve).toHaveBeenCalledWith('pubkyauth://x', 'secret', expect.any(String), 'a'.repeat(64));
@@ -119,9 +141,39 @@ it('resumes nothing and makes no key on a device that never enrolled', async () 
 	expect(resume).not.toHaveBeenCalled();
 });
 
-it('recognises only pubkyauth links that carry a Dispatch request', () => {
-	expect(isDispatchEnrollmentUrl('pubkyauth://signin_grant?caps=/pub/a/:rw&x-pubky-dispatch-request=e30')).toBe(true);
-	expect(isDispatchEnrollmentUrl('pubkyauth://signin_grant?caps=/pub/a/:rw')).toBe(false);
-	expect(isDispatchEnrollmentUrl('https://example.com/?x-pubky-dispatch-request=e30')).toBe(false);
-	expect(isDispatchEnrollmentUrl('pubkyauth://signin_grant?caps=/pub/a/:rw#x-pubky-dispatch-request=e30')).toBe(false);
+
+const never = (): never => {
+	throw new Error('no store');
+};
+
+it('explains known refusals in the user language and passes others through', () => {
+	expect(dispatchErrorMessage(new Error('dispatch-refused/no-dispatch: the request names no Dispatch'))).toBe(
+		'auth.dispatchRefused.no-dispatch',
+	);
+	expect(dispatchErrorMessage(new Error('relay unreachable'))).toBe('relay unreachable');
+});
+
+it('reports a refused approval in the user language', async () => {
+	approve.mockResolvedValue(err(new Error('dispatch-refused/other-pubky: another pubky')));
+
+	const res = await approveDispatchEnrollment('pubkyauth://x', 'secret', { dir: '/d', key: 'k' });
+
+	expect(!res.isOk() && res.error.message).toBe('auth.dispatchRefused.other-pubky');
+});
+
+it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {
+	readEntry.mockResolvedValue({ status: 'not_found' });
+	expect((await isDispatchAppEnrolled('to.bitkit', 'pk:abc')).isOk()).toBe(true);
+	expect((await revokeDispatchApp('to.bitkit', 'secret')).isOk()).toBe(true);
+	expect(enrolled).not.toHaveBeenCalled();
+	expect(revoke).not.toHaveBeenCalled();
+
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	enrolled.mockResolvedValue(ok(true));
+	revoke.mockResolvedValue(ok(true));
+	await isDispatchAppEnrolled('to.bitkit', 'pk:abc');
+	await revokeDispatchApp('to.bitkit', 'secret');
+
+	expect(enrolled).toHaveBeenCalledWith('to.bitkit', 'abc', expect.any(String), 'a'.repeat(64));
+	expect(revoke).toHaveBeenCalledWith('to.bitkit', 'secret', expect.any(String), 'a'.repeat(64));
 });

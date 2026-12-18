@@ -138,8 +138,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	}, [handleDeny, isAuthorized, sendingParent]);
 
 	const handleAuth = useCallback(async () => {
-		// A Dispatch link never takes the plain sign-in path: without its review, nothing goes out.
-		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked || (isDispatchEnrollment && !dispatchReview)) return;
+		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked) return;
 		if ((isParentGrant || isDispatchEnrollment) && isParentGrantPending(authUrl)) return;
 		request.current.authorizing = true;
 		request.current.parentSubmitted = false;

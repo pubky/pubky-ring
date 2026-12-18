@@ -733,6 +733,19 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(auth).not.toHaveBeenCalled();
 	});
 
+	it('never signs a Dispatch link in as a plain request without its review', async () => {
+		mockRequireDeviceAuth = false;
+		const result = await performAuth({
+			pubky: 'test-pubky',
+			authUrl: 'pubkyauth://request?x-pubky-dispatch-request=e30',
+			dispatch: mockDispatch,
+		});
+		expect(!result.isOk() && result.error.message).toBe('auth.dispatchRefused.request');
+		expect(auth).not.toHaveBeenCalled();
+		expect(authWithCapabilities).not.toHaveBeenCalled();
+		expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+	});
+
 	it('aborts before signing when beforeSign returns an error (H050)', async () => {
 		mockRequireDeviceAuth = false;
 		const expiredError = new Error('expired');

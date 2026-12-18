@@ -6,7 +6,6 @@ import { revokeDispatchEnrollments } from '../src/utils/pubky.ts';
 
 jest.mock('../src/utils/dispatch.ts', () => ({
 	approveDispatchEnrollment: jest.fn(),
-	dispatchErrorMessage: (error: Error) => `translated: ${error.message}`,
 	isDispatchAppEnrolled: jest.fn(),
 	openDispatchStore: jest.fn(),
 	resumeDispatch: jest.fn(),
@@ -81,7 +80,8 @@ it('stops when the grant list changes or a revoke fails', async () => {
 
 	revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
 	const failed = await revokeDispatchEnrollments({ pubky: 'user', clientIds: ['suite'], isCurrent: () => true });
-	expect(!failed.isOk() && failed.error.message).toBe('translated: dispatch-pending/retry: offline');
+	// Not the enrollment's "Ring will finish it" text: the revoke failed and the access stays.
+	expect(!failed.isOk() && failed.error.message).toBe('grants.revokePaykitFailed');
 });
 
 it('revokes nothing when device authentication is cancelled', async () => {

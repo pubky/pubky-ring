@@ -70,6 +70,7 @@ jest.mock('../src/store/selectors/pubkySelectors.ts', () => {
 });
 
 jest.mock('../src/utils/keychain.ts', () => ({ wipeKeychain: jest.fn() }));
+jest.mock('../src/utils/dispatch.ts', () => ({ wipeDispatchStore: jest.fn() }));
 jest.mock('../src/store/slices/pubkysSlice.ts', () => ({ resetPubkys: jest.fn() }));
 jest.mock('../src/utils/pubky.ts', () => ({ republishAllHomeserverRecords: jest.fn() }));
 jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ showSheet: jest.fn() }));

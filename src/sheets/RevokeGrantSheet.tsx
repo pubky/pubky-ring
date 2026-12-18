@@ -54,10 +54,17 @@ const RevokeGrantSheet = ({
 				: [],
 		[canRevoke, entry, grant.grant_id, isParent],
 	);
-	const clientIds = useMemo(
-		() => [grant.client_id, ...children.map(child => child.client_id)],
-		[children, grant.client_id],
-	);
+	// Paykit enrollments are kept by client ID, which apps report themselves: one another
+	// remaining grant still uses keeps its Paykit access.
+	const clientIds = useMemo(() => {
+		const revoked = new Set([grant.grant_id, ...children.map(child => child.grant_id)]);
+		const kept = new Set(
+			entry.status === 'success'
+				? entry.grants.filter(item => !revoked.has(item.grant_id)).map(item => item.client_id)
+				: [],
+		);
+		return [grant.client_id, ...children.map(child => child.client_id)].filter(id => !kept.has(id));
+	}, [children, entry, grant.client_id, grant.grant_id]);
 	// Revoking Paykit can't be undone: the app enrolls again only with new keys.
 	// Unknown until checked for these apps: confirming waits, so the warning is never skipped.
 	const checkKey = `${pubky}\n${clientIds.join('\n')}`;
@@ -99,6 +106,14 @@ const RevokeGrantSheet = ({
 			// An app this device enrolled in Paykit loses its payment permissions first: its
 			// Dispatch certificate stays valid after the Homeserver grant goes.
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
+			if (!paykit) {
+				// An app enrolled after the sheet checked: show the warning and ask again.
+				const now = await paykitEnrolledApps(pubky, clientIds);
+				if (now.isErr() || now.value.length > 0) {
+					setChecked({ key: checkKey, warn: true });
+					return;
+				}
+			}
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds, isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
 			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id, isCurrent });
@@ -117,7 +132,7 @@ const RevokeGrantSheet = ({
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
 		showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
-	}, [canRevoke, clientIds, dispatch, entry, grant.grant_id, navigation, pubky, sessionId, store, t]);
+	}, [canRevoke, checkKey, clientIds, dispatch, entry, grant.grant_id, navigation, paykit, pubky, sessionId, store, t]);
 
 	return (
 		<Sheet id="revoke-grant" title={t('grants.revoke')} gradientType="brand" showBackButton={false}>

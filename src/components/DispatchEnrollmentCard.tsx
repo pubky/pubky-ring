@@ -40,6 +40,12 @@ const DispatchEnrollmentCard = ({ review }: { review: DispatchEnrollmentReview }
 						</View>
 					))}
 				</View>
+				{review.renews && (
+					<View style={[authRequestStyles.permissionRow, styles.notice]} testID="DispatchEnrollmentRenews">
+						<Info size={16} />
+						<TextSmM style={authRequestStyles.path}>{t('auth.dispatchRenews')}</TextSmM>
+					</View>
+				)}
 				{review.keyedScopes.length > 0 && (
 					<View style={[authRequestStyles.permissionRow, styles.notice]} testID="DispatchEnrollmentKeys">
 						<Info size={16} />

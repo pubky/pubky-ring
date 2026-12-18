@@ -419,6 +419,7 @@ describe('ConfirmAuth v14 integration', () => {
 					capabilities: '/pub/app/:rw',
 					dispatchOrigin: 'https://dispatch.example',
 					enrolled: false,
+					renews: false,
 				}),
 			);
 			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
@@ -438,7 +439,7 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(authWithCapabilities).not.toHaveBeenCalled();
 		});
 
-		const reviewed = (keyedScopes: string[] = []) =>
+		const reviewed = (keyedScopes: string[] = [], renews = false) =>
 			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(
 				ok({
 					appId: 'app',
@@ -450,8 +451,16 @@ describe('ConfirmAuth v14 integration', () => {
 					capabilities: '/pub/app/:rw',
 					dispatchOrigin: 'https://dispatch.example',
 					enrolled: true,
+					renews,
 				}),
 			);
+
+		it('says when approving renews the app\'s Paykit access', async () => {
+			reviewed([], true);
+			mountRequest(dispatchUrl, dispatchDetails);
+			await act(async () => undefined);
+			expect(screen.getByText('auth.dispatchRenews')).toBeVisible();
+		});
 
 		it('says when the app also gets Paykit data keys', async () => {
 			reviewed(['paykit_contacts']);

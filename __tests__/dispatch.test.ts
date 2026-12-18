@@ -57,6 +57,7 @@ const revoke = dispatchRevokeApp as jest.Mock;
 
 beforeEach(() => {
 	jest.clearAllMocks();
+	jest.mocked(RNFS.exists).mockResolvedValue(false);
 	review.mockResolvedValue(ok({ enrolled: true }));
 	setValue.mockImplementation(async ({ value }: { value: string }) => ok(value));
 	random.mockResolvedValue(ok({ secret_key: 'b'.repeat(64), public_key: 'pk', uri: 'pubky://pk' }));
@@ -74,6 +75,7 @@ it('opens the store with the saved key', async () => {
 
 it('reviews without a key, and makes none, on a device that never approved', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
+	jest.mocked(RNFS.exists).mockResolvedValue(false);
 
 	await reviewDispatchEnrollment('pubkyauth://x', 'pk');
 
@@ -83,12 +85,38 @@ it('reviews without a key, and makes none, on a device that never approved', asy
 	expect(RNFS.unlink).not.toHaveBeenCalled();
 });
 
-it('starts a fresh store at the first approval when no key is saved', async () => {
+it('never reads records whose key is missing as none', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
+	jest.mocked(RNFS.exists).mockResolvedValue(true);
+
+	const reviewed = await reviewDispatchEnrollment('pubkyauth://x', 'pk');
+	const enrolledApp = await isDispatchAppEnrolled('app', 'pk');
+
+	expect(!reviewed.isOk() && reviewed.error.message).toBe('auth.dispatchStoreKeyMissing');
+	expect(!enrolledApp.isOk() && enrolledApp.error.message).toBe('auth.dispatchStoreKeyMissing');
+	expect(review).not.toHaveBeenCalled();
+	expect(RNFS.unlink).not.toHaveBeenCalled();
+});
+
+it('keeps records whose key is missing instead of starting afresh', async () => {
+	readEntry.mockResolvedValue({ status: 'not_found' });
+	jest.mocked(RNFS.exists).mockResolvedValue(true);
 
 	const store = await openDispatchStore();
 
-	expect(RNFS.unlink).toHaveBeenCalledWith(expect.stringMatching(/dispatch-signer$/));
+	expect(!store.isOk() && store.error.message).toBe('auth.dispatchStoreKeyMissing');
+	expect(RNFS.unlink).not.toHaveBeenCalled();
+	expect(random).not.toHaveBeenCalled();
+	expect(setValue).not.toHaveBeenCalled();
+});
+
+it('starts a fresh store at the first approval when no key is saved', async () => {
+	readEntry.mockResolvedValue({ status: 'not_found' });
+	jest.mocked(RNFS.exists).mockResolvedValue(false);
+
+	const store = await openDispatchStore();
+
+	expect(RNFS.unlink).not.toHaveBeenCalled();
 	expect(setValue).toHaveBeenCalledWith({ key: 'dispatch-signer-store-key', value: 'b'.repeat(64) });
 	expect(store.isOk() && store.value.key).toBe('b'.repeat(64));
 });
@@ -105,6 +133,7 @@ it('keeps the store when the keychain read fails', async () => {
 });
 
 it('makes one key for first calls made together', async () => {
+	jest.mocked(RNFS.exists).mockResolvedValue(false);
 	let saved: string | undefined;
 	readEntry.mockImplementation(async () => (saved ? { status: 'found', value: saved } : { status: 'not_found' }));
 	setValue.mockImplementation(async ({ value }: { value: string }) => {

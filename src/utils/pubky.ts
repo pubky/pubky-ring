@@ -71,7 +71,6 @@ import {
 import { appApplicationId } from './appInfo.ts';
 import {
 	approveDispatchEnrollment,
-	dispatchErrorMessage,
 	isDispatchAppEnrolled,
 	openDispatchStore,
 	resumeDispatch,
@@ -1218,7 +1217,8 @@ export const revokeDispatchEnrollments = async ({
 	for (const clientId of enrolled.value) {
 		if (!isCurrent()) return err(i18n.t('grants.listChanged'));
 		const revoked = await revokeDispatchApp(clientId, secretKey.value);
-		if (revoked.isErr()) return err(dispatchErrorMessage(revoked.error));
+		// The enrollment messages describe setting Paykit up: a failed revoke gets its own.
+		if (revoked.isErr()) return err(i18n.t('grants.revokePaykitFailed'));
 	}
 	return ok(enrolled.value.length);
 };
@@ -1512,7 +1512,10 @@ export const performAuth = async ({
 			// settle this approval: no deadline, dismissal or background cancels it from here.
 			clearTimeout(timer);
 			onParentGrantSubmit?.();
-			return await approveDispatchEnrollment(authUrl, secretKey, store.value);
+			const approved = await approveDispatchEnrollment(authUrl, secretKey, store.value);
+			// While the key is unlocked: finish approvals an earlier failure interrupted.
+			if (approved.isOk()) resumeDispatch(secretKey).catch(() => undefined);
+			return approved;
 		}
 
 		const authPromise = (async (): Promise<Result<string>> => {

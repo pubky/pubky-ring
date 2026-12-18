@@ -118,6 +118,7 @@
 		"dispatchApprovalInProgress": "Ring ya está aprobando esta solicitud de Paykit.",
 		"dispatchEncryptionUnsupported": "Esta app también pide datos cifrados, que la inscripción en Paykit no puede conceder.",
 		"dispatchKeys": "La app también recibe las claves para leer sus datos de Paykit, y las conserva si luego revocas su acceso.",
+		"dispatchRenews": "Esto renueva el acceso a Paykit que diste antes a esta app.",
 		"dispatchRefused": {
 			"no-dispatch": "Este pubky aún no usa Pubky Dispatch y la app no indicó dónde configurarlo.",
 			"other-pubky": "Esta solicitud es para otro pubky.",
@@ -126,8 +127,10 @@
 			"link": "Este tipo de enlace no puede configurar Paykit para una app.",
 			"origin": "La app indicó una dirección de Pubky Dispatch que Ring no puede usar.",
 			"request": "Pubky Dispatch rechazó esta solicitud. Pide a la app que lo intente de nuevo.",
-			"first-enrollment-held": "La configuración de Pubky Dispatch para este pubky está en pausa en su servidor. Necesita atención antes de que las apps puedan inscribirse."
+			"first-enrollment-held": "La configuración de Pubky Dispatch para este pubky está en pausa en su servidor. Necesita atención antes de que las apps puedan inscribirse.",
+			"first-account-present": "Este pubky ya usa Pubky Dispatch desde otro dispositivo o una instalación anterior. Ring aún no puede inscribir apps para él desde este dispositivo."
 		},
+		"dispatchStoreKeyMissing": "Ring no puede abrir sus registros de Paykit en este dispositivo: falta su clave en el llavero. Ring los conserva para no perder nada; las apps no pueden inscribirse en Paykit desde este dispositivo hasta que vuelva la clave.",
 		"dispatchPending": {
 			"retry": "No se pudo configurar Paykit ahora. Ring lo terminará la próxima vez que inicies sesión con este pubky.",
 			"clock": "El reloj de tu dispositivo no está bien. Corrígelo y vuelve a iniciar sesión para terminar de configurar Paykit."
@@ -184,6 +187,7 @@
 		"revoked": "Acceso revocado",
 		"revokedDescription": "Esta autorización ya no puede acceder a su Pubky.",
 		"revokeFailed": "No se pudo revocar el acceso",
+		"revokePaykitFailed": "No se pudo revocar el acceso a Paykit ahora, así que la app conserva su acceso. Inténtalo de nuevo.",
 		"listChanged": "Vuelve a Aplicaciones autorizadas y selecciona la app de nuevo para revisar su acceso actual."
 	},
 	"republish": {

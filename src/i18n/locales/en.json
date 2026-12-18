@@ -118,6 +118,7 @@
 		"dispatchApprovalInProgress": "Ring is already approving this Paykit request.",
 		"dispatchEncryptionUnsupported": "This app also asks for encrypted data, which Paykit enrollment can’t grant.",
 		"dispatchKeys": "The app also gets the keys to read its Paykit data, and keeps them if you revoke its access later.",
+		"dispatchRenews": "This renews the Paykit access you gave this app earlier.",
 		"dispatchRefused": {
 			"no-dispatch": "This pubky doesn’t use Pubky Dispatch yet, and the app didn’t say where to set it up.",
 			"other-pubky": "This request is for another pubky.",
@@ -126,8 +127,10 @@
 			"link": "This kind of link can’t set up Paykit for an app.",
 			"origin": "The app named a Pubky Dispatch address Ring can’t use.",
 			"request": "Pubky Dispatch refused this request. Ask the app to try again.",
-			"first-enrollment-held": "Setting up Pubky Dispatch for this pubky is paused at its server. It needs attention before apps can enroll."
+			"first-enrollment-held": "Setting up Pubky Dispatch for this pubky is paused at its server. It needs attention before apps can enroll.",
+			"first-account-present": "This pubky already uses Pubky Dispatch from another device or an earlier install. Ring can’t enroll apps for it from this device yet."
 		},
+		"dispatchStoreKeyMissing": "Ring can’t open its Paykit records on this device: their key is missing from the keychain. Ring keeps them so nothing is lost; apps can’t enroll in Paykit from this device until the key is back.",
 		"dispatchPending": {
 			"retry": "Paykit couldn’t be set up right now. Ring will finish it the next time you sign in with this pubky.",
 			"clock": "Your device clock is off. Correct it, then sign in again to finish setting up Paykit."
@@ -184,6 +187,7 @@
 		"revoked": "Access revoked",
 		"revokedDescription": "This authorization can no longer access your Pubky.",
 		"revokeFailed": "Unable to revoke access",
+		"revokePaykitFailed": "Paykit access couldn’t be revoked right now, so the app keeps its access. Try again.",
 		"listChanged": "Return to Authorized Apps and select the app again to review its current access."
 	},
 	"republish": {

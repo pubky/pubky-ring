@@ -51,15 +51,16 @@ const loadStore = async (create: boolean): Promise<Result<Store | undefined>> =>
 	const saved = await readKeychainEntry({ key: STORE_KEY_NAME });
 	if (saved.status === 'found') return ok({ dir, key: saved.value });
 	if (saved.status === 'error') return err(i18n.t('keychain.failedToGetValue'));
-	if (!create) return ok(undefined);
-	// A new key can't open records kept under an earlier one (a wiped keychain): start afresh.
-	const random = await generateSecretKey();
-	if (random.isErr()) return err(random.error);
+	// Records kept without their key (a keychain that lost it) may still hold approvals,
+	// enrollments and revocations: never read them as none, nor start afresh over them.
 	try {
-		if (await RNFS.exists(dir)) await RNFS.unlink(dir);
+		if (await RNFS.exists(dir)) return err(i18n.t('auth.dispatchStoreKeyMissing'));
 	} catch (e) {
 		return err(e instanceof Error ? e.message : String(e));
 	}
+	if (!create) return ok(undefined);
+	const random = await generateSecretKey();
+	if (random.isErr()) return err(random.error);
 	const stored = await setKeychainValue({ key: STORE_KEY_NAME, value: random.value.secret_key });
 	if (stored.isErr()) return err(stored.error);
 	return ok({ dir, key: random.value.secret_key });
@@ -90,6 +91,17 @@ export const reviewDispatchEnrollment = async (
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	return dispatchReviewRequest(authUrl, toZ32Pubky(pubky), storeDir(), store.value?.key ?? '');
+};
+
+/** Delete the signer's records, with Ring's wipe: their key goes with the keychain. */
+export const wipeDispatchStore = async (): Promise<Result<void>> => {
+	try {
+		const dir = storeDir();
+		if (await RNFS.exists(dir)) await RNFS.unlink(dir);
+		return ok(undefined);
+	} catch (e) {
+		return err(e instanceof Error ? e.message : String(e));
+	}
 };
 
 /** The signer's store, made on the first approval. Open it before the approval starts. */

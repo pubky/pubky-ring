@@ -71,7 +71,10 @@ export const createConfirmAuthPayload = async ({
 	}
 
 	// A pending delivery can finish during parsing or the homeserver support check.
-	if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
+	const inProgress = isDispatchEnrollmentUrl(data.rawUrl)
+		? 'auth.dispatchApprovalInProgress'
+		: 'auth.parentApprovalInProgress';
+	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 	const authResult = await parseDeepLink(data.rawUrl);
 
 	if (authResult.isErr()) {
@@ -83,8 +86,8 @@ export const createConfirmAuthPayload = async ({
 	if (!isAuthDetails(authDetails)) {
 		return err(i18n.t('errors.failedToParseAuth'));
 	}
+	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 	if (authDetails.kind === 'parent_grant') {
-		if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
 		const support = await grantDelegationSupport(toZ32Pubky(pubky));
 		if (support.isErr() || support.value === 'unknown') return err(i18n.t('auth.delegationUnknown'));
 		if (support.value !== 'supported') return err(i18n.t('auth.delegationUnsupported'));

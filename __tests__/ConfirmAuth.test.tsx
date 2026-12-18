@@ -496,6 +496,23 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(openXSuccess).toHaveBeenCalledWith(callbacks);
 		});
 
+		it('enrolls an identity another app manages without signing it up', async () => {
+			reviewed();
+			jest.mocked(getPubkyDataFromStore).mockReturnValue({
+				...defaultPubkyState,
+				signedUp: false,
+				sourceApp: 'to.bitkit',
+			});
+			NativeModules.SharedPubky.getExternalSecret.mockResolvedValueOnce('a'.repeat(64));
+			jest.mocked(getPublicKeyFromSecretKey).mockResolvedValueOnce(ok({ public_key: 'test-pubky', uri: '' }));
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails);
+			await act(async () => undefined);
+			await approve();
+			expect(signUp).not.toHaveBeenCalled();
+			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+		});
+
 		it('blocks approval while the request does not check out', async () => {
 			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(err('the app request does not verify'));
 			mountRequest(dispatchUrl, dispatchDetails);

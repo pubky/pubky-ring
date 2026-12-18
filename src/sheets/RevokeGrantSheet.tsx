@@ -1,4 +1,4 @@
-import React, { memo, ReactElement, useCallback, useMemo, useRef, useState } from 'react';
+import React, { memo, ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { usePreventRemove } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -13,7 +13,7 @@ import type { RootStackParamList } from '../navigation/types.ts';
 import { useTypedNavigation } from '../navigation/hooks.ts';
 import { ThemedView } from '../theme/components.ts';
 import { TextBaseM, TextSmM } from '../theme/typography.ts';
-import { revokeAuthorizedGrant, revokeDispatchEnrollment } from '../utils/pubky.ts';
+import { paykitEnrolledApps, revokeAuthorizedGrant, revokeDispatchEnrollments } from '../utils/pubky.ts';
 import { getGrantSubtitle } from '../utils/sessionDisplay.ts';
 import { hideSheet } from './sheetNavigation.tsx';
 import { useDispatch, useSelector, useStore } from 'react-redux';
@@ -54,6 +54,21 @@ const RevokeGrantSheet = ({
 				: [],
 		[canRevoke, entry, grant.grant_id, isParent],
 	);
+	const clientIds = useMemo(
+		() => [grant.client_id, ...children.map(child => child.client_id)],
+		[children, grant.client_id],
+	);
+	// Revoking Paykit can't be undone: the app enrolls again only with new keys.
+	const [paykit, setPaykit] = useState(false);
+	useEffect(() => {
+		let active = true;
+		paykitEnrolledApps(pubky, clientIds).then(res => {
+			if (active) setPaykit(res.isOk() && res.value.length > 0);
+		});
+		return () => {
+			active = false;
+		};
+	}, [clientIds, pubky]);
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
 	usePreventRemove(isRevoking, ({ data }) => {
@@ -77,10 +92,8 @@ const RevokeGrantSheet = ({
 			// An app this device enrolled in Paykit loses its payment permissions first: its
 			// Dispatch certificate stays valid after the Homeserver grant goes.
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
-			for (const clientId of new Set([grant.client_id, ...children.map(child => child.client_id)])) {
-				const paykit = await revokeDispatchEnrollment({ pubky, clientId });
-				if (paykit.isErr()) throw paykit.error;
-			}
+			const paykit = await revokeDispatchEnrollments({ pubky, clientIds, isCurrent });
+			if (paykit.isErr()) throw paykit.error;
 			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id, isCurrent });
 			if (result.isErr()) throw result.error;
 			// After submission a refresh may have returned the same grant on the same session.
@@ -97,7 +110,7 @@ const RevokeGrantSheet = ({
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
 		showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
-	}, [canRevoke, children, dispatch, entry, grant.client_id, grant.grant_id, navigation, pubky, sessionId, store, t]);
+	}, [canRevoke, clientIds, dispatch, entry, grant.grant_id, navigation, pubky, sessionId, store, t]);
 
 	return (
 		<Sheet id="revoke-grant" title={t('grants.revoke')} gradientType="brand" showBackButton={false}>
@@ -107,6 +120,7 @@ const RevokeGrantSheet = ({
 				contentContainerStyle={styles.scrollContent}
 			>
 				<TextBaseM>{t(canRevoke ? message : unavailableMessage)}</TextBaseM>
+				{canRevoke && paykit && <TextSmM testID="RevokeGrantPaykit">{t('grants.revokePaykit')}</TextSmM>}
 				{canRevoke && !!failure && (
 					<TextSmM accessibilityRole="alert" accessibilityLiveRegion="polite">
 						{failure}

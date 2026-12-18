@@ -123,7 +123,14 @@
 			"other-pubky": "This request is for another pubky.",
 			"outside-paths": "This request asks for data outside the app’s own.",
 			"signature": "This request isn’t signed by the app, so Ring can’t trust it.",
-			"link": "This kind of link can’t set up Paykit for an app."
+			"link": "This kind of link can’t set up Paykit for an app.",
+			"origin": "The app named a Pubky Dispatch address Ring can’t use.",
+			"request": "Pubky Dispatch refused this request. Ask the app to try again.",
+			"first-enrollment-held": "Setting up Pubky Dispatch for this pubky is paused at its server. It needs attention before apps can enroll."
+		},
+		"dispatchPending": {
+			"retry": "Paykit couldn’t be set up right now. Ring will finish it the next time you sign in with this pubky.",
+			"clock": "Your device clock is off. Correct it, then sign in again to finish setting up Paykit."
 		},
 		"dispatchScopes": {
 			"paykit_pay": "Pay as you",
@@ -173,6 +180,7 @@
 		"revoke": "Revoke app access",
 		"revokeAction": "Revoke",
 		"revokeConfirm": "Are you sure you want to revoke this authorization?",
+		"revokePaykit": "This app also loses its Paykit access. It can enroll again only with new keys.",
 		"revoked": "Access revoked",
 		"revokedDescription": "This authorization can no longer access your Pubky.",
 		"revokeFailed": "Unable to revoke access",

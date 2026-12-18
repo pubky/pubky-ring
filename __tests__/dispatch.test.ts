@@ -29,6 +29,7 @@ jest.mock('@dr.pogodin/react-native-fs', () => ({
 jest.mock('@synonymdev/react-native-pubky', () => ({
 	dispatchAppEnrolled: jest.fn(),
 	dispatchApproveRequest: jest.fn(),
+	dispatchPending: (error: Error) => /dispatch-pending\/([a-z-]+):/.exec(error.message)?.[1],
 	dispatchRefusal: (error: Error) => /dispatch-refused\/([a-z-]+):/.exec(error.message)?.[1],
 	dispatchResume: jest.fn(),
 	dispatchReviewRequest: jest.fn(),
@@ -150,6 +151,7 @@ it('explains known refusals in the user language and passes others through', () 
 	expect(dispatchErrorMessage(new Error('dispatch-refused/no-dispatch: the request names no Dispatch'))).toBe(
 		'auth.dispatchRefused.no-dispatch',
 	);
+	expect(dispatchErrorMessage(new Error('dispatch-pending/clock: clock off'))).toBe('auth.dispatchPending.clock');
 	expect(dispatchErrorMessage(new Error('relay unreachable'))).toBe('relay unreachable');
 });
 

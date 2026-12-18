@@ -343,6 +343,15 @@ describe('expected signer (spk)', () => {
 		expect(parseDeepLinkMock).not.toHaveBeenCalled();
 	});
 
+	it('says a Paykit approval for the same link is already running', async () => {
+		const dispatchUrl = `${rawUrl}&x-pubky-dispatch-request=e30`;
+		jest.mocked(isParentGrantPending).mockReturnValueOnce(true);
+		const result = await createConfirmAuthPayload({ data: { ...data, rawUrl: dispatchUrl }, pubky: USER });
+
+		expect(!result.isOk() && result.error.message).toBe('auth.dispatchApprovalInProgress');
+		expect(parseDeepLinkMock).not.toHaveBeenCalled();
+	});
+
 	it('refuses when the URL to be signed names a different pubky than was checked', async () => {
 		for (const [expectedSigner, url] of [
 			[undefined, rawUrl],

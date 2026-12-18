@@ -123,7 +123,14 @@
 			"other-pubky": "Esta solicitud es para otro pubky.",
 			"outside-paths": "Esta solicitud pide datos fuera de los de la app.",
 			"signature": "Esta solicitud no está firmada por la app, así que Ring no puede confiar en ella.",
-			"link": "Este tipo de enlace no puede configurar Paykit para una app."
+			"link": "Este tipo de enlace no puede configurar Paykit para una app.",
+			"origin": "La app indicó una dirección de Pubky Dispatch que Ring no puede usar.",
+			"request": "Pubky Dispatch rechazó esta solicitud. Pide a la app que lo intente de nuevo.",
+			"first-enrollment-held": "La configuración de Pubky Dispatch para este pubky está en pausa en su servidor. Necesita atención antes de que las apps puedan inscribirse."
+		},
+		"dispatchPending": {
+			"retry": "No se pudo configurar Paykit ahora. Ring lo terminará la próxima vez que inicies sesión con este pubky.",
+			"clock": "El reloj de tu dispositivo no está bien. Corrígelo y vuelve a iniciar sesión para terminar de configurar Paykit."
 		},
 		"dispatchScopes": {
 			"paykit_pay": "Pagar en tu nombre",
@@ -173,6 +180,7 @@
 		"revoke": "Revocar acceso de la aplicación",
 		"revokeAction": "Revocar",
 		"revokeConfirm": "¿Seguro que quiere revocar esta autorización?",
+		"revokePaykit": "Esta app también pierde su acceso a Paykit. Solo podrá inscribirse de nuevo con claves nuevas.",
 		"revoked": "Acceso revocado",
 		"revokedDescription": "Esta autorización ya no puede acceder a su Pubky.",
 		"revokeFailed": "No se pudo revocar el acceso",

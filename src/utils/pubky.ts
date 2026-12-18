@@ -1179,19 +1179,35 @@ export const revokeAuthorizedGrant = async ({
 	return result;
 };
 
+/** The apps among `clientIds` that an approval on this device enrolled in Paykit for `pubky`. */
+export const paykitEnrolledApps = async (pubky: string, clientIds: string[]): Promise<Result<string[]>> => {
+	const enrolled: string[] = [];
+	for (const clientId of new Set(clientIds)) {
+		const res = await isDispatchAppEnrolled(clientId, pubky);
+		if (res.isErr()) return err(res.error);
+		if (res.value) enrolled.push(clientId);
+	}
+	return ok(enrolled);
+};
+
 /**
- * Revoke at its Dispatch the Paykit enrollment an approval on this device gave the app
- * `clientId`, before its Homeserver access goes. Unlocks the identity key only when there is one.
+ * Revoke at its Dispatch the Paykit enrollment an approval on this device gave each app in
+ * `clientIds`, before their Homeserver access goes: their Dispatch certificates outlive it.
+ * Unlocks the identity key once, and only when one of them is enrolled. Stops before each app
+ * once `isCurrent` turns false.
  */
-export const revokeDispatchEnrollment = async ({
+export const revokeDispatchEnrollments = async ({
 	pubky,
-	clientId,
+	clientIds,
+	isCurrent,
 }: {
 	pubky: string;
-	clientId: string;
-}): Promise<Result<boolean>> => {
-	const enrolled = await isDispatchAppEnrolled(clientId, pubky);
-	if (enrolled.isErr() || !enrolled.value) return enrolled;
+	clientIds: string[];
+	isCurrent: () => boolean;
+}): Promise<Result<number>> => {
+	const enrolled = await paykitEnrolledApps(pubky, clientIds);
+	if (enrolled.isErr()) return err(enrolled.error);
+	if (enrolled.value.length === 0) return ok(0);
 	try {
 		await requireDeviceAuthentication(i18n.t('deviceAuth.revokePaykit', { pubky: truncatePubky(pubky) }));
 	} catch (error) {
@@ -1199,8 +1215,12 @@ export const revokeDispatchEnrollment = async ({
 	}
 	const secretKey = await getPubkySigningKey(pubky);
 	if (secretKey.isErr()) return err(secretKey.error);
-	const revoked = await revokeDispatchApp(clientId, secretKey.value);
-	return revoked.isErr() ? err(dispatchErrorMessage(revoked.error)) : revoked;
+	for (const clientId of enrolled.value) {
+		if (!isCurrent()) return err(i18n.t('grants.listChanged'));
+		const revoked = await revokeDispatchApp(clientId, secretKey.value);
+		if (revoked.isErr()) return err(dispatchErrorMessage(revoked.error));
+	}
+	return ok(enrolled.value.length);
 };
 
 type HomeserverSignOutArgs = { pubky: string; homeserver: string; dispatch: Dispatch };
@@ -1477,14 +1497,11 @@ export const performAuth = async ({
 		}
 
 		if (dispatchEnrollment) {
-			// The signer signs in to the Homeserver itself, so the identity signs up first.
-			const { signedUp, homeserver } = getPubkyDataFromStore(pubky);
-			if (!signedUp) {
-				const signUpRes = await waitForActiveRequest(
-					signUpToHomeserver({ pubky, secretKey, homeserver, dispatch }),
-					request.signal,
-				);
-				if (signUpRes.isErr()) return err(getErrorMessage(signUpRes.error, i18n.t('errors.signInFailed')));
+			// The signer signs in to the Homeserver itself: sign up first, as a plain sign-in does.
+			// An identity another app manages signs up there, so its failure here is no refusal.
+			const { signedUp, homeserver, sourceApp } = getPubkyDataFromStore(pubky);
+			if (!signedUp && !sourceApp) {
+				await waitForActiveRequest(signUpToHomeserver({ pubky, secretKey, homeserver, dispatch }), request.signal);
 			}
 			const store = await waitForActiveRequest(openDispatchStore(), request.signal);
 			if (store.isErr()) return err(store.error);

@@ -20,7 +20,7 @@ const SCOPE_LABELS = {
 } as const;
 type ScopeLabel = (typeof SCOPE_LABELS)[keyof typeof SCOPE_LABELS];
 const scopeLabel = (scope: string): ScopeLabel | undefined =>
-	(SCOPE_LABELS as Record<string, ScopeLabel | undefined>)[scope];
+	Object.hasOwn(SCOPE_LABELS, scope) ? (SCOPE_LABELS as Record<string, ScopeLabel>)[scope] : undefined;
 
 /** What an app's Paykit enrollment asks for, and the Dispatch that keeps it. */
 const DispatchEnrollmentCard = ({ review }: { review: DispatchEnrollmentReview }): ReactElement => {

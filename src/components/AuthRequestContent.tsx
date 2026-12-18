@@ -121,7 +121,10 @@ const AuthRequestContent = ({
 		[capabilities, encryptionApproved],
 	);
 	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
-	const trustWarning = hasEncryption && !isParentGrant ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
+	// A request granted as asked or not at all (a Paykit enrollment) is refused when it asks for
+	// encrypted data: no encrypted-data card or warning for it.
+	const showsEncryption = hasEncryption && !isParentGrant && !encryptionFixed;
+	const trustWarning = showsEncryption ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -319,7 +322,7 @@ const AuthRequestContent = ({
 										</>
 									)}
 								</PermissionCard>
-								{hasEncryption && !isParentGrant && (
+								{showsEncryption && (
 									<PermissionCard>
 										<TextXsM style={styles.sectionTitle}>{t('auth.encryptedData')}</TextXsM>
 										{encryptionToggle}

@@ -5,6 +5,7 @@ import i18n from '../i18n';
 import {
 	dispatchAppEnrolled,
 	dispatchApproveRequest,
+	dispatchPending,
 	dispatchRefusal,
 	dispatchResume,
 	dispatchReviewRequest,
@@ -19,10 +20,16 @@ import { toZ32Pubky } from './expectedSigner.ts';
 export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
 
-/** A Dispatch call's error in the user's language when it is a known refusal, else as it came. */
+/**
+ * A Dispatch call's error in the user's language: a known refusal, or an approval kept to
+ * finish later; anything else as it came.
+ */
 export const dispatchErrorMessage = (error: Error): string => {
 	const refusal = dispatchRefusal(error);
-	return refusal ? i18n.t(`auth.dispatchRefused.${refusal}`) : error.message;
+	if (refusal) return i18n.t(`auth.dispatchRefused.${refusal}`, { defaultValue: error.message });
+	const pending = dispatchPending(error);
+	if (pending) return i18n.t(`auth.dispatchPending.${pending}`, { defaultValue: error.message });
+	return error.message;
 };
 
 // The Dispatch signer keeps its records in an encrypted store on this device. Its key lives in

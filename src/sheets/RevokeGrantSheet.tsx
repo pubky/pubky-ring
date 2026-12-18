@@ -59,7 +59,8 @@ const RevokeGrantSheet = ({
 		[children, grant.client_id],
 	);
 	// Revoking Paykit can't be undone: the app enrolls again only with new keys.
-	const [paykit, setPaykit] = useState(false);
+	// Unknown until checked: confirming waits, so the warning is never skipped.
+	const [paykit, setPaykit] = useState<boolean>();
 	useEffect(() => {
 		let active = true;
 		paykitEnrolledApps(pubky, clientIds).then(res => {
@@ -170,7 +171,7 @@ const RevokeGrantSheet = ({
 					text={t(failure ? 'common.retry' : 'grants.revokeAction')}
 					size="large"
 					variant="secondary"
-					disabled={!canRevoke}
+					disabled={!canRevoke || paykit === undefined}
 					loading={isRevoking}
 					testID="RevokeGrantConfirmButton"
 					onPress={revoke}

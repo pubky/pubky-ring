@@ -131,6 +131,17 @@ it('reviews with the pubky in z-base-32 and approves with the saved key', async 
 	expect(approved.isOk()).toBe(true);
 });
 
+it('resumes kept approvals with the saved store', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	resume.mockResolvedValue(ok(2));
+
+	const res = await resumeDispatch('secret');
+
+	expect(res.isOk() && res.value).toBe(2);
+	expect(resume).toHaveBeenCalledWith('secret', expect.any(String), 'a'.repeat(64));
+	expect(setValue).not.toHaveBeenCalled();
+});
+
 it('resumes nothing and makes no key on a device that never enrolled', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
 

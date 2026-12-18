@@ -1,7 +1,11 @@
 import { normalizeHomeserver } from './homeservers';
 import { HomeserverChangedError } from './homeserverChangedError';
 import { NoAccountError, isNoAccountResponse } from './noAccountError';
-import { resolveHomeserver } from './resolveHomeserver';
+import {
+	PKARR_RESOLVE_RETRY_DELAYS_MS,
+	resolveHomeserver,
+	resolveHomeserverWithRetries,
+} from './resolveHomeserver';
 import { AppState, Platform } from 'react-native';
 import {
 	assertNotAborted,
@@ -480,12 +484,27 @@ export const importPubky = async ({
 			isBackedUp: true,
 		});
 		if (savePubkyRes.isOk()) {
-			const lookup = await resolveHomeserver(pubky);
+			// A key signed up moments ago may not resolve yet on this cold client. Retry before treating it as accountless.
+			const lookup = await resolveHomeserverWithRetries(pubky);
 			// A failed lookup leaves the key imported. Setup can retry discovery.
-			if (lookup.isErr() || !lookup.value) return savePubkyRes;
+			if (lookup.isErr() || !lookup.value) {
+				console.log(`[import] no homeserver found for ${pubky}; leaving it for Setup`);
+				return savePubkyRes;
+			}
 			const homeserver = lookup.value;
 			dispatch(setHomeserver({ pubky, homeserver }));
-			await signInToHomeserver({ pubky, homeserver, dispatch, secretKey, allowRepublish: false });
+			const signInRes = await signInToHomeserver({
+				pubky,
+				homeserver,
+				dispatch,
+				secretKey,
+				allowRepublish: false,
+			});
+			console.log(
+				`[import] sign-in for ${pubky} via ${homeserver}: ${
+					signInRes.isOk() ? 'ok' : `failed: ${getErrorMessage(signInRes.error, 'unknown error')}`
+				}`,
+			);
 			// If they're using Synonym's default or staging homeserver, fetch the profile name and set it accordingly.
 			if (homeserver === PRODUCTION_HOMESERVER || homeserver === STAGING_HOMESERVER) {
 				const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;
@@ -822,8 +841,6 @@ export const signUpToHomeserver = async ({
 	dispatch(setSignedUp({ pubky, signedUp: true }));
 	return ok(sessionInfo);
 };
-
-const PKARR_RESOLVE_RETRY_DELAYS_MS = [1500, 3000];
 
 const isHomeserverResolutionMiss = (error: unknown): boolean => {
 	const message = getErrorMessage(error, '');

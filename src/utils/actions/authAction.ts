@@ -22,6 +22,7 @@ import type { ConfirmAuthPayload } from '../../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../authorizedGrants.ts';
 import { publishPasskeyReadyHint } from '../../passkey/readyHint.ts';
 import { beginAuthReview } from '../authReview';
+import { isDispatchEnrollmentUrl } from '../dispatch.ts';
 
 export type AuthActionData = {
 	action: InputAction.Auth;
@@ -29,9 +30,10 @@ export type AuthActionData = {
 	rawUrl: string;
 };
 
-// A parent grant lets its holder authorize other apps, so it always needs explicit review.
-export const canSkipAuthReview = (kind: AuthParams['kind']): boolean =>
-	kind !== 'parent_grant' && getAutoAuthFromStore();
+// A parent grant lets its holder authorize other apps, and a Dispatch enrollment hands an app
+// payment permissions, so both always need explicit review.
+export const canSkipAuthReview = (kind: AuthParams['kind'], authUrl: string): boolean =>
+	kind !== 'parent_grant' && !isDispatchEnrollmentUrl(authUrl) && getAutoAuthFromStore();
 
 const isAuthKind = (kind: PubkyDeepLinkDetails['kind']): kind is NonNullable<AuthParams['kind']> => {
 	return (
@@ -136,7 +138,7 @@ export const handleAuthAction = async (
 
 	const { xCallback } = data.params;
 
-	if (canSkipAuthReview(confirmAuthPayload.value.authDetails.kind)) {
+	if (canSkipAuthReview(confirmAuthPayload.value.authDetails.kind, data.rawUrl)) {
 		// Auto-auth flow - no confirmation modal
 		return handleAutoAuth({
 			pubky,

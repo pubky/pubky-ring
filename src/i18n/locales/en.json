@@ -115,6 +115,7 @@
 		"dispatchServer": "Pubky Dispatch",
 		"dispatchFirstEnrollment": "Approving also sets up Pubky Dispatch for this pubky at this address.",
 		"dispatchChecking": "Checking the request…",
+		"dispatchEncryptionUnsupported": "This app also asks for encrypted data, which Paykit enrollment can’t grant.",
 		"dispatchScopes": {
 			"paykit_pay": "Pay as you",
 			"paykit_request": "Receive payments for you",

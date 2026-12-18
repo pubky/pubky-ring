@@ -8,6 +8,20 @@ import type { DispatchEnrollmentReview } from '../utils/dispatch.ts';
 import PermissionCard from './PermissionCard.tsx';
 import { authRequestStyles } from './AuthRequestContent.tsx';
 
+const SCOPE_LABELS = {
+	paykit_pay: 'auth.dispatchScopes.paykit_pay',
+	paykit_request: 'auth.dispatchScopes.paykit_request',
+	paykit_allowance: 'auth.dispatchScopes.paykit_allowance',
+	paykit_allowance_execute: 'auth.dispatchScopes.paykit_allowance_execute',
+	paykit_settlements: 'auth.dispatchScopes.paykit_settlements',
+	paykit_recovery: 'auth.dispatchScopes.paykit_recovery',
+	paykit_contacts: 'auth.dispatchScopes.paykit_contacts',
+	paykit_manage_contacts: 'auth.dispatchScopes.paykit_manage_contacts',
+} as const;
+type ScopeLabel = (typeof SCOPE_LABELS)[keyof typeof SCOPE_LABELS];
+const scopeLabel = (scope: string): ScopeLabel | undefined =>
+	(SCOPE_LABELS as Record<string, ScopeLabel | undefined>)[scope];
+
 /** What an app's Paykit enrollment asks for, and the Dispatch that keeps it. */
 const DispatchEnrollmentCard = ({ review }: { review: DispatchEnrollmentReview }): ReactElement => {
 	const { t } = useTranslation();
@@ -21,7 +35,7 @@ const DispatchEnrollmentCard = ({ review }: { review: DispatchEnrollmentReview }
 						<View key={scope} style={authRequestStyles.permissionRow}>
 							<Check size={16} />
 							<TextSmM colorName="foreground" style={authRequestStyles.path}>
-								{t(`auth.dispatchScopes.${scope}`, { defaultValue: escapeGrantText(scope) })}
+								{scopeLabel(scope) ? t(scopeLabel(scope) as ScopeLabel) : escapeGrantText(scope)}
 							</TextSmM>
 						</View>
 					))}

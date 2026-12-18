@@ -115,6 +115,7 @@
 		"dispatchServer": "Pubky Dispatch",
 		"dispatchFirstEnrollment": "Al aprobar también se configura Pubky Dispatch para esta pubky en esta dirección.",
 		"dispatchChecking": "Comprobando la solicitud…",
+		"dispatchEncryptionUnsupported": "Esta app también pide datos cifrados, que la inscripción en Paykit no puede conceder.",
 		"dispatchScopes": {
 			"paykit_pay": "Pagar en tu nombre",
 			"paykit_request": "Recibir pagos para ti",

@@ -69,16 +69,22 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		[capabilities, encryptionApproved],
 	);
 	const emptyParentApproval = isParentGrant && approvedCapabilities.length === 0;
-	const dispatchBlocked = isDispatchEnrollment && !dispatchReview;
+	// A Dispatch enrollment grants exactly what the app asked: no encrypted data to narrow.
+	const dispatchEncryption = isDispatchEnrollment && hasEncryption;
+	const dispatchBlocked = isDispatchEnrollment && (!dispatchReview || dispatchEncryption);
 
 	useEffect(() => {
 		if (!isDispatchEnrollment) return;
 		let active = true;
-		reviewDispatchEnrollment(authUrl, pubky).then(res => {
-			if (!active) return;
-			if (res.isOk()) setDispatchReview(res.value);
-			else setDispatchError(res.error.message);
-		});
+		reviewDispatchEnrollment(authUrl, pubky)
+			.then(res => {
+				if (!active) return;
+				if (res.isOk()) setDispatchReview(res.value);
+				else setDispatchError(res.error.message);
+			})
+			.catch((e: unknown) => {
+				if (active) setDispatchError(e instanceof Error ? e.message : String(e));
+			});
 		return () => {
 			active = false;
 		};
@@ -264,9 +270,11 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				approvalError={
 					emptyParentApproval
 						? t('auth.parentEmptySelection')
-						: dispatchBlocked
-							? (dispatchError ?? t('auth.dispatchChecking'))
-							: undefined
+						: dispatchEncryption
+							? t('auth.dispatchEncryptionUnsupported')
+							: dispatchBlocked
+								? (dispatchError ?? t('auth.dispatchChecking'))
+								: undefined
 				}
 				detailsHeader={
 					dispatchReview ? (

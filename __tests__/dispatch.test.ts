@@ -1,8 +1,18 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
-import { dispatchReviewRequest, generateSecretKey } from '@synonymdev/react-native-pubky';
+import {
+	dispatchApproveRequest,
+	dispatchResume,
+	dispatchReviewRequest,
+	generateSecretKey,
+} from '@synonymdev/react-native-pubky';
 import { ok } from '@synonymdev/result';
 import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
-import { reviewDispatchEnrollment } from '../src/utils/dispatch';
+import {
+	approveDispatchEnrollment,
+	isDispatchEnrollmentUrl,
+	resumeDispatch,
+	reviewDispatchEnrollment,
+} from '../src/utils/dispatch';
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
 	__esModule: true,
@@ -31,6 +41,8 @@ const readEntry = readKeychainEntry as jest.Mock;
 const setValue = setKeychainValue as jest.Mock;
 const review = dispatchReviewRequest as jest.Mock;
 const random = generateSecretKey as jest.Mock;
+const approve = dispatchApproveRequest as jest.Mock;
+const resume = dispatchResume as jest.Mock;
 
 beforeEach(() => {
 	jest.clearAllMocks();
@@ -71,9 +83,45 @@ it('keeps the store when the keychain read fails', async () => {
 });
 
 it('makes one key for first calls made together', async () => {
-	readEntry.mockResolvedValue({ status: 'not_found' });
+	let saved: string | undefined;
+	readEntry.mockImplementation(async () => (saved ? { status: 'found', value: saved } : { status: 'not_found' }));
+	setValue.mockImplementation(async ({ value }: { value: string }) => {
+		saved = value;
+		return ok(value);
+	});
 
 	await Promise.all([reviewDispatchEnrollment('pubkyauth://x', 'pk'), reviewDispatchEnrollment('pubkyauth://y', 'pk')]);
 
 	expect(random).toHaveBeenCalledTimes(1);
+	expect(review).toHaveBeenNthCalledWith(2, 'pubkyauth://y', 'pk', expect.any(String), 'b'.repeat(64));
+});
+
+it('reviews with the pubky in z-base-32 and approves with the saved key', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	approve.mockResolvedValue(ok(undefined));
+
+	await reviewDispatchEnrollment('pubkyauth://x', 'pk:abc');
+	const approved = await approveDispatchEnrollment('pubkyauth://x', 'secret');
+
+	expect(review).toHaveBeenCalledWith('pubkyauth://x', 'abc', expect.any(String), 'a'.repeat(64));
+	expect(approve).toHaveBeenCalledWith('pubkyauth://x', 'secret', expect.any(String), 'a'.repeat(64));
+	expect(approved.isOk()).toBe(true);
+});
+
+it('resumes nothing and makes no key on a device that never enrolled', async () => {
+	readEntry.mockResolvedValue({ status: 'not_found' });
+
+	const res = await resumeDispatch('secret');
+
+	expect(res.isOk() && res.value).toBe(0);
+	expect(random).not.toHaveBeenCalled();
+	expect(setValue).not.toHaveBeenCalled();
+	expect(resume).not.toHaveBeenCalled();
+});
+
+it('recognises only pubkyauth links that carry a Dispatch request', () => {
+	expect(isDispatchEnrollmentUrl('pubkyauth://signin_grant?caps=/pub/a/:rw&x-pubky-dispatch-request=e30')).toBe(true);
+	expect(isDispatchEnrollmentUrl('pubkyauth://signin_grant?caps=/pub/a/:rw')).toBe(false);
+	expect(isDispatchEnrollmentUrl('https://example.com/?x-pubky-dispatch-request=e30')).toBe(false);
+	expect(isDispatchEnrollmentUrl('pubkyauth://signin_grant?caps=/pub/a/:rw#x-pubky-dispatch-request=e30')).toBe(false);
 });

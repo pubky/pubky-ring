@@ -23,6 +23,7 @@ import ExternalPubkyBox from '../components/ExternalPubkyBox.tsx';
 import { useExternalPubkys } from '../hooks/useExternalPubkys.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
+import { refreshProfileAvatar } from '../utils/profileAvatar.ts';
 import { useRefreshOnFocusAndForeground } from '../hooks/useRefreshOnFocusAndForeground.ts';
 
 // Extract gradient props to constants to prevent unnecessary re-renders
@@ -89,15 +90,21 @@ const HomeScreen = (): ReactElement => {
 	const { replacementRelease } = useReplacementRelease();
 	const externalPubkys = useExternalPubkys();
 
-	const refreshGrants = useCallback(() => {
+	const refreshHomeData = useCallback(() => {
 		pubkyArray.forEach(({ key: pubky, value }) => {
 			if (canManagePubkyGrants(value)) {
 				refreshAuthorizedGrants({ pubky, dispatch, forceReload: true }).then();
 			}
+			if (value.signedUp) {
+				refreshProfileAvatar({ pubky, dispatch }).then();
+			}
 		});
-	}, [dispatch, pubkyArray]);
+		externalPubkys.forEach(({ pubky }) => {
+			refreshProfileAvatar({ pubky, external: true }).then();
+		});
+	}, [dispatch, externalPubkys, pubkyArray]);
 
-	useRefreshOnFocusAndForeground(refreshGrants);
+	useRefreshOnFocusAndForeground(refreshHomeData);
 
 	const handleDragEnd = useCallback(
 		({ data }: { data: { key: string; value: Pubky }[] }) => {

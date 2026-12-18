@@ -1,11 +1,18 @@
-import { memo, ReactElement, useCallback, useMemo } from 'react';
+import { memo, ReactElement, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Image, Text } from 'react-native';
 import { Facehash } from 'react-native-facehash';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { getPubky, getPubkyImage } from '../store/selectors/pubkySelectors.ts';
+import { getIsOnline } from '../store/selectors/settingsSelectors.ts';
 import { RootState } from '../types';
 import { accentColors } from '../theme';
 import { isDefaultPubkyName } from '../utils/pubkyNames.ts';
+import {
+	getExternalAvatarUri,
+	invalidateCachedProfileAvatar,
+	refreshProfileAvatar,
+	subscribeExternalAvatars,
+} from '../utils/profileAvatar.ts';
 
 /**
  * Shared palette used when generating Facehash avatars for profiles without an image.
@@ -40,22 +47,65 @@ const resolveFallbackInitial = (name: string | undefined, seed: string): string 
 };
 
 const ProfileAvatar = ({ pubky, name, size = 32, external = false }: ProfileAvatarProps): ReactElement => {
+	const dispatch = useDispatch();
 	const fallbackSeed = useMemo(() => resolveFallbackSeed(pubky), [pubky]);
-	const imageUri = useSelector((state: RootState) => getPubkyImage(state, fallbackSeed));
-	const isExternal = useSelector(
-		(state: RootState) => external || !!getPubky(state, fallbackSeed)?.sourceApp,
+	const storedPubky = useSelector(
+		(state: RootState) =>
+			getPubky(state, pubky) ?? getPubky(state, fallbackSeed) ?? getPubky(state, `pk:${fallbackSeed}`),
 	);
-	const storedName = useSelector((state: RootState) => getPubky(state, fallbackSeed)?.name);
+	const storedImageUri = useSelector(
+		(state: RootState) =>
+			getPubkyImage(state, pubky) ||
+			getPubkyImage(state, fallbackSeed) ||
+			getPubkyImage(state, `pk:${fallbackSeed}`),
+	);
+	const isOnline = useSelector(getIsOnline);
+	const externalImageUri = useSyncExternalStore(
+		subscribeExternalAvatars,
+		() => (external ? getExternalAvatarUri(fallbackSeed) : ''),
+		() => '',
+	);
+	const imageUri = storedImageUri || (external ? externalImageUri : '');
+	const [failedUri, setFailedUri] = useState<string | null>(null);
+	const hasStoredPubky = Boolean(storedPubky);
+	const isExternal = external || !!storedPubky?.sourceApp;
+	const isSignedUp = Boolean(storedPubky?.signedUp);
+	const shouldFetch = isSignedUp || external;
+	const storedName = storedPubky?.name;
 	const fallbackInitial = useMemo(
 		() => resolveFallbackInitial(storedName ?? name, fallbackSeed),
 		[storedName, name, fallbackSeed],
 	);
 
+	useEffect(() => {
+		if (!shouldFetch || !isOnline || !fallbackSeed) {
+			return;
+		}
+		refreshProfileAvatar({
+			pubky: fallbackSeed,
+			dispatch,
+			external: external && !hasStoredPubky,
+		}).then();
+	}, [dispatch, external, fallbackSeed, hasStoredPubky, isOnline, shouldFetch]);
+
+	const handleImageError = useCallback(() => {
+		if (!imageUri) {
+			return;
+		}
+		setFailedUri(imageUri);
+		invalidateCachedProfileAvatar({
+			pubky: fallbackSeed,
+			failedUri: imageUri,
+			dispatch,
+			external: external && !hasStoredPubky,
+		}).then();
+	}, [dispatch, external, fallbackSeed, hasStoredPubky, imageUri]);
+
 	const imageStyle = useMemo(
 		() => ({
 			width: size,
 			height: size,
-			borderRadius: '50%',
+			borderRadius: size / 2,
 		}),
 		[size],
 	);
@@ -73,8 +123,10 @@ const ProfileAvatar = ({ pubky, name, size = 32, external = false }: ProfileAvat
 		[fallbackInitial, initialStyle],
 	);
 
-	if (imageUri) {
-		return <Image source={{ uri: imageUri }} style={imageStyle} />;
+	if (imageUri && failedUri !== imageUri) {
+		return (
+			<Image source={{ uri: imageUri }} style={imageStyle} resizeMode="cover" onError={handleImageError} />
+		);
 	}
 
 	return (

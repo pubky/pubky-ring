@@ -11,6 +11,8 @@ export interface PasskeySnapshotIdentity {
 	displayName?: string;
 	/** Set for pubkys imported from another app (Bitkit), whose secret Ring fetches from that app. */
 	sourceApp?: string;
+	/** Compact base64 thumbnail for the iOS credential provider extension's RingAvatar. */
+	avatarBase64?: string;
 }
 
 /**
@@ -35,6 +37,7 @@ export const buildPasskeySnapshot = ({
 	requireDeviceAuth,
 	alwaysShowAuthDetails = false,
 	displayNames = {},
+	avatarBase64ByKey = {},
 	knownRpIds = PASSKEY_KNOWN_RP_IDS,
 }: {
 	pubkys: Record<string, Pubky>;
@@ -43,6 +46,8 @@ export const buildPasskeySnapshot = ({
 	alwaysShowAuthDetails?: boolean;
 	/** Display names by store key. */
 	displayNames?: Record<string, string>;
+	/** Compact base64 avatar thumbnails by store key (iOS extension only). */
+	avatarBase64ByKey?: Record<string, string>;
 	knownRpIds?: string[];
 }): PasskeySnapshot => ({
 	version: PASSKEY_SNAPSHOT_VERSION,
@@ -57,6 +62,7 @@ export const buildPasskeySnapshot = ({
 			name: pubky.name ?? '',
 			...(displayNames[storeKey] ? { displayName: displayNames[storeKey] } : {}),
 			...(pubky.sourceApp ? { sourceApp: pubky.sourceApp } : {}),
+			...(avatarBase64ByKey[storeKey] ? { avatarBase64: avatarBase64ByKey[storeKey] } : {}),
 		}))
 		.sort((a, b) => a.pubky.localeCompare(b.pubky)),
 });

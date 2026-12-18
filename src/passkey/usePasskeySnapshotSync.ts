@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { shallowEqual, useSelector } from 'react-redux';
 import type { RootState } from '../store';
@@ -8,12 +8,11 @@ import {
 	getAutoAuth,
 	getRequireDeviceAuth,
 } from '../store/selectors/settingsSelectors';
+import { readAvatarThumbnailForSnapshot } from '../utils/profileAvatar';
 import { buildPasskeySnapshot } from './snapshot';
-import {
-	getPasskeyProviderStatus,
-	isPasskeyProviderPlatformSupported,
-	writePasskeySnapshot,
-} from './native';
+import { getPasskeyProviderStatus, isPasskeyProviderPlatformSupported, writePasskeySnapshot } from './native';
+
+const EMPTY_AVATARS: Record<string, string> = {};
 
 /** Keeps the native passkey providers' non-secret snapshot in step with the store. */
 export const usePasskeySnapshotSync = (): void => {
@@ -25,13 +24,66 @@ export const usePasskeySnapshotSync = (): void => {
 		(state: RootState) => Object.fromEntries(Object.keys(pubkys).map(key => [key, getPubkyName(state, key)])),
 		shallowEqual,
 	);
+	const imageEntries = useMemo(
+		() =>
+			Platform.OS === 'ios'
+				? Object.entries(pubkys)
+						.filter(([, value]) => Boolean(value?.image))
+						.map(([key, value]) => [key, value.image] as const)
+						.sort(([a], [b]) => a.localeCompare(b))
+				: [],
+		[pubkys],
+	);
+	const imageSignature = useMemo(
+		() => imageEntries.map(([key, uri]) => `${key}=${uri}`).join('|'),
+		[imageEntries],
+	);
+	const [avatarState, setAvatarState] = useState<{
+		signature: string;
+		byKey: Record<string, string>;
+	}>({ signature: '', byKey: EMPTY_AVATARS });
+
+	useEffect(() => {
+		if (!imageSignature) {
+			return;
+		}
+		let cancelled = false;
+		Promise.all(
+			imageEntries.map(async ([key, uri]) => {
+				const encoded = await readAvatarThumbnailForSnapshot(uri);
+				return [key, encoded] as const;
+			}),
+		).then(results => {
+			if (cancelled) return;
+			const nextByKey: Record<string, string> = {};
+			for (const [key, encoded] of results) {
+				if (encoded) {
+					nextByKey[key] = encoded;
+				}
+			}
+			setAvatarState({ signature: imageSignature, byKey: nextByKey });
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [imageEntries, imageSignature]);
+
+	const avatarBase64ByKey =
+		imageSignature && avatarState.signature === imageSignature ? avatarState.byKey : EMPTY_AVATARS;
 
 	const snapshotJson = useMemo(
 		() =>
 			JSON.stringify(
-				buildPasskeySnapshot({ pubkys, autoAuth, requireDeviceAuth, alwaysShowAuthDetails, displayNames }),
+				buildPasskeySnapshot({
+					pubkys,
+					autoAuth,
+					requireDeviceAuth,
+					alwaysShowAuthDetails,
+					displayNames,
+					avatarBase64ByKey,
+				}),
 			),
-		[alwaysShowAuthDetails, autoAuth, displayNames, pubkys, requireDeviceAuth],
+		[alwaysShowAuthDetails, autoAuth, avatarBase64ByKey, displayNames, pubkys, requireDeviceAuth],
 	);
 	const snapshotJsonRef = useRef(snapshotJson);
 	const lastWriteSucceededRef = useRef(false);

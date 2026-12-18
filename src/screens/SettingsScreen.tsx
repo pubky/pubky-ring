@@ -26,6 +26,7 @@ import {
 	updateShowOnboarding,
 } from '../store/slices/settingsSlice.ts';
 import { wipeKeychain } from '../utils/keychain.ts';
+import { clearAllCachedProfileAvatars } from '../utils/profileAvatar.ts';
 import { resetPubkys } from '../store/slices/pubkysSlice.ts';
 import { useTranslation } from 'react-i18next';
 import { showSheet } from '../sheets/sheetNavigation.tsx';
@@ -105,6 +106,7 @@ const SettingsScreen = ({ navigation }: Props): ReactElement => {
 						});
 						return;
 					}
+					await clearAllCachedProfileAvatars();
 					dispatch(resetSettings());
 					dispatch(resetPubkys());
 					navigation.reset({

@@ -391,6 +391,8 @@ struct PasskeySnapshot: Decodable {
     /// Ring's display name (getPubkyName); absent in snapshots from older app builds.
     let displayName: String?
     let sourceApp: String?
+    /// Compact base64 thumbnail of the cached profile avatar, when available.
+    let avatarBase64: String?
   }
 
   let version: Int

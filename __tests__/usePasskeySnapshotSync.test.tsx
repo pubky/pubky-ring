@@ -8,7 +8,20 @@ import {
 	writePasskeySnapshot,
 } from '../src/passkey/native';
 
-const mockState = {
+import { readAvatarThumbnailForSnapshot } from '../src/utils/profileAvatar';
+
+jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
+
+const mockState: {
+	pubky: {
+		pubkys: Record<string, { name: string; signedUp: boolean; image?: string }>;
+	};
+	settings: {
+		autoAuth: boolean;
+		requireDeviceAuth: boolean;
+		alwaysShowAuthDetails: boolean;
+	};
+} = {
 	pubky: {
 		pubkys: {
 			'pk:o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo': {
@@ -24,10 +37,13 @@ const mockState = {
 	},
 };
 
+jest.mock('../src/utils/profileAvatar', () => ({
+	readAvatarThumbnailForSnapshot: jest.fn(async () => undefined),
+}));
+
 jest.mock('react-redux', () => ({
 	shallowEqual: (a: Record<string, unknown>, b: Record<string, unknown>) =>
-		Object.keys(a).length === Object.keys(b).length &&
-		Object.keys(a).every(key => a[key] === b[key]),
+		Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(key => a[key] === b[key]),
 	useSelector: (selector: (state: typeof mockState) => unknown) => selector(mockState),
 }));
 
@@ -134,10 +150,7 @@ describe('usePasskeySnapshotSync', () => {
 	});
 
 	it('republishes on iOS foreground when the previous snapshot write failed', async () => {
-		jest
-			.mocked(writePasskeySnapshot)
-			.mockResolvedValueOnce(false)
-			.mockResolvedValueOnce(true);
+		jest.mocked(writePasskeySnapshot).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 		jest
 			.mocked(getPasskeyProviderStatus)
 			.mockResolvedValue({ supported: true, enabled: true, prfSupported: true });
@@ -167,5 +180,37 @@ describe('usePasskeySnapshotSync', () => {
 		});
 		expect(getPasskeyProviderStatus).not.toHaveBeenCalled();
 		expect(appStateListeners).toHaveLength(0);
+	});
+
+	it('includes compact avatar thumbnails in the iOS passkey snapshot and skips reading them on Android', async () => {
+		const key = 'pk:o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo';
+		mockState.pubky.pubkys[key].image = 'file:///mock-caches/pubky-avatars/alice.jpg';
+		jest.mocked(readAvatarThumbnailForSnapshot).mockResolvedValueOnce('thumbBase64Data');
+
+		const { unmount } = render(<Harness />);
+
+		await waitFor(() => {
+			expect(readAvatarThumbnailForSnapshot).toHaveBeenCalledWith(
+				'file:///mock-caches/pubky-avatars/alice.jpg',
+			);
+			const calls = jest.mocked(writePasskeySnapshot).mock.calls;
+			const latest = JSON.parse(calls[calls.length - 1][0]);
+			expect(latest.identities[0].avatarBase64).toBe('thumbBase64Data');
+		});
+		unmount();
+
+		jest.clearAllMocks();
+		Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+		jest.mocked(writePasskeySnapshot).mockResolvedValue(true);
+
+		render(<Harness />);
+		await waitFor(() => {
+			expect(writePasskeySnapshot).toHaveBeenCalledTimes(1);
+		});
+		expect(readAvatarThumbnailForSnapshot).not.toHaveBeenCalled();
+		const androidSnapshot = JSON.parse(jest.mocked(writePasskeySnapshot).mock.calls[0][0]);
+		expect(androidSnapshot.identities[0].avatarBase64).toBeUndefined();
+
+		delete mockState.pubky.pubkys[key].image;
 	});
 });

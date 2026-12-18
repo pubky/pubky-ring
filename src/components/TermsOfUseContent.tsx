@@ -58,7 +58,7 @@ const TermsOfUseContent = (): ReactElement => {
 				</TextBaseM>
 
 				<TextBaseM style={styles.subtitle}>
-					Pubky Ring is operated by Synonym Software Ltd. ("we", "us", "our", and "Synonym"), a company
+					Pubky Ring is operated by Synonym Software, S.A. de C.V. ("we", "us", "our", and "Synonym"), a company
 					operating under the laws of the Republic of El Salvador, located at 87 Avenida Norte, Calle El
 					Mirador, Edificio Torre Futura, Oficina 06, Nivel 11, Colonia Escalón, Del Municipio de San
 					Salvador, Departamento de San Salvador, Código Postal 01101, República de El Salvador. To contact
@@ -655,7 +655,7 @@ const TermsOfUseContent = (): ReactElement => {
 				<TextBaseM style={[styles.subtitle, styles.sectionTitle]}>18. Our trademarks</TextBaseM>
 
 				<TextBaseM style={styles.subtitle}>
-					'Pubky' and 'Pubky Ring' are trademarks of Synonym Software Ltd. You are not permitted to use them
+					'Pubky' and 'Pubky Ring' are trademarks of Synonym Software, S.A. de C.V. You are not permitted to use them
 					without approval.
 				</TextBaseM>
 

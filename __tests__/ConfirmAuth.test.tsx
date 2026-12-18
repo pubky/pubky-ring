@@ -410,6 +410,8 @@ describe('ConfirmAuth v14 integration', () => {
 		it('shows what the app asks for and approves through Dispatch', async () => {
 			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(
 				ok({
+					request: 'ab',
+					identity: 'pubky',
 					appId: 'app',
 					clientId: 'to.bitkit',
 					scopes: ['paykit_pay'],
@@ -447,6 +449,8 @@ describe('ConfirmAuth v14 integration', () => {
 		const reviewed = (keyedScopes: string[] = [], renews = false) =>
 			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(
 				ok({
+					request: 'ab',
+					identity: 'pubky',
 					appId: 'app',
 					clientId: 'to.bitkit',
 					scopes: ['paykit_contacts'],
@@ -740,7 +744,7 @@ describe('ConfirmAuth v14 integration', () => {
 			authUrl: 'pubkyauth://request?x-pubky-dispatch-request=e30',
 			dispatch: mockDispatch,
 		});
-		expect(!result.isOk() && result.error.message).toBe('auth.dispatchRefused.request');
+		expect(!result.isOk() && result.error.message).toBe('auth.dispatchRefused.link');
 		expect(auth).not.toHaveBeenCalled();
 		expect(authWithCapabilities).not.toHaveBeenCalled();
 		expect(approveDispatchEnrollment).not.toHaveBeenCalled();

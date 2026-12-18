@@ -78,9 +78,9 @@ it('stops when the grant list changes or a revoke fails', async () => {
 	expect(!changed.isOk() && changed.error.message).toBe('grants.listChanged');
 	expect(revoke).toHaveBeenCalledTimes(1);
 
-	revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+	revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
 	const failed = await revokeDispatchEnrollments({ pubky: 'user', clientIds: ['suite'], isCurrent: () => true });
-	// Not the enrollment's "Ring will finish it" text: the revoke failed and the access stays.
+	// Dispatch refused the revocation: it failed and the access stays.
 	expect(!failed.isOk() && failed.error.message).toBe('grants.revokePaykitFailed');
 });
 

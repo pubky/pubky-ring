@@ -231,7 +231,7 @@ it('revokes Paykit enrollments of the app and its children before its access, an
 		return ok('revoked');
 	});
 	await renderSheet();
-	expect(await screen.findByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykit');
+	expect(await screen.findByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 	// Only the apps found enrolled, as the warning showed them.
 	expect(order).toEqual(['paykit:chat', 'grant']);
@@ -279,7 +279,7 @@ it('warns and asks again when an app enrolled after the sheet checked', async ()
 	expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykit');
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
 	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
 	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
@@ -315,7 +315,7 @@ it('asks again when a checked app turns out enrolled at confirmation', async () 
 	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykit');
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
 	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
 	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
 });
@@ -326,6 +326,8 @@ it('asks again when a second child enrolled after the warning named the first', 
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['chat', 'photos\u2029app']));
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+	// The warning now names the child that enrolled since.
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/photos/);
 	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
@@ -356,8 +358,10 @@ it('names an app found enrolled even when a shared app ID could not be checked',
 	);
 	// The parent's `chat` child is revoked; `independent` is shared with `direct`.
 	await renderSheet({ ...parent, client_id: 'independent' });
-	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykit');
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
 	expect(screen.getByTestId('RevokeGrantPaykit')).not.toHaveTextContent('grants.revokePaykitUnknown');
+	// And says the shared one couldn't be checked.
+	expect(screen.getByTestId('RevokeGrantPaykitSharedUnknown')).toHaveTextContent('grants.revokePaykitSharedUnknown');
 });
 
 it('asks again when a shared app ID enrolled after the sheet checked', async () => {

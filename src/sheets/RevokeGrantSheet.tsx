@@ -185,7 +185,16 @@ const RevokeGrantSheet = ({
 				contentContainerStyle={styles.scrollContent}
 			>
 				<TextBaseM>{t(canRevoke ? message : unavailableMessage)}</TextBaseM>
-				{canRevoke && paykitNotice && <TextSmM testID="RevokeGrantPaykit">{t(paykitNotice)}</TextSmM>}
+				{canRevoke && paykitNotice && (
+					<TextSmM testID="RevokeGrantPaykit">
+						{paykitNotice === 'grants.revokePaykit'
+							? t(paykitNotice, { apps: (paykit?.enrolled ?? []).map(escapeGrantText).join(', ') })
+							: t(paykitNotice)}
+					</TextSmM>
+				)}
+				{canRevoke && !!paykit?.enrolled?.length && paykit.shared === undefined && (
+					<TextSmM testID="RevokeGrantPaykitSharedUnknown">{t('grants.revokePaykitSharedUnknown')}</TextSmM>
+				)}
 				{canRevoke && !!paykit?.shared?.length && (
 					<TextSmM testID="RevokeGrantPaykitShared">
 						{t('grants.revokePaykitShared', { apps: paykit.shared.map(escapeGrantText).join(', ') })}

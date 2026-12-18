@@ -45,12 +45,33 @@ const storeDir = (): string =>
 export type DispatchStore = { dir: string; key: string };
 type Store = DispatchStore;
 
+const asText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const wipedDir = (): string => `${storeDir()}.wiped`;
+
+/**
+ * Settle records a wipe set aside and didn't finish with. With their key still saved (the wipe
+ * failed and couldn't put them back) they go back in place, unless records are there again.
+ * Without it they are useless and go.
+ */
+const settleWiped = async (keySaved: boolean): Promise<void> => {
+	const aside = wipedDir();
+	if (!(await RNFS.exists(aside))) return;
+	if (keySaved && !(await RNFS.exists(storeDir()))) await RNFS.moveFile(aside, storeDir());
+	else await RNFS.unlink(aside);
+};
+
 // `undefined` when no key is saved and `create` is off.
 const loadStore = async (create: boolean): Promise<Result<Store | undefined>> => {
 	const dir = storeDir();
 	const saved = await readKeychainEntry({ key: STORE_KEY_NAME });
-	if (saved.status === 'found') return ok({ dir, key: saved.value });
 	if (saved.status === 'error') return err(i18n.t('keychain.failedToGetValue'));
+	// Records a wipe set aside: back in place while their key is, deleted once it is gone.
+	try {
+		await settleWiped(saved.status === 'found');
+	} catch (e) {
+		return err(asText(e));
+	}
+	if (saved.status === 'found') return ok({ dir, key: saved.value });
 	// Records kept without their key (a keychain that lost it) may still hold approvals,
 	// enrollments and revocations: never read them as none, nor start afresh over them.
 	try {
@@ -93,15 +114,70 @@ export const reviewDispatchEnrollment = async (
 	return dispatchReviewRequest(authUrl, toZ32Pubky(pubky), storeDir(), store.value?.key ?? '');
 };
 
-/** Delete the signer's records, with Ring's wipe: their key goes with the keychain. */
-export const wipeDispatchStore = async (): Promise<Result<void>> => {
-	try {
+/**
+ * Which step of a wipe failed. `records`: nothing was wiped. `keys`: some keys may be gone; the
+ * records stay unless their key went too.
+ */
+export type WipeStage = 'records' | 'keys';
+export const wipeStage = (error: Error): WipeStage | undefined => (error as { stage?: WipeStage }).stage;
+
+/**
+ * Wipe the signer's records together with the keys `wipeKeys` deletes: they are moved aside
+ * first, put back if `wipeKeys` fails, and deleted once it succeeded, so the records and their
+ * key never part. The error's `wipeStage` says which step failed.
+ */
+export const wipeDispatchStore = (wipeKeys: () => Promise<Result<unknown>>): Promise<Result<void>> => {
+	const failed = (stage: WipeStage, e: unknown): Result<void> =>
+		err(Object.assign(new Error(asText(e)), { stage }));
+	// In the store's queue: no load, approval or other wipe touches the records meanwhile.
+	const next = queue.then(async (): Promise<Result<void>> => {
 		const dir = storeDir();
-		if (await RNFS.exists(dir)) await RNFS.unlink(dir);
+		const aside = wipedDir();
+		let moved = false;
+		let keyBefore: boolean;
+		try {
+			const saved = await readKeychainEntry({ key: STORE_KEY_NAME });
+			if (saved.status === 'error') return failed('records', i18n.t('keychain.failedToGetValue'));
+			keyBefore = saved.status === 'found';
+			// What an earlier wipe left aside is settled first, by whether its key is saved.
+			await settleWiped(keyBefore);
+			// Records already without their key stay in place until the keys are gone: set aside,
+			// a later load could only delete them.
+			if (keyBefore && (await RNFS.exists(dir))) {
+				await RNFS.moveFile(dir, aside);
+				moved = true;
+			}
+		} catch (e) {
+			return failed('records', e);
+		}
+		const wiped = await Promise.resolve()
+			.then(wipeKeys)
+			.catch((e: unknown) => err<unknown>(asText(e)));
+		if (wiped.isErr()) {
+			// The records go back as they were, unless this partial wipe took their key: records kept
+			// without a key before the wipe stay kept. Left aside if this fails too, for the next load.
+			if (moved) {
+				const saved = await readKeychainEntry({ key: STORE_KEY_NAME }).catch(() => undefined);
+				if (saved && saved.status !== 'error') {
+					const keyTaken = saved.status === 'not_found';
+					await (keyTaken ? RNFS.unlink(aside) : RNFS.moveFile(aside, dir)).catch(() => undefined);
+				}
+			}
+			return failed('keys', wiped.error);
+		}
+		// Records whose key is gone are useless. Set aside first, so a delete that fails here is
+		// retried at the next load.
+		if (!moved && (await RNFS.exists(dir).catch(() => false))) {
+			moved = await RNFS.moveFile(dir, aside).then(
+				() => true,
+				() => false,
+			);
+		}
+		await RNFS.unlink(moved ? aside : dir).catch(() => undefined);
 		return ok(undefined);
-	} catch (e) {
-		return err(e instanceof Error ? e.message : String(e));
-	}
+	});
+	queue = next.catch(() => undefined);
+	return next;
 };
 
 /** The signer's store, made on the first approval. Open it before the approval starts. */
@@ -135,7 +211,11 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
-	return dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key);
+	const revoked = await dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key);
+	// Kept: its App IDs are never approved again and the next resume finishes it, so the app's
+	// Homeserver access goes now.
+	if (revoked.isErr() && dispatchPending(revoked.error)) return ok(true);
+	return revoked;
 };
 
 /**

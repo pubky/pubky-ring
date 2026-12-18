@@ -247,3 +247,10 @@ it('keeps confirm disabled until the Paykit check is done', async () => {
 	expect(screen.getByTestId('RevokeGrantConfirmButton')).toBeEnabled();
 	expect(screen.getByTestId('RevokeGrantPaykit')).toBeTruthy();
 });
+
+it('warns about Paykit when it cannot tell whether the app is enrolled', async () => {
+	jest.mocked(paykitEnrolledApps).mockResolvedValueOnce(err('keychain locked'));
+	await renderSheet(direct);
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykit');
+	expect(screen.getByTestId('RevokeGrantConfirmButton')).toBeEnabled();
+});

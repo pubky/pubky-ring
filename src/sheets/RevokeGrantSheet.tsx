@@ -59,17 +59,23 @@ const RevokeGrantSheet = ({
 		[children, grant.client_id],
 	);
 	// Revoking Paykit can't be undone: the app enrolls again only with new keys.
-	// Unknown until checked: confirming waits, so the warning is never skipped.
-	const [paykit, setPaykit] = useState<boolean>();
+	// Unknown until checked for these apps: confirming waits, so the warning is never skipped.
+	const checkKey = `${pubky}\n${clientIds.join('\n')}`;
+	const [checked, setChecked] = useState<{ key: string; warn: boolean }>();
+	const paykit = checked?.key === checkKey ? checked.warn : undefined;
 	useEffect(() => {
 		let active = true;
-		paykitEnrolledApps(pubky, clientIds).then(res => {
-			if (active) setPaykit(res.isOk() && res.value.length > 0);
-		});
+		// When Ring can't tell, it warns: the warning must never be skipped for an enrolled app.
+		paykitEnrolledApps(pubky, clientIds)
+			.then(res => res.isErr() || res.value.length > 0)
+			.catch(() => true)
+			.then(warn => {
+				if (active) setChecked({ key: checkKey, warn });
+			});
 		return () => {
 			active = false;
 		};
-	}, [clientIds, pubky]);
+	}, [checkKey, clientIds, pubky]);
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
 	usePreventRemove(isRevoking, ({ data }) => {
@@ -93,8 +99,8 @@ const RevokeGrantSheet = ({
 			// An app this device enrolled in Paykit loses its payment permissions first: its
 			// Dispatch certificate stays valid after the Homeserver grant goes.
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
-			const paykit = await revokeDispatchEnrollments({ pubky, clientIds, isCurrent });
-			if (paykit.isErr()) throw paykit.error;
+			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds, isCurrent });
+			if (revokedPaykit.isErr()) throw revokedPaykit.error;
 			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id, isCurrent });
 			if (result.isErr()) throw result.error;
 			// After submission a refresh may have returned the same grant on the same session.

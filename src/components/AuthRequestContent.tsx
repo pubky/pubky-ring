@@ -120,8 +120,7 @@ const AuthRequestContent = ({
 		() => buildApprovedCapabilities(capabilities, encryptionApproved),
 		[capabilities, encryptionApproved],
 	);
-	// A Paykit enrollment grants Paykit access even when it asks for no Homeserver data.
-	const identityOnly = !encryptionFixed && !capabilities.some(capability => capability.permission.length > 0);
+	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
 	// A request granted as asked or not at all (a Paykit enrollment) is refused when it asks for
 	// encrypted data: no encrypted-data card or warning for it.
 	const showsEncryption = hasEncryption && !isParentGrant && !encryptionFixed;
@@ -342,7 +341,8 @@ const AuthRequestContent = ({
 								)}
 							</View>
 							<View style={styles.spacer} />
-							<TextSmM>{t(identityOnly ? 'auth.identityVerificationWarning' : trustWarning)}</TextSmM>
+							{/* A Paykit enrollment grants Paykit access even with no Homeserver data: no "no access" warning. */}
+							<TextSmM>{t(identityOnly && !encryptionFixed ? 'auth.identityVerificationWarning' : trustWarning)}</TextSmM>
 							{approvalError && <TextSmM accessibilityRole="alert">{approvalError}</TextSmM>}
 						</>
 					) : (

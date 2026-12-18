@@ -109,14 +109,16 @@ export const openDispatchStore = (): Promise<Result<DispatchStore>> => requireSt
 
 /**
  * Enroll the identity if needed, approve the app, hand it the approval, then grant its access.
- * One native call that can't be stopped: only its result settles the request.
+ * One native call that can't be stopped: only its result settles the request. `review` is the
+ * review the user confirmed: native refuses a renewal or a Dispatch it didn't show.
  */
 export const approveDispatchEnrollment = async (
 	authUrl: string,
 	secretKey: string,
 	store: DispatchStore,
+	review: DispatchEnrollmentReview,
 ): Promise<Result<string>> => {
-	const res = await dispatchApproveRequest(authUrl, secretKey, store.dir, store.key);
+	const res = await dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review);
 	return res.isErr() ? err(dispatchErrorMessage(res.error)) : ok('success');
 };
 

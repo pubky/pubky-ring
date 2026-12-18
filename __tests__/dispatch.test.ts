@@ -17,6 +17,7 @@ import {
 	resumeDispatch,
 	reviewDispatchEnrollment,
 	revokeDispatchApp,
+	type DispatchEnrollmentReview,
 } from '../src/utils/dispatch';
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
@@ -153,10 +154,11 @@ it('reviews with the pubky in z-base-32 and approves with the saved key', async 
 
 	await reviewDispatchEnrollment('pubkyauth://x', 'pk:abc');
 	const store = await openDispatchStore();
-	const approved = await approveDispatchEnrollment('pubkyauth://x', 'secret', store.isOk() ? store.value : never());
+	const shown = { renews: false, dispatchOrigin: 'https://dispatch.example' } as DispatchEnrollmentReview;
+	const approved = await approveDispatchEnrollment('pubkyauth://x', 'secret', store.isOk() ? store.value : never(), shown);
 
 	expect(review).toHaveBeenCalledWith('pubkyauth://x', 'abc', expect.any(String), 'a'.repeat(64));
-	expect(approve).toHaveBeenCalledWith('pubkyauth://x', 'secret', expect.any(String), 'a'.repeat(64));
+	expect(approve).toHaveBeenCalledWith('pubkyauth://x', 'secret', expect.any(String), 'a'.repeat(64), shown);
 	expect(approved.isOk()).toBe(true);
 });
 
@@ -198,7 +200,7 @@ it('explains known refusals in the user language and passes others through', () 
 it('reports a refused approval in the user language', async () => {
 	approve.mockResolvedValue(err(new Error('dispatch-refused/other-pubky: another pubky')));
 
-	const res = await approveDispatchEnrollment('pubkyauth://x', 'secret', { dir: '/d', key: 'k' });
+	const res = await approveDispatchEnrollment('pubkyauth://x', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 
 	expect(!res.isOk() && res.error.message).toBe('auth.dispatchRefused.other-pubky');
 });

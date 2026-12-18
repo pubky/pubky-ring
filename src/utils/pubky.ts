@@ -71,6 +71,7 @@ import {
 import { appApplicationId } from './appInfo.ts';
 import {
 	approveDispatchEnrollment,
+	type DispatchEnrollmentReview,
 	isDispatchAppEnrolled,
 	openDispatchStore,
 	resumeDispatch,
@@ -1411,7 +1412,7 @@ export const performAuth = async ({
 	onDeviceAuthResult,
 	beforeSign,
 	onParentGrantSubmit,
-	dispatchEnrollment = false,
+	dispatchEnrollment,
 }: {
 	pubky?: string;
 	authUrl: string;
@@ -1426,13 +1427,16 @@ export const performAuth = async ({
 	 * can't be stopped, so from then on only its result settles the request.
 	 */
 	onParentGrantSubmit?: () => void;
-	/** Approve the app's Pubky Dispatch enrollment the URL carries, then grant its access. */
-	dispatchEnrollment?: boolean;
+	/**
+	 * The review the user confirmed of the app's Pubky Dispatch enrollment the URL carries: approve
+	 * it, then grant its access.
+	 */
+	dispatchEnrollment?: DispatchEnrollmentReview;
 }): Promise<Result<string>> => {
 	if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
 	if (isParentGrant && !approvedCapabilities) return err(i18n.t('errors.failedToParseAuth'));
 	// Parent grants and Dispatch enrollments finish in one native call that outlives the sheet.
-	const oneShot = isParentGrant || dispatchEnrollment;
+	const oneShot = isParentGrant || !!dispatchEnrollment;
 	if (oneShot && isParentGrantPending(authUrl))
 		return err(i18n.t(isParentGrant ? 'auth.parentApprovalInProgress' : 'auth.dispatchApprovalInProgress'));
 	const request = new AbortController();
@@ -1512,7 +1516,7 @@ export const performAuth = async ({
 			// settle this approval: no deadline, dismissal or background cancels it from here.
 			clearTimeout(timer);
 			onParentGrantSubmit?.();
-			const approved = await approveDispatchEnrollment(authUrl, secretKey, store.value);
+			const approved = await approveDispatchEnrollment(authUrl, secretKey, store.value, dispatchEnrollment);
 			// While the key is unlocked: finish approvals an earlier failure interrupted.
 			if (approved.isOk()) resumeDispatch(secretKey).catch(() => undefined);
 			return approved;

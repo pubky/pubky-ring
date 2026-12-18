@@ -434,7 +434,12 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(server.getByText('auth.dispatchFirstEnrollment')).toBeVisible();
 
 			await approve();
-			expect(approveDispatchEnrollment).toHaveBeenCalledWith(dispatchUrl, 'identity-secret', { dir: '/d', key: 'k' });
+			expect(approveDispatchEnrollment).toHaveBeenCalledWith(
+				dispatchUrl,
+				'identity-secret',
+				{ dir: '/d', key: 'k' },
+				expect.objectContaining({ renews: false, dispatchOrigin: 'https://dispatch.example' }),
+			);
 			expect(auth).not.toHaveBeenCalled();
 			expect(authWithCapabilities).not.toHaveBeenCalled();
 		});

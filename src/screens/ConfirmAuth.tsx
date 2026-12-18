@@ -138,7 +138,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	}, [handleDeny, isAuthorized, sendingParent]);
 
 	const handleAuth = useCallback(async () => {
-		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked) return;
+		// A Dispatch link never takes the plain sign-in path: without its review, nothing goes out.
+		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked || (isDispatchEnrollment && !dispatchReview)) return;
 		if ((isParentGrant || isDispatchEnrollment) && isParentGrantPending(authUrl)) return;
 		request.current.authorizing = true;
 		request.current.parentSubmitted = false;
@@ -156,7 +157,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				dispatch,
 				approvedCapabilities: approval,
 				isParentGrant,
-				dispatchEnrollment: isDispatchEnrollment,
+				dispatchEnrollment: isDispatchEnrollment ? dispatchReview : undefined,
 				signal: controller.signal,
 				onParentGrantSubmit: () => {
 					request.current.parentSubmitted = true;
@@ -231,6 +232,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		emptyParentApproval,
 		dispatchBlocked,
 		isDispatchEnrollment,
+		dispatchReview,
 		isDeeplink,
 		xCallback,
 		dispatch,

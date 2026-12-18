@@ -98,15 +98,23 @@ const SettingsScreen = ({ navigation }: Props): ReactElement => {
 				text: t('common.yes'),
 				onPress: async (): Promise<void> => {
 					const wipeRes = await wipeKeychain();
-					// The Paykit signer's records go too: their key was in the keychain.
-					const storeRes = wipeRes.isOk() ? await wipeDispatchStore() : wipeRes;
-					if (storeRes.isErr()) {
+					if (wipeRes.isErr()) {
 						showToast({
 							type: 'error',
 							title: t('common.error'),
 							description: t('keychain.failedToResetValue'),
 						});
 						return;
+					}
+					// The Paykit signer's records go too: their key was in the keychain. The keys are
+					// gone either way, so the identities go even if this fails.
+					const storeRes = await wipeDispatchStore();
+					if (storeRes.isErr()) {
+						showToast({
+							type: 'error',
+							title: t('common.error'),
+							description: t('keychain.failedToResetValue'),
+						});
 					}
 					dispatch(resetSettings());
 					dispatch(resetPubkys());

@@ -40,19 +40,17 @@ beforeEach(() => {
 });
 
 it('unlocks nothing when no app is enrolled in Paykit', async () => {
-	enrolled.mockResolvedValue(ok(false));
-
-	const res = await revokeDispatchEnrollments({ pubky: 'user', clientIds: ['plain'], isCurrent: () => true });
+	const res = await revokeDispatchEnrollments({ pubky: 'user', clientIds: [], isCurrent: () => true });
 
 	expect(res.isOk() && res.value).toBe(0);
 	expect(deviceAuth).not.toHaveBeenCalled();
 	expect(revoke).not.toHaveBeenCalled();
 });
 
-it('asks for device authentication once and revokes each enrolled app', async () => {
+it('asks for device authentication once and revokes each app it was given', async () => {
 	const res = await revokeDispatchEnrollments({
 		pubky: 'user',
-		clientIds: ['suite', 'plain', 'chat', 'suite'],
+		clientIds: ['suite', 'chat', 'suite'],
 		isCurrent: () => true,
 	});
 
@@ -62,6 +60,8 @@ it('asks for device authentication once and revokes each enrolled app', async ()
 		['suite', 'identity-secret'],
 		['chat', 'identity-secret'],
 	]);
+	// The caller found these enrolled and showed the user: nothing is looked up again here.
+	expect(enrolled).not.toHaveBeenCalled();
 });
 
 it('stops when the grant list changes or a revoke fails', async () => {

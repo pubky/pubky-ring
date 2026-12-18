@@ -1193,9 +1193,10 @@ export const paykitEnrolledApps = async (pubky: string, clientIds: string[]): Pr
 
 /**
  * Revoke at its Dispatch the Paykit enrollment an approval on this device gave each app in
- * `clientIds`, before their Homeserver access goes: their Dispatch certificates outlive it.
- * Unlocks the identity key once, and only when one of them is enrolled. Stops before each app
- * once `isCurrent` turns false.
+ * `clientIds`, as the caller found them enrolled with `paykitEnrolledApps` and showed the user,
+ * before their Homeserver access goes: their Dispatch certificates outlive it. Unlocks the
+ * identity key once, and only when there is one. Stops before each app once `isCurrent` turns
+ * false.
  */
 export const revokeDispatchEnrollments = async ({
 	pubky,
@@ -1206,9 +1207,8 @@ export const revokeDispatchEnrollments = async ({
 	clientIds: string[];
 	isCurrent: () => boolean;
 }): Promise<Result<number>> => {
-	const enrolled = await paykitEnrolledApps(pubky, clientIds);
-	if (enrolled.isErr()) return err(enrolled.error);
-	if (enrolled.value.length === 0) return ok(0);
+	const enrolled = [...new Set(clientIds)];
+	if (enrolled.length === 0) return ok(0);
 	try {
 		await requireDeviceAuthentication(i18n.t('deviceAuth.revokePaykit', { pubky: truncatePubky(pubky) }));
 	} catch (error) {
@@ -1216,13 +1216,13 @@ export const revokeDispatchEnrollments = async ({
 	}
 	const secretKey = await getPubkySigningKey(pubky);
 	if (secretKey.isErr()) return err(secretKey.error);
-	for (const clientId of enrolled.value) {
+	for (const clientId of enrolled) {
 		if (!isCurrent()) return err(i18n.t('grants.listChanged'));
 		const revoked = await revokeDispatchApp(clientId, secretKey.value);
 		// The enrollment messages describe setting Paykit up: a failed revoke gets its own.
 		if (revoked.isErr()) return err(i18n.t('grants.revokePaykitFailed'));
 	}
-	return ok(enrolled.value.length);
+	return ok(enrolled.length);
 };
 
 type HomeserverSignOutArgs = { pubky: string; homeserver: string; dispatch: Dispatch };

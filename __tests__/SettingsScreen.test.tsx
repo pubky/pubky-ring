@@ -12,6 +12,9 @@ import settingsReducer, {
 	updateAutoAuth,
 } from '../src/store/slices/settingsSlice';
 import { initialState } from '../src/store/shapes/settings';
+import { wipeKeychain } from '../src/utils/keychain.ts';
+import { wipeDispatchStore } from '../src/utils/dispatch.ts';
+import { resetPubkys } from '../src/store/slices/pubkysSlice.ts';
 
 // Keep real Redux behavior while avoiding untransformed React Native ESM exports in Jest.
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
@@ -176,6 +179,38 @@ describe('SettingsScreen developer settings', () => {
 		});
 		expect(store.getState().settings.alwaysShowAuthDetails).toBe(false);
 		expect(screen.getByTestId('AuthShowBasicsOption')).toHaveProp('accessibilityState', { checked: true });
+	});
+});
+
+describe('wipe', () => {
+	afterEach(() => jest.restoreAllMocks());
+
+	it('drops the wiped identities even when the Paykit records could not be deleted', async () => {
+		jest.replaceProperty(global as typeof global & { __DEV__: boolean }, '__DEV__', true);
+		const { ok, err } = require('@synonymdev/result');
+		jest.mocked(wipeKeychain).mockResolvedValueOnce(ok(true));
+		jest.mocked(wipeDispatchStore).mockResolvedValueOnce(err('busy'));
+		jest.mocked(resetPubkys).mockReturnValueOnce({ type: 'pubkys/reset' } as never);
+		const alert = jest.spyOn(Alert, 'alert');
+		const navigation = { reset: jest.fn() };
+		const store = configureStore({ reducer: { settings: settingsReducer } });
+		render(
+			<Provider store={store}>
+				<ThemeProvider theme={darkTheme}>
+					<SettingsScreen
+						navigation={navigation as never}
+						route={{ key: 'Settings', name: 'Settings' } as never}
+					/>
+				</ThemeProvider>
+			</Provider>,
+		);
+		fireEvent.press(screen.getByText('settings.wipePubkyRing'));
+		await act(async () => {
+			await alert.mock.calls[0][2]?.[1].onPress?.();
+		});
+		// The keys are gone: the identities must not stay listed.
+		expect(resetPubkys).toHaveBeenCalledTimes(1);
+		expect(navigation.reset).toHaveBeenCalledWith({ index: 0, routes: [{ name: 'Onboarding' }] });
 	});
 });
 

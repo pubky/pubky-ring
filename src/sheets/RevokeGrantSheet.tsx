@@ -13,8 +13,13 @@ import type { RootStackParamList } from '../navigation/types.ts';
 import { useTypedNavigation } from '../navigation/hooks.ts';
 import { ThemedView } from '../theme/components.ts';
 import { TextBaseM, TextSmM } from '../theme/typography.ts';
-import { paykitEnrolledApps, revokeAuthorizedGrant, revokeDispatchEnrollments } from '../utils/pubky.ts';
-import { getGrantSubtitle } from '../utils/sessionDisplay.ts';
+import {
+	listAuthorizedGrants,
+	paykitEnrolledApps,
+	revokeAuthorizedGrant,
+	revokeDispatchEnrollments,
+} from '../utils/pubky.ts';
+import { escapeGrantText, getGrantSubtitle } from '../utils/sessionDisplay.ts';
 import { hideSheet } from './sheetNavigation.tsx';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { RootState } from '../types';
@@ -22,6 +27,27 @@ import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSel
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
+
+/**
+ * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that
+ * keep Paykit because another grant uses their ID (each undefined when Ring can't tell).
+ */
+type PaykitCheck = { key: string; enrolled?: string[]; shared?: string[] };
+
+/** The apps in `ids` enrolled in Paykit on this device, or undefined when Ring can't tell. */
+const readPaykit = async (pubky: string, ids: string[]): Promise<string[] | undefined> =>
+	ids.length === 0
+		? []
+		: paykitEnrolledApps(pubky, ids)
+				.then(res => (res.isOk() ? res.value : undefined))
+				.catch(() => undefined);
+
+/** Whether what Ring reads now holds something the sheet didn't show. */
+const isNew = (now: string[] | undefined, shown: string[] | undefined): boolean =>
+	now === undefined ? shown !== undefined : now.some(id => !shown?.includes(id));
+
+const grantIds = (entry: AuthorizedGrantsEntry): string =>
+	entry.status === 'success' ? entry.grants.map(item => item.grant_id).sort().join('\n') : '';
 
 const hasGrant = (entry: AuthorizedGrantsEntry, sessionId: string, grantId: string): boolean =>
 	entry.status === 'success' &&
@@ -56,33 +82,39 @@ const RevokeGrantSheet = ({
 	);
 	// Paykit enrollments are kept by client ID, which apps report themselves: one another
 	// remaining grant still uses keeps its Paykit access.
-	const clientIds = useMemo(() => {
+	const [clientIds, sharedIds] = useMemo(() => {
 		const revoked = new Set([grant.grant_id, ...children.map(child => child.grant_id)]);
 		const kept = new Set(
 			entry.status === 'success'
 				? entry.grants.filter(item => !revoked.has(item.grant_id)).map(item => item.client_id)
 				: [],
 		);
-		return [grant.client_id, ...children.map(child => child.client_id)].filter(id => !kept.has(id));
+		const ids = [grant.client_id, ...children.map(child => child.client_id)];
+		return [ids.filter(id => !kept.has(id)), ids.filter(id => kept.has(id))];
 	}, [children, entry, grant.client_id, grant.grant_id]);
 	// Revoking Paykit can't be undone: the app enrolls again only with new keys.
 	// Unknown until checked for these apps: confirming waits, so the warning is never skipped.
-	const checkKey = `${pubky}\n${clientIds.join('\n')}`;
-	const [checked, setChecked] = useState<{ key: string; warn: boolean }>();
-	const paykit = checked?.key === checkKey ? checked.warn : undefined;
+	const checkKey = `${pubky}\n${clientIds.join('\n')}\n\n${sharedIds.join('\n')}`;
+	const [checked, setChecked] = useState<PaykitCheck>();
+	const paykit = checked?.key === checkKey ? checked : undefined;
 	useEffect(() => {
 		let active = true;
-		// When Ring can't tell, it warns: the warning must never be skipped for an enrolled app.
-		paykitEnrolledApps(pubky, clientIds)
-			.then(res => res.isErr() || res.value.length > 0)
-			.catch(() => true)
-			.then(warn => {
-				if (active) setChecked({ key: checkKey, warn });
-			});
+		Promise.all([readPaykit(pubky, clientIds), readPaykit(pubky, sharedIds)]).then(([enrolled, shared]) => {
+			if (active) setChecked({ key: checkKey, enrolled, shared });
+		});
 		return () => {
 			active = false;
 		};
-	}, [checkKey, clientIds, pubky]);
+	}, [checkKey, clientIds, pubky, sharedIds]);
+	// An app found enrolled is always named as losing Paykit. When Ring can't tell, it says so:
+	// revoking then leaves any Paykit access in place.
+	const paykitNotice = !paykit
+		? undefined
+		: paykit.enrolled?.length
+			? 'grants.revokePaykit'
+			: paykit.enrolled === undefined || paykit.shared === undefined
+				? 'grants.revokePaykitUnknown'
+				: undefined;
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
 	usePreventRemove(isRevoking, ({ data }) => {
@@ -105,16 +137,27 @@ const RevokeGrantSheet = ({
 		try {
 			// An app this device enrolled in Paykit loses its payment permissions first: its
 			// Dispatch certificate stays valid after the Homeserver grant goes.
-			if (!isCurrent()) throw new Error(t('grants.listChanged'));
-			if (!paykit) {
-				// An app enrolled after the sheet checked: show the warning and ask again.
-				const now = await paykitEnrolledApps(pubky, clientIds);
-				if (now.isErr() || now.value.length > 0) {
-					setChecked({ key: checkKey, warn: true });
-					return;
-				}
+			if (!isCurrent() || !paykit) throw new Error(t('grants.listChanged'));
+			// Which grants share a client ID is read from the Homeserver, not only the list on
+			// screen: one the list missed would lose its Paykit access too.
+			const server = await listAuthorizedGrants({ pubky, dispatch });
+			if (server.isErr()) throw server.error;
+			const listed = server.value;
+			const listedIds = listed.grants.map(item => item.grant_id).sort().join('\n');
+			if (listed.sessionId !== sessionId || listedIds !== grantIds(entry)) {
+				refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
+				throw new Error(t('grants.listChanged'));
 			}
-			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds, isCurrent });
+			// Read once more, and revoked exactly as read: an app enrolled since the sheet checked,
+			// or one Ring can no longer check, is shown to the user before anything goes.
+			const [enrolled, shared] = await Promise.all([readPaykit(pubky, clientIds), readPaykit(pubky, sharedIds)]);
+			if (isNew(enrolled, paykit.enrolled) || isNew(shared, paykit.shared)) {
+				setChecked({ ...paykit, enrolled, shared });
+				setFailure(t('grants.revokePaykitChanged'));
+				return;
+			}
+			if (!isCurrent()) throw new Error(t('grants.listChanged'));
+			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
 			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id, isCurrent });
 			if (result.isErr()) throw result.error;
@@ -132,7 +175,7 @@ const RevokeGrantSheet = ({
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
 		showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
-	}, [canRevoke, checkKey, clientIds, dispatch, entry, grant.grant_id, navigation, paykit, pubky, sessionId, store, t]);
+	}, [canRevoke, clientIds, dispatch, entry, grant.grant_id, navigation, paykit, pubky, sessionId, sharedIds, store, t]);
 
 	return (
 		<Sheet id="revoke-grant" title={t('grants.revoke')} gradientType="brand" showBackButton={false}>
@@ -142,7 +185,12 @@ const RevokeGrantSheet = ({
 				contentContainerStyle={styles.scrollContent}
 			>
 				<TextBaseM>{t(canRevoke ? message : unavailableMessage)}</TextBaseM>
-				{canRevoke && paykit && <TextSmM testID="RevokeGrantPaykit">{t('grants.revokePaykit')}</TextSmM>}
+				{canRevoke && paykitNotice && <TextSmM testID="RevokeGrantPaykit">{t(paykitNotice)}</TextSmM>}
+				{canRevoke && !!paykit?.shared?.length && (
+					<TextSmM testID="RevokeGrantPaykitShared">
+						{t('grants.revokePaykitShared', { apps: paykit.shared.map(escapeGrantText).join(', ') })}
+					</TextSmM>
+				)}
 				{canRevoke && !!failure && (
 					<TextSmM accessibilityRole="alert" accessibilityLiveRegion="polite">
 						{failure}
@@ -192,7 +240,7 @@ const RevokeGrantSheet = ({
 					text={t(failure ? 'common.retry' : 'grants.revokeAction')}
 					size="large"
 					variant="secondary"
-					disabled={!canRevoke || paykit === undefined}
+					disabled={!canRevoke || !paykit}
 					loading={isRevoking}
 					testID="RevokeGrantConfirmButton"
 					onPress={revoke}

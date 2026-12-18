@@ -188,6 +188,9 @@
 		"revokedDescription": "Esta autorización ya no puede acceder a su Pubky.",
 		"revokeFailed": "No se pudo revocar el acceso",
 		"revokePaykitFailed": "No se pudo revocar el acceso a Paykit ahora, así que la app conserva su acceso. Inténtalo de nuevo.",
+		"revokePaykitUnknown": "Ring no puede comprobar ahora el acceso a Paykit de esta app en este dispositivo. Revocar elimina su acceso a tus datos, pero el acceso a Paykit que tenga se mantiene.",
+		"revokePaykitShared": "El acceso a Paykit se mantiene para {{apps}}: otra autorización con el mismo ID de app lo sigue usando. Se elimina cuando revoques todas las autorizaciones con ese ID de app.",
+		"revokePaykitChanged": "El acceso a Paykit cambió desde que abriste esto. Revisa la nota de arriba y confirma de nuevo.",
 		"listChanged": "Vuelve a Aplicaciones autorizadas y selecciona la app de nuevo para revisar su acceso actual."
 	},
 	"republish": {

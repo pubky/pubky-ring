@@ -15,6 +15,7 @@ import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
 import { parseInput } from './src/utils/inputParser.ts';
 import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
+import { republishPkdnsPackets } from './src/utils/pkdns.ts';
 import {
 	getKeychainWipeEpoch,
 	isKeychainWipeActiveOrCompleted,
@@ -101,6 +102,15 @@ function App(): React.JSX.Element {
 			cancelled = true;
 			subscription.remove();
 		};
+	}, []);
+
+	// Keep each owned pubky's DNS packet, including its homeserver record, alive on the DHT.
+	useEffect(() => {
+		republishPkdnsPackets(getAllPubkysFromStore());
+		const subscription = AppState.addEventListener('change', state => {
+			if (state === 'active') republishPkdnsPackets(getAllPubkysFromStore());
+		});
+		return (): void => subscription.remove();
 	}, []);
 
 	useEffect(() => {

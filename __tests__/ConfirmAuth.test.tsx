@@ -24,6 +24,7 @@ import { defaultPubkyState } from '../src/store/shapes/pubky';
 import type { AuthCapability } from '../src/utils/authCapabilities';
 import type { XCallbackParams } from '../src/utils/inputParser';
 import { checkNetworkConnection } from '../src/utils/helpers';
+import { approveDispatchEnrollment, reviewDispatchEnrollment } from '../src/utils/dispatch';
 
 const mockDispatch = jest.fn();
 const mockGoBack = jest.fn();
@@ -84,6 +85,12 @@ jest.mock('../src/passkey/readyHint.ts', () => ({
 	publishPasskeyReadyHint: jest.fn(async () => false),
 }));
 jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ hideSheet: jest.fn() }));
+jest.mock('../src/utils/dispatch.ts', () => ({
+	isDispatchEnrollmentUrl: (url: string) => url.includes('x-pubky-dispatch-request='),
+	reviewDispatchEnrollment: jest.fn(),
+	approveDispatchEnrollment: jest.fn(),
+	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
+}));
 jest.mock('uuid', () => ({ v5: () => 'replacement-session' }));
 
 jest.mock('../src/i18n', () => ({
@@ -164,8 +171,10 @@ jest.mock('../src/theme/typography', () => {
 });
 jest.mock('../src/icons/index.ts', () => ({
 	ArrowLeft: () => null,
+	Check: () => null,
 	CheckCircle: () => null,
 	Folder: () => null,
+	Info: () => null,
 	Key: () => null,
 	UserCheck: () => null,
 	Eye: () => null,
@@ -382,6 +391,60 @@ describe('ConfirmAuth v14 integration', () => {
 		fireEvent.press(screen.getByRole('switch'));
 		await approve();
 		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', `${path}:re`);
+	});
+
+	describe('Paykit enrollment through Pubky Dispatch', () => {
+		const dispatchUrl =
+			'pubkyauth://signin_grant?caps=%2Fpub%2Fapp%2F%3Arw&relay=https%3A%2F%2Frelay.example.com%2Finbox&cid=to.bitkit&cpk=client-pubky&secret=s&x-pubky-dispatch-claim=pubky-dispatch.v1.approval&x-pubky-dispatch-request=e30';
+		const dispatchDetails: PubkyAuthDetails = {
+			kind: 'signin_grant',
+			client_id: 'to.bitkit',
+			relay: 'https://relay.example.com/inbox',
+			approval_format: 'signed_approval_v1',
+			ephemeral_public_key: 'ephemeral-key',
+			capabilities: [{ path: '/pub/app/', permission: 'rw' }],
+		};
+
+		it('shows what the app asks for and approves through Dispatch', async () => {
+			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(
+				ok({
+					appId: 'app',
+					clientId: 'to.bitkit',
+					scopes: ['paykit_pay'],
+					permissions: ['pay'],
+					keyedScopes: [],
+					grantPaths: [],
+					capabilities: '/pub/app/:rw',
+					dispatchOrigin: 'https://dispatch.example',
+					enrolled: false,
+				}),
+			);
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails);
+			await act(async () => undefined);
+
+			expect(reviewDispatchEnrollment).toHaveBeenCalledWith(dispatchUrl, 'test-pubky');
+			const scopes = within(screen.getByTestId('DispatchEnrollmentScopes'));
+			expect(scopes.getByText(/auth\.dispatchScopes\.paykit_pay/)).toBeVisible();
+			const server = within(screen.getByTestId('DispatchEnrollmentServer'));
+			expect(server.getByText('https://dispatch.example')).toBeVisible();
+			expect(server.getByText('auth.dispatchFirstEnrollment')).toBeVisible();
+
+			await approve();
+			expect(approveDispatchEnrollment).toHaveBeenCalledWith(dispatchUrl, 'identity-secret');
+			expect(auth).not.toHaveBeenCalled();
+			expect(authWithCapabilities).not.toHaveBeenCalled();
+		});
+
+		it('blocks approval while the request does not check out', async () => {
+			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(err('the app request does not verify'));
+			mountRequest(dispatchUrl, dispatchDetails);
+			await act(async () => undefined);
+
+			expect(screen.getByText('the app request does not verify')).toBeVisible();
+			await approve();
+			expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+		});
 	});
 
 	it('refuses an empty parent selection', async () => {

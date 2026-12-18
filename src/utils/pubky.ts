@@ -69,6 +69,7 @@ import {
 	STAGING_HOMESERVER,
 } from './constants.ts';
 import { appApplicationId } from './appInfo.ts';
+import { approveDispatchEnrollment, resumeDispatch } from './dispatch.ts';
 import {
 	getExternalSecretKey,
 	listExternalPubkys,
@@ -1359,6 +1360,7 @@ export const performAuth = async ({
 	onDeviceAuthResult,
 	beforeSign,
 	onParentGrantSubmit,
+	dispatchEnrollment = false,
 }: {
 	pubky?: string;
 	authUrl: string;
@@ -1369,6 +1371,8 @@ export const performAuth = async ({
 	onDeviceAuthResult?: (verified: boolean) => void;
 	beforeSign?: () => Result<void> | void;
 	onParentGrantSubmit?: () => void;
+	/** Approve the app's Pubky Dispatch enrollment the URL carries, then grant its access. */
+	dispatchEnrollment?: boolean;
 }): Promise<Result<string>> => {
 	if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
 	if (isParentGrant && !approvedCapabilities) return err(i18n.t('errors.failedToParseAuth'));
@@ -1455,6 +1459,7 @@ export const performAuth = async ({
 			};
 			const authorize = (): Promise<Result<string>> | Promise<Result<string[]>> => {
 				checkActive();
+				if (dispatchEnrollment) return approveDispatchEnrollment(authUrl, secretKey);
 				return approvedCapabilities === undefined
 					? auth(authUrl, secretKey)
 					: authWithCapabilities(authUrl, secretKey, approvedCapabilities);
@@ -1490,6 +1495,9 @@ export const performAuth = async ({
 			if (!republishedDuringSignup && homeserver) {
 				republishHomeserver({ pubky, secretKey, homeserver, dispatch });
 			}
+			// While the key is unlocked: finish interrupted Dispatch approvals and run the signer's
+			// periodic work. It does nothing for an identity this device hasn't enrolled.
+			resumeDispatch(secretKey).catch(() => undefined);
 			return ok('success');
 		})();
 

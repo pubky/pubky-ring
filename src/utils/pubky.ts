@@ -1,7 +1,11 @@
 import { normalizeHomeserver } from './homeservers';
 import { HomeserverChangedError } from './homeserverChangedError';
 import { NoAccountError, isNoAccountResponse } from './noAccountError';
-import { resolveHomeserver } from './resolveHomeserver';
+import {
+	PKARR_RESOLVE_RETRY_DELAYS_MS,
+	resolveHomeserver,
+	resolveHomeserverWithRetries,
+} from './resolveHomeserver';
 import { AppState, Platform } from 'react-native';
 import {
 	assertNotAborted,
@@ -480,7 +484,8 @@ export const importPubky = async ({
 			isBackedUp: true,
 		});
 		if (savePubkyRes.isOk()) {
-			const lookup = await resolveHomeserver(pubky);
+			// A key signed up moments ago may not resolve yet on this cold client. Retry before treating it as accountless.
+			const lookup = await resolveHomeserverWithRetries(pubky);
 			// A failed lookup leaves the key imported. Setup can retry discovery.
 			if (lookup.isErr() || !lookup.value) return savePubkyRes;
 			const homeserver = lookup.value;
@@ -822,8 +827,6 @@ export const signUpToHomeserver = async ({
 	dispatch(setSignedUp({ pubky, signedUp: true }));
 	return ok(sessionInfo);
 };
-
-const PKARR_RESOLVE_RETRY_DELAYS_MS = [1500, 3000];
 
 const isHomeserverResolutionMiss = (error: unknown): boolean => {
 	const message = getErrorMessage(error, '');

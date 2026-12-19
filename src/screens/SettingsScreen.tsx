@@ -26,6 +26,7 @@ import {
 	updateShowOnboarding,
 } from '../store/slices/settingsSlice.ts';
 import { wipeKeychain } from '../utils/keychain.ts';
+import { wipeDispatchStore, wipeStage } from '../utils/dispatch.ts';
 import { resetPubkys } from '../store/slices/pubkysSlice.ts';
 import { useTranslation } from 'react-i18next';
 import { showSheet } from '../sheets/sheetNavigation.tsx';
@@ -96,12 +97,18 @@ const SettingsScreen = ({ navigation }: Props): ReactElement => {
 			{
 				text: t('common.yes'),
 				onPress: async (): Promise<void> => {
-					const wipeRes = await wipeKeychain();
+					// The Paykit signer's records go with the keychain, whose key opens them: both or
+					// neither, so a failed wipe can be tried again.
+					const wipeRes = await wipeDispatchStore(wipeKeychain);
 					if (wipeRes.isErr()) {
 						showToast({
 							type: 'error',
 							title: t('common.error'),
-							description: t('keychain.failedToResetValue'),
+							description: t(
+								wipeStage(wipeRes.error) === 'records'
+									? 'settings.wipePaykitFailed'
+									: 'keychain.failedToResetValue',
+							),
 						});
 						return;
 					}

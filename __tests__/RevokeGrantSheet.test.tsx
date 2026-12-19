@@ -5,7 +5,12 @@ import { usePreventRemove } from '@react-navigation/native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
 import RevokeGrantSheet from '../src/sheets/RevokeGrantSheet';
-import { revokeAuthorizedGrant } from '../src/utils/pubky';
+import {
+	listAuthorizedGrants,
+	paykitEnrolledApps,
+	revokeAuthorizedGrant,
+	revokeDispatchEnrollments,
+} from '../src/utils/pubky';
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
 import reducer, {
 	loadAuthorizedGrantsStarted,
@@ -51,7 +56,12 @@ jest.mock('../src/navigation/hooks.ts', () => ({ useTypedNavigation: () => mockN
 jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ hideSheet: jest.fn() }));
 jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/utils/authorizedGrants.ts', () => ({ refreshAuthorizedGrants: jest.fn() }));
-jest.mock('../src/utils/pubky.ts', () => ({ revokeAuthorizedGrant: jest.fn() }));
+jest.mock('../src/utils/pubky.ts', () => ({
+	listAuthorizedGrants: jest.fn(),
+	paykitEnrolledApps: jest.fn(),
+	revokeAuthorizedGrant: jest.fn(),
+	revokeDispatchEnrollments: jest.fn(),
+}));
 jest.mock('../src/i18n', () => ({ t: (key: string) => key }));
 jest.mock('react-i18next', () => ({
 	useTranslation: () => ({
@@ -75,9 +85,12 @@ jest.mock('../src/components/Button.tsx', () => {
 
 beforeEach(() => {
 	jest.clearAllMocks();
+	jest.mocked(revokeDispatchEnrollments).mockResolvedValue(ok(0));
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok([]));
+	jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants, sessionId: 'session' }));
 });
 
-const renderSheet = (grant = parent) => {
+const mountSheet = (grant = parent) => {
 	const user: AuthorizedGrantsEntry = {
 		sessionId: 'session',
 		status: 'success',
@@ -101,6 +114,13 @@ const renderSheet = (grant = parent) => {
 	return store;
 };
 
+const renderSheet = async (grant = parent) => {
+	const store = mountSheet(grant);
+	// Let the Paykit check settle: confirming waits for it.
+	await act(async () => undefined);
+	return store;
+};
+
 it.each([
 	{ grant: parent, message: 'grants.revokeParent', remaining: [direct] },
 	{ grant: child, message: 'grants.revokeChild', remaining: [parent, sibling, direct] },
@@ -109,7 +129,7 @@ it.each([
 	'revokes only the affected grants for a $grant.kind',
 	async ({ grant, message, remaining }) => {
 		jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
-		const store = renderSheet({ ...grant, client_id: 'suite\u202e.id' });
+		const store = await renderSheet({ ...grant, client_id: 'suite\u202e.id' });
 		expect(screen.getByText(message)).toBeVisible();
 		expect(screen.getByText('suite\\u{202E}.id')).toBeVisible();
 		expect(screen.getByText('grants.keysAfterRevoke')).toBeVisible();
@@ -142,7 +162,7 @@ it.each([
 it('shows affected children and keeps retry and cancel outside a long failure message', async () => {
 	const message = 'x'.repeat(4096);
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(err(message)).mockResolvedValueOnce(ok('revoked'));
-	const store = renderSheet();
+	const store = await renderSheet();
 	expect(screen.getByText('chat')).toBeVisible();
 	expect(screen.getByText('photos\\u{2029}app')).toBeVisible();
 	expect(screen.queryByText('independent')).toBeNull();
@@ -165,8 +185,8 @@ it.each([
 	{ session: 'session', rows: [direct] },
 ])(
 	'blocks a cached revocation while loading and after the grant or session changes ($session)',
-	({ session, rows }) => {
-		const store = renderSheet();
+	async ({ session, rows }) => {
+		const store = await renderSheet();
 		act(() => {
 			store.dispatch(loadAuthorizedGrantsStarted(request));
 		});
@@ -185,7 +205,7 @@ it.each([
 it.each(['session', 'new-session'])(
 	'only applies a late success to the reviewed session (%s)',
 	async session => {
-		const store = renderSheet();
+		const store = await renderSheet();
 		jest.mocked(revokeAuthorizedGrant).mockImplementationOnce(async () => {
 			store.dispatch(loaded(session, [...grants]));
 			return ok('revoked');
@@ -198,3 +218,166 @@ it.each(['session', 'new-session'])(
 		expect(screen.getByTestId('RevokeGrantCancelButton')).toBeEnabled();
 	},
 );
+
+it('revokes Paykit enrollments of the app and its children before its access, and warns first', async () => {
+	const order: string[] = [];
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['chat']));
+	jest.mocked(revokeDispatchEnrollments).mockImplementation(async ({ clientIds }) => {
+		order.push(`paykit:${clientIds.join(',')}`);
+		return ok(1);
+	});
+	jest.mocked(revokeAuthorizedGrant).mockImplementation(async () => {
+		order.push('grant');
+		return ok('revoked');
+	});
+	await renderSheet();
+	expect(await screen.findByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	// Only the apps found enrolled, as the warning showed them.
+	expect(order).toEqual(['paykit:chat', 'grant']);
+});
+
+it('keeps the access when its Paykit enrollment could not be revoked', async () => {
+	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(err('Dispatch unreachable'));
+	await renderSheet(direct);
+	expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(await screen.findByRole('alert')).toHaveTextContent('Dispatch unreachable');
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+});
+
+it('leaves Paykit to an app whose client ID another remaining grant uses, and says so', async () => {
+	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) =>
+		ok(ids.filter(id => id === 'independent')),
+	);
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+	// `direct` stays, and reports the same client ID as the revoked child.
+	await renderSheet({ ...child, client_id: 'independent' });
+	expect(screen.getByTestId('RevokeGrantPaykitShared')).toHaveTextContent(
+		'grants.revokePaykitShared {"apps":"independent"}',
+	);
+	expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: [] }));
+});
+
+it('revokes nothing while the Homeserver lists grants the sheet did not show', async () => {
+	// A grant the cached list missed may share a client ID: its Paykit access would go too.
+	jest.mocked(listAuthorizedGrants).mockResolvedValueOnce(
+		ok({ grants: [...grants, { ...direct, grant_id: 'other', client_id: 'chat' }], sessionId: 'session' }),
+	);
+	await renderSheet(child);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(await screen.findByRole('alert')).toHaveTextContent('grants.listChanged');
+	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	expect(refreshAuthorizedGrants).toHaveBeenCalledWith(expect.objectContaining({ forceReload: true }));
+});
+
+it('warns and asks again when an app enrolled after the sheet checked', async () => {
+	await renderSheet(direct);
+	expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
+	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(revokeDispatchEnrollments).toHaveBeenCalledTimes(1);
+});
+
+it('keeps confirm disabled until the Paykit check is done', async () => {
+	let settle: (value: Awaited<ReturnType<typeof paykitEnrolledApps>>) => void = () => undefined;
+	jest.mocked(paykitEnrolledApps).mockReturnValueOnce(new Promise(resolve => (settle = resolve)));
+	mountSheet(direct);
+	expect(screen.getByTestId('RevokeGrantConfirmButton')).toBeDisabled();
+	await act(async () => settle(ok(['example.app'])));
+	expect(screen.getByTestId('RevokeGrantConfirmButton')).toBeEnabled();
+	expect(screen.getByTestId('RevokeGrantPaykit')).toBeTruthy();
+});
+
+it('says when it cannot check Paykit, and still revokes the access', async () => {
+	// Records whose key is missing: their Paykit access can't be checked or revoked here.
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(err('auth.dispatchStoreKeyMissing'));
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+	await renderSheet(direct);
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
+	expect(screen.getByTestId('RevokeGrantConfirmButton')).toBeEnabled();
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: [] }));
+	expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
+});
+
+it('asks again when a checked app turns out enrolled at confirmation', async () => {
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(err('keychain locked'));
+	await renderSheet(direct);
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
+	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+});
+
+it('asks again when a second child enrolled after the warning named the first', async () => {
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['chat']));
+	await renderSheet();
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['chat', 'photos\u2029app']));
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+	// The warning now names the child that enrolled since.
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/photos/);
+	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(
+		expect.objectContaining({ clientIds: ['chat', 'photos\u2029app'] }),
+	);
+});
+
+it('revokes nothing when the Homeserver answers for another session', async () => {
+	jest.mocked(listAuthorizedGrants).mockResolvedValueOnce(ok({ grants, sessionId: 'new-session' }));
+	await renderSheet(direct);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(await screen.findByRole('alert')).toHaveTextContent('grants.listChanged');
+	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+});
+
+it('says it cannot check Paykit when only a shared app ID could not be checked', async () => {
+	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) =>
+		ids.length ? err('auth.dispatchStoreKeyMissing') : ok([]),
+	);
+	await renderSheet({ ...child, client_id: 'independent' });
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
+});
+
+it('names an app found enrolled even when a shared app ID could not be checked', async () => {
+	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) =>
+		ids.includes('independent') ? err('keychain locked') : ok(ids.filter(id => id === 'chat')),
+	);
+	// The parent's `chat` child is revoked; `independent` is shared with `direct`.
+	await renderSheet({ ...parent, client_id: 'independent' });
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
+	expect(screen.getByTestId('RevokeGrantPaykit')).not.toHaveTextContent('grants.revokePaykitUnknown');
+	// And says the shared one couldn't be checked.
+	expect(screen.getByTestId('RevokeGrantPaykitSharedUnknown')).toHaveTextContent('grants.revokePaykitSharedUnknown');
+});
+
+it('asks again when a shared app ID enrolled after the sheet checked', async () => {
+	await renderSheet({ ...child, client_id: 'independent' });
+	expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByTestId('RevokeGrantPaykitShared')).toBeTruthy();
+	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+});
+
+it('asks again when Paykit can no longer be checked at confirmation', async () => {
+	await renderSheet(direct);
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(err('keychain locked'));
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+});

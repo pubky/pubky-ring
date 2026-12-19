@@ -12,6 +12,10 @@ import settingsReducer, {
 	updateAutoAuth,
 } from '../src/store/slices/settingsSlice';
 import { initialState } from '../src/store/shapes/settings';
+import { wipeKeychain } from '../src/utils/keychain.ts';
+import { wipeDispatchStore } from '../src/utils/dispatch.ts';
+import { resetPubkys } from '../src/store/slices/pubkysSlice.ts';
+import { showToast } from '../src/utils/toast';
 
 // Keep real Redux behavior while avoiding untransformed React Native ESM exports in Jest.
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
@@ -70,10 +74,15 @@ jest.mock('../src/store/selectors/pubkySelectors.ts', () => {
 });
 
 jest.mock('../src/utils/keychain.ts', () => ({ wipeKeychain: jest.fn() }));
+jest.mock('../src/utils/dispatch.ts', () => ({
+	wipeDispatchStore: jest.fn(),
+	wipeStage: (error: Error) => (error as { stage?: string }).stage,
+}));
 jest.mock('../src/store/slices/pubkysSlice.ts', () => ({ resetPubkys: jest.fn() }));
 jest.mock('../src/utils/pubky.ts', () => ({ republishAllHomeserverRecords: jest.fn() }));
 jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ showSheet: jest.fn() }));
 jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
+jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 
 const developerLabels = [
 	'settings.developer',
@@ -175,6 +184,68 @@ describe('SettingsScreen developer settings', () => {
 		});
 		expect(store.getState().settings.alwaysShowAuthDetails).toBe(false);
 		expect(screen.getByTestId('AuthShowBasicsOption')).toHaveProp('accessibilityState', { checked: true });
+	});
+});
+
+describe('wipe', () => {
+	beforeEach(() => jest.clearAllMocks());
+	afterEach(() => jest.restoreAllMocks());
+
+	it('wipes nothing when the Paykit records could not be set aside, so it can be tried again', async () => {
+		jest.replaceProperty(global as typeof global & { __DEV__: boolean }, '__DEV__', true);
+		const { err } = require('@synonymdev/result');
+		jest.mocked(wipeDispatchStore).mockResolvedValueOnce(err(Object.assign(new Error('busy'), { stage: 'records' })));
+		const alert = jest.spyOn(Alert, 'alert');
+		const navigation = { reset: jest.fn() };
+		const store = configureStore({ reducer: { settings: settingsReducer } });
+		render(
+			<Provider store={store}>
+				<ThemeProvider theme={darkTheme}>
+					<SettingsScreen
+						navigation={navigation as never}
+						route={{ key: 'Settings', name: 'Settings' } as never}
+					/>
+				</ThemeProvider>
+			</Provider>,
+		);
+		fireEvent.press(screen.getByText('settings.wipePubkyRing'));
+		await act(async () => {
+			await alert.mock.calls[0][2]?.[1].onPress?.();
+		});
+		// The keys stay with their identities, and the records with their key.
+		expect(wipeDispatchStore).toHaveBeenCalledWith(wipeKeychain);
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'settings.wipePaykitFailed' }));
+		expect(resetPubkys).not.toHaveBeenCalled();
+		expect(navigation.reset).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ wiped: true, toast: undefined },
+		{ wiped: false, toast: 'keychain.failedToResetValue' },
+	])('resets Ring only once records and keys are both wiped ($wiped)', async ({ wiped, toast }) => {
+		jest.replaceProperty(global as typeof global & { __DEV__: boolean }, '__DEV__', true);
+		const { ok, err } = require('@synonymdev/result');
+		jest.mocked(wipeDispatchStore).mockResolvedValueOnce(
+			wiped ? ok(undefined) : err(Object.assign(new Error('locked'), { stage: 'keys' })),
+		);
+		if (wiped) jest.mocked(resetPubkys).mockReturnValueOnce({ type: 'pubkys/reset' } as never);
+		const alert = jest.spyOn(Alert, 'alert');
+		const navigation = { reset: jest.fn() };
+		const store = configureStore({ reducer: { settings: settingsReducer } });
+		render(
+			<Provider store={store}>
+				<ThemeProvider theme={darkTheme}>
+					<SettingsScreen navigation={navigation as never} route={{ key: 'Settings', name: 'Settings' } as never} />
+				</ThemeProvider>
+			</Provider>,
+		);
+		fireEvent.press(screen.getByText('settings.wipePubkyRing'));
+		await act(async () => {
+			await alert.mock.calls[0][2]?.[1].onPress?.();
+		});
+		expect(navigation.reset).toHaveBeenCalledTimes(wiped ? 1 : 0);
+		expect(resetPubkys).toHaveBeenCalledTimes(wiped ? 1 : 0);
+		if (toast) expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: toast }));
 	});
 });
 

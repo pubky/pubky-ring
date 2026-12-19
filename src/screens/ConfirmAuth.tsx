@@ -25,6 +25,13 @@ import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { buildApprovedCapabilities, hasEncryptionCapabilities } from '../utils/authCapabilities.ts';
 import { publishPasskeyReadyHint } from '../passkey/readyHint.ts';
+import DispatchEnrollmentCard from '../components/DispatchEnrollmentCard.tsx';
+import {
+	dispatchErrorMessage,
+	isDispatchEnrollmentUrl,
+	reviewDispatchEnrollment,
+	type DispatchEnrollmentReview,
+} from '../utils/dispatch.ts';
 
 const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 
@@ -34,9 +41,12 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const { t } = useTranslation();
 	const { pubky, authUrl, authDetails, xCallback, isDeeplink } = route.params;
 	const isParentGrant = authDetails.kind === 'parent_grant';
+	const isDispatchEnrollment = useMemo(() => !isParentGrant && isDispatchEnrollmentUrl(authUrl), [authUrl, isParentGrant]);
 	const dispatch = useDispatch();
 	const alwaysShowDetails = useSelector(getAlwaysShowAuthDetails);
-	const [showDetails, setShowDetails] = useState(isParentGrant || alwaysShowDetails);
+	const [showDetails, setShowDetails] = useState(isParentGrant || isDispatchEnrollment || alwaysShowDetails);
+	const [dispatchReview, setDispatchReview] = useState<DispatchEnrollmentReview>();
+	const [dispatchError, setDispatchError] = useState<string>();
 	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent'>('idle');
 	const authorizing = progress !== 'idle';
 	const sendingParent = progress === 'sendingParent';
@@ -60,6 +70,26 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		[capabilities, encryptionApproved],
 	);
 	const emptyParentApproval = isParentGrant && approvedCapabilities.length === 0;
+	// A Dispatch enrollment grants exactly what the app asked: no encrypted data to narrow.
+	const dispatchEncryption = isDispatchEnrollment && hasEncryption;
+	const dispatchBlocked = isDispatchEnrollment && (!dispatchReview || dispatchEncryption);
+
+	useEffect(() => {
+		if (!isDispatchEnrollment) return;
+		let active = true;
+		reviewDispatchEnrollment(authUrl, pubky)
+			.then(res => {
+				if (!active) return;
+				if (res.isOk()) setDispatchReview(res.value);
+				else setDispatchError(dispatchErrorMessage(res.error));
+			})
+			.catch((e: unknown) => {
+				if (active) setDispatchError(e instanceof Error ? e.message : String(e));
+			});
+		return () => {
+			active = false;
+		};
+	}, [authUrl, isDispatchEnrollment, pubky]);
 
 	const handleClose = useCallback(() => {
 		activeAuth.current?.abort();
@@ -70,26 +100,27 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		if (request.current.finished) return;
 		request.current.finished = true;
 		if (request.current.parentSubmitted) return;
-		if (isParentGrant && !request.current.authorizing && isParentGrantPending(authUrl)) return;
+		if ((isParentGrant || isDispatchEnrollment) && !request.current.authorizing && isParentGrantPending(authUrl))
+			return;
 		openXCancel(xCallback);
-	}, [authUrl, isParentGrant, xCallback]);
+	}, [authUrl, isParentGrant, isDispatchEnrollment, xCallback]);
 
 	const handleDeny = useCallback(() => {
 		dismissRequest();
 		hideSheet('auth');
 	}, [dismissRequest]);
 	const onDetailsBack = useCallback(() => {
-		if (isParentGrant) handleDeny();
+		if (isParentGrant || isDispatchEnrollment) handleDeny();
 		else setShowDetails(false);
 		return true;
-	}, [isParentGrant, handleDeny]);
+	}, [isParentGrant, isDispatchEnrollment, handleDeny]);
 
 	useFocusEffect(
 		useCallback(() => {
-			if (!isParentGrant && (!showDetails || isAuthorized || authorizing)) return;
+			if (!isParentGrant && !isDispatchEnrollment && (!showDetails || isAuthorized || authorizing)) return;
 			const subscription = BackHandler.addEventListener('hardwareBackPress', onDetailsBack);
 			return () => subscription.remove();
-		}, [isParentGrant, showDetails, isAuthorized, authorizing, onDetailsBack]),
+		}, [isParentGrant, isDispatchEnrollment, showDetails, isAuthorized, authorizing, onDetailsBack]),
 	);
 
 	useEffect(
@@ -107,8 +138,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	}, [handleDeny, isAuthorized, sendingParent]);
 
 	const handleAuth = useCallback(async () => {
-		if (request.current.authorizing || request.current.finished || emptyParentApproval) return;
-		if (isParentGrant && isParentGrantPending(authUrl)) return;
+		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked) return;
+		if ((isParentGrant || isDispatchEnrollment) && isParentGrantPending(authUrl)) return;
 		request.current.authorizing = true;
 		request.current.parentSubmitted = false;
 		const controller = new AbortController();
@@ -125,6 +156,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				dispatch,
 				approvedCapabilities: approval,
 				isParentGrant,
+				dispatchEnrollment: isDispatchEnrollment ? dispatchReview : undefined,
 				signal: controller.signal,
 				onParentGrantSubmit: () => {
 					request.current.parentSubmitted = true;
@@ -197,6 +229,9 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		hasEncryption,
 		isParentGrant,
 		emptyParentApproval,
+		dispatchBlocked,
+		isDispatchEnrollment,
+		dispatchReview,
 		isDeeplink,
 		xCallback,
 		dispatch,
@@ -234,10 +269,22 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				capabilities={capabilities}
 				encryptionApproved={encryptionApproved}
 				onEncryptionApprovedChange={setEncryptionApproved}
+				encryptionFixed={isDispatchEnrollment}
 				isParentGrant={isParentGrant}
-				approvalError={emptyParentApproval ? t('auth.parentEmptySelection') : undefined}
+				approvalError={
+					emptyParentApproval
+						? t('auth.parentEmptySelection')
+						: dispatchEncryption
+							? t('auth.dispatchEncryptionUnsupported')
+							: dispatchBlocked
+								? (dispatchError ?? t('auth.dispatchChecking'))
+								: undefined
+				}
 				detailsHeader={
-					isParentGrant && (
+					dispatchReview ? (
+						<DispatchEnrollmentCard review={dispatchReview} />
+					) : (
+						isParentGrant && (
 						<>
 							<PermissionCard testID="ParentGrantHolder">
 								<TextXsM>{t('auth.holderId')}</TextXsM>
@@ -249,6 +296,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 							</PermissionCard>
 							<TextSmM>{t('auth.parentDelegation')}</TextSmM>
 						</>
+						)
 					)
 				}
 				relay={authDetails.relay}

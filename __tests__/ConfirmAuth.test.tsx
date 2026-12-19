@@ -422,6 +422,7 @@ describe('ConfirmAuth v14 integration', () => {
 					dispatchOrigin: 'https://dispatch.example',
 					enrolled: false,
 					renews: false,
+					renewsCertificate: null,
 				}),
 			);
 			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));

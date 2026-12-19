@@ -462,6 +462,7 @@ describe('ConfirmAuth v14 integration', () => {
 					dispatchOrigin: 'https://dispatch.example',
 					enrolled: true,
 					renews,
+					renewsCertificate: renews ? 'cd' : null,
 				}),
 			);
 

@@ -167,16 +167,6 @@ const RevokeGrantSheet = ({
 			// An app this device enrolled in Paykit loses its payment permissions first: its
 			// Dispatch certificate stays valid after the Homeserver grant goes.
 			if (!isCurrent() || !paykit) throw new Error(t('grants.listChanged'));
-			// Which grants share a client ID is read from the Homeserver, not only the list on
-			// screen: one the list missed would lose its Paykit access too.
-			const server = await listAuthorizedGrants({ pubky, dispatch });
-			if (server.isErr()) throw server.error;
-			const listed = server.value;
-			const listedIds = listed.grants.map(item => item.grant_id).sort().join('\n');
-			if (listed.sessionId !== sessionId || listedIds !== grantIds(entry)) {
-				refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
-				throw new Error(t('grants.listChanged'));
-			}
 			// Read once more, and revoked exactly as read. One of the apps going that enrolled since the
 			// sheet checked goes with them. An app that stays, or one Ring can no longer check, is shown
 			// to the user before anything goes.
@@ -184,6 +174,18 @@ const RevokeGrantSheet = ({
 			if ((!enrolled && paykit.enrolled) || isNew(shared, paykit.shared)) {
 				setChecked({ ...paykit, enrolled, shared });
 				throw new Error(t(closed.current ? 'grants.listChanged' : 'grants.revokePaykitChanged'));
+			}
+			if (enrolled?.length) {
+				// Which grants share a client ID is read from the Homeserver, not only the list on
+				// screen: one the list missed would lose its Paykit access too.
+				const server = await listAuthorizedGrants({ pubky, dispatch });
+				if (server.isErr()) throw server.error;
+				const listed = server.value;
+				const listedIds = listed.grants.map(item => item.grant_id).sort().join('\n');
+				if (listed.sessionId !== sessionId || listedIds !== grantIds(entry)) {
+					refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
+					throw new Error(t('grants.listChanged'));
+				}
 			}
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });

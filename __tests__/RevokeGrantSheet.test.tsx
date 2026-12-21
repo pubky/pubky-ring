@@ -319,9 +319,18 @@ it('leaves Paykit to an app whose client ID another remaining grant uses, and sa
 	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: [] }));
 });
 
+it('revokes an app without Paykit without listing the grants again', async () => {
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+	await renderSheet(direct);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(listAuthorizedGrants).not.toHaveBeenCalled();
+	expect(revokeAuthorizedGrant).toHaveBeenCalledWith(expect.objectContaining({ grantId: 'direct' }));
+});
+
 it('revokes nothing while the Homeserver lists grants the sheet did not show', async () => {
 	// A grant the cached list missed may share a client ID: its Paykit access would go too.
-	jest.mocked(listAuthorizedGrants).mockResolvedValueOnce(
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['chat']));
+	jest.mocked(listAuthorizedGrants).mockResolvedValue(
 		ok({ grants: [...grants, { ...direct, grant_id: 'other', client_id: 'chat' }], sessionId: 'session' }),
 	);
 	await renderSheet(child);
@@ -388,7 +397,8 @@ it('goes on when a second child being removed enrolled after the note named the 
 });
 
 it('revokes nothing when the Homeserver answers for another session', async () => {
-	jest.mocked(listAuthorizedGrants).mockResolvedValueOnce(ok({ grants, sessionId: 'new-session' }));
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
+	jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants, sessionId: 'new-session' }));
 	await renderSheet(direct);
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 	expect(await screen.findByRole('alert')).toHaveTextContent('grants.listChanged');
@@ -463,6 +473,7 @@ describe('closed while a revocation runs', () => {
 	it.each(['before', 'after'])('goes on when the list behind loads again %s it is sent', async moment => {
 		const listed = Promise.withResolvers<Awaited<ReturnType<typeof listAuthorizedGrants>>>();
 		const revoked = Promise.withResolvers<Awaited<ReturnType<typeof revokeAuthorizedGrant>>>();
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
 		jest.mocked(listAuthorizedGrants).mockReturnValueOnce(listed.promise);
 		jest.mocked(revokeAuthorizedGrant).mockReturnValueOnce(revoked.promise);
 		const store = await renderSheet(direct);

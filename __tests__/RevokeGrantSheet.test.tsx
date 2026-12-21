@@ -274,17 +274,15 @@ it('revokes nothing while the Homeserver lists grants the sheet did not show', a
 	expect(refreshAuthorizedGrants).toHaveBeenCalledWith(expect.objectContaining({ forceReload: true }));
 });
 
-it('warns and asks again when an app enrolled after the sheet checked', async () => {
+it('goes on without asking again when only the app being removed enrolled since', async () => {
 	await renderSheet(direct);
 	expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
-	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
-	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
-	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(revokeDispatchEnrollments).toHaveBeenCalledTimes(1);
+	// Its Paykit access goes with it, though the sheet hadn't seen it.
+	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: ['independent'] }));
+	expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
 });
 
 it('keeps confirm disabled until the Paykit check is done', async () => {
@@ -309,26 +307,21 @@ it('says when it cannot check Paykit, and still revokes the access', async () =>
 	expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
 });
 
-it('asks again when a checked app turns out enrolled at confirmation', async () => {
+it('goes on when the app being removed can be checked again and turns out enrolled', async () => {
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(err('keychain locked'));
 	await renderSheet(direct);
 	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
-	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
-	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: ['independent'] }));
+	expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
 });
 
-it('asks again when a second child enrolled after the warning named the first', async () => {
-	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['chat']));
+it('goes on when a second child being removed enrolled after the note named the first', async () => {
+	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids.filter(id => id === 'chat')));
 	await renderSheet();
-	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['chat', 'photos\u2029app']));
-	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
-	// The warning now names the child that enrolled since.
-	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/photos/);
-	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids.filter(id => id !== 'suite')));
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(
@@ -361,7 +354,7 @@ it('names an app found enrolled even when a shared app ID could not be checked',
 	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
 	expect(screen.getByTestId('RevokeGrantPaykit')).not.toHaveTextContent('grants.revokePaykitUnknown');
 	// And says the shared one couldn't be checked.
-	expect(screen.getByTestId('RevokeGrantPaykitSharedUnknown')).toHaveTextContent('grants.revokePaykitSharedUnknown');
+	expect(screen.getByTestId('RevokeGrantPaykitSharedUnknown')).toHaveTextContent('grants.revokePaykitUnknown');
 });
 
 it('asks again when a shared app ID enrolled after the sheet checked', async () => {

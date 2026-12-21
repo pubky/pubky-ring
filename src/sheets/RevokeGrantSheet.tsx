@@ -148,10 +148,11 @@ const RevokeGrantSheet = ({
 				refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 				throw new Error(t('grants.listChanged'));
 			}
-			// Read once more, and revoked exactly as read: an app enrolled since the sheet checked,
-			// or one Ring can no longer check, is shown to the user before anything goes.
+			// Read once more, and revoked exactly as read. One of the apps going that enrolled since the
+			// sheet checked goes with them. An app that stays, or one Ring can no longer check, is shown
+			// to the user before anything goes.
 			const [enrolled, shared] = await Promise.all([readPaykit(pubky, clientIds), readPaykit(pubky, sharedIds)]);
-			if (isNew(enrolled, paykit.enrolled) || isNew(shared, paykit.shared)) {
+			if ((!enrolled && paykit.enrolled) || isNew(shared, paykit.shared)) {
 				setChecked({ ...paykit, enrolled, shared });
 				setFailure(t('grants.revokePaykitChanged'));
 				return;
@@ -193,7 +194,7 @@ const RevokeGrantSheet = ({
 					</TextSmM>
 				)}
 				{canRevoke && !!paykit?.enrolled?.length && paykit.shared === undefined && (
-					<TextSmM testID="RevokeGrantPaykitSharedUnknown">{t('grants.revokePaykitSharedUnknown')}</TextSmM>
+					<TextSmM testID="RevokeGrantPaykitSharedUnknown">{t('grants.revokePaykitUnknown')}</TextSmM>
 				)}
 				{canRevoke && !!paykit?.shared?.length && (
 					<TextSmM testID="RevokeGrantPaykitShared">

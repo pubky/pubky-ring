@@ -5,6 +5,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
+import i18n from '../i18n';
 import { hideSheet } from '../sheets/sheetNavigation.tsx';
 import { isParentGrantPending, performAuth } from '../utils/pubky';
 import { DeviceAuthError } from '../utils/deviceAuth';
@@ -27,13 +28,16 @@ import { buildApprovedCapabilities, hasEncryptionCapabilities } from '../utils/a
 import { publishPasskeyReadyHint } from '../passkey/readyHint.ts';
 import DispatchEnrollmentCard from '../components/DispatchEnrollmentCard.tsx';
 import {
-	dispatchErrorMessage,
+	DispatchError,
 	isDispatchEnrollmentUrl,
 	reviewDispatchEnrollment,
 	type DispatchEnrollmentReview,
 } from '../utils/dispatch.ts';
 
 const CONFIRM_AUTH_TIMEOUT_MS = 60000;
+
+/** What the app that asked gets as the error code: a Dispatch outcome keeps its own. */
+const errorCode = (error: Error): string => (error instanceof DispatchError ? error.code : 'AUTH_FAILED');
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
 
@@ -46,13 +50,18 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const alwaysShowDetails = useSelector(getAlwaysShowAuthDetails);
 	const [showDetails, setShowDetails] = useState(isParentGrant || isDispatchEnrollment || alwaysShowDetails);
 	const [dispatchReview, setDispatchReview] = useState<DispatchEnrollmentReview>();
-	const [dispatchError, setDispatchError] = useState<string>();
+	const [dispatchFailure, setDispatchFailure] = useState<Error>();
 	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent'>('idle');
 	const authorizing = progress !== 'idle';
 	const sendingParent = progress === 'sendingParent';
 	const [isAuthorized, setIsAuthorized] = useState(false);
 	const [encryptionApproved, setEncryptionApproved] = useState(!isParentGrant);
-	const request = useRef({ authorizing: false, finished: false, parentSubmitted: false });
+	const request = useRef<{
+		authorizing: boolean;
+		finished: boolean;
+		parentSubmitted: boolean;
+		refusal?: DispatchError;
+	}>({ authorizing: false, finished: false, parentSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
 	useEffect(
 		() => () => {
@@ -70,26 +79,32 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		[capabilities, encryptionApproved],
 	);
 	const emptyParentApproval = isParentGrant && approvedCapabilities.length === 0;
-	// A Dispatch enrollment grants exactly what the app asked: no encrypted data to narrow.
-	const dispatchEncryption = isDispatchEnrollment && hasEncryption;
-	const dispatchBlocked = isDispatchEnrollment && (!dispatchReview || dispatchEncryption);
+	const dispatchBlocked = isDispatchEnrollment && !dispatchReview;
 
 	useEffect(() => {
 		if (!isDispatchEnrollment) return;
 		let active = true;
+		const refuse = (error: Error): void => {
+			if (!active) return;
+			if (error instanceof DispatchError) request.current.refusal = error;
+			setDispatchFailure(error);
+		};
+		const refused = i18n.t('auth.dispatchRefused.any');
+		if (hasEncryption) {
+			// Granted exactly as the app asked, and an enrollment can't grant encrypted data.
+			refuse(new DispatchError('dispatch-refused/encryption', refused));
+			return;
+		}
 		reviewDispatchEnrollment(authUrl, pubky)
 			.then(res => {
-				if (!active) return;
-				if (res.isOk()) setDispatchReview(res.value);
-				else setDispatchError(dispatchErrorMessage(res.error));
+				if (res.isErr()) refuse(res.error);
+				else if (active) setDispatchReview(res.value);
 			})
-			.catch((e: unknown) => {
-				if (active) setDispatchError(e instanceof Error ? e.message : String(e));
-			});
+			.catch(() => refuse(new Error(refused)));
 		return () => {
 			active = false;
 		};
-	}, [authUrl, isDispatchEnrollment, pubky]);
+	}, [authUrl, hasEncryption, isDispatchEnrollment, pubky]);
 
 	const handleClose = useCallback(() => {
 		activeAuth.current?.abort();
@@ -102,6 +117,11 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		if (request.current.parentSubmitted) return;
 		if ((isParentGrant || isDispatchEnrollment) && !request.current.authorizing && isParentGrantPending(authUrl))
 			return;
+		const { refusal } = request.current;
+		if (refusal && xCallback?.xError) {
+			openXError(xCallback, refusal.code, refusal.message);
+			return;
+		}
 		openXCancel(xCallback);
 	}, [authUrl, isParentGrant, isDispatchEnrollment, xCallback]);
 
@@ -169,7 +189,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				if (res.isOk()) {
 					await openXSuccess(xCallback);
 				} else if (xCallback?.xError) {
-					await openXError(xCallback, 'AUTH_FAILED', res.error.message);
+					await openXError(xCallback, errorCode(res.error), res.error.message);
 				} else {
 					showToast({ type: 'error', title: t('auth.parentDeliveryFailed'), description: res.error.message });
 				}
@@ -183,7 +203,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					description: res.error.message,
 				});
 				if (!(res.error instanceof DeviceAuthError))
-					await openXError(xCallback, 'AUTH_FAILED', res.error.message);
+					await openXError(xCallback, errorCode(res.error), res.error.message);
 				return;
 			}
 			request.current.finished = true;
@@ -274,11 +294,9 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				approvalError={
 					emptyParentApproval
 						? t('auth.parentEmptySelection')
-						: dispatchEncryption
-							? t('auth.dispatchEncryptionUnsupported')
-							: dispatchBlocked
-								? (dispatchError ?? t('auth.dispatchChecking'))
-								: undefined
+						: dispatchBlocked
+							? (dispatchFailure?.message ?? t('auth.dispatchChecking'))
+							: undefined
 				}
 				detailsHeader={
 					dispatchReview ? (

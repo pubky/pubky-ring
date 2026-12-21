@@ -24,7 +24,11 @@ import { defaultPubkyState } from '../src/store/shapes/pubky';
 import type { AuthCapability } from '../src/utils/authCapabilities';
 import type { XCallbackParams } from '../src/utils/inputParser';
 import { checkNetworkConnection } from '../src/utils/helpers';
-import { approveDispatchEnrollment, reviewDispatchEnrollment } from '../src/utils/dispatch';
+import {
+	approveDispatchEnrollment,
+	DispatchError,
+	reviewDispatchEnrollment,
+} from '../src/utils/dispatch';
 
 const mockDispatch = jest.fn();
 const mockGoBack = jest.fn();
@@ -90,8 +94,8 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	reviewDispatchEnrollment: jest.fn(),
 	approveDispatchEnrollment: jest.fn(),
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
-	dispatchErrorMessage: (error: Error) => error.message,
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
+	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
 }));
 jest.mock('uuid', () => ({ v5: () => 'replacement-session' }));
 
@@ -487,7 +491,7 @@ describe('ConfirmAuth v14 integration', () => {
 				capabilities: [...dispatchDetails.capabilities!, { path: '/pub/app/', permission: 'e' }],
 			});
 			await act(async () => undefined);
-			expect(screen.getByText('auth.dispatchEncryptionUnsupported')).toBeVisible();
+			expect(screen.getByText('auth.dispatchRefused.any')).toBeVisible();
 			expect(screen.queryByRole('switch')).toBeNull();
 			await approve();
 			expect(approveDispatchEnrollment).not.toHaveBeenCalled();
@@ -531,6 +535,22 @@ describe('ConfirmAuth v14 integration', () => {
 			await approve();
 			expect(signUp).not.toHaveBeenCalled();
 			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+		});
+
+		it('leaves an identity Bitkit enrolled to Bitkit when its phrase was imported here', async () => {
+			// Imported, the key is Ring's own: only the Dispatch account shows that Bitkit signs for it.
+			const refused = 'auth.dispatchRefused.first-account-present';
+			reviewed();
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(
+				err(new DispatchError('dispatch-refused/first-account-present', refused)),
+			);
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			expect(openXError).toHaveBeenCalledWith(callbacks, 'dispatch-refused/first-account-present', refused);
+			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+			expect(auth).not.toHaveBeenCalled();
+			expect(authWithCapabilities).not.toHaveBeenCalled();
 		});
 
 		it('blocks approval while the request does not check out', async () => {
@@ -746,7 +766,7 @@ describe('ConfirmAuth v14 integration', () => {
 			authUrl: 'pubkyauth://request?x-pubky-dispatch-request=e30',
 			dispatch: mockDispatch,
 		});
-		expect(!result.isOk() && result.error.message).toBe('auth.dispatchRefused.link');
+		expect(!result.isOk() && result.error.message).toBe('auth.dispatchRefused.any');
 		expect(auth).not.toHaveBeenCalled();
 		expect(authWithCapabilities).not.toHaveBeenCalled();
 		expect(approveDispatchEnrollment).not.toHaveBeenCalled();

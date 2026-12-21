@@ -20,16 +20,30 @@ import { toZ32Pubky } from './expectedSigner.ts';
 export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
 
+/** Why an enrollment didn't go through: `code` for the app that asked, the message for the user. */
+export class DispatchError extends Error {
+	constructor(
+		readonly code: string,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
 /**
- * A Dispatch call's error in the user's language: a known refusal, or an approval kept to
- * finish later; anything else as it came.
+ * A native error in the user's language, with its code. Only a refusal the user can do something
+ * about has its own text, and native details stay off the screen.
  */
-export const dispatchErrorMessage = (error: Error): string => {
+const dispatchError = (error: Error): Error => {
 	const refusal = dispatchRefusal(error);
-	if (refusal) return i18n.t(`auth.dispatchRefused.${refusal}`, { defaultValue: error.message });
+	if (refusal) {
+		const known = refusal === 'other-pubky' || refusal === 'first-account-present' ? refusal : 'any';
+		return new DispatchError(`dispatch-refused/${refusal}`, i18n.t(`auth.dispatchRefused.${known}`));
+	}
 	const pending = dispatchPending(error);
-	if (pending) return i18n.t(`auth.dispatchPending.${pending}`, { defaultValue: error.message });
-	return error.message;
+	if (pending)
+		return new DispatchError(`dispatch-pending/${pending}`, i18n.t(`auth.dispatchPending.${pending}`));
+	return new Error(i18n.t('auth.dispatchRefused.any'));
 };
 
 // The Dispatch signer keeps its records in an encrypted store on this device. Its key lives in
@@ -68,16 +82,16 @@ const loadStore = async (create: boolean): Promise<Result<Store | undefined>> =>
 	// Records a wipe set aside: back in place while their key is, deleted once it is gone.
 	try {
 		await settleWiped(saved.status === 'found');
-	} catch (e) {
-		return err(asText(e));
+	} catch {
+		return err(i18n.t('auth.dispatchRefused.any'));
 	}
 	if (saved.status === 'found') return ok({ dir, key: saved.value });
 	// Records kept without their key (a keychain that lost it) may still hold approvals,
 	// enrollments and revocations: never read them as none, nor start afresh over them.
 	try {
-		if (await RNFS.exists(dir)) return err(i18n.t('auth.dispatchStoreKeyMissing'));
-	} catch (e) {
-		return err(e instanceof Error ? e.message : String(e));
+		if (await RNFS.exists(dir)) return err(i18n.t('auth.dispatchRefused.any'));
+	} catch {
+		return err(i18n.t('auth.dispatchRefused.any'));
 	}
 	if (!create) return ok(undefined);
 	const random = await generateSecretKey();
@@ -111,7 +125,8 @@ export const reviewDispatchEnrollment = async (
 ): Promise<Result<DispatchEnrollmentReview>> => {
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
-	return dispatchReviewRequest(authUrl, toZ32Pubky(pubky), storeDir(), store.value?.key ?? '');
+	const res = await dispatchReviewRequest(authUrl, toZ32Pubky(pubky), storeDir(), store.value?.key ?? '');
+	return res.isErr() ? err(dispatchError(res.error)) : res;
 };
 
 /**
@@ -195,7 +210,7 @@ export const approveDispatchEnrollment = async (
 	review: DispatchEnrollmentReview,
 ): Promise<Result<string>> => {
 	const res = await dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review);
-	return res.isErr() ? err(dispatchErrorMessage(res.error)) : ok('success');
+	return res.isErr() ? err(dispatchError(res.error)) : ok('success');
 };
 
 /** Whether an approval on this device enrolled the app `clientId` for `pubky`. */

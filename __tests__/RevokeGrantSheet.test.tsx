@@ -299,7 +299,7 @@ it('keeps confirm disabled until the Paykit check is done', async () => {
 
 it('says when it cannot check Paykit, and still revokes the access', async () => {
 	// Records whose key is missing: their Paykit access can't be checked or revoked here.
-	jest.mocked(paykitEnrolledApps).mockResolvedValue(err('auth.dispatchStoreKeyMissing'));
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(err('auth.dispatchRefused.any'));
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
 	await renderSheet(direct);
 	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
@@ -346,7 +346,7 @@ it('revokes nothing when the Homeserver answers for another session', async () =
 
 it('says it cannot check Paykit when only a shared app ID could not be checked', async () => {
 	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) =>
-		ids.length ? err('auth.dispatchStoreKeyMissing') : ok([]),
+		ids.length ? err('auth.dispatchRefused.any') : ok([]),
 	);
 	await renderSheet({ ...child, client_id: 'independent' });
 	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');

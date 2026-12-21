@@ -11,7 +11,6 @@ import { err, ok } from '@synonymdev/result';
 import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
 import {
 	approveDispatchEnrollment,
-	dispatchErrorMessage,
 	isDispatchAppEnrolled,
 	openDispatchStore,
 	resumeDispatch,
@@ -98,8 +97,8 @@ it('never reads records whose key is missing as none', async () => {
 	const reviewed = await reviewDispatchEnrollment('pubkyauth://x', 'pk');
 	const enrolledApp = await isDispatchAppEnrolled('app', 'pk');
 
-	expect(!reviewed.isOk() && reviewed.error.message).toBe('auth.dispatchStoreKeyMissing');
-	expect(!enrolledApp.isOk() && enrolledApp.error.message).toBe('auth.dispatchStoreKeyMissing');
+	expect(!reviewed.isOk() && reviewed.error.message).toBe('auth.dispatchRefused.any');
+	expect(!enrolledApp.isOk() && enrolledApp.error.message).toBe('auth.dispatchRefused.any');
 	expect(review).not.toHaveBeenCalled();
 	// Only records a wipe set aside may go, never these.
 	expect(RNFS.unlink).not.toHaveBeenCalledWith(expect.stringMatching(/signer$/));
@@ -111,7 +110,7 @@ it('keeps records whose key is missing instead of starting afresh', async () => 
 
 	const store = await openDispatchStore();
 
-	expect(!store.isOk() && store.error.message).toBe('auth.dispatchStoreKeyMissing');
+	expect(!store.isOk() && store.error.message).toBe('auth.dispatchRefused.any');
 	// Only records a wipe set aside may go, never these.
 	expect(RNFS.unlink).not.toHaveBeenCalledWith(expect.stringMatching(/signer$/));
 	expect(random).not.toHaveBeenCalled();
@@ -198,20 +197,29 @@ const never = (): never => {
 	throw new Error('no store');
 };
 
-it('explains known refusals in the user language and passes others through', () => {
-	expect(dispatchErrorMessage(new Error('dispatch-refused/no-dispatch: the request names no Dispatch'))).toBe(
-		'auth.dispatchRefused.no-dispatch',
-	);
-	expect(dispatchErrorMessage(new Error('dispatch-pending/clock: clock off'))).toBe('auth.dispatchPending.clock');
-	expect(dispatchErrorMessage(new Error('relay unreachable'))).toBe('relay unreachable');
-});
-
-it('reports a refused approval in the user language', async () => {
-	approve.mockResolvedValue(err(new Error('dispatch-refused/other-pubky: another pubky')));
+it.each([
+	{ native: 'dispatch-refused/other-pubky: x', text: 'auth.dispatchRefused.other-pubky' },
+	{ native: 'dispatch-refused/first-account-present: x', text: 'auth.dispatchRefused.first-account-present' },
+	// Nothing the user can do about these: one text. The code still tells the app which it was.
+	{ native: 'dispatch-refused/signature: x', text: 'auth.dispatchRefused.any' },
+	{ native: 'dispatch-refused/first-enrollment-held: x', text: 'auth.dispatchRefused.any' },
+	{ native: 'dispatch-pending/clock: x', text: 'auth.dispatchPending.clock' },
+	{ native: 'dispatch-pending/unconfirmed: x', text: 'auth.dispatchPending.unconfirmed' },
+])('keeps the code of $native for the app and the text for the user', async ({ native, text }) => {
+	approve.mockResolvedValue(err(new Error(native)));
 
 	const res = await approveDispatchEnrollment('pubkyauth://x', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 
-	expect(!res.isOk() && res.error.message).toBe('auth.dispatchRefused.other-pubky');
+	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text });
+});
+
+it('keeps native details off the screen', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	review.mockResolvedValue(err(new Error('sqlite: unable to open /data/user/0/app.pubkyring/store')));
+
+	const res = await reviewDispatchEnrollment('pubkyauth://x', 'pk');
+
+	expect(res.isErr() && res.error.message).toBe('auth.dispatchRefused.any');
 });
 
 it('counts a revocation kept for the next resume as revoked, and a refused one as failed', async () => {

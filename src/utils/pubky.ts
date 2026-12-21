@@ -1438,7 +1438,7 @@ export const performAuth = async ({
 	if (isParentGrant && !approvedCapabilities) return err(i18n.t('errors.failedToParseAuth'));
 	// A Dispatch link is only ever approved with the review the user confirmed, never signed in
 	// as a plain request.
-	if (!dispatchEnrollment && isDispatchEnrollmentUrl(authUrl)) return err(i18n.t('auth.dispatchRefused.link'));
+	if (!dispatchEnrollment && isDispatchEnrollmentUrl(authUrl)) return err(i18n.t('auth.dispatchRefused.any'));
 	// Parent grants and Dispatch enrollments finish in one native call that outlives the sheet.
 	const oneShot = isParentGrant || !!dispatchEnrollment;
 	if (oneShot && isParentGrantPending(authUrl))

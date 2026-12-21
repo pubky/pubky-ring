@@ -3,12 +3,15 @@ import type { XCallbackParams } from './inputParser';
 
 /**
  * Safely opens a URL via Linking, catching errors from unregistered schemes.
+ * False when it couldn't be opened.
  */
-const safeOpenURL = async (url: string): Promise<void> => {
+const safeOpenURL = async (url: string): Promise<boolean> => {
 	try {
 		await Linking.openURL(url);
+		return true;
 	} catch {
 		console.warn('Failed to open x-callback URL');
+		return false;
 	}
 };
 
@@ -22,13 +25,10 @@ const appendParams = (baseUrl: string, params: Record<string, string>): string =
 };
 
 /**
- * Opens the x-success URL if provided.
+ * Opens the x-success URL if provided. False when it couldn't be opened.
  */
-export const openXSuccess = async (xCallback?: XCallbackParams): Promise<void> => {
-	if (xCallback?.xSuccess) {
-		await safeOpenURL(xCallback.xSuccess);
-	}
-};
+export const openXSuccess = async (xCallback?: XCallbackParams): Promise<boolean> =>
+	xCallback?.xSuccess ? safeOpenURL(xCallback.xSuccess) : true;
 
 /**
  * Opens the x-error URL with errorCode and errorMessage appended as query params.
@@ -48,10 +48,7 @@ export const openXError = async (
 };
 
 /**
- * Opens the x-cancel URL if provided.
+ * Opens the x-cancel URL if provided. False when it couldn't be opened.
  */
-export const openXCancel = async (xCallback?: XCallbackParams): Promise<void> => {
-	if (xCallback?.xCancel) {
-		await safeOpenURL(xCallback.xCancel);
-	}
-};
+export const openXCancel = async (xCallback?: XCallbackParams): Promise<boolean> =>
+	xCallback?.xCancel ? safeOpenURL(xCallback.xCancel) : true;

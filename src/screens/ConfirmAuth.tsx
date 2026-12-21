@@ -39,6 +39,15 @@ const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 /** What the app that asked gets as the error code: a Dispatch outcome keeps its own. */
 const errorCode = (error: Error): string => (error instanceof DispatchError ? error.code : 'AUTH_FAILED');
 
+/** Says when Ring couldn't open the app that asked for a Paykit enrollment, so the user goes there. */
+const checkReturned = async (
+	opened: Promise<boolean>,
+	failed: 'auth.dispatchReturnFailed' | 'auth.dispatchCancelFailed',
+): Promise<void> => {
+	if (await opened) return;
+	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t(failed) });
+};
+
 type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
 
 const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
@@ -122,7 +131,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			openXError(xCallback, refusal.code, refusal.message);
 			return;
 		}
-		openXCancel(xCallback);
+		const opened = openXCancel(xCallback);
+		if (isDispatchEnrollment) checkReturned(opened, 'auth.dispatchCancelFailed');
 	}, [authUrl, isParentGrant, isDispatchEnrollment, xCallback]);
 
 	const handleDeny = useCallback(() => {
@@ -164,6 +174,11 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		request.current.parentSubmitted = false;
 		const controller = new AbortController();
 		activeAuth.current = controller;
+		const returnSuccess = async (): Promise<void> => {
+			const opened = openXSuccess(xCallback);
+			if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed');
+			else await opened;
+		};
 		setProgress('authorizing');
 		try {
 			const approval =
@@ -187,7 +202,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				if (!request.current.parentSubmitted) return;
 				// Delivery continues after dismissal. A QR request may have no error callback.
 				if (res.isOk()) {
-					await openXSuccess(xCallback);
+					await returnSuccess();
 				} else if (xCallback?.xError) {
 					await openXError(xCallback, errorCode(res.error), res.error.message);
 				} else {
@@ -218,7 +233,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			if (xCallback?.xSuccess) {
 				await sleep(AUTH_SUCCESS_FADE_DURATION + 300);
 				if (!controller.signal.aborted) handleClose();
-				await openXSuccess(xCallback);
+				await returnSuccess();
 			}
 		} catch (e: unknown) {
 			if (controller.signal.aborted || request.current.finished) return;

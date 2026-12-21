@@ -86,9 +86,9 @@ jest.mock('../src/utils/helpers.ts', () => ({
 	sleep: jest.fn(async () => undefined),
 }));
 jest.mock('../src/utils/xCallback.ts', () => ({
-	openXSuccess: jest.fn(),
+	openXSuccess: jest.fn(async () => true),
 	openXError: jest.fn(),
-	openXCancel: jest.fn(),
+	openXCancel: jest.fn(async () => true),
 }));
 jest.mock('../src/passkey/readyHint.ts', () => ({
 	publishPasskeyReadyHint: jest.fn(async () => false),
@@ -588,6 +588,21 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
 			expect(auth).not.toHaveBeenCalled();
 			expect(authWithCapabilities).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			{ outcome: 'success', failed: 'auth.dispatchReturnFailed' },
+			{ outcome: 'cancel', failed: 'auth.dispatchCancelFailed' },
+		])('says so when the app cannot be opened after a $outcome', async ({ outcome, failed }) => {
+			reviewed();
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			jest.mocked(openXSuccess).mockResolvedValueOnce(false);
+			jest.mocked(openXCancel).mockResolvedValueOnce(false);
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			if (outcome === 'success') await approve();
+			else await act(async () => mockDismissSheet?.());
+			expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: failed }));
 		});
 
 		it('blocks approval while the request does not check out', async () => {

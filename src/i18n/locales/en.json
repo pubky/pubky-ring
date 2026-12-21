@@ -137,7 +137,8 @@
 		},
 		"dispatchScopes": {
 			"paykit_pay": "Pay as you",
-			"paykit_request": "Receive payments for you",
+			"paykit_request": "Receive payments for you at every shop",
+			"paykit_request_shop": "Receive payments for you",
 			"paykit_allowance": "Manage allowances",
 			"paykit_allowance_execute": "Make payments under your allowances",
 			"paykit_settlements": "Record settled payments",

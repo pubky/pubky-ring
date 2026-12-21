@@ -137,7 +137,8 @@
 		},
 		"dispatchScopes": {
 			"paykit_pay": "Pagar en tu nombre",
-			"paykit_request": "Recibir pagos para ti",
+			"paykit_request": "Recibir pagos para ti en todas las tiendas",
+			"paykit_request_shop": "Recibir pagos para ti",
 			"paykit_allowance": "Gestionar asignaciones",
 			"paykit_allowance_execute": "Hacer pagos con tus asignaciones",
 			"paykit_settlements": "Registrar pagos liquidados",

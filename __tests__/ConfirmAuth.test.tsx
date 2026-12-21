@@ -476,15 +476,19 @@ describe('ConfirmAuth v14 integration', () => {
 				}),
 			);
 
-		it('names the rights a shop asks for, without the random label of its requests', async () => {
+		it.each([
+			['paykit_request:k3f9mq7x2bta8hnc', 'auth.dispatchScopes.paykit_request_shop'],
+			['paykit_request', 'auth.dispatchScopes.paykit_request'],
+			['paykit_settlements:k3f9mq7x2bta8hnc', 'paykit_settlements:k3f9mq7x2bta8hnc'],
+			['paykit_request:a:b', 'paykit_request:a:b'],
+		])('tells a right for one shop from one for every shop (%s)', async (scope, text) => {
 			const shopUrl = `${dispatchUrl}&x-bitkit-claim=watch-only-account-v1`;
-			reviewed([], false, ['paykit_request:k3f9mq7x2bta8hnc', 'paykit_settlements', 'paykit_contacts']);
+			reviewed([], false, [scope, 'paykit_contacts']);
 			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
 			mountRequest(shopUrl, dispatchDetails);
 			await act(async () => undefined);
 			const scopes = within(screen.getByTestId('DispatchEnrollmentScopes'));
-			expect(scopes.getByText('auth.dispatchScopes.paykit_request')).toBeVisible();
-			expect(scopes.getByText('auth.dispatchScopes.paykit_settlements')).toBeVisible();
+			expect(scopes.getByText(text)).toBeVisible();
 			expect(scopes.getByText('auth.dispatchScopes.paykit_contacts')).toBeVisible();
 			await approve();
 			expect(jest.mocked(approveDispatchEnrollment).mock.calls[0][0]).toBe(shopUrl);

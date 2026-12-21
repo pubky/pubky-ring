@@ -23,9 +23,13 @@ type ScopeLabel = (typeof SCOPE_LABELS)[keyof typeof SCOPE_LABELS];
 const scopeLabel = (scope: string): ScopeLabel | undefined =>
 	Object.hasOwn(SCOPE_LABELS, scope) ? (SCOPE_LABELS as Record<string, ScopeLabel>)[scope] : undefined;
 
-/** What a right allows. The label one may be bound to (`paykit_request:<label>`) is a random name. */
+/**
+ * What a right allows. `paykit_request` bound to a shop's own label (a random name) covers just that
+ * shop, without one it covers every shop. Any other right Ring doesn't know is shown as it is.
+ */
 const scopeText = (t: TFunction, scope: string): string => {
-	const text = scopeLabel(scope.split(':')[0]);
+	if (/^paykit_request:[^:]+$/.test(scope)) return t('auth.dispatchScopes.paykit_request_shop');
+	const text = scopeLabel(scope);
 	return text ? t(text) : escapeGrantText(scope);
 };
 

@@ -21,7 +21,7 @@ import { useReplacementRelease } from '../hooks/useReplacementRelease.ts';
 import { showSheet } from '../sheets/sheetNavigation.tsx';
 import ExternalPubkyBox from '../components/ExternalPubkyBox.tsx';
 import { useExternalPubkys } from '../hooks/useExternalPubkys.ts';
-import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
+import { getAuthorizedAppCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import { useRefreshOnFocusAndForeground } from '../hooks/useRefreshOnFocusAndForeground.ts';
 
@@ -45,7 +45,7 @@ const PubkyItem = memo(
 		loading?: boolean;
 	}) => {
 		const storedAuthorizedAppsCount = useSelector((state: RootState) =>
-			getAuthorizedGrantCount(state, item.key),
+			getAuthorizedAppCount(state, item.key),
 		);
 		const authorizedAppsCount = canManagePubkyGrants(item.value) ? storedAuthorizedAppsCount : 0;
 

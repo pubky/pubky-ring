@@ -26,6 +26,7 @@ import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSel
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
+import { sameAppGrants } from '../utils/grantOrder.ts';
 
 /**
  * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that
@@ -48,7 +49,12 @@ const isNew = (now: string[] | undefined, shown: string[] | undefined): boolean 
 // Revocations under way. One goes on when its sheet closes, so opening it again starts no second.
 const revoking = new Set<string>();
 
-const grantIds = (entry: AuthorizedGrantsEntry): string => entry.grants.map(item => item.grant_id).sort().join('\n');
+const grantIds = (entry: AuthorizedGrantsEntry, without: string[] = []): string =>
+	entry.grants
+		.map(item => item.grant_id)
+		.filter(id => !without.includes(id))
+		.sort()
+		.join('\n');
 
 const hasGrant = (entry: AuthorizedGrantsEntry, sessionId: string, grantId: string): boolean =>
 	entry.status === 'success' &&
@@ -87,10 +93,20 @@ const RevokeGrantSheet = ({
 				: [],
 		[canRevoke, entry, grant.grant_id, isParent],
 	);
+	// Every grant its row stands for, the shown one last: while it is left, the user can try again.
+	const going = useMemo(
+		() => [
+			...sameAppGrants(entry.grants, grant)
+				.map(item => item.grant_id)
+				.filter(id => id !== grant.grant_id),
+			grant.grant_id,
+		],
+		[entry, grant],
+	);
 	// Paykit enrollments are kept by client ID, which apps report themselves: one another
 	// remaining grant still uses keeps its Paykit access.
 	const [clientIds, sharedIds] = useMemo(() => {
-		const revoked = new Set([grant.grant_id, ...children.map(child => child.grant_id)]);
+		const revoked = new Set([...going, ...children.map(child => child.grant_id)]);
 		const kept = new Set(
 			entry.status === 'success'
 				? entry.grants.filter(item => !revoked.has(item.grant_id)).map(item => item.client_id)
@@ -98,7 +114,7 @@ const RevokeGrantSheet = ({
 		);
 		const ids = [grant.client_id, ...children.map(child => child.client_id)];
 		return [ids.filter(id => !kept.has(id)), ids.filter(id => kept.has(id))];
-	}, [children, entry, grant.client_id, grant.grant_id]);
+	}, [children, entry, going, grant.client_id]);
 	// Revoking Paykit can't be undone: the app enrolls again only with new keys.
 	// Unknown until checked for these apps: confirming waits, so the warning is never skipped.
 	const checkKey = `${pubky}\n${clientIds.join('\n')}\n\n${sharedIds.join('\n')}`;
@@ -138,9 +154,13 @@ const RevokeGrantSheet = ({
 		revoking.add(running);
 		const currentEntry = (): AuthorizedGrantsEntry => getAuthorizedGrantsEntry(store.getState(), pubky);
 		// Before submission the list must still hold what the user reviewed. The screen behind loads it
-		// again once this sheet closes, which changes nothing by itself.
+		// again once this sheet closes, which changes nothing by itself, nor does what went meanwhile.
+		const revoked: string[] = [];
 		const isCurrent = (): boolean =>
-			currentEntry().sessionId === sessionId && grantIds(currentEntry()) === grantIds(entry);
+			currentEntry().sessionId === sessionId &&
+			grantIds(currentEntry(), revoked) === grantIds(entry, revoked);
+		const removeRevoked = (): void =>
+			revoked.forEach(grantId => dispatch(removeAuthorizedGrant({ pubky, grantId })));
 		setIsRevoking(true);
 		setFailure('');
 		try {
@@ -168,12 +188,16 @@ const RevokeGrantSheet = ({
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
-			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id, isCurrent });
-			if (result.isErr()) throw result.error;
+			for (const grantId of going) {
+				const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent });
+				if (result.isErr()) throw result.error;
+				revoked.push(grantId);
+			}
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
 			if (currentEntry().sessionId !== sessionId) throw new Error(t('grants.listChanged'));
 		} catch (error) {
 			const reason = getErrorMessage(error, t('grants.revokeFailed'));
+			if (currentEntry().sessionId === sessionId) removeRevoked();
 			setFailure(reason);
 			if (closed.current) showToast({ type: 'error', title: t('grants.revokeFailed'), description: reason });
 			return;
@@ -182,11 +206,11 @@ const RevokeGrantSheet = ({
 			setIsRevoking(false);
 		}
 
-		dispatch(removeAuthorizedGrant({ pubky, grantId: grant.grant_id }));
+		removeRevoked();
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
 		showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
-	}, [canRevoke, clientIds, dispatch, entry, grant.grant_id, navigation, paykit, pubky, sessionId, sharedIds, store, t]);
+	}, [canRevoke, clientIds, dispatch, entry, going, grant.grant_id, navigation, paykit, pubky, sessionId, sharedIds, store, t]);
 
 	return (
 		<Sheet id="revoke-grant" title={t('grants.revoke')} gradientType="brand" showBackButton={false}>

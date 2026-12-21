@@ -88,13 +88,13 @@ beforeEach(() => {
 	jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants, sessionId: 'session' }));
 });
 
-const mountSheet = (grant = parent) => {
+const mountSheet = (grant = parent, rows = grants) => {
 	const user: AuthorizedGrantsEntry = {
 		sessionId: 'session',
 		status: 'success',
 		hasLoaded: true,
-		count: grants.length,
-		grants,
+		count: rows.length,
+		grants: rows,
 		requestId: 1,
 	};
 	const store = configureStore({
@@ -112,8 +112,8 @@ const mountSheet = (grant = parent) => {
 	return store;
 };
 
-const renderSheet = async (grant = parent) => {
-	const store = mountSheet(grant);
+const renderSheet = async (grant = parent, rows = grants) => {
+	const store = mountSheet(grant, rows);
 	// Let the Paykit check settle: confirming waits for it.
 	await act(async () => undefined);
 	return store;
@@ -231,6 +231,68 @@ it('revokes Paykit enrollments of the app and its children before its access, an
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 	// Only the apps found enrolled, as the warning showed them.
 	expect(order).toEqual(['paykit:chat', 'grant']);
+});
+
+describe('an app that connected again', () => {
+	const again = (grant_id: string, issued_at: number): GrantInfo => ({
+		...direct,
+		grant_id,
+		issued_at,
+		client_id: 'shop.example',
+		capabilities: '/pub/pubky-dispatch/v1/apps/k3f9mq7x2bta8hncw1ygzdjr6e.json:rw',
+	});
+	const [newest, old] = [again('newest', 3), again('old', 2)];
+	const rows = [newest, old, direct];
+	const revokedIds = (): string[] =>
+		jest.mocked(revokeAuthorizedGrant).mock.calls.map(([{ grantId }]) => grantId);
+	const left = (store: ReturnType<typeof mountSheet>): string[] =>
+		store.getState().authorizedGrants.byPubky.user.grants.map(item => item.grant_id);
+	beforeEach(() => {
+		jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants: rows, sessionId: 'session' }));
+		jest.mocked(paykitEnrolledApps).mockImplementation(async (_, clientIds) => ok(clientIds));
+	});
+
+	it('loses Paykit and every grant of its row', async () => {
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+		const store = await renderSheet(newest, rows);
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(jest.mocked(revokeDispatchEnrollments).mock.calls[0][0].clientIds).toEqual(['shop.example']);
+		expect(revokedIds()).toEqual(['old', 'newest']);
+		expect(left(store)).toEqual(['direct']);
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+	});
+
+	it('goes on when the list loads again between its grants', async () => {
+		const store = await renderSheet(newest, rows);
+		jest.mocked(revokeAuthorizedGrant).mockImplementation(async ({ grantId, isCurrent }) => {
+			if (!isCurrent()) return err('changed');
+			if (grantId === 'old') {
+				store.dispatch(loadAuthorizedGrantsStarted(request));
+				store.dispatch(loaded('session', [newest, direct]));
+			}
+			return ok('revoked');
+		});
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(revokedIds()).toEqual(['old', 'newest']);
+		expect(left(store)).toEqual(['direct']);
+	});
+
+	it('goes on with the grants that are left when one could not be revoked', async () => {
+		jest.mocked(revokeAuthorizedGrant)
+			.mockResolvedValueOnce(ok('revoked'))
+			.mockResolvedValueOnce(err('offline'))
+			.mockResolvedValueOnce(ok('revoked'));
+		const store = await renderSheet(newest, rows);
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(screen.getByText('offline')).toBeVisible();
+		expect(left(store)).toEqual(['newest', 'direct']);
+		jest.mocked(listAuthorizedGrants).mockResolvedValue(
+			ok({ grants: [newest, direct], sessionId: 'session' }),
+		);
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(revokedIds()).toEqual(['old', 'newest', 'newest']);
+		expect(left(store)).toEqual(['direct']);
+	});
 });
 
 it('keeps the access when its Paykit enrollment could not be revoked', async () => {

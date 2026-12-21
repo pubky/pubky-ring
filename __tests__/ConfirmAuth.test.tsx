@@ -503,6 +503,26 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(approveDispatchEnrollment).not.toHaveBeenCalled();
 		});
 
+		it.each([
+			{ from: 'an app', xCallback: callbacks },
+			{ from: 'a QR code', xCallback: undefined },
+		])('can be left with Back while an approval asked by $from is sent, and tells the result', async ({ xCallback }) => {
+			reviewed();
+			const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<typeof approveDispatchEnrollment>>>();
+			jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(promise);
+			mountRequest(dispatchUrl, dispatchDetails, xCallback);
+			await act(async () => undefined);
+			await approve();
+			expect(screen.getByText('common.staysRunning')).toBeVisible();
+			fireEvent.press(screen.getByTestId('auth-back-button'));
+			expect(hideSheet).toHaveBeenCalledWith('auth');
+			expect(openXCancel).not.toHaveBeenCalled();
+			await act(async () => resolve(ok('success')));
+			expect(openXSuccess).toHaveBeenCalledTimes(xCallback ? 1 : 0);
+			expect(showToast).toHaveBeenCalledTimes(xCallback ? 0 : 1);
+			expect(openXError).not.toHaveBeenCalled();
+		});
+
 		it('waits for the native approval through backgrounding and both deadlines', async () => {
 			reviewed();
 			const addListener = jest.spyOn(AppState, 'addEventListener');

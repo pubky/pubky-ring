@@ -202,7 +202,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				if (!request.current.parentSubmitted) return;
 				// Delivery continues after dismissal. A QR request may have no error callback.
 				if (res.isOk()) {
-					await returnSuccess();
+					if (xCallback?.xSuccess) await returnSuccess();
+					else showToast({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
 				} else if (xCallback?.xError) {
 					await openXError(xCallback, errorCode(res.error), res.error.message);
 				} else {
@@ -289,7 +290,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			title={t(isAuthorized ? 'auth.authorizedTitle' : requestTitle)}
 			titleTestID="confirm-auth-title"
 			showBottomSafeAreaInset={false}
-			showBackButton={!isAuthorized && !authorizing}
+			showBackButton={!isAuthorized && (!authorizing || isParentGrant || isDispatchEnrollment)}
 			onBackPress={showDetails ? onDetailsBack : undefined}
 			headerRight={
 				!isAuthorized && !sendingParent ? (
@@ -297,6 +298,9 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				) : undefined
 			}
 		>
+			{sendingParent && !isAuthorized && (
+				<TextSmM accessibilityLiveRegion="polite">{t('common.staysRunning')}</TextSmM>
+			)}
 			<AuthRequestContent
 				view={isAuthorized ? 'success' : requestView}
 				pubky={pubky}

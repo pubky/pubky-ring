@@ -108,6 +108,7 @@
 		"authorizeParent": "Authorize an app suite",
 		"parentSending": "Sending approved grant",
 		"parentDeliveryFailed": "Couldn’t send the approved grant",
+		"parentDelivered": "The app has its approval.",
 		"parentApprovalInProgress": "Ring is already processing this parent grant.",
 		"holderId": "Holder ID (self-reported)",
 		"holderPublicKey": "Holder public key",

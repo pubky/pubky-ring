@@ -108,6 +108,7 @@
 		"authorizeParent": "Autorizar grupo de apps",
 		"parentSending": "Enviando autorización",
 		"parentDeliveryFailed": "No se pudo enviar la autorización",
+		"parentDelivered": "La app ya tiene su autorización.",
 		"parentApprovalInProgress": "Ring ya está procesando esta autorización principal.",
 		"holderId": "ID declarado por el titular",
 		"holderPublicKey": "Clave pública del titular",

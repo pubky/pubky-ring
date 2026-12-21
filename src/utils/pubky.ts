@@ -75,6 +75,7 @@ import {
 	isDispatchAppEnrolled,
 	isDispatchEnrollmentUrl,
 	openDispatchStore,
+	refuseManagedPubky,
 	resumeDispatch,
 	revokeDispatchApp,
 } from './dispatch.ts';
@@ -1439,6 +1440,8 @@ export const performAuth = async ({
 	// A Dispatch link is only ever approved with the review the user confirmed, never signed in
 	// as a plain request.
 	if (!dispatchEnrollment && isDispatchEnrollmentUrl(authUrl)) return err(i18n.t('auth.dispatchRefused.any'));
+	const managed = dispatchEnrollment && refuseManagedPubky(pubky);
+	if (managed) return err(managed);
 	// Parent grants and Dispatch enrollments finish in one native call that outlives the sheet.
 	const oneShot = isParentGrant || !!dispatchEnrollment;
 	if (oneShot && isParentGrantPending(authUrl))
@@ -1506,9 +1509,8 @@ export const performAuth = async ({
 
 		if (dispatchEnrollment) {
 			// The signer signs in to the Homeserver itself: sign up first, as a plain sign-in does.
-			// An identity another app manages signs up there, so its failure here is no refusal.
-			const { signedUp, homeserver, sourceApp } = getPubkyDataFromStore(pubky);
-			if (!signedUp && !sourceApp) {
+			const { signedUp, homeserver } = getPubkyDataFromStore(pubky);
+			if (!signedUp) {
 				await waitForActiveRequest(signUpToHomeserver({ pubky, secretKey, homeserver, dispatch }), request.signal);
 			}
 			const store = await waitForActiveRequest(openDispatchStore(), request.signal);
@@ -1522,7 +1524,7 @@ export const performAuth = async ({
 			onParentGrantSubmit?.();
 			const approved = await approveDispatchEnrollment(authUrl, secretKey, store.value, dispatchEnrollment);
 			// While the key is unlocked: finish approvals an earlier failure interrupted.
-			if (approved.isOk()) resumeDispatch(secretKey).catch(() => undefined);
+			if (approved.isOk()) resumeDispatch(pubky, secretKey).catch(() => undefined);
 			return approved;
 		}
 
@@ -1584,7 +1586,7 @@ export const performAuth = async ({
 			}
 			// While the key is unlocked: finish interrupted Dispatch approvals and run the signer's
 			// periodic work. It does nothing for an identity this device hasn't enrolled.
-			resumeDispatch(secretKey).catch(() => undefined);
+			resumeDispatch(pubky, secretKey).catch(() => undefined);
 			return ok('success');
 		})();
 

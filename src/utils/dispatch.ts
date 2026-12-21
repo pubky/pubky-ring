@@ -16,6 +16,7 @@ import {
 } from '@synonymdev/react-native-pubky';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
+import { getPubkyDataFromStore } from './store-helpers.ts';
 
 export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
@@ -45,6 +46,15 @@ const dispatchError = (error: Error): Error => {
 		return new DispatchError(`dispatch-pending/${pending}`, i18n.t(`auth.dispatchPending.${pending}`));
 	return new Error(i18n.t('auth.dispatchRefused.any'));
 };
+
+/**
+ * The refusal for an identity another app manages: that app signs for it at the Dispatch, and an
+ * identity has one signer.
+ */
+export const refuseManagedPubky = (pubky: string): DispatchError | undefined =>
+	getPubkyDataFromStore(pubky)?.sourceApp
+		? new DispatchError('dispatch-refused/managed-by-app', i18n.t('auth.dispatchRefused.managed-by-app'))
+		: undefined;
 
 // The Dispatch signer keeps its records in an encrypted store on this device. Its key lives in
 // device-only keychain storage, so the store is useless anywhere else: keep both out of backups
@@ -123,6 +133,8 @@ export const reviewDispatchEnrollment = async (
 	authUrl: string,
 	pubky: string,
 ): Promise<Result<DispatchEnrollmentReview>> => {
+	const managed = refuseManagedPubky(pubky);
+	if (managed) return err(managed);
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	const res = await dispatchReviewRequest(authUrl, toZ32Pubky(pubky), storeDir(), store.value?.key ?? '');
@@ -235,9 +247,11 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 
 /**
  * Finish approvals an earlier failure interrupted, and run the signer's periodic work. Does
- * nothing on a device that never approved a Dispatch enrollment.
+ * nothing on a device that never approved a Dispatch enrollment, nor for an identity another app
+ * manages.
  */
-export const resumeDispatch = async (secretKey: string): Promise<Result<number>> => {
+export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
+	if (refuseManagedPubky(pubky)) return ok(0);
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(0);

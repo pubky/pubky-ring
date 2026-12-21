@@ -6,6 +6,7 @@ import { showToast } from '@synonymdev/react-native-toast';
 import {
 	auth,
 	authWithCapabilities,
+	dispatchResume,
 	getPublicKeyFromSecretKey,
 	republishHomeserver,
 	signIn,
@@ -27,7 +28,10 @@ import { checkNetworkConnection } from '../src/utils/helpers';
 import {
 	approveDispatchEnrollment,
 	DispatchError,
+	openDispatchStore,
+	resumeDispatch,
 	reviewDispatchEnrollment,
+	type DispatchEnrollmentReview,
 } from '../src/utils/dispatch';
 
 const mockDispatch = jest.fn();
@@ -43,6 +47,7 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	...jest.requireActual('@synonymdev/react-native-pubky'),
 	auth: jest.fn(),
 	authWithCapabilities: jest.fn(),
+	dispatchResume: jest.fn(),
 	getPublicKeyFromSecretKey: jest.fn(),
 	signIn: jest.fn(),
 	signUp: jest.fn(),
@@ -96,6 +101,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
 	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
+	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
 }));
 jest.mock('uuid', () => ({ v5: () => 'replacement-session' }));
 
@@ -520,21 +526,52 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(openXSuccess).toHaveBeenCalledWith(callbacks);
 		});
 
-		it('enrolls an identity another app manages without signing it up', async () => {
-			reviewed();
-			jest.mocked(getPubkyDataFromStore).mockReturnValue({
-				...defaultPubkyState,
-				signedUp: false,
-				sourceApp: 'to.bitkit',
+		describe('for an identity another app manages', () => {
+			const { reviewDispatchEnrollment: actualReview, resumeDispatch: actualResume } =
+				jest.requireActual<typeof import('../src/utils/dispatch')>('../src/utils/dispatch.ts');
+			const refusal = 'auth.dispatchRefused.managed-by-app';
+			beforeEach(() => {
+				jest.mocked(getPubkyDataFromStore).mockReturnValue({ ...defaultPubkyState, sourceApp: 'to.bitkit' });
+				jest.mocked(reviewDispatchEnrollment).mockImplementation(actualReview);
+				jest.mocked(resumeDispatch).mockImplementation(actualResume);
 			});
-			NativeModules.SharedPubky.getExternalSecret.mockResolvedValueOnce('a'.repeat(64));
-			jest.mocked(getPublicKeyFromSecretKey).mockResolvedValueOnce(ok({ public_key: 'test-pubky', uri: '' }));
-			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
-			mountRequest(dispatchUrl, dispatchDetails);
-			await act(async () => undefined);
-			await approve();
-			expect(signUp).not.toHaveBeenCalled();
-			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+
+			it('refuses before anything is unlocked, saved or sent, and tells the app why', async () => {
+				mountRequest(dispatchUrl, dispatchDetails, callbacks);
+				await act(async () => undefined);
+				expect(screen.getByText(refusal)).toBeVisible();
+				await approve();
+				expect(NativeModules.SharedPubky.getExternalSecret).not.toHaveBeenCalled();
+				expect(openDispatchStore).not.toHaveBeenCalled();
+				expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+				expect(authWithCapabilities).not.toHaveBeenCalled();
+
+				act(() => mockDismissSheet?.());
+				expect(openXError).toHaveBeenCalledWith(callbacks, 'dispatch-refused/managed-by-app', refusal);
+				expect(openXCancel).not.toHaveBeenCalled();
+			});
+
+			it('stops an approval already reviewed', async () => {
+				const res = await performAuth({
+					pubky: 'test-pubky',
+					authUrl: dispatchUrl,
+					dispatch: jest.fn(),
+					dispatchEnrollment: {} as DispatchEnrollmentReview,
+				});
+				expect(res.isErr() && res.error.message).toBe(refusal);
+				expect(NativeModules.SharedPubky.getExternalSecret).not.toHaveBeenCalled();
+				expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+			});
+
+			it('still signs in to other apps, and resumes no enrollment', async () => {
+				NativeModules.SharedPubky.getExternalSecret.mockResolvedValueOnce('a'.repeat(64));
+				jest.mocked(getPublicKeyFromSecretKey).mockResolvedValueOnce(ok({ public_key: 'test-pubky', uri: '' }));
+				renderRequest([{ path: '/pub/app/', permission: 'rw' }]);
+				await approve();
+				expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
+				expect(resumeDispatch).toHaveBeenCalledWith('test-pubky', 'a'.repeat(64));
+				expect(dispatchResume).not.toHaveBeenCalled();
+			});
 		});
 
 		it('leaves an identity Bitkit enrolled to Bitkit when its phrase was imported here', async () => {

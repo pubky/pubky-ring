@@ -122,6 +122,7 @@
 		"dispatchRefused": {
 			"any": "Ring can’t approve this request.",
 			"other-pubky": "This request is for another pubky.",
+			"managed-by-app": "Bitkit manages this pubky. Approve this request in Bitkit.",
 			"first-account-present": "This pubky already uses Pubky Dispatch from another device or an earlier install. Ring can’t enroll apps for it from this device yet."
 		},
 		"dispatchPending": {

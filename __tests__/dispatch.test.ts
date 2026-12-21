@@ -44,6 +44,7 @@ jest.mock('../src/utils/keychain', () => ({
 	readKeychainEntry: jest.fn(),
 	setKeychainValue: jest.fn(),
 }));
+jest.mock('../src/utils/store-helpers', () => ({ getPubkyDataFromStore: jest.fn() }));
 jest.mock('../src/i18n', () => ({
 	__esModule: true,
 	default: { t: (key: string) => key },
@@ -174,7 +175,7 @@ it('resumes kept approvals with the saved store', async () => {
 	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
 	resume.mockResolvedValue(ok(2));
 
-	const res = await resumeDispatch('secret');
+	const res = await resumeDispatch('pk', 'secret');
 
 	expect(res.isOk() && res.value).toBe(2);
 	expect(resume).toHaveBeenCalledWith('secret', expect.any(String), 'a'.repeat(64));
@@ -184,7 +185,7 @@ it('resumes kept approvals with the saved store', async () => {
 it('resumes nothing and makes no key on a device that never enrolled', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
 
-	const res = await resumeDispatch('secret');
+	const res = await resumeDispatch('pk', 'secret');
 
 	expect(res.isOk() && res.value).toBe(0);
 	expect(random).not.toHaveBeenCalled();

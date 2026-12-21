@@ -119,6 +119,17 @@ const getStore = (create = true): Promise<Result<Store | undefined>> => {
 	return next;
 };
 
+// Native calls using the records. A wipe waits for them: one still running would write them back.
+const running = new Set<Promise<unknown>>();
+const track = <T>(call: Promise<T>): Promise<T> => {
+	const settled: Promise<unknown> = call.then(
+		() => running.delete(settled),
+		() => running.delete(settled),
+	);
+	running.add(settled);
+	return call;
+};
+
 const requireStore = async (): Promise<Result<Store>> => {
 	const store = await getStore();
 	if (store.isErr()) return err(store.error);
@@ -137,7 +148,9 @@ export const reviewDispatchEnrollment = async (
 	if (managed) return err(managed);
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
-	const res = await dispatchReviewRequest(authUrl, toZ32Pubky(pubky), storeDir(), store.value?.key ?? '');
+	const res = await track(
+		dispatchReviewRequest(authUrl, toZ32Pubky(pubky), storeDir(), store.value?.key ?? ''),
+	);
 	return res.isErr() ? err(dispatchError(res.error)) : res;
 };
 
@@ -170,6 +183,7 @@ export const wipeDispatchStore = (wipeKeys: () => Promise<Result<unknown>>): Pro
 			await settleWiped(keyBefore);
 			// Records already without their key stay in place until the keys are gone: set aside,
 			// a later load could only delete them.
+			await Promise.all(running);
 			if (keyBefore && (await RNFS.exists(dir))) {
 				await RNFS.moveFile(dir, aside);
 				moved = true;
@@ -221,7 +235,7 @@ export const approveDispatchEnrollment = async (
 	store: DispatchStore,
 	review: DispatchEnrollmentReview,
 ): Promise<Result<string>> => {
-	const res = await dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review);
+	const res = await track(dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review));
 	return res.isErr() ? err(dispatchError(res.error)) : ok('success');
 };
 
@@ -230,7 +244,7 @@ export const isDispatchAppEnrolled = async (clientId: string, pubky: string): Pr
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
-	return dispatchAppEnrolled(clientId, toZ32Pubky(pubky), store.value.dir, store.value.key);
+	return track(dispatchAppEnrolled(clientId, toZ32Pubky(pubky), store.value.dir, store.value.key));
 };
 
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
@@ -238,7 +252,7 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
-	const revoked = await dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key);
+	const revoked = await track(dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key));
 	// Kept: its App IDs are never approved again and the next resume finishes it, so the app's
 	// Homeserver access goes now.
 	if (revoked.isErr() && dispatchPending(revoked.error)) return ok(true);
@@ -255,5 +269,5 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(0);
-	return dispatchResume(secretKey, store.value.dir, store.value.key);
+	return track(dispatchResume(secretKey, store.value.dir, store.value.key));
 };

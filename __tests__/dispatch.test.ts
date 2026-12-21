@@ -284,6 +284,22 @@ describe('wipe', () => {
 		expect(fs.unlink).toHaveBeenCalledWith(expect.stringMatching(/signer\.wiped$/));
 	});
 
+	it('waits for a running approval before it touches the records', async () => {
+		live(true);
+		const { promise, resolve } = Promise.withResolvers<ReturnType<typeof ok<undefined>>>();
+		approve.mockReturnValueOnce(promise);
+		const approval = approveDispatchEnrollment('pubkyauth://x', 's', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
+		const wipeKeys = jest.fn(async () => ok(true));
+		const wipe = wipeDispatchStore(wipeKeys);
+		await new Promise(setImmediate);
+		expect(fs.moveFile).not.toHaveBeenCalled();
+		expect(wipeKeys).not.toHaveBeenCalled();
+		resolve(ok(undefined));
+		expect((await approval).isOk()).toBe(true);
+		expect((await wipe).isOk()).toBe(true);
+		expect(paths.size).toBe(0);
+	});
+
 	it('deletes the records once the keys are wiped', async () => {
 		live(true);
 		const res = await wipeDispatchStore(async () => ok(true));

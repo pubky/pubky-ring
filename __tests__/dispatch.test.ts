@@ -2,6 +2,7 @@ import * as RNFS from '@dr.pogodin/react-native-fs';
 import {
 	dispatchAppEnrolled,
 	dispatchApproveRequest,
+	dispatchInstallId,
 	dispatchResume,
 	dispatchReviewRequest,
 	dispatchRevokeApp,
@@ -32,6 +33,7 @@ jest.mock('@dr.pogodin/react-native-fs', () => ({
 jest.mock('@synonymdev/react-native-pubky', () => ({
 	dispatchAppEnrolled: jest.fn(),
 	dispatchApproveRequest: jest.fn(),
+	dispatchInstallId: jest.fn(),
 	dispatchPending: (error: Error) => /dispatch-pending\/([a-z-]+):/.exec(error.message)?.[1],
 	dispatchRefusal: (error: Error) => /dispatch-refused\/([a-z-]+):/.exec(error.message)?.[1],
 	dispatchResume: jest.fn(),
@@ -56,6 +58,7 @@ const review = dispatchReviewRequest as jest.Mock;
 const random = generateSecretKey as jest.Mock;
 const approve = dispatchApproveRequest as jest.Mock;
 const resume = dispatchResume as jest.Mock;
+const installId = dispatchInstallId as jest.Mock;
 const enrolled = dispatchAppEnrolled as jest.Mock;
 const revoke = dispatchRevokeApp as jest.Mock;
 
@@ -63,6 +66,7 @@ beforeEach(() => {
 	jest.clearAllMocks();
 	jest.mocked(RNFS.exists).mockResolvedValue(false);
 	review.mockResolvedValue(ok({ enrolled: true }));
+	installId.mockResolvedValue(ok(undefined));
 	setValue.mockImplementation(async ({ value }: { value: string }) => ok(value));
 	random.mockResolvedValue(ok({ secret_key: 'b'.repeat(64), public_key: 'pk', uri: 'pubky://pk' }));
 });
@@ -164,7 +168,7 @@ it('reviews with the pubky in z-base-32 and approves with the saved key', async 
 	await reviewDispatchEnrollment('pubkyauth://x', 'pk:abc');
 	const store = await openDispatchStore();
 	const shown = { renews: false, dispatchOrigin: 'https://dispatch.example' } as DispatchEnrollmentReview;
-	const approved = await approveDispatchEnrollment('pubkyauth://x', 'secret', store.isOk() ? store.value : never(), shown);
+	const approved = await approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', store.isOk() ? store.value : never(), shown);
 
 	expect(review).toHaveBeenCalledWith('pubkyauth://x', 'abc', expect.any(String), 'a'.repeat(64));
 	expect(approve).toHaveBeenCalledWith('pubkyauth://x', 'secret', expect.any(String), 'a'.repeat(64), shown);
@@ -201,6 +205,7 @@ const never = (): never => {
 it.each([
 	{ native: 'dispatch-refused/other-pubky: x', text: 'auth.dispatchRefused.other-pubky' },
 	{ native: 'dispatch-refused/first-account-present: x', text: 'auth.dispatchRefused.first-account-present' },
+	{ native: 'dispatch-refused/other-signer: x', text: 'auth.dispatchRefused.other-signer' },
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
 	{ native: 'dispatch-refused/signature: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-refused/first-enrollment-held: x', text: 'auth.dispatchRefused.any' },
@@ -209,9 +214,57 @@ it.each([
 ])('keeps the code of $native for the app and the text for the user', async ({ native, text }) => {
 	approve.mockResolvedValue(err(new Error(native)));
 
-	const res = await approveDispatchEnrollment('pubkyauth://x', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
+	const res = await approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 
 	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text });
+});
+
+describe('the signer ID of this install', () => {
+	const id = 'cd'.repeat(16);
+	const saved = { key: 'dispatch-install-id:abc', value: id };
+	const store = { dir: '/d', key: 'k' };
+	// The key storage of this device, by entry.
+	const entries = new Map<string, string>();
+	beforeEach(() => {
+		entries.clear();
+		entries.set('dispatch-signer-store-key', 'k');
+		readEntry.mockImplementation(async ({ key }: { key: string }) =>
+			entries.has(key) ? { status: 'found', value: entries.get(key) } : { status: 'not_found' },
+		);
+		setValue.mockImplementation(async ({ key, value }: { key: string; value: string }) => {
+			entries.set(key, value);
+			return ok(value);
+		});
+		installId.mockResolvedValue(ok(id));
+	});
+
+	it.each([
+		['approved', ok(undefined)],
+		['kept for later', err(new Error('dispatch-pending/retry: offline'))],
+	])('is kept per pubky once an enrollment is %s', async (_, result) => {
+		approve.mockResolvedValue(result);
+		await approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, {} as DispatchEnrollmentReview);
+		expect(installId).toHaveBeenCalledWith('secret', '/d', 'k');
+		expect(setValue).toHaveBeenCalledWith(saved);
+	});
+
+	it('is kept at a resume when it could not be saved before, and written once', async () => {
+		resume.mockResolvedValue(ok(1));
+		setValue.mockResolvedValueOnce(err('locked'));
+		for (let round = 0; round < 3; round++) {
+			const resumed = await resumeDispatch('pk:abc', 'secret');
+			expect(resumed.isOk() && resumed.value).toBe(1);
+		}
+		expect(setValue.mock.calls).toEqual([[saved], [saved]]);
+	});
+
+	it('never changes how the call went', async () => {
+		resume.mockResolvedValue(ok(1));
+		installId.mockRejectedValue(new Error('no such call'));
+		const resumed = await resumeDispatch('pk:abc', 'secret');
+		expect(resumed.isOk() && resumed.value).toBe(1);
+		expect(setValue).not.toHaveBeenCalled();
+	});
 });
 
 it('keeps native details off the screen', async () => {
@@ -288,7 +341,7 @@ describe('wipe', () => {
 		live(true);
 		const { promise, resolve } = Promise.withResolvers<ReturnType<typeof ok<undefined>>>();
 		approve.mockReturnValueOnce(promise);
-		const approval = approveDispatchEnrollment('pubkyauth://x', 's', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
+		const approval = approveDispatchEnrollment('pubkyauth://x', 'pk', 's', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 		const wipeKeys = jest.fn(async () => ok(true));
 		const waiting = jest.fn();
 		const wipe = wipeDispatchStore(wipeKeys, waiting);

@@ -449,6 +449,7 @@ describe('ConfirmAuth v14 integration', () => {
 			await approve();
 			expect(approveDispatchEnrollment).toHaveBeenCalledWith(
 				dispatchUrl,
+				'test-pubky',
 				'identity-secret',
 				{ dir: '/d', key: 'k' },
 				expect.objectContaining({ renews: false, dispatchOrigin: 'https://dispatch.example' }),

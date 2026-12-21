@@ -126,6 +126,7 @@
 			"any": "Ring no puede aprobar esta solicitud.",
 			"other-pubky": "Esta solicitud es para otro pubky.",
 			"managed-by-app": "Bitkit gestiona este pubky. Aprueba esta solicitud en Bitkit.",
+			"other-signer": "Otra app gestiona este pubky.",
 			"first-account-present": "Este pubky ya usa Pubky Dispatch desde otro dispositivo o una instalación anterior. Ring aún no puede inscribir apps para él desde este dispositivo."
 		},
 		"dispatchReturnFailed": "Ring no pudo abrir la app que hizo la solicitud. Ábrela para comprobar tu inicio de sesión.",

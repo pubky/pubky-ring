@@ -5,6 +5,7 @@ import i18n from '../i18n';
 import {
 	dispatchAppEnrolled,
 	dispatchApproveRequest,
+	dispatchInstallId,
 	dispatchPending,
 	dispatchRefusal,
 	dispatchResume,
@@ -38,7 +39,10 @@ export class DispatchError extends Error {
 const dispatchError = (error: Error): Error => {
 	const refusal = dispatchRefusal(error);
 	if (refusal) {
-		const known = refusal === 'other-pubky' || refusal === 'first-account-present' ? refusal : 'any';
+		const known =
+			refusal === 'other-pubky' || refusal === 'first-account-present' || refusal === 'other-signer'
+				? refusal
+				: 'any';
 		return new DispatchError(`dispatch-refused/${refusal}`, i18n.t(`auth.dispatchRefused.${known}`));
 	}
 	const pending = dispatchPending(error);
@@ -135,6 +139,29 @@ const requireStore = async (): Promise<Result<Store>> => {
 	if (store.isErr()) return err(store.error);
 	return store.value ? ok(store.value) : err(i18n.t('keychain.failedToGetValue'));
 };
+
+/**
+ * Keep this install's signer ID for `pubky` apart from the signer's records: when they are lost, an
+ * identity whose Dispatch names this ID was managed by this Ring. Tried again at the next resume.
+ */
+const rememberInstallId = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
+	const key = `dispatch-install-id:${toZ32Pubky(pubky)}`;
+	const id = await dispatchInstallId(secretKey, store.dir, store.key);
+	if (id.isErr() || !id.value) return;
+	const saved = await readKeychainEntry({ key });
+	if (saved.status === 'found' && saved.value === id.value) return;
+	await setKeychainValue({ key, value: id.value });
+};
+
+/** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
+const signing = <T>(call: () => Promise<T>, pubky: string, secretKey: string, store: Store): Promise<T> =>
+	track(
+		(async (): Promise<T> => {
+			const result = await call();
+			await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
+			return result;
+		})(),
+	);
 
 /**
  * What approving a Dispatch enrollment request grants. Needs no secret key, and makes no store
@@ -236,11 +263,17 @@ export const openDispatchStore = (): Promise<Result<DispatchStore>> => requireSt
  */
 export const approveDispatchEnrollment = async (
 	authUrl: string,
+	pubky: string,
 	secretKey: string,
 	store: DispatchStore,
 	review: DispatchEnrollmentReview,
 ): Promise<Result<string>> => {
-	const res = await track(dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review));
+	const res = await signing(
+		() => dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review),
+		pubky,
+		secretKey,
+		store,
+	);
 	return res.isErr() ? err(dispatchError(res.error)) : ok('success');
 };
 
@@ -274,5 +307,6 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(0);
-	return track(dispatchResume(secretKey, store.value.dir, store.value.key));
+	const { dir, key } = store.value;
+	return signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, store.value);
 };

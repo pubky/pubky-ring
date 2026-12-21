@@ -1522,7 +1522,13 @@ export const performAuth = async ({
 			// settle this approval: no deadline, dismissal or background cancels it from here.
 			clearTimeout(timer);
 			onParentGrantSubmit?.();
-			const approved = await approveDispatchEnrollment(authUrl, secretKey, store.value, dispatchEnrollment);
+			const approved = await approveDispatchEnrollment(
+				authUrl,
+				pubky,
+				secretKey,
+				store.value,
+				dispatchEnrollment,
+			);
 			// While the key is unlocked: finish approvals an earlier failure interrupted.
 			if (approved.isOk()) resumeDispatch(pubky, secretKey).catch(() => undefined);
 			return approved;

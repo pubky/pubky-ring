@@ -45,6 +45,7 @@
 		"wipePubkyRing": "Limpiar el anillo pubis",
 		"wipeConfirmTitle": "¿Está seguro?",
 		"wipeConfirmMessage": "Esta acción borrará todos los datos de Pubky Ring y no podrá deshacerse.",
+		"wipeWaiting": "Ring está terminando una solicitud de Paykit. Lo borrará todo justo después.",
 		"wipePaykitFailed": "Ring no pudo borrar sus registros de Paykit, así que no se borró nada. Inténtalo de nuevo.",
 		"showQR": "Mostrar QR",
 		"scanQR": "Escanear QR",

@@ -290,8 +290,10 @@ describe('wipe', () => {
 		approve.mockReturnValueOnce(promise);
 		const approval = approveDispatchEnrollment('pubkyauth://x', 's', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 		const wipeKeys = jest.fn(async () => ok(true));
-		const wipe = wipeDispatchStore(wipeKeys);
+		const waiting = jest.fn();
+		const wipe = wipeDispatchStore(wipeKeys, waiting);
 		await new Promise(setImmediate);
+		expect(waiting).toHaveBeenCalledTimes(1);
 		expect(fs.moveFile).not.toHaveBeenCalled();
 		expect(wipeKeys).not.toHaveBeenCalled();
 		resolve(ok(undefined));

@@ -99,7 +99,13 @@ const SettingsScreen = ({ navigation }: Props): ReactElement => {
 				onPress: async (): Promise<void> => {
 					// The Paykit signer's records go with the keychain, whose key opens them: both or
 					// neither, so a failed wipe can be tried again.
-					const wipeRes = await wipeDispatchStore(wipeKeychain);
+					const wipeRes = await wipeDispatchStore(wipeKeychain, () =>
+						showToast({
+							type: 'info',
+							title: t('settings.wipePubkyRing'),
+							description: t('settings.wipeWaiting'),
+						}),
+					);
 					if (wipeRes.isErr()) {
 						showToast({
 							type: 'error',

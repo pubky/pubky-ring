@@ -213,8 +213,12 @@ describe('wipe', () => {
 			await alert.mock.calls[0][2]?.[1].onPress?.();
 		});
 		// The keys stay with their identities, and the records with their key.
-		expect(wipeDispatchStore).toHaveBeenCalledWith(wipeKeychain);
+		expect(wipeDispatchStore).toHaveBeenCalledWith(wipeKeychain, expect.any(Function));
+		expect(showToast).toHaveBeenCalledTimes(1);
 		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'settings.wipePaykitFailed' }));
+		// Said only while the wipe waits for a request under way.
+		jest.mocked(wipeDispatchStore).mock.calls[0][1]?.();
+		expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ description: 'settings.wipeWaiting' }));
 		expect(resetPubkys).not.toHaveBeenCalled();
 		expect(navigation.reset).not.toHaveBeenCalled();
 	});

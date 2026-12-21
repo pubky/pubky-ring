@@ -164,9 +164,13 @@ export const wipeStage = (error: Error): WipeStage | undefined => (error as { st
 /**
  * Wipe the signer's records together with the keys `wipeKeys` deletes: they are moved aside
  * first, put back if `wipeKeys` fails, and deleted once it succeeded, so the records and their
- * key never part. The error's `wipeStage` says which step failed.
+ * key never part. The error's `wipeStage` says which step failed. `onWait` is called if a request
+ * under way has to finish first.
  */
-export const wipeDispatchStore = (wipeKeys: () => Promise<Result<unknown>>): Promise<Result<void>> => {
+export const wipeDispatchStore = (
+	wipeKeys: () => Promise<Result<unknown>>,
+	onWait?: () => void,
+): Promise<Result<void>> => {
 	const failed = (stage: WipeStage, e: unknown): Result<void> =>
 		err(Object.assign(new Error(asText(e)), { stage }));
 	// In the store's queue: no load, approval or other wipe touches the records meanwhile.
@@ -183,6 +187,7 @@ export const wipeDispatchStore = (wipeKeys: () => Promise<Result<unknown>>): Pro
 			await settleWiped(keyBefore);
 			// Records already without their key stay in place until the keys are gone: set aside,
 			// a later load could only delete them.
+			if (running.size) onWait?.();
 			await Promise.all(running);
 			if (keyBefore && (await RNFS.exists(dir))) {
 				await RNFS.moveFile(dir, aside);

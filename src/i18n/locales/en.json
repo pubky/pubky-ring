@@ -45,6 +45,7 @@
 		"wipePubkyRing": "Wipe Pubky Ring",
 		"wipeConfirmTitle": "Are you sure?",
 		"wipeConfirmMessage": "This action will erase all Pubky Ring data and cannot be undone.",
+		"wipeWaiting": "Ring is finishing a Paykit request. It wipes everything right after.",
 		"wipePaykitFailed": "Ring couldn’t delete its Paykit records, so nothing was wiped. Try again.",
 		"showQR": "Show QR",
 		"scanQR": "Scan QR",

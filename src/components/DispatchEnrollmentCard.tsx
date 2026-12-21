@@ -1,5 +1,6 @@
 import React, { memo, ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { TextSmM, TextXsM } from '../theme/typography';
 import { escapeGrantText } from '../utils/sessionDisplay.ts';
@@ -22,6 +23,12 @@ type ScopeLabel = (typeof SCOPE_LABELS)[keyof typeof SCOPE_LABELS];
 const scopeLabel = (scope: string): ScopeLabel | undefined =>
 	Object.hasOwn(SCOPE_LABELS, scope) ? (SCOPE_LABELS as Record<string, ScopeLabel>)[scope] : undefined;
 
+/** What a right allows. The label one may be bound to (`paykit_request:<label>`) is a random name. */
+const scopeText = (t: TFunction, scope: string): string => {
+	const text = scopeLabel(scope.split(':')[0]);
+	return text ? t(text) : escapeGrantText(scope);
+};
+
 /** What an app's Paykit enrollment asks for, and the Dispatch that keeps it. */
 const DispatchEnrollmentCard = ({ review }: { review: DispatchEnrollmentReview }): ReactElement => {
 	const { t } = useTranslation();
@@ -35,7 +42,7 @@ const DispatchEnrollmentCard = ({ review }: { review: DispatchEnrollmentReview }
 						<View key={scope} style={authRequestStyles.permissionRow}>
 							<Check size={16} />
 							<TextSmM colorName="foreground" style={authRequestStyles.path}>
-								{scopeLabel(scope) ? t(scopeLabel(scope) as ScopeLabel) : escapeGrantText(scope)}
+								{scopeText(t, scope)}
 							</TextSmM>
 						</View>
 					))}

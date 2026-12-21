@@ -457,14 +457,14 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(authWithCapabilities).not.toHaveBeenCalled();
 		});
 
-		const reviewed = (keyedScopes: string[] = [], renews = false) =>
+		const reviewed = (keyedScopes: string[] = [], renews = false, scopes = ['paykit_contacts']) =>
 			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(
 				ok({
 					request: 'ab',
 					identity: 'pubky',
 					appId: 'app',
 					clientId: 'to.bitkit',
-					scopes: ['paykit_contacts'],
+					scopes,
 					permissions: [],
 					keyedScopes,
 					grantPaths: [],
@@ -475,6 +475,20 @@ describe('ConfirmAuth v14 integration', () => {
 					renewsCertificate: renews ? 'cd' : null,
 				}),
 			);
+
+		it('names the rights a shop asks for, without the random label of its requests', async () => {
+			const shopUrl = `${dispatchUrl}&x-bitkit-claim=watch-only-account-v1`;
+			reviewed([], false, ['paykit_request:k3f9mq7x2bta8hnc', 'paykit_settlements', 'paykit_contacts']);
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			mountRequest(shopUrl, dispatchDetails);
+			await act(async () => undefined);
+			const scopes = within(screen.getByTestId('DispatchEnrollmentScopes'));
+			expect(scopes.getByText('auth.dispatchScopes.paykit_request')).toBeVisible();
+			expect(scopes.getByText('auth.dispatchScopes.paykit_settlements')).toBeVisible();
+			expect(scopes.getByText('auth.dispatchScopes.paykit_contacts')).toBeVisible();
+			await approve();
+			expect(jest.mocked(approveDispatchEnrollment).mock.calls[0][0]).toBe(shopUrl);
+		});
 
 		it('says when approving renews the app\'s Paykit access', async () => {
 			reviewed([], true);

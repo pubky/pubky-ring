@@ -1,7 +1,6 @@
 import React from 'react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { usePreventRemove } from '@react-navigation/native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
 import RevokeGrantSheet from '../src/sheets/RevokeGrantSheet';
@@ -45,7 +44,6 @@ const request = { pubky: 'user', requestId: 1 };
 const loaded = (sessionId = 'session', rows = grants) =>
 	loadAuthorizedGrantsSucceeded({ ...request, sessionId, grants: rows });
 
-jest.mock('@react-navigation/native', () => ({ usePreventRemove: jest.fn() }));
 jest.mock('react-redux', () => jest.requireActual('../node_modules/react-redux/dist/cjs/index.js'));
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('../src/store/slices/pubkysSlice.ts', () => {
@@ -168,12 +166,10 @@ it('shows affected children and keeps retry and cancel outside a long failure me
 	expect(screen.queryByText('independent')).toBeNull();
 
 	fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton'));
-	expect(usePreventRemove).toHaveBeenLastCalledWith(true, expect.any(Function));
 	const content = within(screen.getByTestId('RevokeGrantScrollView'));
 	expect(await content.findByRole('alert')).toHaveTextContent(message);
 	expect(content.queryByText('common.retry')).toBeNull();
 	expect(content.queryByText('common.cancel')).toBeNull();
-	expect(usePreventRemove).toHaveBeenLastCalledWith(false, expect.any(Function));
 	expect(store.getState().authorizedGrants.byPubky.user.grants).toEqual(grants);
 	expect(hideSheet).not.toHaveBeenCalled();
 	await act(async () => fireEvent.press(screen.getByText('common.retry')));
@@ -373,4 +369,73 @@ it('asks again when Paykit can no longer be checked at confirmation', async () =
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
 	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+});
+
+describe('closed while a revocation runs', () => {
+	const start = async (): Promise<{
+		store: ReturnType<typeof mountSheet>;
+		finish: (result: Awaited<ReturnType<typeof revokeAuthorizedGrant>>) => Promise<void>;
+	}> => {
+		const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<typeof revokeAuthorizedGrant>>>();
+		jest.mocked(revokeAuthorizedGrant).mockReturnValueOnce(promise);
+		const store = await renderSheet(direct);
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton'));
+		});
+		expect(screen.getByText('common.staysRunning')).toBeVisible();
+		fireEvent.press(screen.getByText('common.close'));
+		expect(hideSheet).toHaveBeenCalledWith('revoke-grant');
+		screen.unmount();
+		return { store, finish: async result => act(async () => resolve(result)) };
+	};
+
+	it('goes on and says when the access is gone', async () => {
+		const { store, finish } = await start();
+		expect(showToast).not.toHaveBeenCalled();
+		await finish(ok('revoked'));
+		expect(store.getState().authorizedGrants.byPubky.user.grants).not.toContainEqual(direct);
+		expect(showToast).toHaveBeenCalledTimes(1);
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+	});
+
+	it.each(['before', 'after'])('goes on when the list behind loads again %s it is sent', async moment => {
+		const listed = Promise.withResolvers<Awaited<ReturnType<typeof listAuthorizedGrants>>>();
+		const revoked = Promise.withResolvers<Awaited<ReturnType<typeof revokeAuthorizedGrant>>>();
+		jest.mocked(listAuthorizedGrants).mockReturnValueOnce(listed.promise);
+		jest.mocked(revokeAuthorizedGrant).mockReturnValueOnce(revoked.promise);
+		const store = await renderSheet(direct);
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton'));
+		});
+		screen.unmount();
+		if (moment === 'before') store.dispatch(loadAuthorizedGrantsStarted(request));
+		await act(async () => listed.resolve(ok({ grants, sessionId: 'session' })));
+		expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
+		if (moment === 'after') store.dispatch(loadAuthorizedGrantsStarted(request));
+		await act(async () => revoked.resolve(ok('revoked')));
+		expect(store.getState().authorizedGrants.byPubky.user.grants).not.toContainEqual(direct);
+		expect(showToast).toHaveBeenCalledTimes(1);
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+	});
+
+	it('says when it failed', async () => {
+		const { store, finish } = await start();
+		await finish(err('offline'));
+		expect(store.getState().authorizedGrants.byPubky.user.grants).toEqual(grants);
+		expect(showToast).toHaveBeenCalledTimes(1);
+		expect(showToast).toHaveBeenCalledWith({
+			type: 'error',
+			title: 'grants.revokeFailed',
+			description: 'offline',
+		});
+	});
+
+	it('starts no second one when the sheet is opened again', async () => {
+		const { finish } = await start();
+		await renderSheet(direct);
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeInProgress');
+		expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
+		await finish(ok('revoked'));
+	});
 });

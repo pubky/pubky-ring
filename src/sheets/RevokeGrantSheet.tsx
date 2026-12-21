@@ -1,6 +1,5 @@
 import React, { memo, ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
-import { usePreventRemove } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
 import { showToast } from '../utils/toast';
@@ -46,8 +45,10 @@ const readPaykit = async (pubky: string, ids: string[]): Promise<string[] | unde
 const isNew = (now: string[] | undefined, shown: string[] | undefined): boolean =>
 	now === undefined ? shown !== undefined : now.some(id => !shown?.includes(id));
 
-const grantIds = (entry: AuthorizedGrantsEntry): string =>
-	entry.status === 'success' ? entry.grants.map(item => item.grant_id).sort().join('\n') : '';
+// Revocations under way. One goes on when its sheet closes, so opening it again starts no second.
+const revoking = new Set<string>();
+
+const grantIds = (entry: AuthorizedGrantsEntry): string => entry.grants.map(item => item.grant_id).sort().join('\n');
 
 const hasGrant = (entry: AuthorizedGrantsEntry, sessionId: string, grantId: string): boolean =>
 	entry.status === 'success' &&
@@ -64,7 +65,13 @@ const RevokeGrantSheet = ({
 	const { pubky, sessionId, grant } = route.params;
 	const [isRevoking, setIsRevoking] = useState(false);
 	const [failure, setFailure] = useState('');
-	const inFlight = useRef(false);
+	const closed = useRef(false);
+	useEffect(() => {
+		closed.current = false;
+		return () => {
+			closed.current = true;
+		};
+	}, []);
 	const entry = useSelector((state: RootState) => getAuthorizedGrantsEntry(state, pubky));
 	const canRevoke = hasGrant(entry, sessionId, grant.grant_id);
 	const isParent = grant.kind === 'parent';
@@ -117,21 +124,23 @@ const RevokeGrantSheet = ({
 				: undefined;
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
-	usePreventRemove(isRevoking, ({ data }) => {
-		// The success pop can run before React renders isRevoking = false.
-		if (!inFlight.current) navigation.dispatch(data.action);
-	});
-
 	const closeSheet = useCallback((): void => {
 		hideSheet('revoke-grant');
 	}, []);
 
 	const revoke = useCallback(async (): Promise<void> => {
-		if (inFlight.current || !canRevoke) return;
-		inFlight.current = true;
+		if (!canRevoke) return;
+		const running = `${pubky}\n${grant.grant_id}`;
+		if (revoking.has(running)) {
+			setFailure(t('grants.revokeInProgress'));
+			return;
+		}
+		revoking.add(running);
 		const currentEntry = (): AuthorizedGrantsEntry => getAuthorizedGrantsEntry(store.getState(), pubky);
-		// Before submission the list must still be the one the user reviewed.
-		const isCurrent = (): boolean => currentEntry() === entry;
+		// Before submission the list must still hold what the user reviewed. The screen behind loads it
+		// again once this sheet closes, which changes nothing by itself.
+		const isCurrent = (): boolean =>
+			currentEntry().sessionId === sessionId && grantIds(currentEntry()) === grantIds(entry);
 		setIsRevoking(true);
 		setFailure('');
 		try {
@@ -154,21 +163,22 @@ const RevokeGrantSheet = ({
 			const [enrolled, shared] = await Promise.all([readPaykit(pubky, clientIds), readPaykit(pubky, sharedIds)]);
 			if ((!enrolled && paykit.enrolled) || isNew(shared, paykit.shared)) {
 				setChecked({ ...paykit, enrolled, shared });
-				setFailure(t('grants.revokePaykitChanged'));
-				return;
+				throw new Error(t(closed.current ? 'grants.listChanged' : 'grants.revokePaykitChanged'));
 			}
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
 			const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId: grant.grant_id, isCurrent });
 			if (result.isErr()) throw result.error;
-			// After submission a refresh may have returned the same grant on the same session.
-			if (!hasGrant(currentEntry(), sessionId, grant.grant_id)) throw new Error(t('grants.listChanged'));
+			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
+			if (currentEntry().sessionId !== sessionId) throw new Error(t('grants.listChanged'));
 		} catch (error) {
-			setFailure(getErrorMessage(error, t('grants.revokeFailed')));
+			const reason = getErrorMessage(error, t('grants.revokeFailed'));
+			setFailure(reason);
+			if (closed.current) showToast({ type: 'error', title: t('grants.revokeFailed'), description: reason });
 			return;
 		} finally {
-			inFlight.current = false;
+			revoking.delete(running);
 			setIsRevoking(false);
 		}
 
@@ -238,11 +248,11 @@ const RevokeGrantSheet = ({
 				)}
 			</ScrollView>
 
+			{isRevoking && <TextSmM accessibilityLiveRegion="polite">{t('common.staysRunning')}</TextSmM>}
 			<View style={styles.buttonContainer}>
 				<Button
-					text={t('common.cancel')}
+					text={t(isRevoking ? 'common.close' : 'common.cancel')}
 					size="large"
-					disabled={isRevoking}
 					testID="RevokeGrantCancelButton"
 					onPress={closeSheet}
 				/>

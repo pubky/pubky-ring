@@ -240,6 +240,7 @@ it.each([
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
 	{ native: 'dispatch-refused/signature: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-refused/first-enrollment-held: x', text: 'auth.dispatchRefused.any' },
+	{ native: 'dispatch-refused/first-enrollment-expired: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-pending/clock: x', text: 'auth.dispatchPending.clock' },
 	{ native: 'dispatch-pending/unconfirmed: x', text: 'auth.dispatchPending.unconfirmed' },
 ])('keeps the code of $native for the app and the text for the user', async ({ native, text }) => {

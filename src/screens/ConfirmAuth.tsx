@@ -90,6 +90,29 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const emptyParentApproval = isParentGrant && approvedCapabilities.length === 0;
 	const dispatchBlocked = isDispatchEnrollment && !dispatchReview;
 
+	const handleClose = useCallback(() => {
+		activeAuth.current?.abort();
+		hideSheet('auth');
+	}, []);
+	const returnSuccess = useCallback(async (): Promise<void> => {
+		const opened = openXSuccess(xCallback);
+		if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed');
+		else await opened;
+	}, [isDispatchEnrollment, xCallback]);
+	const showSuccess = useCallback((): void => {
+		request.current.finished = true;
+		setIsAuthorized(true);
+	}, []);
+	const leaveAfterSuccess = useCallback(
+		async (signal: AbortSignal): Promise<void> => {
+			if (!xCallback?.xSuccess) return;
+			await sleep(AUTH_SUCCESS_FADE_DURATION + 300);
+			if (!signal.aborted) handleClose();
+			await returnSuccess();
+		},
+		[handleClose, returnSuccess, xCallback],
+	);
+
 	useEffect(() => {
 		if (!isDispatchEnrollment) return;
 		let active = true;
@@ -106,19 +129,28 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		}
 		reviewDispatchEnrollment(authUrl, pubky)
 			.then(res => {
-				if (res.isErr()) refuse(res.error);
-				else if (active) setDispatchReview(res.value);
+				if (res.isErr()) {
+					refuse(res.error);
+					return;
+				}
+				if (!active) return;
+				if (!res.value.approvalSent) {
+					setDispatchReview(res.value);
+					return;
+				}
+				// Approved before, and the app has its answer: nothing to ask, back to the app.
+				if (request.current.finished) return;
+				const controller = new AbortController();
+				activeAuth.current = controller;
+				showSuccess();
+				leaveAfterSuccess(controller.signal).then();
 			})
 			.catch(() => refuse(new Error(refused)));
 		return () => {
 			active = false;
 		};
-	}, [authUrl, hasEncryption, isDispatchEnrollment, pubky]);
+	}, [authUrl, hasEncryption, isDispatchEnrollment, leaveAfterSuccess, pubky, showSuccess]);
 
-	const handleClose = useCallback(() => {
-		activeAuth.current?.abort();
-		hideSheet('auth');
-	}, []);
 	const dismissRequest = useCallback(() => {
 		activeAuth.current?.abort();
 		if (request.current.finished) return;
@@ -174,11 +206,6 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		request.current.parentSubmitted = false;
 		const controller = new AbortController();
 		activeAuth.current = controller;
-		const returnSuccess = async (): Promise<void> => {
-			const opened = openXSuccess(xCallback);
-			if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed');
-			else await opened;
-		};
 		setProgress('authorizing');
 		try {
 			const approval =
@@ -222,8 +249,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					await openXError(xCallback, errorCode(res.error), res.error.message);
 				return;
 			}
-			request.current.finished = true;
-			setIsAuthorized(true);
+			showSuccess();
 			if (!isParentGrant) publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
 			syncAuthorizedGrantsAfterAuth({
 				pubky,
@@ -231,11 +257,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				currentCount: authorizedGrantCount,
 				isGrantAuth: authDetails.kind === 'signin_grant' || authDetails.kind === 'signup_grant',
 			}).then();
-			if (xCallback?.xSuccess) {
-				await sleep(AUTH_SUCCESS_FADE_DURATION + 300);
-				if (!controller.signal.aborted) handleClose();
-				await returnSuccess();
-			}
+			await leaveAfterSuccess(controller.signal);
 		} catch (e: unknown) {
 			if (controller.signal.aborted || request.current.finished) return;
 			const error = e as Error;
@@ -271,7 +293,9 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		isDeeplink,
 		xCallback,
 		dispatch,
-		handleClose,
+		leaveAfterSuccess,
+		returnSuccess,
+		showSuccess,
 		pubky,
 		t,
 		request,

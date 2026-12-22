@@ -509,10 +509,10 @@ it('keeps native details off the screen', async () => {
 it('counts a revocation kept for the next resume as revoked, and a refused one as failed', async () => {
 	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
 	revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
-	const kept = await revokeDispatchApp('to.bitkit', 'secret');
+	const kept = await revokeDispatchApp('to.bitkit', 'pk', 'secret');
 	expect(kept.isOk() && kept.value).toBe(true);
 	revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
-	expect((await revokeDispatchApp('to.bitkit', 'secret')).isErr()).toBe(true);
+	expect((await revokeDispatchApp('to.bitkit', 'pk', 'secret')).isErr()).toBe(true);
 });
 
 describe('the periodic run', () => {
@@ -550,6 +550,53 @@ describe('the periodic run', () => {
 		now -= 2 * HOUR;
 		await runIfDue();
 		expect(resume).toHaveBeenCalledTimes(3);
+	});
+
+	const approveNow = (): Promise<unknown> =>
+		approveDispatchEnrollment('pubkyauth://x', 'pk:due', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
+	const revokeNow = (): Promise<unknown> => revokeDispatchApp('to.bitkit', 'pk:due', 'secret');
+
+	it.each([
+		['an approval', approve, approveNow],
+		['a revocation', revoke, revokeNow],
+	])('comes each time within the hour after %s was kept', async (_, native, ask) => {
+		await runIfDue();
+		native.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await ask();
+		await runIfDue();
+		now += HOUR - 1;
+		// The run before went through, and may have left it open.
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(3);
+		now += 1;
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(3);
+	});
+
+	it.each([
+		['an approval', approve, approveNow],
+		['a revocation', revoke, revokeNow],
+	])('still comes once an hour after %s was refused', async (_, native, ask) => {
+		await runIfDue();
+		native.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
+		await ask();
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(1);
+	});
+
+	it.each<[string, ISetPubkyData | undefined]>([
+		['another app shares', { sourceApp: 'to.bitkit' }],
+		['another app or phone manages', { dispatchNotice: 'other' }],
+		['waits for a take-over', { dispatchNotice: 'takeover-failed' }],
+		['was deleted', undefined],
+	])('leaves a pubky alone that %s, whatever was kept', async (_, data) => {
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		pubkyData = data;
+		await runIfDue();
+		expect(readKey).not.toHaveBeenCalled();
+		expect(resume).not.toHaveBeenCalled();
+		expect(takeOverSigning).not.toHaveBeenCalled();
 	});
 
 	it('counts the hour for each pubky', async () => {
@@ -645,7 +692,7 @@ it('has an approval and a revocation wait for a run under way', async () => {
 	const all = [
 		resumed,
 		approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview),
-		revokeDispatchApp('to.bitkit', 'secret'),
+		revokeDispatchApp('to.bitkit', 'pk', 'secret'),
 	];
 	await new Promise(resolve => setImmediate(resolve));
 	expect(approve).not.toHaveBeenCalled();
@@ -659,7 +706,7 @@ it('has an approval and a revocation wait for a run under way', async () => {
 it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
 	expect((await isDispatchAppEnrolled('to.bitkit', 'pk:abc')).isOk()).toBe(true);
-	expect((await revokeDispatchApp('to.bitkit', 'secret')).isOk()).toBe(true);
+	expect((await revokeDispatchApp('to.bitkit', 'pk', 'secret')).isOk()).toBe(true);
 	expect(enrolled).not.toHaveBeenCalled();
 	expect(revoke).not.toHaveBeenCalled();
 
@@ -667,7 +714,7 @@ it('finds and revokes an enrolled app with the saved key, and nothing without on
 	enrolled.mockResolvedValue(ok(true));
 	revoke.mockResolvedValue(ok(true));
 	await isDispatchAppEnrolled('to.bitkit', 'pk:abc');
-	await revokeDispatchApp('to.bitkit', 'secret');
+	await revokeDispatchApp('to.bitkit', 'pk', 'secret');
 
 	expect(enrolled).toHaveBeenCalledWith('to.bitkit', 'abc', expect.any(String), 'a'.repeat(64));
 	expect(revoke).toHaveBeenCalledWith('to.bitkit', 'secret', expect.any(String), 'a'.repeat(64));

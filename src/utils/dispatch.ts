@@ -370,6 +370,14 @@ export const openDispatchStore = async (pubky: string, secretKey: string): Promi
 	return restored.isErr() ? err(restored.error) : store;
 };
 
+// When an approval or a revocation of each pubky was last kept for a later resume.
+const keptAt = new Map<string, number>();
+const noteKept = (pubky: string, error: Error): boolean => {
+	if (!dispatchPending(error)) return false;
+	keptAt.set(pubky, Date.now());
+	return true;
+};
+
 /**
  * Enroll the identity if needed, approve the app, hand it the approval, then grant its access.
  * One native call that can't be stopped: only its result settles the request. `review` is the
@@ -388,7 +396,10 @@ export const approveDispatchEnrollment = async (
 		secretKey,
 		store,
 	);
-	if (res.isErr()) return err(dispatchError(res.error));
+	if (res.isErr()) {
+		noteKept(pubky, res.error);
+		return err(dispatchError(res.error));
+	}
 	setNotice(pubky, undefined);
 	return ok('success');
 };
@@ -410,7 +421,11 @@ export const enrolledDispatchApps = async (pubky: string): Promise<Result<string
 };
 
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
-export const revokeDispatchApp = async (clientId: string, secretKey: string): Promise<Result<boolean>> => {
+export const revokeDispatchApp = async (
+	clientId: string,
+	pubky: string,
+	secretKey: string,
+): Promise<Result<boolean>> => {
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
@@ -418,7 +433,7 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 	const revoked = await inTurn(() => dispatchRevokeApp(clientId, secretKey, dir, key));
 	// Kept: its App IDs are never approved again and the next resume finishes it, so the app's
 	// Homeserver access goes now.
-	if (revoked.isErr() && dispatchPending(revoked.error)) return ok(true);
+	if (revoked.isErr() && noteKept(pubky, revoked.error)) return ok(true);
 	return revoked;
 };
 
@@ -454,21 +469,26 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	return resumed;
 };
 
-const RESUME_INTERVAL_MS = 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+
+// A time ahead, after the clock was set back, doesn't count.
+const isWithinHour = (time: number | undefined): boolean =>
+	time !== undefined && time <= Date.now() && Date.now() - time < HOUR_MS;
 
 const isResumeDue = (pubky: string): boolean => {
 	const data = getPubkyDataFromStore(pubky);
 	if (!data || refuseManagedPubky(pubky)) return false;
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
 	if (data.dispatchNotice === 'other' || data.dispatchNotice === 'takeover-failed') return false;
-	const last = resumedAt.get(pubky);
-	// A clock set back doesn't put it off.
-	return last === undefined || Date.now() < last || Date.now() - last >= RESUME_INTERVAL_MS;
+	// What was kept is tried each time, as an approval expires after an hour. A run that went through
+	// may have left it open.
+	return isWithinHour(keptAt.get(pubky)) || !isWithinHour(resumedAt.get(pubky));
 };
 
 /**
  * `resumeDispatch` without the user asking for anything: at most once an hour after a run that went
- * through, and never a take-over. `readKey` is called only when there may be something to do.
+ * through, unless an approval or a revocation was kept within the hour, and never a take-over.
+ * `readKey` is called only when there may be something to do.
  */
 export const resumeDispatchIfDue = async (
 	pubky: string,

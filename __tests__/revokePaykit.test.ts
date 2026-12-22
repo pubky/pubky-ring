@@ -57,8 +57,8 @@ it('asks for device authentication once and revokes each app it was given', asyn
 	expect(res.isOk() && res.value).toBe(2);
 	expect(deviceAuth).toHaveBeenCalledTimes(1);
 	expect(revoke.mock.calls).toEqual([
-		['suite', 'identity-secret'],
-		['chat', 'identity-secret'],
+		['suite', 'user', 'identity-secret'],
+		['chat', 'user', 'identity-secret'],
 	]);
 	// The caller found these enrolled and showed the user: nothing is looked up again here.
 	expect(enrolled).not.toHaveBeenCalled();

@@ -1264,7 +1264,7 @@ export const revokeDispatchEnrollments = async ({
 	if (secretKey.isErr()) return err(secretKey.error);
 	for (const clientId of enrolled) {
 		if (!isCurrent()) return err(i18n.t('grants.listChanged'));
-		const revoked = await revokeDispatchApp(clientId, secretKey.value);
+		const revoked = await revokeDispatchApp(clientId, pubky, secretKey.value);
 		// The enrollment messages describe setting Paykit up: a failed revoke gets its own.
 		if (revoked.isErr()) return err(i18n.t('grants.revokePaykitFailed'));
 	}

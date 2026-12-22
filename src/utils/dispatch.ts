@@ -230,7 +230,8 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 				if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
 				// The other texts are about a request to approve, and a take-over has none.
 				if (pending || takeOver) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
-				return failed(dispatchError(restored.error), 'failed');
+				const another = OTHER_SIGNER.includes(dispatchRefusal(restored.error) ?? '');
+				return failed(dispatchError(restored.error), another ? 'other' : 'failed');
 			}
 			const { state, reconnect } = restored.value;
 			if (state === 'other') {

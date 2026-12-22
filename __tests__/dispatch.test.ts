@@ -334,11 +334,18 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData?.dispatchReconnect).toEqual(['app']);
 		});
 
-		it('and leaves a pubky another app or phone manages alone', async () => {
-			restore.mockResolvedValueOnce(ok({ state: 'other', reconnect: [] }));
+		it.each([
+			['the Dispatch names another one', ok({ state: 'other', reconnect: [] }), 'other-signer'],
+			[
+				'its first enrollment met another one',
+				err(new Error('dispatch-refused/first-enrollment-changed: x')),
+				'first-enrollment-changed',
+			],
+		])('and leaves a pubky another app or phone manages alone: %s', async (_, answer, refusal) => {
+			restore.mockResolvedValueOnce(answer);
 			const res = await restoreDispatch('pk:abc', 'secret');
 			expect(restore.mock.calls).toEqual([['secret', expect.any(String), 'k', undefined]]);
-			expect(res.isErr() && res.error).toMatchObject({ code: 'dispatch-refused/other-signer' });
+			expect(res.isErr() && res.error).toMatchObject({ code: `dispatch-refused/${refusal}` });
 			expect(pubkyData?.dispatchNotice).toBe('other');
 			expect(setValue).not.toHaveBeenCalled();
 		});

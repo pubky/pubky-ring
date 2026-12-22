@@ -422,6 +422,9 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 	return revoked;
 };
 
+// When the last run that went through ended, for each pubky.
+const resumedAt = new Map<string, number>();
+
 /**
  * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
  * work. Does nothing on a device that never approved a Dispatch enrollment, nor for an identity
@@ -446,5 +449,37 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(0);
 	const { dir, key } = store.value;
-	return signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, store.value);
+	const resumed = await signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, store.value);
+	if (resumed.isOk()) resumedAt.set(pubky, Date.now());
+	return resumed;
+};
+
+const RESUME_INTERVAL_MS = 60 * 60 * 1000;
+
+const isResumeDue = (pubky: string): boolean => {
+	const data = getPubkyDataFromStore(pubky);
+	if (!data || refuseManagedPubky(pubky)) return false;
+	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
+	if (data.dispatchNotice === 'other' || data.dispatchNotice === 'takeover-failed') return false;
+	const last = resumedAt.get(pubky);
+	// A clock set back doesn't put it off.
+	return last === undefined || Date.now() < last || Date.now() - last >= RESUME_INTERVAL_MS;
+};
+
+/**
+ * `resumeDispatch` without the user asking for anything: at most once an hour after a run that went
+ * through, and never a take-over. `readKey` is called only when there may be something to do.
+ */
+export const resumeDispatchIfDue = async (
+	pubky: string,
+	readKey: (pubky: string) => Promise<Result<string>>,
+): Promise<void> => {
+	if (!isResumeDue(pubky)) return;
+	const store = await getStore(false);
+	if (store.isErr() || !store.value) return;
+	const secretKey = await readKey(pubky);
+	if (secretKey.isErr()) return;
+	// A run or a take-over the user started meanwhile counts.
+	await signerCalls;
+	if (isResumeDue(pubky)) await resumeDispatch(pubky, secretKey.value);
 };

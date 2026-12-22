@@ -1,8 +1,13 @@
 import { get } from '@synonymdev/react-native-pubky';
 import { err, ok } from '@synonymdev/result';
 import { DeviceAuthError, requireDeviceAuthentication } from '../src/utils/deviceAuth';
-import { restoreDispatch, resumeDispatch } from '../src/utils/dispatch';
-import { findPubkyToAskAbout, finishManageInRing, manageInRing } from '../src/utils/manageInRing';
+import { restoreDispatch, resumeDispatch, resumeDispatchIfDue } from '../src/utils/dispatch';
+import {
+	findPubkyToAskAbout,
+	finishManageInRing,
+	manageInRing,
+	resumeAllDispatch,
+} from '../src/utils/manageInRing';
 import { checkNetworkConnection } from '../src/utils/helpers';
 import { getPubkySigningKey } from '../src/utils/pubky';
 import { listBitkitSignerIds } from '../src/utils/sharedPubky';
@@ -23,7 +28,11 @@ jest.mock('../src/utils/deviceAuth', () => ({
 	},
 	requireDeviceAuthentication: jest.fn(),
 }));
-jest.mock('../src/utils/dispatch', () => ({ restoreDispatch: jest.fn(), resumeDispatch: jest.fn() }));
+jest.mock('../src/utils/dispatch', () => ({
+	restoreDispatch: jest.fn(),
+	resumeDispatch: jest.fn(),
+	resumeDispatchIfDue: jest.fn(),
+}));
 jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }));
 jest.mock('../src/utils/pubky', () => ({
 	getPubkySigningKey: jest.fn(),
@@ -43,6 +52,7 @@ const connected = jest.mocked(checkNetworkConnection);
 const shared = jest.mocked(listBitkitSignerIds);
 const restore = jest.mocked(restoreDispatch);
 const resume = jest.mocked(resumeDispatch);
+const resumeIfDue = jest.mocked(resumeDispatchIfDue);
 
 const BITKIT = 'ab'.repeat(16);
 const base64Url = (bytes: Buffer): string => bytes.toString('base64url');
@@ -66,6 +76,7 @@ beforeEach(() => {
 	jest.mocked(getPubkySigningKey).mockResolvedValue(ok('secret'));
 	restore.mockResolvedValue(ok(undefined));
 	resume.mockResolvedValue(ok(0));
+	resumeIfDue.mockResolvedValue(undefined);
 	connected.mockResolvedValue(true);
 });
 
@@ -177,4 +188,47 @@ it('goes on at the start only with what the user asked for', async () => {
 		['next', 'secret'],
 	]);
 	expect(restore).not.toHaveBeenCalled();
+});
+
+describe('resumeAllDispatch', () => {
+	beforeEach(() => {
+		mockPubkys = { first: {}, second: {} };
+	});
+
+	it('does nothing while the phone is offline, and shows nothing', async () => {
+		connected.mockResolvedValueOnce(false);
+		await resumeAllDispatch();
+		expect(connected).toHaveBeenCalledWith({ displayToastIfOnline: false, displayToastIfOffline: false });
+		expect(resumeIfDue).not.toHaveBeenCalled();
+
+		await resumeAllDispatch();
+		expect(resumeIfDue.mock.calls).toEqual([
+			['first', getPubkySigningKey],
+			['second', getPubkySigningKey],
+		]);
+		expect(showToast).not.toHaveBeenCalled();
+		expect(requireDeviceAuthentication).not.toHaveBeenCalled();
+	});
+
+	it('takes one pubky after the other, once for calls made together', async () => {
+		const first = Promise.withResolvers<void>();
+		resumeIfDue.mockReturnValueOnce(first.promise);
+		const all = [resumeAllDispatch(), resumeAllDispatch()];
+		await new Promise(resolve => setImmediate(resolve));
+		expect(resumeIfDue).toHaveBeenCalledTimes(1);
+		first.resolve();
+		await Promise.all(all);
+		expect(resumeIfDue).toHaveBeenCalledTimes(2);
+	});
+
+	it('goes on after a failure without showing it', async () => {
+		resumeIfDue.mockRejectedValueOnce(new Error('no store'));
+		await resumeAllDispatch();
+		expect(resumeIfDue).toHaveBeenCalledTimes(2);
+		connected.mockRejectedValueOnce(new Error('no network state'));
+		await resumeAllDispatch();
+		await resumeAllDispatch();
+		expect(resumeIfDue).toHaveBeenCalledTimes(4);
+		expect(showToast).not.toHaveBeenCalled();
+	});
 });

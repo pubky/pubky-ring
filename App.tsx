@@ -14,7 +14,7 @@ import { updateIsOnline } from './src/store/slices/settingsSlice.ts';
 import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
 import { parseInput } from './src/utils/inputParser.ts';
-import { finishManageInRing } from './src/utils/manageInRing.ts';
+import { finishManageInRing, resumeAllDispatch } from './src/utils/manageInRing.ts';
 import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
 import {
 	getKeychainWipeEpoch,
@@ -75,6 +75,7 @@ function App(): React.JSX.Element {
 	useEffect(() => {
 		let cancelled = false;
 		let pendingRetry = false;
+		let wasInBackground = false;
 
 		const runKeychainStartup = async (): Promise<void> => {
 			const startEpoch = typeof getKeychainWipeEpoch === 'function' ? getKeychainWipeEpoch() : 0;
@@ -89,14 +90,21 @@ function App(): React.JSX.Element {
 			pendingRetry = summary.deferred > 0;
 			await publishAllOwnedPubkys(getAllPubkysFromStore());
 			await finishManageInRing();
+			await resumeAllDispatch();
 		};
 
 		runKeychainStartup();
 
 		const subscription = AppState.addEventListener('change', nextState => {
-			if (nextState === 'active' && pendingRetry) {
+			if (nextState === 'background') wasInBackground = true;
+			if (nextState !== 'active') return;
+			if (pendingRetry) {
 				runKeychainStartup();
+			} else if (wasInBackground) {
+				// Not after `inactive` alone: on iOS a Face ID prompt causes that too.
+				resumeAllDispatch();
 			}
+			wasInBackground = false;
 		});
 
 		return (): void => {

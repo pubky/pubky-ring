@@ -433,6 +433,7 @@ describe('ConfirmAuth v14 integration', () => {
 					enrolled: false,
 					renews: false,
 					renewsCertificate: null,
+					approvalSent: false,
 				}),
 			);
 			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
@@ -457,7 +458,12 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(authWithCapabilities).not.toHaveBeenCalled();
 		});
 
-		const reviewed = (keyedScopes: string[] = [], renews = false, scopes = ['paykit_contacts']) =>
+		const reviewed = (
+			keyedScopes: string[] = [],
+			renews = false,
+			scopes = ['paykit_contacts'],
+			approvalSent = false,
+		) =>
 			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(
 				ok({
 					request: 'ab',
@@ -473,6 +479,7 @@ describe('ConfirmAuth v14 integration', () => {
 					enrolled: true,
 					renews,
 					renewsCertificate: renews ? 'cd' : null,
+					approvalSent,
 				}),
 			);
 
@@ -492,6 +499,44 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(scopes.getByText('auth.dispatchScopes.paykit_contacts')).toBeVisible();
 			await approve();
 			expect(jest.mocked(approveDispatchEnrollment).mock.calls[0][0]).toBe(shopUrl);
+		});
+
+		it('goes back to the app at once when its request was approved already', async () => {
+			reviewed([], false, undefined, true);
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			expect(openXSuccess).toHaveBeenCalledTimes(1);
+			expect(openXSuccess).toHaveBeenCalledWith(callbacks);
+			expect(hideSheet).toHaveBeenCalledWith('auth');
+			expect(screen.queryByTestId('DispatchEnrollmentScopes')).toBeNull();
+			expect(getPubkySigningSecret).not.toHaveBeenCalled();
+			expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+
+			act(() => mockDismissSheet?.());
+			await act(async () => jest.advanceTimersByTime(61000));
+			expect(openXSuccess).toHaveBeenCalledTimes(1);
+			expect(openXCancel).not.toHaveBeenCalled();
+			expect(openXError).not.toHaveBeenCalled();
+		});
+
+		it('shows a request from a QR code that was approved already as authorized', async () => {
+			reviewed([], false, undefined, true);
+			mountRequest(dispatchUrl, dispatchDetails);
+			await act(async () => undefined);
+			expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
+			expect(openXSuccess).not.toHaveBeenCalled();
+			expect(hideSheet).not.toHaveBeenCalled();
+			expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+		});
+
+		it('leaves a request that was canceled while Ring looked it up', async () => {
+			const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<typeof reviewDispatchEnrollment>>>();
+			jest.mocked(reviewDispatchEnrollment).mockReturnValueOnce(promise);
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			act(() => mockDismissSheet?.());
+			expect(openXCancel).toHaveBeenCalledTimes(1);
+			await act(async () => resolve(ok({ approvalSent: true } as DispatchEnrollmentReview)));
+			expect(openXSuccess).not.toHaveBeenCalled();
 		});
 
 		it('says when approving renews the app\'s Paykit access', async () => {

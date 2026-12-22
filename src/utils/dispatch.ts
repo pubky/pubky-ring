@@ -224,7 +224,7 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 			const id = remembered.status === 'found' ? remembered.value : undefined;
 			const restored = takeOver
 				? await dispatchTakeOverSigning(secretKey, dir, key)
-				: await dispatchRestore(secretKey, dir, key, id, false);
+				: await dispatchRestore(secretKey, dir, key, id);
 			if (restored.isErr()) {
 				const pending = dispatchPending(restored.error);
 				if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');

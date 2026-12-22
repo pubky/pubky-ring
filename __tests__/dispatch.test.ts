@@ -318,7 +318,7 @@ describe('the signer ID of this install', () => {
 	);
 
 	describe('sets the signer up again', () => {
-		const native = ['secret', expect.stringMatching(/dispatch-signer$/), 'k', id, false];
+		const native = ['secret', expect.stringMatching(/dispatch-signer$/), 'k', id];
 
 		it('with the ID kept from before, and notes who must connect again', async () => {
 			entries.set(saved.key, id);
@@ -337,7 +337,7 @@ describe('the signer ID of this install', () => {
 		it('and leaves a pubky another app or phone manages alone', async () => {
 			restore.mockResolvedValueOnce(ok({ state: 'other', reconnect: [] }));
 			const res = await restoreDispatch('pk:abc', 'secret');
-			expect(restore.mock.calls).toEqual([['secret', expect.any(String), 'k', undefined, false]]);
+			expect(restore.mock.calls).toEqual([['secret', expect.any(String), 'k', undefined]]);
 			expect(res.isErr() && res.error).toMatchObject({ code: 'dispatch-refused/other-signer' });
 			expect(pubkyData?.dispatchNotice).toBe('other');
 			expect(setValue).not.toHaveBeenCalled();
@@ -379,7 +379,7 @@ describe('the signer ID of this install', () => {
 			const resumed = await resumeDispatch('pk:abc', 'secret');
 			expect(resumed.isOk() && resumed.value).toBe(2);
 			expect(pubkyData?.dispatchNotice).toBeUndefined();
-			expect(restore.mock.calls.map(call => call[4])).toEqual([false, false, false]);
+			expect(restore).toHaveBeenCalledTimes(3);
 			expect(takeOverSigning).not.toHaveBeenCalled();
 		});
 

@@ -14,10 +14,14 @@ import { restoreDispatch } from '../src/utils/dispatch';
 import { getAllPubkysFromStore, getPubkyDataFromStore } from '../src/utils/store-helpers';
 import {
 	getSessionSecret,
+	isKeychainWipeActiveOrCompleted,
+	resetPubkyKeychainData,
 	resetSessionSecret,
 	resetPubkySessionSecrets,
+	savePubkySecrets,
 	setSessionSecret,
 } from '../src/utils/keychain';
+import { publishOwnedPubky } from '../src/utils/sharedPubky';
 import { defaultPubkyState, initialState } from '../src/store/shapes/pubky';
 import { PRODUCTION_HOMESERVER, STAGING_HOMESERVER } from '../src/utils/constants';
 import { HomeserverChangedError } from '../src/utils/homeserverChangedError';
@@ -899,6 +903,95 @@ describe('reconnecting without changing the public mapping', () => {
 
 // An import goes on in the background.
 const settled = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+describe('saving an imported key', () => {
+	const save = savePubkySecrets as jest.Mock;
+	const importKey = (dispatch: Dispatch) => importPubky({ secretKey: 'identity-secret', dispatch });
+	const types = (dispatch: jest.Mock): string[] => dispatch.mock.calls.map(([action]) => action.type);
+	beforeEach(() => {
+		native.getPublicKeyFromSecretKey.mockResolvedValue(ok({ public_key: 'user' }));
+		native.getHomeserver.mockResolvedValue(ok(PRODUCTION_HOMESERVER));
+		native.get.mockResolvedValue(err('no profile'));
+	});
+
+	it('is done only once the keychain write is verified', async () => {
+		const { promise, resolve } = deferred<unknown>();
+		save.mockReturnValueOnce(promise);
+		const dispatch = jest.fn();
+		const done = jest.fn();
+		const importing = importKey(dispatch).then(done);
+		await settled();
+		expect(done).not.toHaveBeenCalled();
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(native.signIn).not.toHaveBeenCalled();
+
+		resolve(ok(undefined));
+		await importing;
+		expect(done.mock.calls[0][0].isOk()).toBe(true);
+		expect(types(dispatch)).toEqual(expect.arrayContaining(['pubky/addPubky', 'pubky/addProcessing']));
+		expect(publishOwnedPubky).toHaveBeenCalledWith('user', 'identity-secret');
+	});
+
+	it.each([
+		{ failure: 'returns an error', fail: async () => err('Keychain unavailable') },
+		{
+			failure: 'throws',
+			fail: async () => {
+				throw new Error('Keychain unavailable');
+			},
+		},
+	])('fails, adds nothing and leaves no key when the write $failure', async ({ fail }) => {
+		data.mockReturnValue(undefined);
+		save.mockImplementationOnce(fail);
+		const dispatch = jest.fn();
+		const res = await importKey(dispatch);
+		expect(res.isErr() && res.error.message).toBe('pubkyErrors.failedToSaveToKeychain');
+		await settled();
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(resetPubkyKeychainData).toHaveBeenCalledWith('user', { keepPasskeys: false });
+		expect(native.signIn).not.toHaveBeenCalled();
+		expect(publishOwnedPubky).not.toHaveBeenCalled();
+	});
+
+	it('keeps the link to Bitkit until the key is saved, and when saving it fails', async () => {
+		const store = createStore({ sourceApp: 'to.bitkit', name: 'pubky #1 (Bitkit)' });
+		const linked = store.getState().pubkys.user;
+		const { promise, resolve } = deferred<unknown>();
+		save.mockReturnValueOnce(promise);
+		const importing = importKey(store.dispatch);
+		await settled();
+		expect(store.getState().pubkys.user).toEqual(linked);
+
+		resolve(err('Keychain unavailable'));
+		expect((await importing).isErr()).toBe(true);
+		await settled();
+		expect(store.getState().pubkys.user).toEqual(linked);
+		// What was written of the key goes, the passkeys of the linked pubky stay.
+		expect(resetPubkyKeychainData).toHaveBeenCalledWith('user', { keepPasskeys: true });
+
+		expect((await importKey(store.dispatch)).isOk()).toBe(true);
+		expect(store.getState().pubkys.user.sourceApp).toBeUndefined();
+	});
+
+	it('keeps a pubky Ring already holds, and its key, when importing it again fails', async () => {
+		const store = createStore();
+		const held = store.getState().pubkys.user;
+		save.mockResolvedValueOnce(err('Keychain unavailable'));
+		expect((await importKey(store.dispatch)).isErr()).toBe(true);
+		await settled();
+		expect(store.getState().pubkys.user).toEqual(held);
+		expect(resetPubkyKeychainData).not.toHaveBeenCalled();
+	});
+
+	it('fails without bringing the pubky back when Ring was wiped meanwhile', async () => {
+		(isKeychainWipeActiveOrCompleted as jest.Mock).mockReturnValueOnce(true);
+		const dispatch = jest.fn();
+		expect((await importKey(dispatch)).isErr()).toBe(true);
+		await settled();
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(publishOwnedPubky).not.toHaveBeenCalled();
+	});
+});
 
 describe('homeserver discovery during import', () => {
 	beforeEach(() => {

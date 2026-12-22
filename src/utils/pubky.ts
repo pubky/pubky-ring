@@ -498,7 +498,30 @@ const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: 
 	}
 };
 
-/** Import a key. Finding and signing in to its homeserver goes on in the background. */
+/** Save a key to the keychain and wait until it reads back. A failure leaves Ring as it was. */
+const saveImportedKey = async (pubky: string, secretKey: string, mnemonic: string): Promise<Result<void>> => {
+	const startEpoch = getKeychainWipeEpoch();
+	const failed = i18n.t('pubkyErrors.failedToSaveToKeychain');
+	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic }).catch((error: unknown) =>
+		err<void>(error instanceof Error ? error.message : failed),
+	);
+	// The wipe took the key with it.
+	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
+	if (saved.isOk()) return ok(undefined);
+	console.error('Failed to save keychain value', saved.error);
+	const existing = getPubkyDataFromStore(pubky);
+	// A key Ring already holds stays, and so does a link to the app that holds it.
+	if (!existing || existing.sourceApp) {
+		const reset = await resetPubkyKeychainData(pubky, { keepPasskeys: !!existing });
+		if (reset.isErr()) console.error('Failed to delete pubky data from keychain');
+	}
+	return err(failed);
+};
+
+/**
+ * Import a key: done once the keychain holds it. Finding and signing in to its homeserver goes on
+ * in the background.
+ */
 export const importPubky = async ({
 	secretKey,
 	dispatch,
@@ -516,16 +539,15 @@ export const importPubky = async ({
 		}
 		const pubky = pubkyRes.value.public_key;
 		const backupPreference = mnemonic ? EBackupPreference.recoveryPhrase : EBackupPreference.encryptedFile;
-		const savePubkyRes = await savePubky({
-			secretKey,
-			pubky,
-			dispatch,
-			mnemonic,
-			backupPreference,
-			isBackedUp: true,
-		});
-		if (savePubkyRes.isOk()) connectImportedPubky(pubky, secretKey, dispatch);
-		return savePubkyRes;
+		const matches = await checkMnemonic(mnemonic, secretKey, pubky);
+		if (matches.isErr()) return err(matches.error);
+		const saved = await saveImportedKey(pubky, secretKey, mnemonic);
+		if (saved.isErr()) return err(saved.error);
+		const name = nextDefaultPubkyName(getAllPubkysFromStore());
+		dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
+		ownPubky(pubky, secretKey, dispatch);
+		connectImportedPubky(pubky, secretKey, dispatch);
+		return ok(pubky);
 	} catch (error) {
 		console.error('Error saving pubky:', error);
 		return err(i18n.t('pubkyErrors.errorSavingPubky'));
@@ -569,6 +591,22 @@ export const adoptExternalPubky = async ({
 	);
 };
 
+/** Whether the recovery phrase, if there is one, makes the key. */
+const checkMnemonic = async (mnemonic: string, secretKey: string, pubky: string): Promise<Result<void>> => {
+	if (!mnemonic) return ok(undefined);
+	const res = await mnemonicPhraseToKeypair(mnemonic);
+	if (res.isErr()) return err(res.error.message);
+	if (res.value.secret_key !== secretKey) return err(i18n.t('pubkyErrors.mnemonicDoesNotMatchSecretKey'));
+	if (res.value.public_key !== pubky) return err(i18n.t('pubkyErrors.mnemonicDoesNotMatchPubky'));
+	return ok(undefined);
+};
+
+/** Ring holds the secret now, so any earlier reference to an owning app is stale. */
+const ownPubky = (pubky: string, secretKey: string, dispatch: Dispatch): void => {
+	dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
+	publishOwnedPubky(pubky, secretKey);
+};
+
 export const savePubky = async ({
 	secretKey,
 	pubky,
@@ -588,18 +626,9 @@ export const savePubky = async ({
 }): Promise<Result<string>> => {
 	try {
 		// Ensure the mnemonic phrase generates the expected secretKey
-		if (mnemonic) {
-			const res = await mnemonicPhraseToKeypair(mnemonic);
-			if (res.isErr()) {
-				return err(res.error.message);
-			}
-			if (res.value.secret_key !== secretKey) {
-				return err(i18n.t('pubkyErrors.mnemonicDoesNotMatchSecretKey'));
-			}
-			if (res.value.public_key !== pubky) {
-				return err(i18n.t('pubkyErrors.mnemonicDoesNotMatchPubky'));
-			}
-		} else {
+		const matches = await checkMnemonic(mnemonic, secretKey, pubky);
+		if (matches.isErr()) return err(matches.error);
+		if (!mnemonic) {
 			// If no mnemonic is provided we have to default to the encrypted file.
 			backupPreference = EBackupPreference.encryptedFile;
 		}
@@ -630,9 +659,7 @@ export const savePubky = async ({
 					deletePubky(pubky, dispatch).then();
 					return;
 				}
-				// Ring holds the secret now, so any earlier reference to an owning app is stale.
-				dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
-				publishOwnedPubky(pubky, secretKey);
+				ownPubky(pubky, secretKey, dispatch);
 			})
 			.catch(error => {
 				if (

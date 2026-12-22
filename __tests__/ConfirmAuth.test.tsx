@@ -1172,6 +1172,22 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
 	});
 
+	it('can approve a plain request again when Ring never learned whether the app got it', async () => {
+		// The approval may have arrived: the answer to it is what got lost.
+		jest.mocked(auth).mockReturnValueOnce(new Promise(() => undefined));
+		const authUrl = renderRequest([{ path: '/pub/app/', permission: 'rw' }]);
+		await approve();
+		await act(async () => jest.advanceTimersByTime(20000));
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'auth.timeoutError' }));
+		expect(hideSheet).not.toHaveBeenCalled();
+
+		jest.mocked(auth).mockResolvedValueOnce(ok(['success']));
+		await approve();
+		expect(auth).toHaveBeenCalledTimes(2);
+		expect(auth).toHaveBeenLastCalledWith(authUrl, 'identity-secret');
+		expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
+	});
+
 	it.each(['/priv/chat/:rw', ''])(
 		'preserves approval through automatic session retry (%j)',
 		async approved => {

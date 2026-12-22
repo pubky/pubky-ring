@@ -4,6 +4,8 @@ import {
 	refreshAuthorizedGrantsAfterAuthorization,
 	syncAuthorizedGrantsAfterAuth,
 } from '../src/utils/authorizedGrants.ts';
+import { enrolledDispatchApps } from '../src/utils/dispatch.ts';
+import { paykitOnlyGrant } from '../src/utils/grantOrder.ts';
 import { listAuthorizedGrants } from '../src/utils/pubky.ts';
 import { canManagePubkyGrantsFromStore } from '../src/utils/store-helpers.ts';
 import {
@@ -16,6 +18,8 @@ import {
 jest.mock('../src/utils/pubky.ts', () => ({
 	listAuthorizedGrants: jest.fn(),
 }));
+
+jest.mock('../src/utils/dispatch.ts', () => ({ enrolledDispatchApps: jest.fn() }));
 
 jest.mock('../src/utils/store-helpers.ts', () => ({
 	canManagePubkyGrantsFromStore: jest.fn(() => true),
@@ -45,6 +49,7 @@ describe('refreshAuthorizedGrants', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		canManagePubkyGrantsFromStoreMock.mockReturnValue(true);
+		jest.mocked(enrolledDispatchApps).mockResolvedValue(ok([]));
 	});
 
 	it('stores the filtered grant list for Home and Pubky Detail', async () => {
@@ -65,6 +70,28 @@ describe('refreshAuthorizedGrants', () => {
 			sessionId: 'ring-session',
 		});
 		expect(dispatch).toHaveBeenCalledTimes(2);
+	});
+
+	it('adds an app that never used its approval, once and only without a grant', async () => {
+		listAuthorizedGrantsMock.mockResolvedValue(ok({ grants: [grant], sessionId: 'ring-session' }));
+		jest.mocked(enrolledDispatchApps).mockResolvedValue(ok(['shop.example', 'example.app']));
+
+		const result = await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+
+		expect(loadAuthorizedGrantsSucceeded).toHaveBeenCalledWith(
+			expect.objectContaining({ grants: [grant, paykitOnlyGrant('shop.example')] }),
+		);
+		// What the caller waits for is the Homeserver's list.
+		expect(result.isOk() && result.value.grants).toEqual([grant]);
+	});
+
+	it('still lists the grants when the enrolled apps cannot be read', async () => {
+		listAuthorizedGrantsMock.mockResolvedValue(ok({ grants: [grant], sessionId: 'ring-session' }));
+		jest.mocked(enrolledDispatchApps).mockResolvedValue(err('keychain locked'));
+
+		await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+
+		expect(loadAuthorizedGrantsSucceeded).toHaveBeenCalledWith(expect.objectContaining({ grants: [grant] }));
 	});
 
 	it('stores the grants in display order', async () => {

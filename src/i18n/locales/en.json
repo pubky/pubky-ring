@@ -179,6 +179,7 @@
 		"keysAfterRevoke": "Revocation cannot take back encryption keys already delivered.",
 		"title": "Authorized Apps",
 		"authorizedApp": "Authorized App",
+		"paykitOnly": "Approved for Paykit, not signed in",
 		"loading": "Loading authorized apps...",
 		"expires": "Expires {{date}}",
 		"neverExpires": "Never expires",

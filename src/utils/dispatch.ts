@@ -5,6 +5,7 @@ import i18n from '../i18n';
 import {
 	dispatchAppEnrolled,
 	dispatchApproveRequest,
+	dispatchEnrolledApps,
 	dispatchInstallId,
 	dispatchPending,
 	dispatchRefusal,
@@ -283,6 +284,14 @@ export const isDispatchAppEnrolled = async (clientId: string, pubky: string): Pr
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
 	return track(dispatchAppEnrolled(clientId, toZ32Pubky(pubky), store.value.dir, store.value.key));
+};
+
+/** The client IDs of the apps approvals on this device enrolled for `pubky`, used or not. */
+export const enrolledDispatchApps = async (pubky: string): Promise<Result<string[]>> => {
+	const store = await getStore(false);
+	if (store.isErr()) return err(store.error);
+	if (!store.value) return ok([]);
+	return track(dispatchEnrolledApps(toZ32Pubky(pubky), store.value.dir, store.value.key));
 };
 
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */

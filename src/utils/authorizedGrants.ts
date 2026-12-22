@@ -9,7 +9,8 @@ import {
 import { listAuthorizedGrants } from './pubky.ts';
 import type { AuthorizedGrants } from './pubky.ts';
 import { canManagePubkyGrantsFromStore } from './store-helpers.ts';
-import { sortGrantsForDisplay } from './grantOrder.ts';
+import { enrolledDispatchApps } from './dispatch.ts';
+import { paykitOnlyGrant, sortGrantsForDisplay } from './grantOrder.ts';
 
 let nextRequestId = 0;
 type InFlightRequest = {
@@ -89,12 +90,17 @@ export const refreshAuthorizedGrants = async ({
 	if (minimumCount !== undefined && result.value.grants.length < minimumCount) {
 		return result;
 	}
+	const listed = result.value.grants;
+	const enrolled = await enrolledDispatchApps(pubky);
+	const paykitOnly = (enrolled.isOk() ? enrolled.value : [])
+		.filter(clientId => !listed.some(grant => grant.client_id === clientId))
+		.map(paykitOnlyGrant);
 
 	dispatch(
 		loadAuthorizedGrantsSucceeded({
 			pubky,
 			requestId,
-			grants: sortGrantsForDisplay(result.value.grants),
+			grants: sortGrantsForDisplay([...listed, ...paykitOnly]),
 			sessionId: result.value.sessionId,
 		}),
 	);

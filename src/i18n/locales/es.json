@@ -179,6 +179,7 @@
 		"keysAfterRevoke": "Revocar el acceso no retira las claves de cifrado ya entregadas.",
 		"title": "Aplicaciones autorizadas",
 		"authorizedApp": "Aplicación autorizada",
+		"paykitOnly": "Aprobada para Paykit, sin sesión iniciada",
 		"loading": "Cargando aplicaciones autorizadas...",
 		"expires": "Caduca el {{date}}",
 		"neverExpires": "No caduca",

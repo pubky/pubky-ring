@@ -57,6 +57,7 @@ jest.mock('../src/utils/keychain', () => ({
 		const { ok: resultOk } = require('@synonymdev/result');
 		return resultOk('identity-secret');
 	}),
+	readKeychainEntry: jest.fn(async () => ({ status: 'not_found' })),
 	setSessionSecret: jest.fn(),
 	getSessionSecret: jest.fn(),
 	resetSessionSecret: jest.fn(async () => {

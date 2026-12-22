@@ -2,6 +2,7 @@ import * as RNFS from '@dr.pogodin/react-native-fs';
 import {
 	dispatchAppEnrolled,
 	dispatchApproveRequest,
+	dispatchEnrolledApps,
 	dispatchInstallId,
 	dispatchResume,
 	dispatchReviewRequest,
@@ -12,6 +13,7 @@ import { err, ok } from '@synonymdev/result';
 import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
 import {
 	approveDispatchEnrollment,
+	enrolledDispatchApps,
 	isDispatchAppEnrolled,
 	openDispatchStore,
 	resumeDispatch,
@@ -33,6 +35,7 @@ jest.mock('@dr.pogodin/react-native-fs', () => ({
 jest.mock('@synonymdev/react-native-pubky', () => ({
 	dispatchAppEnrolled: jest.fn(),
 	dispatchApproveRequest: jest.fn(),
+	dispatchEnrolledApps: jest.fn(),
 	dispatchInstallId: jest.fn(),
 	dispatchPending: (error: Error) => /dispatch-pending\/([a-z-]+):/.exec(error.message)?.[1],
 	dispatchRefusal: (error: Error) => /dispatch-refused\/([a-z-]+):/.exec(error.message)?.[1],
@@ -217,6 +220,19 @@ it.each([
 	const res = await approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 
 	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text });
+});
+
+it('lists the enrolled apps with the saved key, and none without one', async () => {
+	const list = jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(['shop.example']));
+	readEntry.mockResolvedValue({ status: 'not_found' });
+	const none = await enrolledDispatchApps('pk:abc');
+	expect(none.isOk() && none.value).toEqual([]);
+	expect(list).not.toHaveBeenCalled();
+
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	const apps = await enrolledDispatchApps('pk:abc');
+	expect(apps.isOk() && apps.value).toEqual(['shop.example']);
+	expect(list).toHaveBeenCalledWith('abc', expect.any(String), 'a'.repeat(64));
 });
 
 describe('the signer ID of this install', () => {

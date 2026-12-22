@@ -7,6 +7,7 @@ import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts'
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
 import { restoreDispatch, resumeDispatch } from './dispatch.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
+import { checkNetworkConnection } from './helpers.ts';
 import { getPubkySigningKey, truncatePubky } from './pubky.ts';
 import { listBitkitSignerIds } from './sharedPubky.ts';
 import { getAllPubkysFromStore, setPubkyDataInStore } from './store-helpers.ts';
@@ -81,10 +82,17 @@ export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<v
 	}
 };
 
-/** At the start: go on, once, with what the user asked for and a failure or closing the app stopped. */
+/**
+ * At the start: go on, once, with what the user asked for and a failure or closing the app stopped.
+ * A start without a connection leaves it for a later one.
+ */
 export const finishManageInRing = async (): Promise<void> => {
-	for (const [pubky, { dispatchNotice }] of Object.entries(getAllPubkysFromStore())) {
-		if (dispatchNotice !== 'takeover-failed') continue;
+	const stopped = Object.entries(getAllPubkysFromStore())
+		.filter(([, { dispatchNotice }]) => dispatchNotice === 'takeover-failed')
+		.map(([pubky]) => pubky);
+	if (!stopped.length) return;
+	if (!(await checkNetworkConnection({ displayToastIfOnline: false, displayToastIfOffline: false }))) return;
+	for (const pubky of stopped) {
 		const secretKey = await getPubkySigningKey(pubky);
 		if (secretKey.isOk()) await resumeDispatch(pubky, secretKey.value).catch(() => undefined);
 	}

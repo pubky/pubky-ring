@@ -3,6 +3,7 @@ import { err, ok } from '@synonymdev/result';
 import { DeviceAuthError, requireDeviceAuthentication } from '../src/utils/deviceAuth';
 import { restoreDispatch, resumeDispatch } from '../src/utils/dispatch';
 import { findPubkyToAskAbout, finishManageInRing, manageInRing } from '../src/utils/manageInRing';
+import { checkNetworkConnection } from '../src/utils/helpers';
 import { getPubkySigningKey } from '../src/utils/pubky';
 import { listBitkitSignerIds } from '../src/utils/sharedPubky';
 import { showToast } from '../src/utils/toast';
@@ -23,6 +24,7 @@ jest.mock('../src/utils/deviceAuth', () => ({
 	requireDeviceAuthentication: jest.fn(),
 }));
 jest.mock('../src/utils/dispatch', () => ({ restoreDispatch: jest.fn(), resumeDispatch: jest.fn() }));
+jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }));
 jest.mock('../src/utils/pubky', () => ({
 	getPubkySigningKey: jest.fn(),
 	truncatePubky: (pubky: string) => pubky,
@@ -37,6 +39,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 
 const read = jest.mocked(get);
+const connected = jest.mocked(checkNetworkConnection);
 const shared = jest.mocked(listBitkitSignerIds);
 const restore = jest.mocked(restoreDispatch);
 const resume = jest.mocked(resumeDispatch);
@@ -63,6 +66,7 @@ beforeEach(() => {
 	jest.mocked(getPubkySigningKey).mockResolvedValue(ok('secret'));
 	restore.mockResolvedValue(ok(undefined));
 	resume.mockResolvedValue(ok(0));
+	connected.mockResolvedValue(true);
 });
 
 describe('findPubkyToAskAbout', () => {
@@ -145,6 +149,18 @@ describe('manageInRing', () => {
 		expect(restore).not.toHaveBeenCalled();
 		expect(showToast).not.toHaveBeenCalled();
 	});
+});
+
+it('leaves a stopped take-over for the next start while the phone is offline', async () => {
+	const stopped = { 'pk:abc': { dispatchNotice: 'takeover-failed' as const } };
+	mockPubkys = stopped;
+	connected.mockResolvedValueOnce(false);
+	await finishManageInRing();
+	expect(resume).not.toHaveBeenCalled();
+	expect(mockPubkys).toEqual(stopped);
+
+	await finishManageInRing();
+	expect(resume.mock.calls).toEqual([['pk:abc', 'secret']]);
 });
 
 it('goes on at the start only with what the user asked for', async () => {

@@ -7,7 +7,9 @@ import { shareData } from '../../utils/helpers.ts';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
 import PubkyProfile from '../PubkyProfile.tsx';
 import { Scan, Share, Shield, Trash } from '../../icons/index.ts';
-import { canPubkyAuthorize } from '../../store/selectors/pubkySelectors.ts';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../../types';
+import { canPubkyAuthorize, isProcessing } from '../../store/selectors/pubkySelectors.ts';
 
 interface PubkyDetailCardProps {
 	pubky: string;
@@ -22,6 +24,7 @@ export const PubkyDetailCard = memo(
 		const { t } = useTranslation();
 		const [fontScale] = useState(PixelRatio.getFontScale());
 		const [isQRLoading, setIsQRLoading] = useState(false);
+		const processing = useSelector((state: RootState) => isProcessing(state, pubky));
 
 		const pubkyUri = pubky.startsWith('pk:') ? pubky.slice(3) : pubky;
 		const onSharePress = useCallback(() => {
@@ -58,7 +61,7 @@ export const PubkyDetailCard = memo(
 					pubkyData={pubkyData}
 					buttonText={buttonText}
 					buttonIcon={buttonIcon}
-					isButtonLoading={isQRLoading}
+					isButtonLoading={isQRLoading || processing}
 					onButtonPress={handleButtonPress}
 				/>
 

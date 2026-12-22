@@ -465,6 +465,40 @@ const lookupHomeserver = async (pubky: string): Promise<string> => {
 	return defaultPubkyState.homeserver;
 };
 
+/**
+ * Find the homeserver of a pubky just imported, sign in there and take its profile name, in the
+ * background. A failure leaves the key imported: Setup can retry.
+ */
+const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: Dispatch): Promise<void> => {
+	const importedName = getPubkyDataFromStore(pubky)?.name;
+	dispatch(addProcessing({ pubky }));
+	try {
+		const lookup = await resolveHomeserver(pubky);
+		// Deleted meanwhile, or nothing to sign in to.
+		if (lookup.isErr() || !lookup.value || !getPubkyDataFromStore(pubky)) return;
+		const homeserver = lookup.value;
+		dispatch(setHomeserver({ pubky, homeserver }));
+		await signInToHomeserver({ pubky, homeserver, dispatch, secretKey, allowRepublish: false });
+		// If they're using Synonym's default or staging homeserver, fetch the profile name and set it accordingly.
+		if (homeserver !== PRODUCTION_HOMESERVER && homeserver !== STAGING_HOMESERVER) return;
+		const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;
+		const profileInfo = await getProfileInfo(pubky, app);
+		// Keep the allocated default unless the profile name is usable and does not reuse another key's number.
+		const profileName = profileInfo.isOk()
+			? usableProfileName(getAllPubkysFromStore(), pubky, profileInfo.value.name)
+			: undefined;
+		// A name the user gave it meanwhile stays.
+		if (profileName && getPubkyDataFromStore(pubky)?.name === importedName) {
+			dispatch(setPubkyData({ pubky, data: { name: profileName } }));
+		}
+	} catch (error) {
+		console.error('Error connecting the imported pubky:', error);
+	} finally {
+		dispatch(removeProcessing({ pubky }));
+	}
+};
+
+/** Import a key. Finding and signing in to its homeserver goes on in the background. */
 export const importPubky = async ({
 	secretKey,
 	dispatch,
@@ -490,26 +524,7 @@ export const importPubky = async ({
 			backupPreference,
 			isBackedUp: true,
 		});
-		if (savePubkyRes.isOk()) {
-			const lookup = await resolveHomeserver(pubky);
-			// A failed lookup leaves the key imported. Setup can retry discovery.
-			if (lookup.isErr() || !lookup.value) return savePubkyRes;
-			const homeserver = lookup.value;
-			dispatch(setHomeserver({ pubky, homeserver }));
-			await signInToHomeserver({ pubky, homeserver, dispatch, secretKey, allowRepublish: false });
-			// If they're using Synonym's default or staging homeserver, fetch the profile name and set it accordingly.
-			if (homeserver === PRODUCTION_HOMESERVER || homeserver === STAGING_HOMESERVER) {
-				const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;
-				const profileInfo = await getProfileInfo(pubky, app);
-				// Keep the allocated default unless the profile name is usable and does not reuse another key's number.
-				const profileName = profileInfo.isOk()
-					? usableProfileName(getAllPubkysFromStore(), pubky, profileInfo.value.name)
-					: undefined;
-				if (profileName) {
-					dispatch(setPubkyData({ pubky, data: { name: profileName } }));
-				}
-			}
-		}
+		if (savePubkyRes.isOk()) connectImportedPubky(pubky, secretKey, dispatch);
 		return savePubkyRes;
 	} catch (error) {
 		console.error('Error saving pubky:', error);

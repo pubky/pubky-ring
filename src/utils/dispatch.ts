@@ -14,6 +14,7 @@ import {
 	dispatchResume,
 	dispatchReviewRequest,
 	dispatchRevokeApp,
+	dispatchTakeOverSigning,
 	generateSecretKey,
 	isDispatchEnrollmentUrl,
 	type DispatchEnrollmentReview,
@@ -37,6 +38,9 @@ export class DispatchError extends Error {
 	}
 }
 
+// Another app or phone signs for the pubky. The user can have this Ring manage it instead.
+const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-enrollment-changed'];
+
 /**
  * A native error in the user's language, with its code. Only a refusal the user can do something
  * about has its own text, and native details stay off the screen.
@@ -53,8 +57,11 @@ const dispatchError = (error: Error): Error => {
 		);
 	}
 	if (refusal) {
-		const another = refusal === 'other-signer' || refusal === 'first-account-present';
-		const known = another ? 'other-signer' : refusal === 'other-pubky' ? refusal : 'any';
+		const known = OTHER_SIGNER.includes(refusal)
+			? 'other-signer'
+			: refusal === 'other-pubky'
+				? refusal
+				: 'any';
 		return new DispatchError(`dispatch-refused/${refusal}`, i18n.t(`auth.dispatchRefused.${known}`));
 	}
 	const pending = dispatchPending(error);
@@ -187,7 +194,7 @@ const signing = <T>(
 		(async (): Promise<Result<T>> => {
 			const result = await call();
 			const refusal = result.isErr() ? dispatchRefusal(result.error) : undefined;
-			if (refusal === 'other-signer' || refusal === 'first-account-present') {
+			if (refusal && OTHER_SIGNER.includes(refusal)) {
 				// The Dispatch names another signer. The ID made here isn't the one to look for later.
 				setNotice(pubky, 'other');
 			} else {
@@ -207,19 +214,23 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 	if (store.isErr()) return failed(store.error, 'failed');
 	const { dir, key } = store.value;
+	// Noted before: if the app is closed meanwhile, the next start goes on with it.
+	if (takeOver) setNotice(pubky, 'takeover-failed');
 	return track(
 		(async (): Promise<Result<void>> => {
 			const remembered = await readKeychainEntry({ key: installIdKey(pubky) });
 			// Without it another install would seem to manage the pubky.
 			if (remembered.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
 			const id = remembered.status === 'found' ? remembered.value : undefined;
-			const restored = await dispatchRestore(secretKey, dir, key, id, takeOver);
+			const restored = takeOver
+				? await dispatchTakeOverSigning(secretKey, dir, key)
+				: await dispatchRestore(secretKey, dir, key, id, false);
 			if (restored.isErr()) {
 				const pending = dispatchPending(restored.error);
-				if (!pending) return failed(dispatchError(restored.error), 'failed');
-				return pending === 'clock'
-					? failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock')
-					: failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+				if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
+				// The other texts are about a request to approve, and a take-over has none.
+				if (pending || takeOver) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+				return failed(dispatchError(restored.error), 'failed');
 			}
 			const { state, reconnect } = restored.value;
 			if (state === 'other') {
@@ -413,6 +424,14 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	if (refuseManagedPubky(pubky)) return ok(0);
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
+	if (notice === 'takeover-failed') {
+		// The user asked for it, so once more without a question. After that only they start it.
+		const taken = await restoreDispatch(pubky, secretKey, true);
+		if (taken.isErr()) {
+			setNotice(pubky, 'other');
+			return err(taken.error);
+		}
+	}
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) return err(restored.error);

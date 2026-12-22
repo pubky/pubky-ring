@@ -18,7 +18,8 @@ export interface GrantInfo extends Omit<NativeGrantInfo, 'kind'> {
 
 /**
  * What is open with a pubky's Dispatch signer. `other`: another app or phone manages the pubky.
- * `takeover-failed`: the user wanted this Ring to manage it, and that failed. `retry`, `clock` and
+ * `takeover-failed`: the user wanted this Ring to manage it, and that failed or was interrupted.
+ * Ring tries it once more at its next start, then it is `other` again. `retry`, `clock` and
  * `failed`: this Ring couldn't set its signer up again, and tries again at the next sign-in.
  */
 export type DispatchNotice = 'other' | 'takeover-failed' | 'retry' | 'clock' | 'failed';

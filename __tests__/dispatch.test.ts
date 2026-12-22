@@ -8,6 +8,7 @@ import {
 	dispatchResume,
 	dispatchReviewRequest,
 	dispatchRevokeApp,
+	dispatchTakeOverSigning,
 	generateSecretKey,
 } from '@synonymdev/react-native-pubky';
 import { err, ok } from '@synonymdev/result';
@@ -48,6 +49,7 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	dispatchResume: jest.fn(),
 	dispatchReviewRequest: jest.fn(),
 	dispatchRevokeApp: jest.fn(),
+	dispatchTakeOverSigning: jest.fn(),
 	generateSecretKey: jest.fn(),
 	isDispatchEnrollmentUrl: jest.fn(),
 }));
@@ -72,6 +74,7 @@ const approve = dispatchApproveRequest as jest.Mock;
 const resume = dispatchResume as jest.Mock;
 const installId = dispatchInstallId as jest.Mock;
 const restore = dispatchRestore as jest.Mock;
+const takeOverSigning = dispatchTakeOverSigning as jest.Mock;
 const enrolled = dispatchAppEnrolled as jest.Mock;
 const revoke = dispatchRevokeApp as jest.Mock;
 // What Ring has stored for the pubky.
@@ -227,6 +230,7 @@ it.each([
 	{ native: 'dispatch-refused/other-pubky: x', text: 'auth.dispatchRefused.other-pubky' },
 	{ native: 'dispatch-refused/first-account-present: x', text: 'auth.dispatchRefused.other-signer' },
 	{ native: 'dispatch-refused/other-signer: x', text: 'auth.dispatchRefused.other-signer' },
+	{ native: 'dispatch-refused/first-enrollment-changed: x', text: 'auth.dispatchRefused.other-signer' },
 	// Names the connected shop, for the user only.
 	{
 		native: 'dispatch-refused/label-taken: shop\u202e.example',
@@ -298,7 +302,7 @@ describe('the signer ID of this install', () => {
 		expect(setValue.mock.calls).toEqual([[saved], [saved]]);
 	});
 
-	it.each(['other-signer', 'first-account-present'])(
+	it.each(['other-signer', 'first-account-present', 'first-enrollment-changed'])(
 		'is not kept after %s: the Dispatch names another one',
 		async refusal => {
 			pubkyData = { dispatchReconnect: ['app'] };
@@ -314,20 +318,14 @@ describe('the signer ID of this install', () => {
 	);
 
 	describe('sets the signer up again', () => {
-		const native = (takeOver = false, remembered: string | undefined = id): unknown[] => [
-			'secret',
-			expect.stringMatching(/dispatch-signer$/),
-			'k',
-			remembered,
-			takeOver,
-		];
+		const native = ['secret', expect.stringMatching(/dispatch-signer$/), 'k', id, false];
 
 		it('with the ID kept from before, and notes who must connect again', async () => {
 			entries.set(saved.key, id);
 			pubkyData = { dispatchNotice: 'retry' };
 			restore.mockResolvedValueOnce(ok({ state: 'signing', reconnect: ['app'] }));
 			expect((await restoreDispatch('pk:abc', 'secret')).isOk()).toBe(true);
-			expect(restore.mock.calls).toEqual([native()]);
+			expect(restore.mock.calls).toEqual([native]);
 			expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
 
 			// Nothing to restore any more: what is noted stays.
@@ -348,12 +346,17 @@ describe('the signer ID of this install', () => {
 		it('for a pubky another one manages only when the user asks for it', async () => {
 			entries.set(saved.key, id);
 			pubkyData = { dispatchNotice: 'other' };
-			restore.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			takeOverSigning.mockImplementationOnce(async () => {
+				// Closed now, the next start still knows what the user asked for.
+				expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+				return ok({ state: 'signing', reconnect: ['app'] });
+			});
 			const newId = 'ef'.repeat(16);
 			installId.mockResolvedValue(ok(newId));
 			expect((await restoreDispatch('pk:abc', 'secret', true)).isOk()).toBe(true);
-			expect(restore.mock.calls).toEqual([native(true)]);
-			expect(pubkyData?.dispatchNotice).toBeUndefined();
+			expect(takeOverSigning.mock.calls).toEqual([['secret', expect.stringMatching(/dispatch-signer$/), 'k']]);
+			expect(restore).not.toHaveBeenCalled();
+			expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
 			expect(entries.get(saved.key)).toBe(newId);
 		});
 
@@ -377,13 +380,38 @@ describe('the signer ID of this install', () => {
 			expect(resumed.isOk() && resumed.value).toBe(2);
 			expect(pubkyData?.dispatchNotice).toBeUndefined();
 			expect(restore.mock.calls.map(call => call[4])).toEqual([false, false, false]);
+			expect(takeOverSigning).not.toHaveBeenCalled();
+		});
 
-			// After a take-over the user tries again.
-			restore.mockResolvedValueOnce(err(new Error(failure)));
-			await restoreDispatch('pk:abc', 'secret', true);
+		it.each([
+			['dispatch-pending/retry: offline', 'auth.dispatchNotReady'],
+			['dispatch-pending/clock: 2020', 'auth.dispatchPending.clock'],
+			['dispatch-refused/first-enrollment-expired: x', 'auth.dispatchNotReady'],
+		])('once more for a take-over stopped by %s, then only for the user', async (failure, message) => {
+			resume.mockResolvedValue(ok(0));
+			takeOverSigning.mockResolvedValue(err(new Error(failure)));
+			const taken = await restoreDispatch('pk:abc', 'secret', true);
+			expect(taken.isErr() && taken.error.message).toBe(message);
 			expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
-			restore.mockClear();
+
+			expect((await resumeDispatch('pk:abc', 'secret')).isErr()).toBe(true);
+			expect(takeOverSigning).toHaveBeenCalledTimes(2);
+			expect(resume).not.toHaveBeenCalled();
+			expect(pubkyData?.dispatchNotice).toBe('other');
+
 			await resumeDispatch('pk:abc', 'secret');
+			expect(takeOverSigning).toHaveBeenCalledTimes(2);
+			expect(pubkyData?.dispatchNotice).toBe('other');
+		});
+
+		it('at the next resume when the app was closed during a take-over', async () => {
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			takeOverSigning.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
+			resume.mockResolvedValue(ok(1));
+			const resumed = await resumeDispatch('pk:abc', 'secret');
+			expect(resumed.isOk() && resumed.value).toBe(1);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
 			expect(restore).not.toHaveBeenCalled();
 		});
 
@@ -405,7 +433,7 @@ describe('the signer ID of this install', () => {
 			restore.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
 			const opened = await openDispatchStore('pk:abc', 'secret');
 			expect(opened.isOk() && opened.value.key).toBe('k');
-			expect(restore.mock.calls).toEqual([native()]);
+			expect(restore.mock.calls).toEqual([native]);
 
 			restore.mockResolvedValueOnce(ok({ state: 'other', reconnect: [] }));
 			const refused = await openDispatchStore('pk:abc', 'secret');

@@ -16,6 +16,13 @@ export interface GrantInfo extends Omit<NativeGrantInfo, 'kind'> {
 	kind?: NativeGrantInfo['kind'];
 }
 
+/**
+ * What is open with a pubky's Dispatch signer. `other`: another app or phone manages the pubky.
+ * `takeover-failed`: the user wanted this Ring to manage it, and that failed. `retry`, `clock` and
+ * `failed`: this Ring couldn't set its signer up again, and tries again at the next sign-in.
+ */
+export type DispatchNotice = 'other' | 'takeover-failed' | 'retry' | 'clock' | 'failed';
+
 export interface Pubky {
 	name: string;
 	homeserver: string;
@@ -29,6 +36,9 @@ export interface Pubky {
 	isBackedUp: boolean;
 	// Set when another app owns the key and Ring only holds a reference to it.
 	sourceApp?: string;
+	dispatchNotice?: DispatchNotice;
+	// Client IDs of the apps that lost their Paykit access when the signer was set up again.
+	dispatchReconnect?: string[];
 }
 
 export interface Homeserver {

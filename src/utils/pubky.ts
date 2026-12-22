@@ -76,6 +76,7 @@ import {
 	isDispatchEnrollmentUrl,
 	openDispatchStore,
 	refuseManagedPubky,
+	restoreDispatch,
 	resumeDispatch,
 	revokeDispatchApp,
 } from './dispatch.ts';
@@ -929,6 +930,7 @@ export const signInToHomeserver = async ({
 		return err(getErrorMessage(saveSessionRes.error, i18n.t('keychain.failedToSetValue')));
 	}
 	dispatch(setSignedUp({ pubky, signedUp: true }));
+	if (!pubkyData?.signedUp) restoreDispatch(pubky, secretKey).catch(() => undefined);
 	return ok(response);
 };
 
@@ -1010,6 +1012,7 @@ export const signInToOtherHomeserver = async ({
 		}
 		dispatch(setHomeserver({ pubky, homeserver: targetHomeserver }));
 		dispatch(setSignedUp({ pubky, signedUp: true }));
+		restoreDispatch(pubky, secretKey).catch(() => undefined);
 		return ok(response);
 	});
 };
@@ -1513,7 +1516,7 @@ export const performAuth = async ({
 			if (!signedUp) {
 				await waitForActiveRequest(signUpToHomeserver({ pubky, secretKey, homeserver, dispatch }), request.signal);
 			}
-			const store = await waitForActiveRequest(openDispatchStore(), request.signal);
+			const store = await waitForActiveRequest(openDispatchStore(pubky, secretKey), request.signal);
 			if (store.isErr()) return err(store.error);
 			const precheck = beforeSign?.();
 			if (precheck?.isErr()) return err(precheck.error);

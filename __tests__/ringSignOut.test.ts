@@ -10,6 +10,7 @@ import {
 	signUpToHomeserver,
 } from '../src/utils/pubky';
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
+import { restoreDispatch } from '../src/utils/dispatch';
 import { getAllPubkysFromStore, getPubkyDataFromStore } from '../src/utils/store-helpers';
 import {
 	getSessionSecret,
@@ -50,6 +51,13 @@ jest.mock('../src/utils/store-helpers', () => ({
 	getAllPubkysFromStore: jest.fn(() => ({})),
 }));
 jest.mock('../src/utils/sharedPubky', () => ({ publishOwnedPubky: jest.fn() }));
+jest.mock('../src/utils/dispatch', () => ({
+	enrolledDispatchApps: jest.fn(async () => {
+		const { ok: resultOk } = require('@synonymdev/result');
+		return resultOk([]);
+	}),
+	restoreDispatch: jest.fn(async () => undefined),
+}));
 jest.mock('../src/utils/keychain', () => ({
 	getKeychainWipeEpoch: jest.fn(() => 0),
 	isKeychainWipeActiveOrCompleted: jest.fn(() => false),
@@ -798,6 +806,16 @@ describe('reconnecting without changing the public mapping', () => {
 		expect(native.signUp).not.toHaveBeenCalled();
 		expect(native.republishHomeserver).not.toHaveBeenCalled();
 	});
+	it('sets the Dispatch signer up again at the first sign-in on this device only', async () => {
+		native.signIn.mockResolvedValueOnce(err('Offline'));
+		await signInToHomeserver({ ...args(), allowRepublish: false });
+		data.mockReturnValue({ ...defaultPubkyState, signedUp: true });
+		await signInToHomeserver({ ...args(), allowRepublish: false });
+		expect(restoreDispatch).not.toHaveBeenCalled();
+		data.mockReturnValue({ ...defaultPubkyState, signedUp: false });
+		await signInToHomeserver({ ...args(), allowRepublish: false });
+		expect(jest.mocked(restoreDispatch).mock.calls).toEqual([['user', 'identity-secret']]);
+	});
 	it('returns a network error without signup or republishing', async () => {
 		native.signIn.mockResolvedValueOnce(err('Offline'));
 		expect((await signInToHomeserver({ ...args(), allowRepublish: false })).isErr()).toBe(true);
@@ -965,6 +983,7 @@ describe('signing in to an existing account on another homeserver', () => {
 		expect(native.republishHomeserver.mock.calls).toEqual([['identity-secret', PRODUCTION_HOMESERVER]]);
 		expect(user(store).homeserver).toBe(PRODUCTION_HOMESERVER);
 		expect(user(store).sessions.map(session => session.id)).toEqual(['temporary-session']);
+		expect(restoreDispatch).toHaveBeenCalledWith('user', 'identity-secret');
 	});
 
 	it("restores the live mapping, not Ring's stored one, when sign-in fails", async () => {

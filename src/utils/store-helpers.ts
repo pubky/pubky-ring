@@ -9,7 +9,8 @@ import {
 	getPubkyKeyBySignupToken,
 	canManagePubkyGrants,
 } from '../store/selectors/pubkySelectors.ts';
-import { EBackupPreference, Pubky, TPubkys } from '../types/pubky.ts';
+import { setPubkyData } from '../store/slices/pubkysSlice.ts';
+import { EBackupPreference, ISetPubkyData, Pubky, TPubkys } from '../types/pubky.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 
 export const getStore = (): RootState => store.getState();
@@ -33,6 +34,10 @@ export const getAllPubkysFromStore = (): TPubkys => {
 
 export const getPubkyDataFromStore = (pubky: string): Pubky => {
 	return getPubky(getStore(), pubky);
+};
+
+export const setPubkyDataInStore = (pubky: string, data: ISetPubkyData): void => {
+	store.dispatch(setPubkyData({ pubky, data }));
 };
 
 export const getIsPubkySignedUpFromStore = (pubky: string): boolean => {

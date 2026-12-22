@@ -153,6 +153,14 @@ const track = <T>(call: Promise<T>): Promise<T> => {
 	return call;
 };
 
+// Native calls that open a signer, one at a time: a second one for the same pubky would be refused.
+let signerCalls: Promise<unknown> = Promise.resolve();
+const inTurn = <T>(call: () => Promise<T>): Promise<T> => {
+	const next = signerCalls.then(call);
+	signerCalls = next.catch(() => undefined);
+	return track(next);
+};
+
 const requireStore = async (): Promise<Result<Store>> => {
 	const store = await getStore();
 	if (store.isErr()) return err(store.error);
@@ -190,19 +198,17 @@ const signing = <T>(
 	secretKey: string,
 	store: Store,
 ): Promise<Result<T>> =>
-	track(
-		(async (): Promise<Result<T>> => {
-			const result = await call();
-			const refusal = result.isErr() ? dispatchRefusal(result.error) : undefined;
-			if (refusal && OTHER_SIGNER.includes(refusal)) {
-				// The Dispatch names another signer. The ID made here isn't the one to look for later.
-				setNotice(pubky, 'other');
-			} else {
-				await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
-			}
-			return result;
-		})(),
-	);
+	inTurn(async (): Promise<Result<T>> => {
+		const result = await call();
+		const refusal = result.isErr() ? dispatchRefusal(result.error) : undefined;
+		if (refusal && OTHER_SIGNER.includes(refusal)) {
+			// The Dispatch names another signer. The ID made here isn't the one to look for later.
+			setNotice(pubky, 'other');
+		} else {
+			await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
+		}
+		return result;
+	});
 
 const restore = async (pubky: string, secretKey: string, takeOver: boolean): Promise<Result<void>> => {
 	const failed = (error: Error, notice: DispatchNotice): Result<void> => {
@@ -216,34 +222,32 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 	const { dir, key } = store.value;
 	// Noted before: if the app is closed meanwhile, the next start goes on with it.
 	if (takeOver) setNotice(pubky, 'takeover-failed');
-	return track(
-		(async (): Promise<Result<void>> => {
-			const remembered = await readKeychainEntry({ key: installIdKey(pubky) });
-			// Without it another install would seem to manage the pubky.
-			if (remembered.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
-			const id = remembered.status === 'found' ? remembered.value : undefined;
-			const restored = takeOver
-				? await dispatchTakeOverSigning(secretKey, dir, key)
-				: await dispatchRestore(secretKey, dir, key, id);
-			if (restored.isErr()) {
-				const pending = dispatchPending(restored.error);
-				if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
-				// The other texts are about a request to approve, and a take-over has none.
-				if (pending || takeOver) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
-				const another = OTHER_SIGNER.includes(dispatchRefusal(restored.error) ?? '');
-				return failed(dispatchError(restored.error), another ? 'other' : 'failed');
-			}
-			const { state, reconnect } = restored.value;
-			if (state === 'other') {
-				setNotice(pubky, 'other');
-				return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));
-			}
-			setNotice(pubky, undefined);
-			if (reconnect.length) setPubkyDataInStore(pubky, { dispatchReconnect: reconnect });
-			if (state === 'signing') await rememberInstallId(pubky, secretKey, store.value).catch(() => undefined);
-			return ok(undefined);
-		})(),
-	);
+	return inTurn(async (): Promise<Result<void>> => {
+		const remembered = await readKeychainEntry({ key: installIdKey(pubky) });
+		// Without it another install would seem to manage the pubky.
+		if (remembered.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+		const id = remembered.status === 'found' ? remembered.value : undefined;
+		const restored = takeOver
+			? await dispatchTakeOverSigning(secretKey, dir, key)
+			: await dispatchRestore(secretKey, dir, key, id);
+		if (restored.isErr()) {
+			const pending = dispatchPending(restored.error);
+			if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
+			// The other texts are about a request to approve, and a take-over has none.
+			if (pending || takeOver) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+			const another = OTHER_SIGNER.includes(dispatchRefusal(restored.error) ?? '');
+			return failed(dispatchError(restored.error), another ? 'other' : 'failed');
+		}
+		const { state, reconnect } = restored.value;
+		if (state === 'other') {
+			setNotice(pubky, 'other');
+			return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));
+		}
+		setNotice(pubky, undefined);
+		if (reconnect.length) setPubkyDataInStore(pubky, { dispatchReconnect: reconnect });
+		if (state === 'signing') await rememberInstallId(pubky, secretKey, store.value).catch(() => undefined);
+		return ok(undefined);
+	});
 };
 
 let restoring: Promise<unknown> = Promise.resolve();
@@ -410,7 +414,8 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
-	const revoked = await track(dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key));
+	const { dir, key } = store.value;
+	const revoked = await inTurn(() => dispatchRevokeApp(clientId, secretKey, dir, key));
 	// Kept: its App IDs are never approved again and the next resume finishes it, so the app's
 	// Homeserver access goes now.
 	if (revoked.isErr() && dispatchPending(revoked.error)) return ok(true);

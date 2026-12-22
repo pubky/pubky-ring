@@ -514,6 +514,29 @@ it('counts a revocation kept for the next resume as revoked, and a refused one a
 	expect((await revokeDispatchApp('to.bitkit', 'secret')).isErr()).toBe(true);
 });
 
+it('has an approval and a revocation wait for a run under way', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+	resume.mockReturnValueOnce(run.promise);
+	approve.mockResolvedValue(ok(undefined));
+	revoke.mockResolvedValue(ok(true));
+	const resumed = resumeDispatch('pk', 'secret');
+	await new Promise(resolve => setImmediate(resolve));
+	expect(resume).toHaveBeenCalledTimes(1);
+	const all = [
+		resumed,
+		approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview),
+		revokeDispatchApp('to.bitkit', 'secret'),
+	];
+	await new Promise(resolve => setImmediate(resolve));
+	expect(approve).not.toHaveBeenCalled();
+	expect(revoke).not.toHaveBeenCalled();
+	run.resolve(ok(0));
+	expect((await Promise.all(all)).every(result => result.isOk())).toBe(true);
+	expect(approve).toHaveBeenCalledTimes(1);
+	expect(revoke).toHaveBeenCalledTimes(1);
+});
+
 it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
 	expect((await isDispatchAppEnrolled('to.bitkit', 'pk:abc')).isOk()).toBe(true);

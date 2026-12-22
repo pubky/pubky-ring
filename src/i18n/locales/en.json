@@ -127,6 +127,8 @@
 			"other-pubky": "This request is for another pubky.",
 			"managed-by-app": "Bitkit manages this pubky. Approve this request in Bitkit.",
 			"other-signer": "Another app manages this pubky.",
+			"label-taken": "A different app is already connected under this name: {{app}}. Disconnect it in Authorized Apps, then sign in from the service again.",
+			"label-taken-unknown": "A different app is already connected under this name. Disconnect it in Authorized Apps, then sign in from the service again.",
 			"first-account-present": "This pubky already uses Pubky Dispatch from another device or an earlier install. Ring can’t enroll apps for it from this device yet."
 		},
 		"dispatchReturnFailed": "Ring couldn’t open the requesting app. Open it to check your sign-in.",

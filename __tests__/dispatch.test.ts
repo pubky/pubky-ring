@@ -37,6 +37,7 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	dispatchApproveRequest: jest.fn(),
 	dispatchEnrolledApps: jest.fn(),
 	dispatchInstallId: jest.fn(),
+	dispatchLabelHolder: (error: Error) => /label-taken: (.+)$/.exec(error.message)?.[1],
 	dispatchPending: (error: Error) => /dispatch-pending\/([a-z-]+):/.exec(error.message)?.[1],
 	dispatchRefusal: (error: Error) => /dispatch-refused\/([a-z-]+):/.exec(error.message)?.[1],
 	dispatchResume: jest.fn(),
@@ -52,7 +53,7 @@ jest.mock('../src/utils/keychain', () => ({
 jest.mock('../src/utils/store-helpers', () => ({ getPubkyDataFromStore: jest.fn() }));
 jest.mock('../src/i18n', () => ({
 	__esModule: true,
-	default: { t: (key: string) => key },
+	default: { t: (key: string, options?: object) => (options ? key + ' ' + JSON.stringify(options) : key) },
 }));
 
 const readEntry = readKeychainEntry as jest.Mock;
@@ -209,6 +210,12 @@ it.each([
 	{ native: 'dispatch-refused/other-pubky: x', text: 'auth.dispatchRefused.other-pubky' },
 	{ native: 'dispatch-refused/first-account-present: x', text: 'auth.dispatchRefused.first-account-present' },
 	{ native: 'dispatch-refused/other-signer: x', text: 'auth.dispatchRefused.other-signer' },
+	// Names the connected shop, for the user only.
+	{
+		native: 'dispatch-refused/label-taken: shop\u202e.example',
+		text: `auth.dispatchRefused.label-taken ${JSON.stringify({ app: 'shop\\u{202E}.example' })}`,
+	},
+	{ native: 'dispatch-refused/label-taken: ', text: 'auth.dispatchRefused.label-taken-unknown' },
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
 	{ native: 'dispatch-refused/signature: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-refused/first-enrollment-held: x', text: 'auth.dispatchRefused.any' },

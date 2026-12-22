@@ -7,6 +7,7 @@ import {
 	dispatchApproveRequest,
 	dispatchEnrolledApps,
 	dispatchInstallId,
+	dispatchLabelHolder,
 	dispatchPending,
 	dispatchRefusal,
 	dispatchResume,
@@ -18,6 +19,7 @@ import {
 } from '@synonymdev/react-native-pubky';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
+import { escapeGrantText } from './sessionDisplay.ts';
 import { getPubkyDataFromStore } from './store-helpers.ts';
 
 export { isDispatchEnrollmentUrl };
@@ -39,6 +41,15 @@ export class DispatchError extends Error {
  */
 const dispatchError = (error: Error): Error => {
 	const refusal = dispatchRefusal(error);
+	if (refusal === 'label-taken') {
+		const app = dispatchLabelHolder(error);
+		return new DispatchError(
+			`dispatch-refused/${refusal}`,
+			app
+				? i18n.t('auth.dispatchRefused.label-taken', { app: escapeGrantText(app) })
+				: i18n.t('auth.dispatchRefused.label-taken-unknown'),
+		);
+	}
 	if (refusal) {
 		const known =
 			refusal === 'other-pubky' || refusal === 'first-account-present' || refusal === 'other-signer'

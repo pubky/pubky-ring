@@ -14,6 +14,7 @@ import { updateIsOnline } from './src/store/slices/settingsSlice.ts';
 import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
 import { parseInput } from './src/utils/inputParser.ts';
+import { finishManageInRing } from './src/utils/manageInRing.ts';
 import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
 import {
 	getKeychainWipeEpoch,
@@ -87,6 +88,7 @@ function App(): React.JSX.Element {
 			}
 			pendingRetry = summary.deferred > 0;
 			await publishAllOwnedPubkys(getAllPubkysFromStore());
+			await finishManageInRing();
 		};
 
 		runKeychainStartup();

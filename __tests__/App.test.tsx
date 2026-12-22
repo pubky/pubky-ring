@@ -1,6 +1,6 @@
 import 'react-native';
 import React, { ReactNode } from 'react';
-import { render, screen } from '@testing-library/react-native';
+import { render, screen, waitFor } from '@testing-library/react-native';
 
 jest.mock('../src/navigation/RootNavigator.tsx', () => {
 	const ReactMock = require('react');
@@ -50,6 +50,11 @@ jest.mock('../src/utils/helpers.ts', () => ({
 jest.mock('../src/utils/pubky.ts', () => ({
 	__esModule: true,
 	publishAllOwnedPubkys: jest.fn(),
+}));
+
+jest.mock('../src/utils/manageInRing.ts', () => ({
+	__esModule: true,
+	finishManageInRing: jest.fn(),
 }));
 
 jest.mock('../src/utils/keychain.ts', () => ({
@@ -115,9 +120,17 @@ jest.mock('react-i18next', () => ({
 }));
 
 import App from '../App';
+import { finishManageInRing } from '../src/utils/manageInRing';
 
 test('renders correctly', async () => {
 	render(<App />);
 
 	expect(screen.getByTestId('RootNavigator')).toBeTruthy();
+});
+
+test('goes on at the start with a take-over that was stopped', async () => {
+	jest.mocked(finishManageInRing).mockClear();
+	render(<App />);
+
+	await waitFor(() => expect(finishManageInRing).toHaveBeenCalledTimes(1));
 });

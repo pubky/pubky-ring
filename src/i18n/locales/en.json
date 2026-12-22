@@ -528,6 +528,12 @@
 		"deleteTitle": "Remove pubky",
 		"deleteConfirm": "Do you want to remove this pubky from Pubky Ring? It will remain in Bitkit."
 	},
+	"manageInRing": {
+		"question": "Bitkit manages this pubky. Do you want to manage it in Ring instead?",
+		"confirm": "Manage in Ring",
+		"later": "Not now",
+		"action": "Manage this pubky in Ring"
+	},
 	"deviceAuth": {
 		"setting": "Device authentication",
 		"learnMore": "About device authentication",

@@ -4,10 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { PubkyData } from '../../navigation/types.ts';
 import Button from '../Button.tsx';
 import { shareData } from '../../utils/helpers.ts';
+import { manageInRing } from '../../utils/manageInRing.ts';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
 import PubkyProfile from '../PubkyProfile.tsx';
 import { Scan, Share, Shield, Trash } from '../../icons/index.ts';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../../types';
 import { canPubkyAuthorize, isProcessing } from '../../store/selectors/pubkySelectors.ts';
 
@@ -22,6 +23,7 @@ interface PubkyDetailCardProps {
 export const PubkyDetailCard = memo(
 	({ pubky, pubkyData, onQRPress, onDelete, onBackup }: PubkyDetailCardProps) => {
 		const { t } = useTranslation();
+		const dispatch = useDispatch();
 		const [fontScale] = useState(PixelRatio.getFontScale());
 		const [isQRLoading, setIsQRLoading] = useState(false);
 		const processing = useSelector((state: RootState) => isProcessing(state, pubky));
@@ -45,6 +47,13 @@ export const PubkyDetailCard = memo(
 				}
 			}
 		}, [canAuthorize, onQRPress, pubky]);
+
+		const managedElsewhere =
+			!pubkyData.sourceApp &&
+			(pubkyData.dispatchNotice === 'other' || pubkyData.dispatchNotice === 'takeover-failed');
+		const handleManagePress = useCallback(() => {
+			manageInRing(pubky, dispatch).then();
+		}, [dispatch, pubky]);
 
 		const buttonIcon = canAuthorize ? <Scan /> : undefined;
 		const buttonText = canAuthorize ? t('auth.authorize') : t('pubky.setup');
@@ -93,6 +102,16 @@ export const PubkyDetailCard = memo(
 						onPress={onDelete}
 					/>
 				</View>
+				{managedElsewhere && (
+					<Button
+						style={styles.manageButton}
+						text={t('manageInRing.action')}
+						variant="dark"
+						loading={processing}
+						testID="PubkyDetailManageInRingButton"
+						onPress={handleManagePress}
+					/>
+				)}
 			</View>
 		);
 	},
@@ -109,6 +128,9 @@ const styles = StyleSheet.create({
 	},
 	actionButton: {
 		flex: 1,
+	},
+	manageButton: {
+		marginTop: 12,
 	},
 });
 

@@ -40,6 +40,8 @@ export interface Pubky {
 	dispatchNotice?: DispatchNotice;
 	// Client IDs of the apps that lost their Paykit access when the signer was set up again.
 	dispatchReconnect?: string[];
+	// The user was asked whether Ring should manage the pubky instead of Bitkit. Ring asks once.
+	manageInRingAsked?: boolean;
 }
 
 export interface Homeserver {

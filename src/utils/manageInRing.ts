@@ -1,0 +1,91 @@
+import { Buffer } from 'buffer';
+import { get } from '@synonymdev/react-native-pubky';
+import type { Dispatch } from 'redux';
+import i18n from '../i18n';
+import { base64UrlDecode } from '../passkey/envelope.ts';
+import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
+import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
+import { restoreDispatch, resumeDispatch } from './dispatch.ts';
+import { toZ32Pubky } from './expectedSigner.ts';
+import { getPubkySigningKey, truncatePubky } from './pubky.ts';
+import { listBitkitSignerIds } from './sharedPubky.ts';
+import { getAllPubkysFromStore, setPubkyDataInStore } from './store-helpers.ts';
+import { showToast } from './toast.ts';
+
+/** The ID, in hex, of the signer that the pubky's public Dispatch record names now. */
+const readSignerId = async (publicKey: string): Promise<string | undefined> => {
+	const file = await get(`pubky://${publicKey}/pub/pubky-dispatch/v1/identity.json`);
+	if (file.isErr()) return undefined;
+	try {
+		const { body } = JSON.parse(file.value);
+		const { signer } = JSON.parse(Buffer.from(base64UrlDecode(body)).toString('utf8'));
+		return Buffer.from(base64UrlDecode(signer)).toString('hex');
+	} catch {
+		return undefined;
+	}
+};
+
+/**
+ * Whether the Bitkit on this phone manages `pubky`: the pubky's record names the signer ID that
+ * Bitkit shares. Another phone, being offline and anything unreadable count as no.
+ */
+const isManagedByBitkit = async (pubky: string): Promise<boolean> => {
+	const publicKey = toZ32Pubky(pubky);
+	const signerIds = await listBitkitSignerIds(publicKey);
+	if (signerIds.length === 0) return false;
+	const signerId = await readSignerId(publicKey);
+	return signerId !== undefined && signerIds.includes(signerId);
+};
+
+/** Only Ring's own pubkys: one made in Bitkit stays with Bitkit. */
+const canAskAbout = (pubky: string): boolean => {
+	const data = getAllPubkysFromStore()[pubky];
+	return !!data && !data.sourceApp && !data.manageInRingAsked;
+};
+
+/** A pubky of Ring that Bitkit manages and the user wasn't asked about yet. */
+export const findPubkyToAskAbout = async (): Promise<string | undefined> => {
+	for (const pubky of Object.keys(getAllPubkysFromStore())) {
+		if (!canAskAbout(pubky) || !(await isManagedByBitkit(pubky))) continue;
+		// Deleted, or taken over from its page, meanwhile.
+		if (!canAskAbout(pubky)) continue;
+		// Its page offers the button from now on, whatever the answer.
+		setPubkyDataInStore(pubky, { dispatchNotice: 'other' });
+		return pubky;
+	}
+	return undefined;
+};
+
+/**
+ * Have this Ring manage `pubky` instead of the app or phone that does now. Only ever called for the
+ * user's own tap. A failure is shown, and the pubky's page keeps the button.
+ */
+export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+	setPubkyDataInStore(pubky, { manageInRingAsked: true });
+	dispatch(addProcessing({ pubky }));
+	try {
+		await requireDeviceAuthentication(i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }));
+		const secretKey = await getPubkySigningKey(pubky);
+		if (secretKey.isErr()) throw secretKey.error;
+		const managed = await restoreDispatch(pubky, secretKey.value, true);
+		if (managed.isErr()) throw managed.error;
+	} catch (error) {
+		if (error instanceof DeviceAuthError && error.code === 'cancelled') return;
+		showToast({
+			type: 'error',
+			title: i18n.t('common.error'),
+			description: error instanceof Error ? error.message : i18n.t('auth.dispatchNotReady'),
+		});
+	} finally {
+		dispatch(removeProcessing({ pubky }));
+	}
+};
+
+/** At the start: go on, once, with what the user asked for and a failure or closing the app stopped. */
+export const finishManageInRing = async (): Promise<void> => {
+	for (const [pubky, { dispatchNotice }] of Object.entries(getAllPubkysFromStore())) {
+		if (dispatchNotice !== 'takeover-failed') continue;
+		const secretKey = await getPubkySigningKey(pubky);
+		if (secretKey.isOk()) await resumeDispatch(pubky, secretKey.value).catch(() => undefined);
+	}
+};

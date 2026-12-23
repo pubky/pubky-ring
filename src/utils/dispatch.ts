@@ -260,11 +260,9 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
-	const revoked = await track(dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key));
-	// Kept: its App IDs are never approved again and the next resume finishes it, so the app's
-	// Homeserver access goes now.
-	if (revoked.isErr() && dispatchPending(revoked.error)) return ok(true);
-	return revoked;
+	// One kept for later (`dispatch-pending`) is no success: the Dispatch honors the app's
+	// certificate until it takes the revocation. The next resume sends it, or the user's next try.
+	return track(dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key));
 };
 
 /**

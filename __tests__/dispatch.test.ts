@@ -225,11 +225,11 @@ it('keeps native details off the screen', async () => {
 	expect(res.isErr() && res.error.message).toBe('auth.dispatchRefused.any');
 });
 
-it('counts a revocation kept for the next resume as revoked, and a refused one as failed', async () => {
+it('counts neither a revocation the Dispatch has yet to take nor a refused one as revoked', async () => {
 	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	// The Dispatch honors the app's certificate until it takes the revocation.
 	revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
-	const kept = await revokeDispatchApp('to.bitkit', 'secret');
-	expect(kept.isOk() && kept.value).toBe(true);
+	expect((await revokeDispatchApp('to.bitkit', 'secret')).isErr()).toBe(true);
 	revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
 	expect((await revokeDispatchApp('to.bitkit', 'secret')).isErr()).toBe(true);
 });

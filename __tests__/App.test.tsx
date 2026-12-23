@@ -58,6 +58,7 @@ jest.mock('../src/utils/manageInRing.ts', () => ({
 	__esModule: true,
 	finishManageInRing: jest.fn(),
 	resumeAllDispatch: jest.fn(),
+	resumeSkippedDispatch: jest.fn(),
 }));
 
 jest.mock('../src/utils/keychain.ts', () => ({
@@ -123,7 +124,8 @@ jest.mock('react-i18next', () => ({
 }));
 
 import App from '../App';
-import { finishManageInRing, resumeAllDispatch } from '../src/utils/manageInRing';
+import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
+import { finishManageInRing, resumeAllDispatch, resumeSkippedDispatch } from '../src/utils/manageInRing';
 
 test('renders correctly', async () => {
 	render(<App />);
@@ -136,6 +138,15 @@ test('goes on at the start with a take-over that was stopped', async () => {
 	render(<App />);
 
 	await waitFor(() => expect(finishManageInRing).toHaveBeenCalledTimes(1));
+});
+
+test('makes up for a run left out while offline once the connection is back', () => {
+	render(<App />);
+	const report = jest.mocked(NetInfo.addEventListener).mock.lastCall![0];
+	report({ isConnected: false } as NetInfoState);
+	expect(resumeSkippedDispatch).not.toHaveBeenCalled();
+	report({ isConnected: true } as NetInfoState);
+	expect(resumeSkippedDispatch).toHaveBeenCalledTimes(1);
 });
 
 test("runs the signers' periodic work at the start and at each return, a stopped take-over only at the start", async () => {

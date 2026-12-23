@@ -183,6 +183,19 @@ const isValidInviteCode = (code: string): boolean => {
 	return /^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/i.test(code);
 };
 
+/** The decoded value of `key` in a link or query string that is still encoded. `key` is a fixed name. */
+export const readQueryValue = (encoded: string, key: string): string | undefined => {
+	// Match `key=...` at start, or `?key=...`, or `&key=...`, capturing up to
+	// the next `&` or end of string.
+	const value = encoded.match(new RegExp(`(?:^|[?&])${key}=([^&]*)`))?.[1];
+	if (value === undefined) return undefined;
+	try {
+		return decodeURIComponent(value);
+	} catch {
+		return value;
+	}
+};
+
 /**
  * Extracts x-callback-url parameters from a still-encoded query string.
  *
@@ -195,46 +208,17 @@ const isValidInviteCode = (code: string): boolean => {
  * Supports legacy `callback` parameter as fallback for `x-success`.
  */
 export const extractXCallbackParams = (encodedQueryString: string): XCallbackParams | undefined => {
-	const getRawValue = (key: string): string | undefined => {
-		// Match `key=...` at start, or `?key=...`, or `&key=...`, capturing up to
-		// the next `&` or end of string. Keys are fixed identifiers (letters and
-		// dashes); safe to interpolate without escape.
-		const re = new RegExp(`(?:^|[?&])${key}=([^&]*)`);
-		const m = encodedQueryString.match(re);
-		return m ? m[1] : undefined;
-	};
+	const xSuccess =
+		readQueryValue(encodedQueryString, 'x-success') ?? readQueryValue(encodedQueryString, 'callback');
+	const xError = readQueryValue(encodedQueryString, 'x-error');
+	const xCancel = readQueryValue(encodedQueryString, 'x-cancel');
+	const xSource = readQueryValue(encodedQueryString, 'x-source');
 
-	const safeDecode = (s: string): string => {
-		try {
-			return decodeURIComponent(s);
-		} catch {
-			return s;
-		}
-	};
-
-	const xSuccessRaw = getRawValue('x-success');
-	const xErrorRaw = getRawValue('x-error');
-	const xCancelRaw = getRawValue('x-cancel');
-	const xSourceRaw = getRawValue('x-source');
-	const callbackRaw = getRawValue('callback');
-
-	const successRaw = xSuccessRaw ?? callbackRaw;
-
-	if (
-		successRaw === undefined &&
-		xErrorRaw === undefined &&
-		xCancelRaw === undefined &&
-		xSourceRaw === undefined
-	) {
+	if (xSuccess === undefined && xError === undefined && xCancel === undefined && xSource === undefined) {
 		return undefined;
 	}
 
-	return {
-		xSuccess: successRaw !== undefined ? safeDecode(successRaw) : undefined,
-		xError: xErrorRaw !== undefined ? safeDecode(xErrorRaw) : undefined,
-		xCancel: xCancelRaw !== undefined ? safeDecode(xCancelRaw) : undefined,
-		xSource: xSourceRaw !== undefined ? safeDecode(xSourceRaw) : undefined,
-	};
+	return { xSuccess, xError, xCancel, xSource };
 };
 
 const xCallbackFromDeepLink = (details: PubkyDeepLinkDetails): XCallbackParams | undefined => {

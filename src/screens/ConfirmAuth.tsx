@@ -16,7 +16,7 @@ import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
 import { watchAuthReview } from '../utils/authReview.ts';
-import type { XCallbackParams } from '../utils/inputParser.ts';
+import { extractXCallbackParams, readQueryValue, type XCallbackParams } from '../utils/inputParser.ts';
 import { SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
@@ -24,7 +24,12 @@ import AuthRequestContent, { AUTH_SUCCESS_FADE_DURATION } from '../components/Au
 import PermissionCard from '../components/PermissionCard.tsx';
 import GrantClientId from '../components/GrantClientId';
 import { TextSmM, TextXsM } from '../theme/typography';
-import type { AuthStackParamList } from '../sheets/types.ts';
+import type {
+	AuthStackParamList,
+	ConfirmAuthPayload,
+	PendingPasskeyAuth,
+	SelectPubkyPayload,
+} from '../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { buildApprovedCapabilities, hasEncryptionCapabilities } from '../utils/authCapabilities.ts';
@@ -54,6 +59,21 @@ const checkReturned = async (
 	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t(failed) });
 };
 
+/** The app that a request returns to: the scheme of its URL, for a website the origin. */
+const returnsTo = ({ xCancel, xError, xSuccess }: XCallbackParams = {}): string | undefined =>
+	(xCancel ?? xError ?? xSuccess)
+		?.match(/^https?:\/\/[^/?#]+|^[^:]+:\/\//i)?.[0]
+		.toLowerCase()
+		.replace(/^(https:.*):443$|^(http:.*):80$/, '$1$2');
+
+/** What a sheet that opens for a request is given: the parsed request, or the link as it came. */
+type RequestRoute = {
+	params?: {
+		params?: Partial<ConfirmAuthPayload & SelectPubkyPayload>;
+		pendingAuth?: PendingPasskeyAuth;
+	};
+};
+
 /**
  * Whether the newest of `routes` is a request of the same app: one with its client ID, or for a
  * request that has none the same secret, or one that returns to the same app.
@@ -63,10 +83,17 @@ const isAskedAgain = (
 	{ client_id, secret }: PubkyAuthDetails,
 	xCallback?: XCallbackParams,
 ): boolean => {
-	const [returnsTo] = (xCallback?.xCancel ?? xCallback?.xError)?.match(/^https?:\/\/[^/?#]+|^[^:]+:\/\//i) ?? [];
-	const opened = JSON.stringify(routes.at(-1) ?? '');
-	return [client_id ?? secret, returnsTo].some(
-		id => !!id && (opened.includes(id) || opened.includes(encodeURIComponent(id))),
+	const { params: request, pendingAuth } = (routes.at(-1) as RequestRoute | undefined)?.params ?? {};
+	const link = request?.deepLink ?? pendingAuth?.parsedInput.rawInput ?? '';
+	const newer = request?.authDetails ?? {
+		client_id: readQueryValue(link, 'cid'),
+		secret: readQueryValue(link, 'secret'),
+	};
+	const app = client_id ?? secret;
+	const target = returnsTo(xCallback);
+	return (
+		(!!app && app === (newer.client_id ?? newer.secret)) ||
+		(!!target && target === returnsTo(request?.xCallback ?? extractXCallbackParams(link)))
 	);
 };
 

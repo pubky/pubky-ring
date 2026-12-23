@@ -1359,7 +1359,13 @@ describe('ConfirmAuth v14 integration', () => {
 	});
 
 	it.each([
-		['ConfirmAuth', (link: string) => ({ screen: 'ConfirmAuth', params: { authUrl: link } })],
+		[
+			'ConfirmAuth',
+			(link: string) => ({
+				screen: 'ConfirmAuth',
+				params: { authUrl: link, authDetails: { client_id: 'example.app' } },
+			}),
+		],
 		['the choice of a pubky', (link: string) => ({ screen: 'SelectPubky', params: { deepLink: link } })],
 		['the passkey prompt', (link: string) => ({ pendingAuth: { parsedInput: { rawInput: link } } })],
 	])('tells the app nothing when it asks again and %s replaces the sheet', (_, params) => {
@@ -1377,6 +1383,9 @@ describe('ConfirmAuth v14 integration', () => {
 	it.each([
 		['example://cancel', 'example://refused', 0],
 		['https://shop.example/cancel', 'https://shop.example/other?request=2', 0],
+		['https://shop.example:443/cancel', 'https://Shop.example/other', 0],
+		['https://shop.example/cancel', 'https://shop.example.other/cancel', 1],
+		['https://shop.example/cancel', 'https://shop.example:8443/cancel', 1],
 		['https://shop.example/cancel', 'https://another.example/cancel', 1],
 	])('goes by the app that %s leads to when a request for another one follows from %s', (xCancel, next, cancels) => {
 		renderRequest([], { xCancel });
@@ -1388,7 +1397,26 @@ describe('ConfirmAuth v14 integration', () => {
 	});
 
 	it.each([
-		['another app', { screen: 'ConfirmAuth', params: { authUrl: 'pubkyauth://signin_grant?cid=other.app' } }],
+		['the same app, written another way', 'cid=example%2Eapp', 0],
+		['an app whose relay has its name', 'cid=other.app&relay=https%3A%2F%2Frelay.example.app%2Finbox', 1],
+		['an app that asks for its data', 'cid=other.app&caps=%2Fpub%2Fexample.app%2F%3Ar', 1],
+		['an app whose name begins with its name', 'cid=example.app.other', 1],
+	])('goes by the client ID of the newer request: %s', (_, query, cancels) => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		const params = { deepLink: `pubkyauth://signin_grant?${query}&x-cancel=other%3A%2F%2Fcancel` };
+		const sheet = { name: 'AuthSheet', params: { screen: 'SelectPubky', params } };
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, sheet] }));
+		expect(openXCancel).toHaveBeenCalledTimes(cancels);
+	});
+
+	it.each([
+		[
+			'another app',
+			{
+				screen: 'ConfirmAuth',
+				params: { authUrl: 'pubkyauth://signin_grant?cid=other.app', authDetails: { client_id: 'other.app' } },
+			},
+		],
 		['an import', { pubky: 'imported' }],
 	])('cancels once when %s replaces the sheet', (_, params) => {
 		renderRequest([], { xCancel: 'example://cancel' });
@@ -1409,7 +1437,8 @@ describe('ConfirmAuth v14 integration', () => {
 	])('goes by the secret for a request that names no app: %s', (secret, cancels) => {
 		const details = { kind: 'signin', relay: 'https://relay.example.com', secret: 'first', capabilities: [] };
 		mountRequest('pubkyauth://signin?secret=first', details as PubkyAuthDetails, { xCancel: 'example://cancel' });
-		const newer = { name: 'AuthSheet', params: { authUrl: `pubkyauth://signin?secret=${secret}` } };
+		const params = { screen: 'SelectPubky', params: { deepLink: `pubkyauth://signin?secret=${secret}` } };
+		const newer = { name: 'AuthSheet', params };
 		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, newer] }));
 		expect(openXCancel).toHaveBeenCalledTimes(cancels);
 	});

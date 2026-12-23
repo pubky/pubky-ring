@@ -413,20 +413,31 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData?.dispatchNotice).toBe('other');
 		});
 
-		it('counts the one more time as used before it starts, should the app be closed meanwhile', async () => {
+		it.each([
+			['finds out that this Ring manages the pubky', ok({ state: 'signing', reconnect: ['app'] }), undefined],
+			['leaves the pubky to the one that manages it', ok({ state: 'other', reconnect: [] }), 'other'],
+		])('never a third time: once the app was closed during the second, Ring %s', async (_, found, notice) => {
+			entries.set(saved.key, id);
+			resume.mockResolvedValue(ok(1));
 			pubkyData = { dispatchNotice: 'takeover-failed' };
 			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
 			takeOverSigning.mockReturnValueOnce(run.promise);
 			const resumed = resumeDispatch('pk:abc', 'secret');
 			await new Promise(resolve => setImmediate(resolve));
 			expect(takeOverSigning).toHaveBeenCalledTimes(1);
-			// What a start after closing the app finds: only the user goes on.
-			expect(pubkyData?.dispatchNotice).toBe('other');
-
-			resume.mockResolvedValue(ok(1));
+			const kept = pubkyData;
 			run.resolve(ok({ state: 'signing', reconnect: [] }));
 			expect((await resumed).isOk()).toBe(true);
 			expect(pubkyData?.dispatchNotice).toBeUndefined();
+			expect(restore).not.toHaveBeenCalled();
+
+			// What was kept while it ran is all that a start after closing the app has.
+			pubkyData = kept;
+			restore.mockResolvedValueOnce(found);
+			await resumeDispatch('pk:abc', 'secret');
+			expect(restore.mock.calls).toEqual([native]);
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData?.dispatchNotice).toBe(notice);
 		});
 
 		it('with a resume of the same pubky waiting for it, and none of another one', async () => {

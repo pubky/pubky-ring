@@ -237,10 +237,16 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): v
 const noteManaged = (pubky: string, reconnect: string[]): void => {
 	setNotice(pubky, undefined);
 	if (reconnect.length) setPubkyDataInStore(pubky, { dispatchReconnect: reconnect });
+	// A run before that couldn't send what was kept while another one managed it.
+	resumedAt.delete(pubky);
 };
 
 const isTakeOverOpen = (pubky: string): boolean =>
 	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
+
+/** Whether another app or phone manages `pubky` as far as Ring knows, also while a take-over is open. */
+const isManagedElsewhere = (pubky: string): boolean =>
+	getPubkyDataFromStore(pubky)?.dispatchNotice === 'other' || isTakeOverOpen(pubky);
 
 /** Another app or phone manages `pubky`. A take-over that is still to be finished says more. */
 const noteElsewhere = (pubky: string): void => {
@@ -560,7 +566,8 @@ export type EnrolledApps = { apps: string[]; isComplete: boolean };
 
 /**
  * The client IDs of the apps approvals on this device enrolled for `pubky`, used or not. With those
- * whose revocation the Dispatch has yet to take, which native leaves out: the user can try again.
+ * whose revocation the Dispatch has yet to take, which native leaves out: the user can try again,
+ * unless another app or phone manages the pubky. Then they come back once this Ring does.
  */
 export const enrolledDispatchApps = async (pubky: string): Promise<EnrolledApps> => {
 	const store = await getStore(false);
@@ -572,7 +579,8 @@ export const enrolledDispatchApps = async (pubky: string): Promise<EnrolledApps>
 			const enrolled = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 			const apps = new Set(enrolled.isOk() ? enrolled.value : []);
 			let isComplete = enrolled.isOk();
-			for (const clientId of getPubkyDataFromStore(pubky)?.dispatchRevoking ?? []) {
+			const revoking = isManagedElsewhere(pubky) ? [] : getPubkyDataFromStore(pubky)?.dispatchRevoking;
+			for (const clientId of revoking ?? []) {
 				const isOpen = await dispatchAppEnrolled(clientId, toZ32Pubky(pubky), dir, key);
 				if (isOpen.isErr()) isComplete = false;
 				// One that can't be checked may still be open.
@@ -637,17 +645,12 @@ export const revokeDispatchApp = async (
 				if (!(await isRevocationOpen(clientId, pubky, value))) revoked = ok(true);
 				else if (sent.isErr() && isSignedElsewhere(sent.error)) revoked = err(sent.error);
 			}
-			if (revoked.isErr() && isSignedElsewhere(revoked.error)) {
-				// Kept until this Ring manages the pubky again. A run sends it then, and before that trying
-				// again can't work: nothing to list.
-				noteElsewhere(pubky);
-				noteRevoking(pubky, clientId, false);
-				return revoked;
-			}
 			// One still kept is no success: the Dispatch honors the app's certificate until it takes the
-			// revocation. The next run sends it, or the user's next try.
-			if (revoked.isErr()) noteKept(pubky, revoked.error);
-			else noteRevoking(pubky, clientId, false);
+			// revocation. The next run sends it, or the user's next try. While another one manages the
+			// pubky neither can: the first run after a take-over does.
+			if (revoked.isOk()) noteRevoking(pubky, clientId, false);
+			else if (isSignedElsewhere(revoked.error)) noteElsewhere(pubky);
+			else noteKept(pubky, revoked.error);
 			return revoked;
 		})(),
 	);
@@ -709,7 +712,7 @@ const isResumeDue = (pubky: string): boolean => {
 	const data = getPubkyDataFromStore(pubky);
 	if (!data || refuseManagedPubky(pubky)) return false;
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
-	if (data.dispatchNotice === 'other' || data.dispatchNotice === 'takeover-failed') return false;
+	if (isManagedElsewhere(pubky)) return false;
 	// What was kept is tried each time, as an approval expires after an hour. A run that went through
 	// may have left it open.
 	return isWithinHour(data.dispatchKeptAt) || !isWithinHour(resumedAt.get(pubky));

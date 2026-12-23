@@ -1,6 +1,7 @@
 import { get } from '@synonymdev/react-native-pubky';
-import { err, ok } from '@synonymdev/result';
+import { err, ok, type Result } from '@synonymdev/result';
 import { DeviceAuthError, requireDeviceAuthentication } from '../src/utils/deviceAuth';
+import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
 import { restoreDispatch, resumeDispatch, resumeDispatchIfDue } from '../src/utils/dispatch';
 import {
 	findPubkyToAskAbout,
@@ -23,6 +24,7 @@ jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addProcessing: (payload: unknown) => ({ type: 'pubky/addProcessing', payload }),
 	removeProcessing: (payload: unknown) => ({ type: 'pubky/removeProcessing', payload }),
 }));
+jest.mock('../src/utils/authorizedGrants', () => ({ refreshAuthorizedGrants: jest.fn(async () => undefined) }));
 jest.mock('../src/utils/deviceAuth', () => ({
 	DeviceAuthError: class extends Error {
 		readonly code = 'cancelled';
@@ -41,6 +43,7 @@ jest.mock('../src/utils/pubky', () => ({
 }));
 jest.mock('../src/utils/sharedPubky', () => ({ listBitkitSignerIds: jest.fn() }));
 jest.mock('../src/utils/store-helpers', () => ({
+	canManagePubkyGrantsFromStore: () => true,
 	getAllPubkysFromStore: () => mockPubkys,
 	setPubkyDataInStore: (pubky: string, data: ISetPubkyData) => {
 		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], ...data } };
@@ -149,6 +152,23 @@ describe('manageInRing', () => {
 		expect(await findPubkyToAskAbout()).toBeUndefined();
 	});
 
+	it.each([
+		['goes through', ok(0)],
+		['fails', err<number>(new Error('dispatch-pending/retry: offline'))],
+	])('sends what was kept while another one managed it, and loads the apps again when that %s', async (_, sent) => {
+		const run = Promise.withResolvers<Result<number>>();
+		resume.mockReturnValueOnce(run.promise);
+		await manageInRing('pk:abc', dispatch);
+		expect(resume.mock.calls).toEqual([['pk:abc', 'secret']]);
+		expect(refreshAuthorizedGrants).not.toHaveBeenCalled();
+		run.resolve(sent);
+		await new Promise(resolve => setImmediate(resolve));
+		expect(jest.mocked(refreshAuthorizedGrants).mock.calls).toEqual([
+			[{ pubky: 'pk:abc', dispatch, forceReload: true }],
+		]);
+		expect(showToast).not.toHaveBeenCalled();
+	});
+
 	it('ignores a second tap while the first one goes on', async () => {
 		await Promise.all([manageInRing('pk:abc', dispatch), manageInRing('pk:abc', dispatch)]);
 		expect(requireDeviceAuthentication).toHaveBeenCalledTimes(1);
@@ -165,6 +185,7 @@ describe('manageInRing', () => {
 			title: 'common.error',
 			description: 'auth.dispatchNotReady',
 		});
+		expect(resume).not.toHaveBeenCalled();
 		expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'pubky/removeProcessing' }));
 	});
 

@@ -4,13 +4,14 @@ import type { Dispatch } from 'redux';
 import i18n from '../i18n';
 import { base64UrlDecode } from '../passkey/envelope.ts';
 import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
+import { refreshAuthorizedGrants } from './authorizedGrants.ts';
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
 import { restoreDispatch, resumeDispatch, resumeDispatchIfDue } from './dispatch.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { checkNetworkConnection } from './helpers.ts';
 import { getPubkySigningKey, truncatePubky } from './pubky.ts';
 import { listBitkitSignerIds } from './sharedPubky.ts';
-import { getAllPubkysFromStore, setPubkyDataInStore } from './store-helpers.ts';
+import { canManagePubkyGrantsFromStore, getAllPubkysFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import { showToast } from './toast.ts';
 
 /** The ID, in hex, of the signer that the pubky's public Dispatch record names now. */
@@ -60,6 +61,12 @@ export const findPubkyToAskAbout = async (): Promise<string | undefined> => {
 // The pubkys a tap on "Manage in Ring" is being carried out for.
 const managing = new Set<string>();
 
+/** Send the revocations kept while another one managed `pubky`, then load its apps without them. */
+const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): Promise<void> => {
+	await resumeDispatch(pubky, secretKey).catch(() => undefined);
+	if (canManagePubkyGrantsFromStore(pubky)) await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
+};
+
 /**
  * Have this Ring manage `pubky` instead of the app or phone that does now. Only ever called for the
  * user's own tap. A failure is shown, and the pubky's page keeps the button.
@@ -75,6 +82,7 @@ export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<v
 		if (secretKey.isErr()) throw secretKey.error;
 		const managed = await restoreDispatch(pubky, secretKey.value, true);
 		if (managed.isErr()) throw managed.error;
+		sendKept(pubky, secretKey.value, dispatch).catch(() => undefined);
 	} catch (error) {
 		if (error instanceof DeviceAuthError && error.code === 'cancelled') return;
 		showToast({

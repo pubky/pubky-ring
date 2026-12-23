@@ -1299,6 +1299,48 @@ describe('a revocation while no run is under way', () => {
 		expect(pubkyData?.dispatchNotice).toBe('other');
 	});
 
+	describe('held up by another signer until this Ring takes the pubky over', () => {
+		const listed = async (): Promise<string[]> => (await enrolledDispatchApps('pk:held')).apps;
+		const readKey = async (): Promise<Result<string>> => ok('secret');
+		beforeEach(async () => {
+			// Within the hour after a run that went through.
+			resume.mockReset().mockResolvedValue(ok(0));
+			await resumeDispatch('pk:held', 'secret');
+			resume.mockClear();
+			// Native keeps it, and lists no app whose revocation is open.
+			enrolled.mockResolvedValue(ok(true));
+			jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok([]));
+			revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: x')));
+			await revokeDispatchApp('shop.example', 'pk:held', 'secret');
+			await resumeDispatchIfDue('pk:held', readKey);
+			expect(resume).not.toHaveBeenCalled();
+			expect(await listed()).toEqual([]);
+			takeOverSigning.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			await restoreDispatch('pk:held', 'secret', true);
+		});
+
+		it('is listed again after that, and goes out with the next check', async () => {
+			expect(await listed()).toEqual(['shop.example']);
+			resume.mockImplementationOnce(async () => {
+				enrolled.mockResolvedValue(ok(false));
+				return ok(0);
+			});
+			await resumeDispatchIfDue('pk:held', readKey);
+			expect(resume).toHaveBeenCalledTimes(1);
+			expect(await listed()).toEqual([]);
+			expect(pubkyData?.dispatchRevoking).toEqual([]);
+		});
+
+		it('can be tried again when the run fails', async () => {
+			resume.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+			await resumeDispatch('pk:held', 'secret');
+			expect(await listed()).toEqual(['shop.example']);
+			revoke.mockResolvedValueOnce(ok(true));
+			expect((await revokeDispatchApp('shop.example', 'pk:held', 'secret')).isOk()).toBe(true);
+			expect(await listed()).toEqual([]);
+		});
+	});
+
 	it('goes on when that could not be saved', async () => {
 		jest.mocked(flushStore).mockRejectedValueOnce(new Error('disk full'));
 		revoke.mockResolvedValueOnce(ok(true));

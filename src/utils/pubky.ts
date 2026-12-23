@@ -191,7 +191,8 @@ const lookUpSessionsOf = async (lookUp: SessionToClear, dispatch: Dispatch): Pro
 /**
  * Clears the session secrets that deleted pubkys left. One that fails stays noted for the next start
  * or return to Ring. Only pubkys deleted here lose theirs: other Ring builds on the phone share the
- * keychain, and can list pubkys that this one doesn't.
+ * keychain, and can list pubkys that this one doesn't. One that lists a pubky deleted here loses its
+ * session for it, also one saved before a later try: nothing tells whose a session is.
  */
 export const clearDeletedSessions = async (dispatch: Dispatch): Promise<void> => {
 	const toLookUp = getSessionsToClearFromStore().filter(({ sessionId }) => !sessionId);

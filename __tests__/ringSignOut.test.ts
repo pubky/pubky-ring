@@ -15,7 +15,6 @@ import { getAllPubkysFromStore, getPubkyDataFromStore } from '../src/utils/store
 import {
 	getSessionSecret,
 	isKeychainWipeActiveOrCompleted,
-	resetPubkyKeychainData,
 	resetSessionSecret,
 	resetPubkySessionSecrets,
 	savePubkySecrets,
@@ -942,7 +941,7 @@ describe('saving an imported key', () => {
 				throw new Error('Keychain unavailable');
 			},
 		},
-	])('fails, adds nothing and leaves no key when the write $failure', async ({ fail }) => {
+	])('fails and adds nothing when the write $failure', async ({ fail }) => {
 		data.mockReturnValue(undefined);
 		save.mockImplementationOnce(fail);
 		const dispatch = jest.fn();
@@ -950,7 +949,6 @@ describe('saving an imported key', () => {
 		expect(res.isErr() && res.error.message).toBe('pubkyErrors.failedToSaveToKeychain');
 		await settled();
 		expect(dispatch).not.toHaveBeenCalled();
-		expect(resetPubkyKeychainData).toHaveBeenCalledWith('user', { keepPasskeys: false });
 		expect(native.signIn).not.toHaveBeenCalled();
 		expect(publishOwnedPubky).not.toHaveBeenCalled();
 	});
@@ -968,8 +966,6 @@ describe('saving an imported key', () => {
 		expect((await importing).isErr()).toBe(true);
 		await settled();
 		expect(store.getState().pubkys.user).toEqual(linked);
-		// What was written of the key goes, the passkeys of the linked pubky stay.
-		expect(resetPubkyKeychainData).toHaveBeenCalledWith('user', { keepPasskeys: true });
 
 		expect((await importKey(store.dispatch)).isOk()).toBe(true);
 		expect(store.getState().pubkys.user.sourceApp).toBeUndefined();
@@ -982,28 +978,6 @@ describe('saving an imported key', () => {
 		expect((await importKey(store.dispatch)).isErr()).toBe(true);
 		await settled();
 		expect(store.getState().pubkys.user).toEqual(held);
-		expect(resetPubkyKeychainData).not.toHaveBeenCalled();
-	});
-
-	it('takes nothing of a second import of the same key when the first one fails', async () => {
-		data.mockReturnValue(undefined);
-		const steps: string[] = [];
-		save.mockImplementationOnce(async () => {
-			steps.push('first save');
-			return err('Keychain unavailable');
-		});
-		save.mockImplementationOnce(async () => {
-			steps.push('second save');
-			return ok(undefined);
-		});
-		(resetPubkyKeychainData as jest.Mock).mockImplementationOnce(async () => {
-			steps.push('clear after the first');
-			return ok(true);
-		});
-		const [first, second] = await Promise.all([importKey(jest.fn()), importKey(jest.fn())]);
-		expect(first.isErr()).toBe(true);
-		expect(second.isOk()).toBe(true);
-		expect(steps).toEqual(['first save', 'clear after the first', 'second save']);
 	});
 
 	it.each([

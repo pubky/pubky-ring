@@ -267,8 +267,8 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 	it('S1c (H060): wipeKeychain overlapping an in-flight savePubkySecrets leaves an empty store', async () => {
 		const { store, gateAt } = createPausableKeychain();
 
-		// op#1 to op#3 save the secret, op#4 looks for a mnemonic, op#5 sets it (pause here).
-		const saveGate = gateAt(5);
+		// op#1 to op#3 look at what is stored, op#4 and op#5 save the secret, op#6 sets the mnemonic (pause here).
+		const saveGate = gateAt(6);
 		const savePromise = savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: MNEMONIC });
 		try {
 			await saveGate.reached;
@@ -320,9 +320,9 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 		const { store, gateAt } = createPausableKeychain();
 		store.set(LEGACY_STORE_KEY, LEGACY);
 
-		// op#1 to op#3 save the secret, op#4 reads the legacy record (pause here).
-		// op#5 to op#9 move the mnemonic, delete the legacy record and clear the mnemonic.
-		const saveGate = gateAt(4);
+		// op#1 to op#3 look at what is stored (pause here).
+		// op#4 to op#9 save the secret, move the mnemonic, delete the legacy record and clear the mnemonic.
+		const saveGate = gateAt(3);
 		const savePromise = savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: '' });
 		const migrationGate = gateAt(10);
 		let migrationPromise: Promise<unknown> | undefined;
@@ -385,8 +385,8 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 
 	it('S3 (H060/H061): resetPubkyKeychainData serialises after in-flight save and leaves store empty', async () => {
 		const { store, gateAt } = createPausableKeychain();
-		// op#1 to op#3 save the secret, op#4 looks for a mnemonic, op#5 sets it (pause here).
-		const saveGate = gateAt(5);
+		// op#1 to op#3 look at what is stored, op#4 and op#5 save the secret, op#6 sets the mnemonic (pause here).
+		const saveGate = gateAt(6);
 		const savePromise = savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: MNEMONIC });
 		try {
 			await saveGate.reached;

@@ -528,23 +528,9 @@ export const migrateAllPubkyKeychainEntries = async (
 };
 
 /**
- * Writes a value that isn't stored yet. On iOS a write deletes the stored entry first, so one that
- * fails would lose what was there: the same value needs none, and a locked keychain takes none.
- */
-const saveKeychainValue = async (
-	entry: Parameters<typeof writeAndVerifyKeychainValue>[0],
-): Promise<KeychainWriteOutcome> => {
-	const stored = await readKeychainEntry(entry);
-	if (stored.status === 'found' && stored.value === entry.value) return { status: 'ok' };
-	if (stored.status === 'error' && stored.locked) {
-		return { status: 'error', locked: true, message: i18n.t('keychain.failedToGetValue') };
-	}
-	return writeAndVerifyKeychainValue(entry);
-};
-
-/**
  * Stores a pubky's signing secret and optional mnemonic in separate device-only keychain entries,
  * verifying each write by read-back before cleaning up any legacy entry.
+ * A save that fails keeps what was stored before, and leaves nothing if there was nothing.
  */
 export const savePubkySecrets = ({
 	pubky,
@@ -564,7 +550,45 @@ export const savePubkySecrets = ({
 			return err(i18n.t('keychain.failedToSetValue'));
 		}
 
-		const secretWrite = await saveKeychainValue({
+		const secretEntry = { key: getPubkySecretKeyName(pubky), scope: 'passkey' } as const;
+		const mnemonicEntry = { key: getPubkyMnemonicKeyName(pubky), scope: 'private' } as const;
+		const stored = await Promise.all([
+			readKeychainEntry(secretEntry),
+			readKeychainEntry(mnemonicEntry),
+			readKeychainEntry({ key: pubky, scope: 'private' }),
+		]);
+		const saved = await writePubkySecrets({ pubky, secretKey, mnemonic, stored });
+		if (saved.isErr() && stored.every(entry => entry.status === 'not_found')) {
+			const cleared = await Promise.all([resetKeychainValue(secretEntry), resetKeychainValue(mnemonicEntry)]);
+			if (cleared.some(result => result.isErr())) console.error('Failed to clear a pubky that was not saved');
+		}
+		return saved;
+	});
+};
+
+const writePubkySecrets = async ({
+	pubky,
+	secretKey,
+	mnemonic,
+	stored: [storedSecret, storedMnemonic, legacy],
+}: {
+	pubky: string;
+	secretKey: string;
+	mnemonic: string;
+	stored: KeychainReadOutcome[];
+}): Promise<Result<void>> => {
+	// On iOS a write deletes the stored entry first, so one that fails would lose it. Nothing is
+	// written while an entry can't be read, nor over the same value.
+	if (
+		storedSecret.status === 'error' ||
+		storedMnemonic.status === 'error' ||
+		(!mnemonic && legacy.status === 'error')
+	) {
+		return err(i18n.t('keychain.failedToGetValue'));
+	}
+
+	if (storedSecret.status !== 'found' || storedSecret.value !== secretKey) {
+		const secretWrite = await writeAndVerifyKeychainValue({
 			key: getPubkySecretKeyName(pubky),
 			value: secretKey,
 			scope: 'passkey',
@@ -572,73 +596,67 @@ export const savePubkySecrets = ({
 		if (secretWrite.status === 'error') {
 			return err(secretWrite.message);
 		}
+	}
 
-		let phrase = mnemonic;
-		if (!phrase) {
-			// An older record can hold the only recovery phrase. It moves to its own entry first, so
-			// that the record can go and clearing the phrase stays the last step.
-			const legacy = await readKeychainEntry({ key: pubky, scope: 'private' });
-			if (legacy.status === 'error') {
-				return err(i18n.t('keychain.failedToGetValue'));
-			}
-			phrase = legacy.status === 'found' ? (parseLegacyKeychainValue(legacy.value)?.mnemonic ?? '') : '';
+	// An older record can hold the only recovery phrase. It moves to its own entry first, so that the
+	// record can go and clearing the phrase stays the last step.
+	const legacyMnemonic = legacy.status === 'found' ? parseLegacyKeychainValue(legacy.value)?.mnemonic : undefined;
+	const phrase = mnemonic || (legacyMnemonic ?? '');
+	if (phrase.length > 0 && (storedMnemonic.status !== 'found' || storedMnemonic.value !== phrase)) {
+		const mnemonicWrite = await writeAndVerifyKeychainValue({
+			key: getPubkyMnemonicKeyName(pubky),
+			value: phrase,
+			scope: 'private',
+		});
+		if (mnemonicWrite.status === 'error') {
+			return err(mnemonicWrite.message);
 		}
-		if (phrase.length > 0) {
-			const mnemonicWrite = await saveKeychainValue({
-				key: getPubkyMnemonicKeyName(pubky),
-				value: phrase,
+	}
+
+	const legacyDeleteRes = await resetKeychainValue({ key: pubky, scope: 'private' });
+	if (legacyDeleteRes.isErr() || !legacyDeleteRes.value) {
+		const remainingLegacy = await readKeychainEntry({ key: pubky, scope: 'private' });
+		if (remainingLegacy.status === 'error') {
+			return err(
+				legacyDeleteRes.isErr()
+					? legacyDeleteRes.error
+					: i18n.t('keychain.failedToResetValue'),
+			);
+		}
+		if (remainingLegacy.status === 'found') {
+			// Overwrite with a secret-only value so a failed delete cannot leave an old
+			// recovery phrase behind or let later migration overwrite the split secret.
+			const overwriteLegacy = await writeAndVerifyKeychainValue({
+				key: pubky,
+				value: secretKey,
 				scope: 'private',
 			});
-			if (mnemonicWrite.status === 'error') {
-				return err(mnemonicWrite.message);
+			if (overwriteLegacy.status === 'error') {
+				return err(overwriteLegacy.message);
 			}
 		}
+	}
 
-		const legacyDeleteRes = await resetKeychainValue({ key: pubky, scope: 'private' });
-		if (legacyDeleteRes.isErr() || !legacyDeleteRes.value) {
-			const remainingLegacy = await readKeychainEntry({ key: pubky, scope: 'private' });
-			if (remainingLegacy.status === 'error') {
-				return err(
-					legacyDeleteRes.isErr()
-						? legacyDeleteRes.error
-						: i18n.t('keychain.failedToResetValue'),
-				);
-			}
-			if (remainingLegacy.status === 'found') {
-				// Overwrite with a secret-only value so a failed delete cannot leave an old
-				// recovery phrase behind or let later migration overwrite the split secret.
-				const overwriteLegacy = await writeAndVerifyKeychainValue({
-					key: pubky,
-					value: secretKey,
-					scope: 'private',
-				});
-				if (overwriteLegacy.status === 'error') {
-					return err(overwriteLegacy.message);
-				}
-			}
+	// Last, so a save that fails before keeps the phrase that was there.
+	if (mnemonic.length === 0) {
+		const clearMnemonicRes = await resetKeychainValue({
+			key: getPubkyMnemonicKeyName(pubky),
+			scope: 'private',
+		});
+		if (clearMnemonicRes.isErr()) {
+			return err(clearMnemonicRes.error);
 		}
-
-		// Last, so a save that fails before keeps the phrase that was there.
-		if (mnemonic.length === 0) {
-			const clearMnemonicRes = await resetKeychainValue({
+		if (!clearMnemonicRes.value) {
+			const remainingMnemonic = await readKeychainEntry({
 				key: getPubkyMnemonicKeyName(pubky),
 				scope: 'private',
 			});
-			if (clearMnemonicRes.isErr()) {
-				return err(clearMnemonicRes.error);
-			}
-			if (!clearMnemonicRes.value) {
-				const remainingMnemonic = await readKeychainEntry({
-					key: getPubkyMnemonicKeyName(pubky),
-					scope: 'private',
-				});
-				if (remainingMnemonic.status !== 'not_found') {
-					return err(i18n.t('keychain.failedToResetValue'));
-				}
+			if (remainingMnemonic.status !== 'not_found') {
+				return err(i18n.t('keychain.failedToResetValue'));
 			}
 		}
-		return ok(undefined);
-	});
+	}
+	return ok(undefined);
 };
 
 /**
@@ -733,12 +751,9 @@ export const getPubkyKeychainData = (pubky: string): Promise<Result<IKeychainDat
 
 /**
  * Removes all keychain entries for a pubky (split secret, split mnemonic, and any legacy record)
- * and, unless `keepPasskeys`, prunes its per-identity native passkey state.
+ * and prunes its per-identity native passkey state.
  */
-export const resetPubkyKeychainData = (
-	pubky: string,
-	{ keepPasskeys = false }: { keepPasskeys?: boolean } = {},
-): Promise<Result<boolean>> => {
+export const resetPubkyKeychainData = (pubky: string): Promise<Result<boolean>> => {
 	inFlightPubkyMigrations.delete(pubky);
 	return withPubkyKeychainLock(pubky, async () => {
 		const results = await Promise.all([
@@ -746,7 +761,7 @@ export const resetPubkyKeychainData = (
 			resetKeychainValue({ key: getPubkyMnemonicKeyName(pubky), scope: 'private' }),
 			resetKeychainValue({ key: pubky, scope: 'private' }),
 		]);
-		if (!keepPasskeys) await prunePasskeyIdentity(pubky);
+		await prunePasskeyIdentity(pubky);
 		const error = results.find(result => result.isErr());
 		return error?.isErr() ? err(error.error) : ok(true);
 	});

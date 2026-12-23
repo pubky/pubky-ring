@@ -774,6 +774,25 @@ describe('ConfirmAuth v14 integration', () => {
 				},
 			);
 
+			it.each(['run', 'review'])('shows what it left when the %s ended behind a cancelled unlock', async ended => {
+				const now = await show();
+				mockRequireDeviceAuth = true;
+				const unlock = Promise.withResolvers<boolean>();
+				NativeModules.DeviceAuthentication.authenticate.mockReturnValueOnce(unlock.promise);
+				const review = Promise.withResolvers<Awaited<ReturnType<typeof reviewDispatchEnrollment>>>();
+				if (ended === 'review') {
+					jest.mocked(reviewDispatchEnrollment).mockReturnValueOnce(review.promise);
+					await runEnds();
+				}
+				await approve();
+				if (ended === 'review') await act(async () => review.resolve(ok(now)));
+				else await runEnds();
+				await act(async () => unlock.reject({ code: 'cancelled' }));
+				expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+				await approve();
+				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([now]);
+			});
+
 			it('says why the request can no longer be approved', async () => {
 				await show();
 				const other = new DispatchError('dispatch-refused/other-signer', 'auth.dispatchRefused.other-signer');

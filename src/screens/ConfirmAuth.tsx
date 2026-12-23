@@ -115,7 +115,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const [showDetails, setShowDetails] = useState(isParentGrant || isDispatchEnrollment || alwaysShowDetails);
 	const [dispatchReview, setDispatchReview] = useState<DispatchEnrollmentReview>();
 	const [dispatchFailure, setDispatchFailure] = useState<Error>();
-	const [dispatchRefusals, setDispatchRefusals] = useState(0);
+	const [reviewRound, setReviewRound] = useState(0);
 	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent'>('idle');
 	const authorizing = progress !== 'idle';
 	const sendingParent = progress === 'sendingParent';
@@ -125,6 +125,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		authorizing: boolean;
 		finished: boolean;
 		parentSubmitted: boolean;
+		/** What the sheet shows may have changed while the approval was under way. */
+		reviewDue?: boolean;
 		refusal?: DispatchError;
 	}>({ authorizing: false, finished: false, parentSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
@@ -194,6 +196,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			refuse(new DispatchError('dispatch-refused/encryption', refused));
 			return;
 		}
+		request.current.reviewDue = false;
 		let newest = 0;
 		const review = async (): Promise<void> => {
 			newest += 1;
@@ -202,7 +205,12 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				err<DispatchEnrollmentReview>(new Error(refused)),
 			);
 			// A newer one shows what a run changed since.
-			if (current !== newest || !isOpen()) return;
+			if (current !== newest) return;
+			if (!isOpen()) {
+				// It counts if the approval under way comes to nothing.
+				request.current.reviewDue = true;
+				return;
+			}
 			if (res.isErr()) {
 				refuse(res.error);
 				return;
@@ -223,12 +231,13 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		// approved: show what the run left.
 		const stopWatching = watchDispatchTurns(pubky, () => {
 			if (isOpen()) review().then();
+			else request.current.reviewDue = true;
 		});
 		return () => {
 			active = false;
 			stopWatching();
 		};
-	}, [authUrl, dispatchRefusals, hasEncryption, isDispatchEnrollment, leaveAfterSuccess, pubky, showSuccess]);
+	}, [authUrl, reviewRound, hasEncryption, isDispatchEnrollment, leaveAfterSuccess, pubky, showSuccess]);
 
 	const dismissRequest = useCallback(() => {
 		activeAuth.current?.abort();
@@ -361,8 +370,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					// The signer may have renewed the app's certificate since the review: show it as it is now.
 					// The app hears how that ends, not of this refusal.
 					request.current.parentSubmitted = false;
+					request.current.reviewDue = true;
 					setDispatchReview(undefined);
-					setDispatchRefusals(count => count + 1);
 					return;
 				}
 				if (!(res.error instanceof DeviceAuthError))
@@ -391,7 +400,10 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		} finally {
 			request.current.authorizing = false;
 			if (activeAuth.current === controller) activeAuth.current = null;
-			if (!request.current.finished) setProgress('idle');
+			if (!request.current.finished) {
+				setProgress('idle');
+				if (request.current.reviewDue && !request.current.parentSubmitted) setReviewRound(count => count + 1);
+			}
 		}
 	}, [
 		approvedCapabilities,

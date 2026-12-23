@@ -2,6 +2,7 @@ import React, { memo, ReactElement, useCallback, useEffect, useMemo, useRef, use
 import { BackHandler } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
 import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
@@ -48,6 +49,16 @@ const checkReturned = async (
 ): Promise<void> => {
 	if (await opened) return;
 	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t(failed) });
+};
+
+/**
+ * Whether the newest of `routes` is a request of the same app: one with its client ID, or for a
+ * request that has none the same secret.
+ */
+const isAskedAgain = (routes: unknown[] = [], { client_id, secret }: PubkyAuthDetails): boolean => {
+	const app = client_id ?? secret;
+	const opened = JSON.stringify(routes.at(-1) ?? '');
+	return !!app && [app, encodeURIComponent(app)].some(id => opened.includes(id));
 };
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
@@ -192,16 +203,18 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	useEffect(
 		() =>
 			navigation.getParent()?.addListener('beforeRemove', event => {
-				// A root RESET means that a newer link's sheet replaced this one. It can be the same request
-				// again, opened by the same app: a cancel would end that one.
-				if (event.data.action.type === 'RESET') {
+				// A root RESET means that another sheet replaced this one. If the same app asked again, a
+				// cancel would take the user back to it, and could end the newer request.
+				const { type, payload } = event.data.action;
+				const routes = (payload as { routes?: unknown[] } | undefined)?.routes;
+				if (type === 'RESET' && isAskedAgain(routes, authDetails)) {
 					activeAuth.current?.abort();
 					request.current.finished = true;
 					return;
 				}
 				dismissRequest();
 			}),
-		[navigation, dismissRequest],
+		[authDetails, navigation, dismissRequest],
 	);
 
 	useEffect(() => {

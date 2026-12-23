@@ -41,8 +41,8 @@ const mockGoBack = jest.fn();
 let mockStackIndex = 0;
 let mockAlwaysShowDetails = false;
 let mockRequireDeviceAuth = false;
-// By default as the user closes it. A newer link's sheet resets the routes instead.
-let mockDismissSheet: ((action?: 'POP' | 'RESET') => void) | undefined;
+// By default as the user closes it. A newer link's sheet resets the routes to `payload` instead.
+let mockDismissSheet: ((action?: 'POP' | 'RESET', payload?: object) => void) | undefined;
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 
@@ -250,7 +250,7 @@ const mountRequest = (
 				{
 					getParent: () => ({
 						addListener: (_event: string, listener: (event: unknown) => void) => {
-							mockDismissSheet = (type = 'POP') => listener({ data: { action: { type } } });
+							mockDismissSheet = (type = 'POP', payload) => listener({ data: { action: { type, payload } } });
 							return jest.fn();
 						},
 					}),
@@ -1356,14 +1356,47 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(openXCancel).toHaveBeenCalledTimes(1);
 	});
 
-	it('tells the app nothing when a newer link replaces the sheet', () => {
-		renderRequest([], { xCancel: 'example://cancel' });
-		act(() => mockDismissSheet?.('RESET'));
+	it.each([
+		['ConfirmAuth', (link: string) => ({ screen: 'ConfirmAuth', params: { authUrl: link } })],
+		['the choice of a pubky', (link: string) => ({ screen: 'SelectPubky', params: { deepLink: link } })],
+		['the passkey prompt', (link: string) => ({ pendingAuth: { parsedInput: { rawInput: link } } })],
+	])('tells the app nothing when it asks again and %s replaces the sheet', (_, params) => {
+		const link = renderRequest([], { xCancel: 'example://cancel' });
+		// The same request, or a new one of the same app.
+		const newer = link.replace('epk=ephemeral-key', 'epk=another-key');
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, { name: 'Sheet', params: params(newer) }] }));
 		cleanup();
 		act(() => {
 			jest.advanceTimersByTime(60000);
 		});
 		expect(openXCancel).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['another app', { screen: 'ConfirmAuth', params: { authUrl: 'pubkyauth://signin_grant?cid=other.app' } }],
+		['an import', { pubky: 'imported' }],
+	])('cancels once when %s replaces the sheet', (_, params) => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		// The screen below can be this app's own page.
+		const below = { name: 'AuthorizedGrant', params: { grant: { client_id: 'example.app' } } };
+		act(() => mockDismissSheet?.('RESET', { routes: [below, { name: 'Sheet', params }] }));
+		cleanup();
+		act(() => {
+			jest.advanceTimersByTime(60000);
+		});
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+		expect(openXCancel).toHaveBeenCalledWith({ xCancel: 'example://cancel' });
+	});
+
+	it.each([
+		['first', 0],
+		['second', 1],
+	])('goes by the secret for a request that names no app: %s', (secret, cancels) => {
+		const details = { kind: 'signin', relay: 'https://relay.example.com', secret: 'first', capabilities: [] };
+		mountRequest('pubkyauth://signin?secret=first', details as PubkyAuthDetails, { xCancel: 'example://cancel' });
+		const newer = { name: 'AuthSheet', params: { authUrl: `pubkyauth://signin?secret=${secret}` } };
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, newer] }));
+		expect(openXCancel).toHaveBeenCalledTimes(cancels);
 	});
 
 	it('does not end a request at its deadline while a newer link opens', () => {

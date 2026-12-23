@@ -503,10 +503,13 @@ export const enrolledDispatchApps = async (pubky: string): Promise<Result<string
 
 /**
  * Whether a revocation that failed with `error` is kept, so that the next run sends it. Before it is,
- * the error has no code, and then the app's Homeserver grants may be all that tells which app it is.
+ * the error has no code, or says that the records can't be read (`store`). The app's Homeserver
+ * grants may then be all that tells which app it is.
  */
-export const isRevocationKept = (error: Error): boolean =>
-	!!(dispatchPending(error) || dispatchRefusal(error));
+export const isRevocationKept = (error: Error): boolean => {
+	const refusal: string | undefined = dispatchRefusal(error);
+	return refusal ? refusal !== 'store' : !!dispatchPending(error);
+};
 
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
 export const revokeDispatchApp = async (

@@ -61,7 +61,7 @@ const returnsTo = ({ xCancel, xError, xSuccess }: XCallbackParams = {}): string 
 	(xCancel || xError || xSuccess)
 		?.match(/^https?:\/\/[^/?#]+|^(?!https?:)[^:]+:\/\//i)?.[0]
 		.toLowerCase()
-		.replace(/^(https:.*):443$|^(http:.*):80$/, '$1$2');
+		.replace(/^(https:.*):0*443$|^(http:.*):0*80$/, '$1$2');
 
 /** What a sheet that opens for a request is given: the parsed request, or the link as it came. */
 type RequestRoute = {
@@ -82,7 +82,8 @@ const isAskedAgain = (
 ): boolean => {
 	const { params: request, pendingAuth } = (routes.at(-1) as RequestRoute | undefined)?.params ?? {};
 	const parsed = pendingAuth?.parsedInput.data?.params;
-	const query = requestQueryOf(request?.deepLink ?? pendingAuth?.parsedInput.rawInput ?? '') ?? '';
+	const link = (request?.deepLink ?? pendingAuth?.parsedInput.rawInput ?? '').trim();
+	const query = requestQueryOf(link) ?? '';
 	const newer = request?.authDetails ?? {
 		client_id: readQueryValue(query, 'cid'),
 		secret: parsed?.secret ?? readQueryValue(query, 'secret'),

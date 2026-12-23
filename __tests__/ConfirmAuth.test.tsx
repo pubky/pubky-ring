@@ -1418,6 +1418,13 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(openXCancel).not.toHaveBeenCalled();
 	});
 
+	it('knows the same app in a link with white space around it', () => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		const params = picker(' pubkyauth://signin_grant?cid=example.app\n');
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, { name: 'Sheet', params }] }));
+		expect(openXCancel).not.toHaveBeenCalled();
+	});
+
 	it('goes by the parsed callback where the passkey prompt has one', () => {
 		renderRequest([], { xCancel: 'example://cancel' });
 		const { pendingAuth } = passkeyPrompt('pubkyauth://signin_grant?cid=other.app');
@@ -1431,6 +1438,9 @@ describe('ConfirmAuth v14 integration', () => {
 		['example://cancel', 'example://refused', 0],
 		['https://shop.example/cancel', 'https://shop.example/other?request=2', 0],
 		['https://shop.example:443/cancel', 'https://Shop.example/other', 0],
+		['https://shop.example/cancel', 'https://shop.example:0443/other', 0],
+		['http://shop.example:0080/cancel', 'http://shop.example/other', 0],
+		['https://shop.example/cancel', 'https://shop.example:4430/cancel', 1],
 		['https://shop.example/cancel', 'https://shop.example.other/cancel', 1],
 		['https://shop.example/cancel', 'https://shop.example:8443/cancel', 1],
 		['https://shop.example/cancel', 'https://another.example/cancel', 1],

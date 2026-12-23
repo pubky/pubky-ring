@@ -219,6 +219,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			}
 			if (!res.value.approvalSent) {
 				request.current.refusal = undefined;
+				setDispatchFailure(undefined);
 				setDispatchReview(res.value);
 				return;
 			}

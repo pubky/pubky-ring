@@ -818,6 +818,23 @@ describe('ConfirmAuth v14 integration', () => {
 				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([now]);
 			});
 
+			it('never shows an earlier refusal again while it checks the request', async () => {
+				await show();
+				jest.mocked(reviewDispatchEnrollment).mockResolvedValueOnce(err(new Error('not readable')));
+				await runEnds();
+				expect(screen.getByText('not readable')).toBeVisible();
+				await runEnds();
+				expect(screen.queryByText('not readable')).toBeNull();
+
+				jest
+					.mocked(approveDispatchEnrollment)
+					.mockResolvedValueOnce(err(new DispatchError('dispatch-refused/request', 'auth.dispatchRefused.any')));
+				jest.mocked(reviewDispatchEnrollment).mockReturnValueOnce(new Promise(() => undefined));
+				await approve();
+				expect(screen.getByText('auth.dispatchChecking')).toBeVisible();
+				expect(screen.queryByText('not readable')).toBeNull();
+			});
+
 			it('says why the request can no longer be approved', async () => {
 				await show();
 				const other = new DispatchError('dispatch-refused/other-signer', 'auth.dispatchRefused.other-signer');

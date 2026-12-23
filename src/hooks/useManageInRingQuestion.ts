@@ -33,14 +33,20 @@ export const useManageInRingQuestion = (): void => {
 			asking.current = false;
 			action();
 		};
-		Alert.alert(getPubkyDataFromStore(pubky).name, t('manageInRing.question'), [
-			{
-				text: t('manageInRing.later'),
-				style: 'cancel',
-				onPress: answer(() => setPubkyDataInStore(pubky, { manageInRingAsked: true })),
-			},
-			{ text: t('manageInRing.confirm'), onPress: answer(() => manageInRing(pubky, dispatch)) },
-		]);
+		Alert.alert(
+			getPubkyDataFromStore(pubky).name,
+			t('manageInRing.question'),
+			[
+				{
+					text: t('manageInRing.later'),
+					style: 'cancel',
+					onPress: answer(() => setPubkyDataInStore(pubky, { manageInRingAsked: true })),
+				},
+				{ text: t('manageInRing.confirm'), onPress: answer(() => manageInRing(pubky, dispatch)) },
+			],
+			// Android, when another alert takes its place: asked again the next time.
+			{ onDismiss: answer(() => undefined) },
+		);
 	}, [dispatch, navigation, t]);
 
 	useRefreshOnFocusAndForeground(ask);

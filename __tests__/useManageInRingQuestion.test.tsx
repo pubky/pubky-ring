@@ -61,7 +61,7 @@ describe('useManageInRingQuestion', () => {
 		await open();
 		expect(find).toHaveBeenCalledTimes(1);
 		expect(alert).toHaveBeenCalledTimes(1);
-		expect(alert).toHaveBeenCalledWith('Anna', 'manageInRing.question', expect.any(Array));
+		expect(alert).toHaveBeenCalledWith('Anna', 'manageInRing.question', expect.any(Array), expect.any(Object));
 
 		tap('manageInRing.later');
 		expect(setPubkyDataInStore).toHaveBeenCalledWith('pk:abc', { manageInRingAsked: true });
@@ -70,6 +70,16 @@ describe('useManageInRingQuestion', () => {
 		await open();
 		expect(find).toHaveBeenCalledTimes(2);
 		expect(alert).toHaveBeenCalledTimes(1);
+	});
+
+	it('asks again the next time when another alert took its place', async () => {
+		renderHook(() => useManageInRingQuestion());
+		await open();
+		// Android dismisses it without an answer.
+		act(() => alert.mock.lastCall?.[3]?.onDismiss?.());
+		expect(setPubkyDataInStore).not.toHaveBeenCalled();
+		await open();
+		expect(alert).toHaveBeenCalledTimes(2);
 	});
 
 	it('manages the pubky in Ring only after the tap', async () => {

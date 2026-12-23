@@ -926,6 +926,25 @@ it('finishes revocations that are answered only after the run, with one more run
 	expect(resume).toHaveBeenCalledTimes(2);
 });
 
+it('keeps no signer ID for a run left out right after another signer was found', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+	resume.mockReturnValueOnce(run.promise);
+	resume.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: another one signs')));
+	revoke.mockResolvedValue(err(new Error('dispatch-pending/retry: signer: the store is in use')));
+	const resumed = resumeDispatch('pk', 'secret');
+	await new Promise(resolve => setImmediate(resolve));
+	await Promise.all(['to.bitkit', 'shop'].map(app => revokeDispatchApp(app, 'pk', 'secret')));
+	run.resolve(ok(0));
+	await resumed;
+	expect(installId).toHaveBeenCalledTimes(1);
+	await dispatchTurn('pk');
+	// One run finishes both revocations.
+	expect(resume).toHaveBeenCalledTimes(2);
+	expect(installId).toHaveBeenCalledTimes(1);
+	revoke.mockReset();
+});
+
 it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
 	expect((await isDispatchAppEnrolled('to.bitkit', 'pk:abc')).isOk()).toBe(true);
@@ -1114,6 +1133,18 @@ describe('wipe', () => {
 		expect(!res.isOk() && wipeStage(res.error)).toBe('keys');
 		expect((await wipeDispatchStore(async () => ok(true))).isOk()).toBe(true);
 		expect(paths.size).toBe(0);
+	});
+
+	it('fails when nobody can tell whether such records are still there', async () => {
+		live(true);
+		readEntry.mockResolvedValue({ status: 'not_found' });
+		fs.moveFile.mockRejectedValueOnce(new Error('busy'));
+		fs.unlink.mockImplementationOnce(async () => {
+			fs.exists.mockRejectedValueOnce(new Error('busy'));
+			throw new Error('busy');
+		});
+		const res = await wipeDispatchStore(async () => ok(true));
+		expect(!res.isOk() && wipeStage(res.error)).toBe('keys');
 	});
 
 	it('leaves the records aside when the keychain can not be read after a failed wipe', async () => {

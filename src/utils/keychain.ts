@@ -812,7 +812,7 @@ export const resetSessionSecret = async ({
 export const listStoredSessionIds = async (pubky: string): Promise<string[]> => {
 	const prefix = getSessionSecretKeyPrefix(pubky);
 	const keys = await getAllKeychainKeys().catch((): string[] => []);
-	return keys.filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+	return [...new Set(keys)].filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
 };
 
 export const resetPubkySessionSecrets = async ({

@@ -113,6 +113,8 @@ const authorizedGrantsSlice = createSlice({
 				// of the list is right without it.
 				entry.requestId = undefined;
 				if (entry.status === 'loading') entry.status = 'success';
+				// An incomplete list without a row has nothing to show while it loads again.
+				if (entry.error && !entry.grants.length) entry.hasLoaded = false;
 			}
 		},
 	},

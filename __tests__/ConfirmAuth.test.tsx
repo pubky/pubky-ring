@@ -1413,6 +1413,7 @@ describe('ConfirmAuth v14 integration', () => {
 		['https://shop.example/cancel', 'https://shop.example.other/cancel', 1],
 		['https://shop.example/cancel', 'https://shop.example:8443/cancel', 1],
 		['https://shop.example/cancel', 'https://another.example/cancel', 1],
+		['https:///cancel', 'https:///other', 1],
 	])('goes by the app that %s leads to when a request for another one follows from %s', (xCancel, next, cancels) => {
 		renderRequest([], { xCancel });
 		// Bitkit asks for each shop, so its requests name different apps.
@@ -1430,6 +1431,8 @@ describe('ConfirmAuth v14 integration', () => {
 		['the same app, before a fragment', 'cid=example.app#done', 0],
 		['an app that names it in a fragment', 'cid=other.app#&cid=example.app', 1],
 		['an app whose relay names it', 'relay=https://relay.other/inbox?cid=example.app&cid=other.app', 1],
+		['a request without one whose secret reads like it', 'secret=example.app', 1],
+		['an app that returns to the same place after an error', 'cid=other.app&x-cancel=&x-error=example://e', 0],
 	])('goes by the client ID of the newer request: %s', (_, query, cancels) => {
 		renderRequest([], { xCancel: 'example://cancel' });
 		const params = { deepLink: `pubkyauth://signin_grant?${query}` };

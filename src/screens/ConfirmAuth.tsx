@@ -57,8 +57,8 @@ const checkReturned = async (
 
 /** The app that a request returns to: the scheme of its URL, for a website the origin. */
 const returnsTo = ({ xCancel, xError, xSuccess }: XCallbackParams = {}): string | undefined =>
-	(xCancel ?? xError ?? xSuccess)
-		?.match(/^https?:\/\/[^/?#]+|^[^:]+:\/\//i)?.[0]
+	(xCancel || xError || xSuccess)
+		?.match(/^https?:\/\/[^/?#]+|^(?!https?:)[^:]+:\/\//i)?.[0]
 		.toLowerCase()
 		.replace(/^(https:.*):443$|^(http:.*):80$/, '$1$2');
 
@@ -71,8 +71,8 @@ type RequestRoute = {
 };
 
 /**
- * Whether the newest of `routes` is a request of the same app: one with its client ID, or for a
- * request that has none the same secret, or one that returns to the same app.
+ * Whether the newest of `routes` is a request of the same app: one with its client ID, or the same
+ * secret if neither has a client ID, or one that returns to the same app.
  */
 const isAskedAgain = (
 	routes: unknown[] = [],
@@ -86,8 +86,8 @@ const isAskedAgain = (
 		client_id: readQueryValue(query, 'cid'),
 		secret: parsed?.secret ?? readQueryValue(query, 'secret'),
 	};
-	const app = client_id ?? secret;
-	const isSameApp = !!app && app === (newer.client_id ?? newer.secret);
+	const hasClientId = client_id || newer.client_id;
+	const isSameApp = hasClientId ? client_id === newer.client_id : !!secret && secret === newer.secret;
 	const target = returnsTo(xCallback);
 	const newerCallback = request?.xCallback ?? parsed?.xCallback ?? extractXCallbackParams(query);
 	return isSameApp || (!!target && target === returnsTo(newerCallback));

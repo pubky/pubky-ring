@@ -811,11 +811,11 @@ export const resetSessionSecret = async ({
 	});
 };
 
-/** The IDs of every session whose secret is stored for `pubky`; none when that can't be read. */
-export const listStoredSessionIds = async (pubky: string): Promise<string[]> => {
+/** The IDs of every session whose secret is stored for `pubky`, or `undefined` when that can't be read. */
+export const listStoredSessionIds = async (pubky: string): Promise<string[] | undefined> => {
 	const prefix = getSessionSecretKeyPrefix(pubky);
-	const keys = await getAllKeychainKeys().catch((): string[] => []);
-	return [...new Set(keys)].filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+	const keys = await getAllKeychainKeys().catch(() => undefined);
+	return keys && [...new Set(keys)].filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
 };
 
 export const resetPubkySessionSecrets = async ({

@@ -151,6 +151,8 @@ const pubkysSlice = createSlice({
 			for (const { id } of state.pubkys[pubky]?.sessions ?? []) {
 				state.sessionsToClear.push({ pubky, sessionId: id });
 			}
+			// It can also hold sessions that the pubky didn't list.
+			state.sessionsToClear.push({ pubky });
 			delete state.pubkys[pubky];
 		},
 		addSessionToClear: (state, action: PayloadAction<SessionToClear>) => {

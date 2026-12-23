@@ -270,6 +270,9 @@ const restore = async (
 				return failed(dispatchError(restored.error), another ? 'other' : 'failed');
 			}
 			const { state, reconnect } = restored.value;
+			// Going on would disconnect apps, which only the user can agree to. Nothing was changed: the pubky's
+			// page has the button.
+			if (state === 'confirm') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'other');
 			if (state === 'other') {
 				setNotice(pubky, 'other');
 				return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));

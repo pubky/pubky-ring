@@ -11,7 +11,7 @@ import {
 	dispatchTakeOverSigning,
 	generateSecretKey,
 } from '@synonymdev/react-native-pubky';
-import { err, ok } from '@synonymdev/result';
+import { err, ok, type Result } from '@synonymdev/result';
 import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
 import {
 	approveDispatchEnrollment,
@@ -351,6 +351,43 @@ describe('the signer ID of this install', () => {
 			expect(res.isErr() && res.error).toMatchObject({ code: `dispatch-refused/${refusal}` });
 			expect(pubkyData?.dispatchNotice).toBe('other');
 			expect(setValue).not.toHaveBeenCalled();
+		});
+
+		describe('not when going on would disconnect apps', () => {
+			const confirm = ok({ state: 'confirm', reconnect: [], lost: ['app'], survey: 's' });
+			const isNotDone = (res: Result<unknown>): void => {
+				expect(res.isErr() && res.error.message).toBe('auth.dispatchNotReady');
+				expect(pubkyData?.dispatchReconnect).toBeUndefined();
+				expect(setValue).not.toHaveBeenCalled();
+			};
+
+			it('although the user asked for it: the button stays, and one more try changes nothing', async () => {
+				pubkyData = { dispatchNotice: 'other' };
+				takeOverSigning.mockResolvedValueOnce(confirm).mockResolvedValueOnce(confirm);
+				isNotDone(await restoreDispatch('pk:abc', 'secret', true));
+				expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+				isNotDone(await resumeDispatch('pk:abc', 'secret'));
+				expect(pubkyData?.dispatchNotice).toBe('other');
+				expect(resume).not.toHaveBeenCalled();
+			});
+
+			it.each([
+				['a sign-in asks', undefined, restoreDispatch],
+				['Ring goes on after its one more try was stopped', 'retry' as const, resumeDispatch],
+			])('when only %s: the button is there, and no other work starts', async (_, dispatchNotice, ask) => {
+				pubkyData = { dispatchNotice };
+				restore.mockResolvedValueOnce(confirm);
+				isNotDone(await ask('pk:abc', 'secret'));
+				expect(pubkyData?.dispatchNotice).toBe('other');
+				expect(resume).not.toHaveBeenCalled();
+			});
+
+			it('and then approves nothing', async () => {
+				installId.mockResolvedValue(ok(undefined));
+				restore.mockResolvedValueOnce(confirm);
+				isNotDone(await openDispatchStore('pk:abc', 'secret'));
+				expect(pubkyData?.dispatchNotice).toBe('other');
+			});
 		});
 
 		it('for a pubky another one manages only when the user asks for it', async () => {

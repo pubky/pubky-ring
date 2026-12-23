@@ -1116,6 +1116,18 @@ describe('wipe', () => {
 		expect(paths.size).toBe(0);
 	});
 
+	it('fails when nobody can tell whether such records are still there', async () => {
+		live(true);
+		readEntry.mockResolvedValue({ status: 'not_found' });
+		fs.moveFile.mockRejectedValueOnce(new Error('busy'));
+		fs.unlink.mockImplementationOnce(async () => {
+			fs.exists.mockRejectedValueOnce(new Error('busy'));
+			throw new Error('busy');
+		});
+		const res = await wipeDispatchStore(async () => ok(true));
+		expect(!res.isOk() && wipeStage(res.error)).toBe('keys');
+	});
+
 	it('leaves the records aside when the keychain can not be read after a failed wipe', async () => {
 		live(true);
 		const res = await wipeDispatchStore(async () => {

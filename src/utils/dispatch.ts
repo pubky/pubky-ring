@@ -400,7 +400,7 @@ export const wipeDispatchStore = (
 		revocationKept.clear();
 		resumedAt.clear();
 		// Left in place, they would block every later approval.
-		if (!moved && (await RNFS.exists(dir).catch(() => false)))
+		if (!moved && (await RNFS.exists(dir).catch(() => true)))
 			return failed('keys', 'The records are still there');
 		return ok(undefined);
 	});

@@ -484,7 +484,7 @@ export const wipeDispatchStore = (
  * The signer's store, made on the first approval. Open it before the approval starts. Without a
  * signer for `pubky` in it, an earlier one of this install is set up again first: else the approval
  * would count as another install's. A take-over that was stopped is finished first. `waitForSigner`
- * is called before a restore: a run may have begun meanwhile.
+ * is called before a restore that has to wait for a run which began meanwhile.
  */
 export const openDispatchStore = async (
 	pubky: string,
@@ -501,7 +501,7 @@ export const openDispatchStore = async (
 	// The approval itself says what is wrong with records that can't be read. A signer that is busy
 	// is there.
 	if (id.isErr() || id.value) return store;
-	await waitForSigner?.();
+	if (restores.has(pubky) || signerCalls.has(pubky)) await waitForSigner?.();
 	const restored = await restoreDispatch(pubky, secretKey);
 	return restored.isErr() ? err(restored.error) : store;
 };

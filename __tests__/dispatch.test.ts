@@ -745,15 +745,26 @@ describe('the signer ID of this install', () => {
 		});
 
 		it('before an approval once a run that began meanwhile is over', async () => {
-			installId.mockResolvedValue(ok(undefined));
-			restore.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
-			const run = Promise.withResolvers<void>();
-			const opened = openDispatchStore('pk:abc', 'secret', () => run.promise);
+			const signing = ok({ state: 'signing' as const, reconnect: [] });
+			const run = Promise.withResolvers<typeof signing>();
+			restore.mockResolvedValue(signing).mockReturnValueOnce(run.promise);
+			installId.mockResolvedValue(ok(undefined)).mockImplementationOnce(async () => {
+				restoreDispatch('pk:abc', 'secret');
+				return ok(undefined);
+			});
+			const wait = jest.fn(() => dispatchTurn('pk:abc'));
+			const opened = openDispatchStore('pk:abc', 'secret', wait);
 			await new Promise(resolve => setImmediate(resolve));
-			expect(restore).not.toHaveBeenCalled();
-			run.resolve();
-			expect((await opened).isOk()).toBe(true);
+			expect(wait).toHaveBeenCalledTimes(1);
 			expect(restore).toHaveBeenCalledTimes(1);
+			run.resolve(signing);
+			expect((await opened).isOk()).toBe(true);
+			expect(restore).toHaveBeenCalledTimes(2);
+
+			// With none to wait for, the approval gets no more time.
+			expect((await openDispatchStore('pk:abc', 'secret', wait)).isOk()).toBe(true);
+			expect(restore).toHaveBeenCalledTimes(3);
+			expect(wait).toHaveBeenCalledTimes(1);
 
 			installId.mockResolvedValue(ok(id));
 			const waitForSigner = jest.fn();

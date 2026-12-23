@@ -88,6 +88,11 @@ describe('findPubkyToAskAbout', () => {
 		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'other' });
 	});
 
+	it('finds it when Bitkit shares its ID in capitals', async () => {
+		shared.mockResolvedValue([BITKIT.toUpperCase()]);
+		expect(await findPubkyToAskAbout()).toBe('pk:abc');
+	});
+
 	it('reads nothing online while Bitkit shares no ID', async () => {
 		shared.mockResolvedValue([]);
 		expect(await findPubkyToAskAbout()).toBeUndefined();

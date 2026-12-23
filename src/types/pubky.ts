@@ -58,8 +58,12 @@ export type THomeservers = {
 
 export type ISetPubkyData = Partial<Pubky>;
 
+/** A session of a deleted pubky whose secret the keychain still holds. */
+export type SessionToClear = { pubky: string; sessionId: string };
+
 export interface PubkyState {
 	pubkys: TPubkys;
+	sessionsToClear: SessionToClear[];
 	homeservers: THomeservers;
 	preferredHomeserver?: string;
 	deepLink: string;

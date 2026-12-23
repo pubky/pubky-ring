@@ -59,6 +59,7 @@ jest.mock('../src/utils/helpers.ts', () => ({
 
 jest.mock('../src/utils/store-helpers', () => ({
 	__esModule: true,
+	getSessionsToClearFromStore: jest.fn(() => []),
 	getPubkyDataFromStore: jest.fn(),
 	getAllPubkysFromStore: jest.fn(() => ({})),
 }));

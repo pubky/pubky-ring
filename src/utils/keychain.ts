@@ -528,6 +528,21 @@ export const migrateAllPubkyKeychainEntries = async (
 };
 
 /**
+ * Writes a value that isn't stored yet. On iOS a write deletes the stored entry first, so one that
+ * fails would lose what was there: the same value needs none, and a locked keychain takes none.
+ */
+const saveKeychainValue = async (
+	entry: Parameters<typeof writeAndVerifyKeychainValue>[0],
+): Promise<KeychainWriteOutcome> => {
+	const stored = await readKeychainEntry(entry);
+	if (stored.status === 'found' && stored.value === entry.value) return { status: 'ok' };
+	if (stored.status === 'error' && stored.locked) {
+		return { status: 'error', locked: true, message: i18n.t('keychain.failedToGetValue') };
+	}
+	return writeAndVerifyKeychainValue(entry);
+};
+
+/**
  * Stores a pubky's signing secret and optional mnemonic in separate device-only keychain entries,
  * verifying each write by read-back before cleaning up any legacy entry.
  */
@@ -549,7 +564,7 @@ export const savePubkySecrets = ({
 			return err(i18n.t('keychain.failedToSetValue'));
 		}
 
-		const secretWrite = await writeAndVerifyKeychainValue({
+		const secretWrite = await saveKeychainValue({
 			key: getPubkySecretKeyName(pubky),
 			value: secretKey,
 			scope: 'passkey',
@@ -563,13 +578,13 @@ export const savePubkySecrets = ({
 			// An older record can hold the only recovery phrase. It moves to its own entry first, so
 			// that the record can go and clearing the phrase stays the last step.
 			const legacy = await readKeychainEntry({ key: pubky, scope: 'private' });
-			if (legacy.status === 'error' && legacy.locked) {
+			if (legacy.status === 'error') {
 				return err(i18n.t('keychain.failedToGetValue'));
 			}
 			phrase = legacy.status === 'found' ? (parseLegacyKeychainValue(legacy.value)?.mnemonic ?? '') : '';
 		}
 		if (phrase.length > 0) {
-			const mnemonicWrite = await writeAndVerifyKeychainValue({
+			const mnemonicWrite = await saveKeychainValue({
 				key: getPubkyMnemonicKeyName(pubky),
 				value: phrase,
 				scope: 'private',
@@ -802,15 +817,6 @@ export const resetPubkySessionSecrets = async ({
 	} catch {
 		return err(i18n.t('keychain.failedToResetValue'));
 	}
-};
-
-/** Clears the session secrets of pubkys Ring doesn't list: what a deletion could not clear stays behind. */
-export const resetUnlistedSessionSecrets = async (isListed: (pubky: string) => boolean): Promise<void> => {
-	const unlisted = [...new Set(await getAllKeychainKeys())].filter(key => {
-		const [prefix, pubky] = key.split(':');
-		return prefix === SESSION_SECRET_KEY_PREFIX && !isListed(pubky);
-	});
-	await Promise.all(unlisted.map(key => resetKeychainValue({ key, scope: 'private' })));
 };
 
 /**

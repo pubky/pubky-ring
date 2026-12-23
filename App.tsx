@@ -15,14 +15,13 @@ import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
 import { parseInput } from './src/utils/inputParser.ts';
 import { finishManageInRing, resumeAllDispatch } from './src/utils/manageInRing.ts';
-import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
+import { clearDeletedSessions, publishAllOwnedPubkys } from './src/utils/pubky.ts';
 import {
 	getKeychainWipeEpoch,
 	isKeychainWipeActiveOrCompleted,
 	migrateAllPubkyKeychainEntries,
-	resetUnlistedSessionSecrets,
 } from './src/utils/keychain.ts';
-import { getAllPubkysFromStore, getPubkyDataFromStore } from './src/utils/store-helpers.ts';
+import { getAllPubkysFromStore } from './src/utils/store-helpers.ts';
 import { usePasskeySnapshotSync } from './src/passkey/usePasskeySnapshotSync.ts';
 import { showToast } from './src/utils/toast.ts';
 import './src/theme/toast';
@@ -89,17 +88,18 @@ function App(): React.JSX.Element {
 				return;
 			}
 			pendingRetry = summary.deferred > 0;
-			await resetUnlistedSessionSecrets(pubky => !!getPubkyDataFromStore(pubky)).catch(() => undefined);
 			await publishAllOwnedPubkys(getAllPubkysFromStore());
 			await finishManageInRing();
 			await resumeAllDispatch();
 		};
 
+		clearDeletedSessions(dispatch);
 		runKeychainStartup();
 
 		const subscription = AppState.addEventListener('change', nextState => {
 			if (nextState === 'background') wasInBackground = true;
 			if (nextState !== 'active') return;
+			clearDeletedSessions(dispatch);
 			if (pendingRetry) {
 				runKeychainStartup();
 			} else if (wasInBackground) {
@@ -113,7 +113,7 @@ function App(): React.JSX.Element {
 			cancelled = true;
 			subscription.remove();
 		};
-	}, []);
+	}, [dispatch]);
 
 	useEffect(() => {
 		// Defer network check to avoid blocking initial render

@@ -539,9 +539,16 @@ describe('H1 keychain hardening', () => {
 				'the phrase of its own entry cannot be cleared',
 				'resetGenericPassword' as const,
 				getPubkyMnemonicKeyName(PUBKY),
+				'User interaction is not allowed.',
 			],
-			['the older record cannot be read yet', 'getGenericPassword' as const, PUBKY],
-		])('keeps the recovery phrase that only an older record holds when %s', async (_, method, service) => {
+			[
+				'the older record cannot be read yet',
+				'getGenericPassword' as const,
+				PUBKY,
+				'User interaction is not allowed.',
+			],
+			['the older record cannot be read', 'getGenericPassword' as const, PUBKY, 'keychain error'],
+		])('keeps the recovery phrase that only an older record holds when %s', async (_, method, service, message) => {
 			const store = createMemoryKeychain();
 			store.set(makeStoreKey(PUBKY, 'TEAM123456.app.pubkyring'), {
 				password: JSON.stringify({ secretKey: SECRET, mnemonic: MNEMONIC }),
@@ -549,7 +556,7 @@ describe('H1 keychain hardening', () => {
 			const mock = Keychain[method] as jest.Mock;
 			const base = mock.getMockImplementation()!;
 			mock.mockImplementation(async (options?: { service?: string }) => {
-				if (options?.service === service) throw new Error('User interaction is not allowed.');
+				if (options?.service === service) throw new Error(message);
 				return await base(options);
 			});
 
@@ -558,6 +565,28 @@ describe('H1 keychain hardening', () => {
 			const kept = await getPubkyKeychainData(PUBKY);
 			expect(kept.isOk() && kept.value).toEqual({ secretKey: SECRET, mnemonic: MNEMONIC });
 		});
+
+		it.each([false, true])(
+			'keeps the stored key and phrase when an import of the same key cannot be written (locked: %s)',
+			async locked => {
+				const store = createMemoryKeychain();
+				expect((await savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: MNEMONIC })).isOk()).toBe(true);
+				// iOS deletes the entry before it adds the new one.
+				(Keychain.setGenericPassword as jest.Mock).mockImplementation(async (_, __, options) => {
+					store.delete(makeStoreKey(options.service, options.accessGroup));
+					throw new Error('User interaction is not allowed.');
+				});
+				const readMock = Keychain.getGenericPassword as jest.Mock;
+				const baseRead = readMock.getMockImplementation()!;
+				if (locked) readMock.mockRejectedValue(new Error('User interaction is not allowed.'));
+
+				const again = await savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: MNEMONIC });
+				expect(again.isOk()).toBe(!locked);
+				readMock.mockImplementation(baseRead);
+				const kept = await getPubkyKeychainData(PUBKY);
+				expect(kept.isOk() && kept.value).toEqual({ secretKey: SECRET, mnemonic: MNEMONIC });
+			},
+		);
 
 		it('succeeds without creating a legacy record when legacy delete fails and no legacy record exists', async () => {
 			const store = createMemoryKeychain();

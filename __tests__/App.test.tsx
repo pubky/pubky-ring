@@ -50,6 +50,7 @@ jest.mock('../src/utils/helpers.ts', () => ({
 
 jest.mock('../src/utils/pubky.ts', () => ({
 	__esModule: true,
+	clearDeletedSessions: jest.fn(),
 	publishAllOwnedPubkys: jest.fn(),
 }));
 
@@ -69,13 +70,11 @@ jest.mock('../src/utils/keychain.ts', () => ({
 		deferred: 0,
 		failed: 0,
 	})),
-	resetUnlistedSessionSecrets: jest.fn(async () => undefined),
 }));
 
 jest.mock('../src/utils/store-helpers.ts', () => ({
 	__esModule: true,
 	getAllPubkysFromStore: jest.fn(() => ({})),
-	getPubkyDataFromStore: jest.fn((pubky: string) => (pubky === 'listed' ? {} : undefined)),
 }));
 
 jest.mock('../src/utils/inputParser.ts', () => ({
@@ -124,7 +123,6 @@ jest.mock('react-i18next', () => ({
 }));
 
 import App from '../App';
-import { resetUnlistedSessionSecrets } from '../src/utils/keychain';
 import { finishManageInRing, resumeAllDispatch } from '../src/utils/manageInRing';
 
 test('renders correctly', async () => {
@@ -138,15 +136,6 @@ test('goes on at the start with a take-over that was stopped', async () => {
 	render(<App />);
 
 	await waitFor(() => expect(finishManageInRing).toHaveBeenCalledTimes(1));
-});
-
-test('clears at the start what a failed deletion left of a session', async () => {
-	jest.mocked(resetUnlistedSessionSecrets).mockClear();
-	render(<App />);
-
-	await waitFor(() => expect(resetUnlistedSessionSecrets).toHaveBeenCalledTimes(1));
-	const [isListed] = jest.mocked(resetUnlistedSessionSecrets).mock.calls[0];
-	expect([isListed('listed'), isListed('deleted')]).toEqual([true, false]);
 });
 
 test("runs the signers' periodic work at the start and at each return, a stopped take-over only at the start", async () => {

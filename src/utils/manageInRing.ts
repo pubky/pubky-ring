@@ -35,7 +35,7 @@ const isManagedByBitkit = async (pubky: string): Promise<boolean> => {
 	const signerIds = await listBitkitSignerIds(publicKey);
 	if (signerIds.length === 0) return false;
 	const signerId = await readSignerId(publicKey);
-	return signerId !== undefined && signerIds.includes(signerId);
+	return signerId !== undefined && signerIds.some(id => id.toLowerCase() === signerId);
 };
 
 /** Only Ring's own pubkys: one made in Bitkit stays with Bitkit. */

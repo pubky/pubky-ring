@@ -10,7 +10,7 @@ import {
 	canManagePubkyGrants,
 } from '../store/selectors/pubkySelectors.ts';
 import { setPubkyData } from '../store/slices/pubkysSlice.ts';
-import { EBackupPreference, ISetPubkyData, Pubky, TPubkys } from '../types/pubky.ts';
+import { EBackupPreference, ISetPubkyData, Pubky, SessionToClear, TPubkys } from '../types/pubky.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 
 export const getStore = (): RootState => store.getState();
@@ -34,6 +34,10 @@ export const getAllPubkysFromStore = (): TPubkys => {
 
 export const getPubkyDataFromStore = (pubky: string): Pubky => {
 	return getPubky(getStore(), pubky);
+};
+
+export const getSessionsToClearFromStore = (): SessionToClear[] => {
+	return getStore().pubky.sessionsToClear;
 };
 
 export const setPubkyDataInStore = (pubky: string, data: ISetPubkyData): void => {

@@ -806,27 +806,54 @@ describe('the periodic run', () => {
 	});
 });
 
-it('has an approval and a revocation wait for a run under way', async () => {
+it('has an approval wait for a run under way', async () => {
 	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
 	const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
 	resume.mockReturnValueOnce(run.promise);
 	approve.mockResolvedValue(ok(undefined));
-	revoke.mockResolvedValue(ok(true));
 	const resumed = resumeDispatch('pk', 'secret');
 	await new Promise(resolve => setImmediate(resolve));
 	expect(resume).toHaveBeenCalledTimes(1);
 	const all = [
 		resumed,
 		approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview),
-		revokeDispatchApp('to.bitkit', 'pk', 'secret'),
 	];
 	await new Promise(resolve => setImmediate(resolve));
 	expect(approve).not.toHaveBeenCalled();
-	expect(revoke).not.toHaveBeenCalled();
 	run.resolve(ok(0));
 	expect((await Promise.all(all)).every(result => result.isOk())).toBe(true);
 	expect(approve).toHaveBeenCalledTimes(1);
-	expect(revoke).toHaveBeenCalledTimes(1);
+});
+
+it('revokes at once during a run, which then grants nothing, and finishes it right after', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	const paused = Promise.withResolvers<void>();
+	const steps: string[] = [];
+	let recorded = false;
+	// As the native calls do: a revocation is recorded before it needs the signer, which the run
+	// has, and a run looks for one before each grant. Only a new run revokes at the Dispatch.
+	revoke.mockImplementationOnce(async () => {
+		recorded = true;
+		return err(new Error('dispatch-pending/retry: signer: the store is in use'));
+	});
+	resume.mockImplementation(async () => {
+		if (recorded) steps.push('revoked at the Dispatch');
+		else {
+			await paused.promise;
+			steps.push(recorded ? 'nothing granted' : 'granted');
+		}
+		return ok(0);
+	});
+	const resumed = resumeDispatch('pk', 'secret');
+	await new Promise(resolve => setImmediate(resolve));
+	const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+	await new Promise(resolve => setImmediate(resolve));
+	paused.resolve();
+	const result = await revoked;
+	expect(result.isOk() && result.value).toBe(true);
+	await resumed;
+	expect(steps).toEqual(['nothing granted', 'revoked at the Dispatch']);
+	resume.mockReset();
 });
 
 it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {

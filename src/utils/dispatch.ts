@@ -163,6 +163,8 @@ const inTurn = <T>(call: () => Promise<T>): Promise<T> => {
 
 // When an approval or a revocation of each pubky was last kept for a later resume.
 const keptAt = new Map<string, number>();
+// Pubkys with a revocation kept since their last run started: that run may be past it.
+const revocationKept = new Set<string>();
 // When the last run that went through ended, for each pubky.
 const resumedAt = new Map<string, number>();
 
@@ -380,6 +382,7 @@ export const wipeDispatchStore = (
 		}
 		await RNFS.unlink(moved ? aside : dir).catch(() => undefined);
 		keptAt.clear();
+		revocationKept.clear();
 		resumedAt.clear();
 		return ok(undefined);
 	});
@@ -464,10 +467,15 @@ export const revokeDispatchApp = async (
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
 	const { dir, key } = store.value;
-	const revoked = await inTurn(() => dispatchRevokeApp(clientId, secretKey, dir, key));
+	// Without waiting for a run under way: native records it first, and the run grants the app
+	// nothing from then on.
+	const revoked = await track(dispatchRevokeApp(clientId, secretKey, dir, key));
 	// Kept: its App IDs are never approved again and the next resume finishes it, so the app's
 	// Homeserver access goes now.
-	if (revoked.isErr() && noteKept(pubky, revoked.error)) return ok(true);
+	if (revoked.isErr() && noteKept(pubky, revoked.error)) {
+		revocationKept.add(pubky);
+		return ok(true);
+	}
 	return revoked;
 };
 
@@ -491,7 +499,14 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(0);
 	const { dir, key } = store.value;
-	const resumed = await signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, store.value);
+	const run = (): Promise<Result<number>> => {
+		revocationKept.delete(pubky);
+		return dispatchResume(secretKey, dir, key);
+	};
+	let resumed: Result<number>;
+	do {
+		resumed = await signing(run, pubky, secretKey, store.value);
+	} while (resumed.isOk() && revocationKept.has(pubky));
 	if (resumed.isOk()) resumedAt.set(pubky, Date.now());
 	return resumed;
 };

@@ -1078,6 +1078,20 @@ describe('a revocation during a run', () => {
 		expect(pubkyData?.dispatchKeptAt).toBeUndefined();
 	});
 
+	it('is done also when a run started and ended before it was answered', async () => {
+		run.resolve(ok(0));
+		await resumed;
+		const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+		revoke.mockReturnValueOnce(answer.promise).mockResolvedValueOnce(ok(true));
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		await settle();
+		resume.mockResolvedValueOnce(ok(0));
+		expect((await resumeDispatch('pk', 'secret')).isOk()).toBe(true);
+		answer.resolve(busy);
+		expect((await revoked).isOk()).toBe(true);
+		expect(revoke).toHaveBeenCalledTimes(2);
+	});
+
 	it('is done also when it is answered only after the run', async () => {
 		const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
 		revoke.mockReturnValueOnce(answer.promise).mockResolvedValueOnce(ok(true));

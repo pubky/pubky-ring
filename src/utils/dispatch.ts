@@ -174,8 +174,12 @@ const enqueue = <T>(calls: PubkyQueue, pubky: string, call: () => Promise<T>): P
 
 // Native calls that sign for a pubky, one at a time: a second one would be refused.
 const signerCalls: PubkyQueue = new Map();
-const inTurn = <T>(pubky: string, call: () => Promise<T>): Promise<T> =>
-	track(enqueue(signerCalls, pubky, call));
+// How many there were for each pubky.
+const signerTurns = new Map<string, number>();
+const inTurn = <T>(pubky: string, call: () => Promise<T>): Promise<T> => {
+	signerTurns.set(pubky, (signerTurns.get(pubky) ?? 0) + 1);
+	return track(enqueue(signerCalls, pubky, call));
+};
 
 // When the last run that went through ended, for each pubky.
 const resumedAt = new Map<string, number>();
@@ -553,11 +557,14 @@ export const revokeDispatchApp = async (
 		(async (): Promise<Result<boolean>> => {
 			// Without waiting for a call under way: native records it first, and that call grants the app
 			// nothing from then on. Only the signer it uses is missing then, so ask again once it is free.
+			// Also when that call started and ended before the answer.
 			const wasBusy = signerCalls.has(pubky);
+			const turns = signerTurns.get(pubky);
 			// Before it starts: Ring may be closed meanwhile.
 			noteRevoking(pubky, clientId, true);
 			let revoked = await revoke();
-			if (revoked.isErr() && dispatchPending(revoked.error) && (wasBusy || signerCalls.has(pubky)))
+			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;
+			if (isBusy && revoked.isErr() && dispatchPending(revoked.error))
 				revoked = await inTurn(pubky, revoke);
 			// One still kept is no success: the Dispatch honors the app's certificate until it takes the
 			// revocation. The next run sends it, or the user's next try.

@@ -316,20 +316,20 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 		}
 	});
 
-	it('S2 (H061): secret-only savePubkySecrets overlapping migration never resurrects cleared mnemonic', async () => {
+	it('S2 (H061): secret-only savePubkySecrets overlapping migration keeps the mnemonic', async () => {
 		const { store, gateAt } = createPausableKeychain();
 		store.set(LEGACY_STORE_KEY, LEGACY);
 
 		// op#1 to op#3 look at what is stored (pause here).
-		// op#4 to op#9 save the secret, move the mnemonic, delete the legacy record and clear the mnemonic.
+		// op#4 to op#8 save the secret, move the mnemonic and delete the legacy record.
 		const saveGate = gateAt(3);
 		const savePromise = savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: '' });
-		const migrationGate = gateAt(10);
+		const migrationGate = gateAt(9);
 		let migrationPromise: Promise<unknown> | undefined;
 		try {
 			await saveGate.reached;
 
-			// Pause op#10: the migration reads the legacy record only after the save finished.
+			// Pause op#9: the migration reads the legacy record only after the save finished.
 			migrationPromise = migratePubkyKeychainEntry(PUBKY);
 			await flush();
 
@@ -341,7 +341,7 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 			>;
 
 			expect(saveRes.isOk()).toBe(true);
-			expect(store.has(MNEMONIC_STORE_KEY)).toBe(false);
+			expect(store.get(MNEMONIC_STORE_KEY)).toBe(MNEMONIC);
 			expect(store.get(SECRET_STORE_KEY)).toBe(SECRET);
 			expect(store.has(LEGACY_STORE_KEY)).toBe(false);
 			expect(migrationRes.status).toBe('already_migrated');

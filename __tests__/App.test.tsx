@@ -1,5 +1,6 @@
 import 'react-native';
 import React, { ReactNode } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { render, screen, waitFor } from '@testing-library/react-native';
 
 jest.mock('../src/navigation/RootNavigator.tsx', () => {
@@ -56,6 +57,7 @@ jest.mock('../src/utils/pubky.ts', () => ({
 jest.mock('../src/utils/manageInRing.ts', () => ({
 	__esModule: true,
 	finishManageInRing: jest.fn(),
+	resumeAllDispatch: jest.fn(),
 }));
 
 jest.mock('../src/utils/keychain.ts', () => ({
@@ -121,7 +123,7 @@ jest.mock('react-i18next', () => ({
 }));
 
 import App from '../App';
-import { finishManageInRing } from '../src/utils/manageInRing';
+import { finishManageInRing, resumeAllDispatch } from '../src/utils/manageInRing';
 
 test('renders correctly', async () => {
 	render(<App />);
@@ -134,4 +136,28 @@ test('goes on at the start with a take-over that was stopped', async () => {
 	render(<App />);
 
 	await waitFor(() => expect(finishManageInRing).toHaveBeenCalledTimes(1));
+});
+
+test("runs the signers' periodic work at the start and at each return, a stopped take-over only at the start", async () => {
+	const listeners = new Set<(state: AppStateStatus) => void>();
+	const addListener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+		listeners.add(listener);
+		return { remove: () => listeners.delete(listener) };
+	});
+	const change = (...states: AppStateStatus[]): void =>
+		states.forEach(state => listeners.forEach(listener => listener(state)));
+	jest.mocked(finishManageInRing).mockClear();
+	jest.mocked(resumeAllDispatch).mockClear();
+	render(<App />);
+	await waitFor(() => expect(resumeAllDispatch).toHaveBeenCalledTimes(1));
+
+	// A system prompt over Ring, as for Face ID, is no return.
+	change('inactive', 'active');
+	expect(resumeAllDispatch).toHaveBeenCalledTimes(1);
+	change('inactive', 'background', 'active', 'active');
+	expect(resumeAllDispatch).toHaveBeenCalledTimes(2);
+	change('background', 'active');
+	expect(resumeAllDispatch).toHaveBeenCalledTimes(3);
+	expect(finishManageInRing).toHaveBeenCalledTimes(1);
+	addListener.mockRestore();
 });

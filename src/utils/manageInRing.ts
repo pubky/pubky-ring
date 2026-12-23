@@ -5,7 +5,7 @@ import i18n from '../i18n';
 import { base64UrlDecode } from '../passkey/envelope.ts';
 import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
-import { restoreDispatch, resumeDispatch } from './dispatch.ts';
+import { restoreDispatch, resumeDispatch, resumeDispatchIfDue } from './dispatch.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { checkNetworkConnection } from './helpers.ts';
 import { getPubkySigningKey, truncatePubky } from './pubky.ts';
@@ -102,4 +102,26 @@ export const finishManageInRing = async (): Promise<void> => {
 		const secretKey = await getPubkySigningKey(pubky);
 		if (secretKey.isOk()) await resumeDispatch(pubky, secretKey.value).catch(() => undefined);
 	}
+};
+
+const resumeAllDue = async (): Promise<void> => {
+	if (!(await checkNetworkConnection({ displayToastIfOnline: false, displayToastIfOffline: false }))) return;
+	for (const pubky of Object.keys(getAllPubkysFromStore())) {
+		await resumeDispatchIfDue(pubky, getPubkySigningKey).catch(() => undefined);
+	}
+};
+
+let resumingAll: Promise<void> | undefined;
+
+/**
+ * When Ring is opened: run the periodic work of the signers this Ring has, one pubky after the
+ * other. Shows nothing. A call during a run waits for that one.
+ */
+export const resumeAllDispatch = (): Promise<void> => {
+	resumingAll ??= resumeAllDue()
+		.catch(() => undefined)
+		.finally(() => {
+			resumingAll = undefined;
+		});
+	return resumingAll;
 };

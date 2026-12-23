@@ -21,7 +21,8 @@ export interface GrantInfo extends Omit<NativeGrantInfo, 'kind'> {
  * `takeover-failed`: the user wanted this Ring to manage it, and that failed or was interrupted.
  * Ring tries it once more at its next start, then it is `other` again. `retry`, `clock` and
  * `failed`: this Ring couldn't set its signer up again, or was closed during that second try. At the
- * next sign-in it finds out whether it manages the pubky.
+ * next sign-in or approval, or when it is opened and a run is due, it finds out whether it manages
+ * the pubky.
  */
 export type DispatchNotice = 'other' | 'takeover-failed' | 'retry' | 'clock' | 'failed';
 
@@ -39,6 +40,11 @@ export interface Pubky {
 	// Set when another app owns the key and Ring only holds a reference to it.
 	sourceApp?: string;
 	dispatchNotice?: DispatchNotice;
+	// When an approval or a revocation was last kept for a later run of the signer.
+	dispatchKeptAt?: number;
+	// Client IDs of the apps whose Paykit revocation may be open: the Dispatch hasn't said yet that it
+	// took it. Authorized Apps lists them until it did.
+	dispatchRevoking?: string[];
 	// Client IDs of the apps that lost their Paykit access when the signer was set up again.
 	dispatchReconnect?: string[];
 	// The user was asked whether Ring should manage the pubky instead of Bitkit. Ring asks once.

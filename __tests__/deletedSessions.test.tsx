@@ -51,7 +51,10 @@ jest.mock('../src/navigation/RootNavigator.tsx', () => ({ __esModule: true, defa
 jest.mock('../src/passkey/usePasskeySnapshotSync.ts', () => ({ usePasskeySnapshotSync: jest.fn() }));
 jest.mock('../src/utils/inputParser.ts', () => ({ parseInput: jest.fn() }));
 jest.mock('../src/utils/helpers.ts', () => ({ checkNetworkConnection: jest.fn(async () => true) }));
-jest.mock('../src/utils/manageInRing.ts', () => ({ finishManageInRing: jest.fn() }));
+jest.mock('../src/utils/manageInRing.ts', () => ({
+	finishManageInRing: jest.fn(),
+	resumeAllDispatch: jest.fn(),
+}));
 jest.mock('../src/utils/dispatch.ts', () => ({ restoreDispatch: jest.fn(async () => undefined) }));
 jest.mock('../src/utils/sharedPubky.ts', () => ({
 	publishOwnedPubky: jest.fn(async () => undefined),

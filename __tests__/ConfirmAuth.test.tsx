@@ -29,6 +29,7 @@ import { checkNetworkConnection } from '../src/utils/helpers';
 import {
 	approveDispatchEnrollment,
 	DispatchError,
+	dispatchTurn,
 	openDispatchStore,
 	resumeDispatch,
 	reviewDispatchEnrollment,
@@ -102,6 +103,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	approveDispatchEnrollment: jest.fn(),
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
+	dispatchTurn: jest.fn(async () => undefined),
 	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
 	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
 }));
@@ -658,6 +660,90 @@ describe('ConfirmAuth v14 integration', () => {
 				expect(resumeDispatch).toHaveBeenCalledWith('test-pubky', 'a'.repeat(64));
 				expect(dispatchResume).not.toHaveBeenCalled();
 			});
+		});
+
+		it('starts the network deadline only once the signer is free', async () => {
+			reviewed();
+			const turn = Promise.withResolvers<void>();
+			jest.mocked(dispatchTurn).mockReturnValueOnce(turn.promise);
+			jest.mocked(openDispatchStore).mockClear();
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			await act(async () => {
+				jest.advanceTimersByTime(25000);
+			});
+			expect(openDispatchStore).not.toHaveBeenCalled();
+			await act(async () => turn.resolve());
+			expect(openXError).not.toHaveBeenCalled();
+			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+		});
+
+		it('starts it anew behind a run that began after the unlock', async () => {
+			reviewed();
+			const run = Promise.withResolvers<void>();
+			let running = false;
+			// As `openDispatchStore` does, when it has a signer to restore.
+			jest.mocked(openDispatchStore).mockImplementationOnce(async () => {
+				if (running) await run.promise;
+				return ok({ dir: '/dispatch', key: 'key' });
+			});
+			jest.mocked(dispatchTurn).mockImplementation(async () => {
+				if (running) await run.promise;
+			});
+			jest.mocked(getPubkySigningSecret).mockImplementationOnce(async () => {
+				running = true;
+				return ok('a'.repeat(64));
+			});
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			await act(async () => jest.advanceTimersByTime(25000));
+			await act(async () => {
+				running = false;
+				run.resolve();
+			});
+			jest.mocked(dispatchTurn).mockReset();
+			expect(openXError).not.toHaveBeenCalled();
+			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+		});
+
+		it.each([
+			['approved', undefined],
+			['approved', callbacks],
+			['closed', callbacks],
+			['no longer valid', callbacks],
+		])('shows the request again after a refusal, and answers once it is %s', async (end, xCallback) => {
+			reviewed([], true);
+			const shown = await reviewDispatchEnrollment(dispatchUrl, 'test-pubky');
+			if (shown.isErr()) throw shown.error;
+			// The signer renewed the app's certificate while the sheet was open.
+			jest.mocked(reviewDispatchEnrollment).mockResolvedValueOnce(ok({ ...shown.value, renewsCertificate: 'before' }));
+			const expired = new DispatchError('dispatch-refused/expired', 'auth.dispatchRefused.expired');
+			if (end === 'no longer valid') jest.mocked(reviewDispatchEnrollment).mockResolvedValueOnce(err(expired));
+			jest
+				.mocked(approveDispatchEnrollment)
+				.mockResolvedValue(ok('success'))
+				.mockResolvedValueOnce(err(new DispatchError('dispatch-refused/request', 'auth.dispatchRefused.any')));
+			mountRequest(dispatchUrl, dispatchDetails, xCallback);
+			await act(async () => undefined);
+			await approve();
+			expect(openXError).not.toHaveBeenCalled();
+			if (end === 'approved') {
+				await approve();
+				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4].renewsCertificate)).toEqual([
+					'before',
+					'cd',
+				]);
+			} else {
+				act(() => mockDismissSheet?.());
+			}
+			expect(openXSuccess).toHaveBeenCalledTimes(xCallback && end === 'approved' ? 1 : 0);
+			expect(openXCancel).toHaveBeenCalledTimes(end === 'closed' ? 1 : 0);
+			expect(openXError).toHaveBeenCalledTimes(end === 'no longer valid' ? 1 : 0);
+			if (end === 'no longer valid') expect(openXError).toHaveBeenCalledWith(callbacks, expired.code, expired.message);
 		});
 
 		it.each(['the approval', 'an approval that ends after the sheet was closed', 'the review'])(

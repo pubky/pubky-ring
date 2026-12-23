@@ -63,6 +63,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const [showDetails, setShowDetails] = useState(isParentGrant || isDispatchEnrollment || alwaysShowDetails);
 	const [dispatchReview, setDispatchReview] = useState<DispatchEnrollmentReview>();
 	const [dispatchFailure, setDispatchFailure] = useState<Error>();
+	const [dispatchRefusals, setDispatchRefusals] = useState(0);
 	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent'>('idle');
 	const authorizing = progress !== 'idle';
 	const sendingParent = progress === 'sendingParent';
@@ -153,7 +154,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		return () => {
 			active = false;
 		};
-	}, [authUrl, hasEncryption, isDispatchEnrollment, leaveAfterSuccess, pubky, showSuccess]);
+	}, [authUrl, dispatchRefusals, hasEncryption, isDispatchEnrollment, leaveAfterSuccess, pubky, showSuccess]);
 
 	const dismissRequest = useCallback(() => {
 		activeAuth.current?.abort();
@@ -271,6 +272,14 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					title: t('common.error'),
 					description: res.error.message,
 				});
+				if (res.error instanceof DispatchError && res.error.code === 'dispatch-refused/request') {
+					// The signer may have renewed the app's certificate since the review: show it as it is now.
+					// The app hears how that ends, not of this refusal.
+					request.current.parentSubmitted = false;
+					setDispatchReview(undefined);
+					setDispatchRefusals(count => count + 1);
+					return;
+				}
 				if (!(res.error instanceof DeviceAuthError))
 					await openXError(xCallback, ...errorForApp(res.error));
 				return;

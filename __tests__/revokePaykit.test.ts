@@ -7,6 +7,7 @@ import { revokeDispatchEnrollments } from '../src/utils/pubky.ts';
 jest.mock('../src/utils/dispatch.ts', () => ({
 	approveDispatchEnrollment: jest.fn(),
 	isDispatchAppEnrolled: jest.fn(),
+	isRevocationKept: (error: Error) => error.message.startsWith('dispatch-'),
 	openDispatchStore: jest.fn(),
 	resumeDispatch: jest.fn(),
 	revokeDispatchApp: jest.fn(),
@@ -42,7 +43,7 @@ beforeEach(() => {
 it('unlocks nothing when no app is enrolled in Paykit', async () => {
 	const res = await revokeDispatchEnrollments({ pubky: 'user', clientIds: [], isCurrent: () => true });
 
-	expect(res.isOk() && res.value).toBe(0);
+	expect(res.isOk() && res.value).toBe(true);
 	expect(deviceAuth).not.toHaveBeenCalled();
 	expect(revoke).not.toHaveBeenCalled();
 });
@@ -54,17 +55,17 @@ it('asks for device authentication once and revokes each app it was given', asyn
 		isCurrent: () => true,
 	});
 
-	expect(res.isOk() && res.value).toBe(2);
+	expect(res.isOk() && res.value).toBe(true);
 	expect(deviceAuth).toHaveBeenCalledTimes(1);
 	expect(revoke.mock.calls).toEqual([
-		['suite', 'identity-secret'],
-		['chat', 'identity-secret'],
+		['suite', 'user', 'identity-secret'],
+		['chat', 'user', 'identity-secret'],
 	]);
 	// The caller found these enrolled and showed the user: nothing is looked up again here.
 	expect(enrolled).not.toHaveBeenCalled();
 });
 
-it('stops when the grant list changes or a revoke fails', async () => {
+it('stops when the grant list changes', async () => {
 	let current = true;
 	revoke.mockImplementationOnce(async () => {
 		current = false;
@@ -77,11 +78,31 @@ it('stops when the grant list changes or a revoke fails', async () => {
 	});
 	expect(!changed.isOk() && changed.error.message).toBe('grants.listChanged');
 	expect(revoke).toHaveBeenCalledTimes(1);
+});
 
-	revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
-	const failed = await revokeDispatchEnrollments({ pubky: 'user', clientIds: ['suite'], isCurrent: () => true });
-	// Dispatch refused the revocation: it failed and the access stays.
-	expect(!failed.isOk() && failed.error.message).toBe('grants.revokePaykitFailed');
+it.each(['dispatch-pending/retry: offline', 'dispatch-pending/clock: 2020', 'dispatch-refused/other-signer: x'])(
+	'goes on with the other apps when the Dispatch has not taken one, which goes later: %s',
+	async failure => {
+		revoke.mockResolvedValueOnce(err(new Error(failure)));
+		const res = await revokeDispatchEnrollments({
+			pubky: 'user',
+			clientIds: ['own.dispatch', 'chat'],
+			isCurrent: () => true,
+		});
+		expect(revoke.mock.calls.map(([clientId]) => clientId)).toEqual(['own.dispatch', 'chat']);
+		expect(res.isOk() && res.value).toBe(false);
+	},
+);
+
+it('fails after the other apps when one revocation is not kept for later', async () => {
+	revoke.mockResolvedValueOnce(err(new Error("the client's apps aren't known: offline")));
+	const res = await revokeDispatchEnrollments({
+		pubky: 'user',
+		clientIds: ['suite', 'chat'],
+		isCurrent: () => true,
+	});
+	expect(revoke).toHaveBeenCalledTimes(2);
+	expect(!res.isOk() && res.error.message).toBe('grants.revokePaykitFailed');
 });
 
 it('revokes nothing when device authentication is cancelled', async () => {

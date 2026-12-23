@@ -84,7 +84,7 @@ jest.mock('../src/components/Button.tsx', () => {
 
 beforeEach(() => {
 	jest.clearAllMocks();
-	jest.mocked(revokeDispatchEnrollments).mockResolvedValue(ok(0));
+	jest.mocked(revokeDispatchEnrollments).mockResolvedValue(ok(true));
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok([]));
 	jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants, sessionId: 'session' }));
 });
@@ -221,7 +221,7 @@ it('revokes Paykit enrollments of the app and its children before its access, an
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['chat']));
 	jest.mocked(revokeDispatchEnrollments).mockImplementation(async ({ clientIds }) => {
 		order.push(`paykit:${clientIds.join(',')}`);
-		return ok(1);
+		return ok(true);
 	});
 	jest.mocked(revokeAuthorizedGrant).mockImplementation(async () => {
 		order.push('grant');
@@ -322,7 +322,23 @@ describe('an app that connected again', () => {
 	});
 });
 
-it('keeps the access when its Paykit enrollment could not be revoked', async () => {
+it('loses its access although the Dispatch has yet to take its Paykit revocation, and says that it has', async () => {
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
+	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok(false));
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+	const store = await renderSheet(direct);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(revokeAuthorizedGrant).toHaveBeenCalledWith(expect.objectContaining({ grantId: 'direct' }));
+	expect(store.getState().authorizedGrants.byPubky.user.grants).not.toContainEqual(direct);
+	// The list behind shows what is left of it.
+	expect(refreshAuthorizedGrants).toHaveBeenCalledTimes(1);
+	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
+	expect(jest.mocked(showToast).mock.calls).toEqual([
+		[{ type: 'error', title: 'grants.revokeFailed', description: 'grants.revokePaykitFailed' }],
+	]);
+});
+
+it('keeps the access when its Paykit revocation is not kept for later', async () => {
 	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(err('Dispatch unreachable'));
 	await renderSheet(direct);
 	expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
@@ -443,6 +459,17 @@ describe('an app that never used its approval', () => {
 		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 		expect(store.getState().authorizedGrants.byPubky.user.grants).toEqual(grants);
 		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+	});
+
+	it('stays, with Retry, while the Dispatch has yet to take its revocation', async () => {
+		jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+		jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok(false));
+		const store = await renderSheet(unused, [...grants, unused]);
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitFailed');
+		expect(screen.getByText('common.retry')).toBeVisible();
+		expect(store.getState().authorizedGrants.byPubky.user.grants).toContainEqual(unused);
+		expect(showToast).not.toHaveBeenCalled();
 	});
 
 	it('stays when Ring cannot read its Paykit access', async () => {

@@ -363,11 +363,20 @@ describe('the signer ID of this install', () => {
 				expect(setValue).not.toHaveBeenCalled();
 			};
 
-			it('although the user asked for it: the button stays, and one more try changes nothing', async () => {
+			it('although the user asked for it: the button stays, and only another tap tries again', async () => {
 				pubkyData = { dispatchNotice: 'other' };
-				takeOverSigning.mockResolvedValueOnce(confirm).mockResolvedValueOnce(confirm);
+				takeOverSigning.mockResolvedValueOnce(confirm);
 				isNotDone(await restoreDispatch('pk:abc', 'secret', true));
-				expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+				expect(pubkyData?.dispatchNotice).toBe('other');
+				await resumeDispatch('pk:abc', 'secret');
+				await openDispatchStore('pk:abc', 'secret');
+				expect(takeOverSigning).toHaveBeenCalledTimes(1);
+				expect(pubkyData?.dispatchNotice).toBe('other');
+			});
+
+			it('when Ring goes on with a take-over that was stopped: the button is there', async () => {
+				pubkyData = { dispatchNotice: 'takeover-failed' };
+				takeOverSigning.mockResolvedValueOnce(confirm);
 				isNotDone(await resumeDispatch('pk:abc', 'secret'));
 				expect(pubkyData?.dispatchNotice).toBe('other');
 				expect(resume).not.toHaveBeenCalled();

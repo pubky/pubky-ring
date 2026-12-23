@@ -50,8 +50,8 @@ const authorizedGrantsSlice = createSlice({
 			const entry = state.byPubky[pubky] ?? emptyEntry();
 			state.byPubky[pubky] = {
 				...entry,
+				// Keeps the error: a revocation can drop this request's answer.
 				status: 'loading',
-				error: undefined,
 				requestId,
 			};
 		},
@@ -78,7 +78,7 @@ const authorizedGrantsSlice = createSlice({
 				sessionId,
 				status: 'success',
 				error,
-				hasLoaded: !error,
+				hasLoaded: !error || grants.length > 0,
 			};
 		},
 		loadAuthorizedGrantsFailed: (

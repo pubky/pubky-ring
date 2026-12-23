@@ -493,12 +493,39 @@ export const isDispatchAppEnrolled = async (clientId: string, pubky: string): Pr
 	return track(dispatchAppEnrolled(clientId, toZ32Pubky(pubky), store.value.dir, store.value.key));
 };
 
-/** The client IDs of the apps approvals on this device enrolled for `pubky`, used or not. */
+/** Note that the app `clientId` is being revoked, or that it is done. Saved with the pubky. */
+const noteRevoking = (pubky: string, clientId: string, isOpen: boolean): void => {
+	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
+	if (noted.includes(clientId) === isOpen) return;
+	setPubkyDataInStore(pubky, {
+		dispatchRevoking: isOpen ? [...noted, clientId] : noted.filter(id => id !== clientId),
+	});
+};
+
+/**
+ * The client IDs of the apps approvals on this device enrolled for `pubky`, used or not. With those
+ * whose revocation the Dispatch has yet to take, which native leaves out: the user can try again.
+ */
 export const enrolledDispatchApps = async (pubky: string): Promise<Result<string[]>> => {
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok([]);
-	return track(dispatchEnrolledApps(toZ32Pubky(pubky), store.value.dir, store.value.key));
+	const { dir, key } = store.value;
+	return track(
+		(async (): Promise<Result<string[]>> => {
+			const enrolled = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
+			if (enrolled.isErr()) return err(enrolled.error);
+			const apps = new Set(enrolled.value);
+			for (const clientId of getPubkyDataFromStore(pubky)?.dispatchRevoking ?? []) {
+				const isOpen = await dispatchAppEnrolled(clientId, toZ32Pubky(pubky), dir, key);
+				if (isOpen.isErr()) return err(isOpen.error);
+				if (isOpen.value) apps.add(clientId);
+				// A run sent it.
+				else noteRevoking(pubky, clientId, false);
+			}
+			return ok([...apps]);
+		})(),
+	);
 };
 
 /**
@@ -527,12 +554,15 @@ export const revokeDispatchApp = async (
 			// Without waiting for a call under way: native records it first, and that call grants the app
 			// nothing from then on. Only the signer it uses is missing then, so ask again once it is free.
 			const wasBusy = signerCalls.has(pubky);
+			// Before it starts: Ring may be closed meanwhile.
+			noteRevoking(pubky, clientId, true);
 			let revoked = await revoke();
 			if (revoked.isErr() && dispatchPending(revoked.error) && (wasBusy || signerCalls.has(pubky)))
 				revoked = await inTurn(pubky, revoke);
 			// One still kept is no success: the Dispatch honors the app's certificate until it takes the
 			// revocation. The next run sends it, or the user's next try.
 			if (revoked.isErr()) noteKept(pubky, revoked.error);
+			else noteRevoking(pubky, clientId, false);
 			return revoked;
 		})(),
 	);

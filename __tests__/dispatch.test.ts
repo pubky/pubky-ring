@@ -704,6 +704,60 @@ it('counts neither a revocation the Dispatch has yet to take nor a refused one a
 	expect((await revokeDispatchApp('to.bitkit', 'pk', 'secret')).isErr()).toBe(true);
 });
 
+describe('an app whose revocation the Dispatch has yet to take', () => {
+	const listed = async (): Promise<string[] | undefined> => {
+		const apps = await enrolledDispatchApps('pk');
+		return apps.isOk() ? apps.value : undefined;
+	};
+	const revokeShop = (): Promise<Result<boolean>> => revokeDispatchApp('shop.example', 'pk', 'secret');
+	const offline = err<boolean>(new Error('dispatch-pending/retry: offline'));
+
+	beforeEach(() => {
+		readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+		// Native doesn't list an app from the moment its revocation is recorded.
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(['to.bitkit']));
+		enrolled.mockResolvedValue(ok(true));
+		revoke.mockResolvedValue(offline);
+	});
+
+	it('stays listed until a run sent it', async () => {
+		await revokeShop();
+		expect(await listed()).toEqual(['to.bitkit', 'shop.example']);
+		expect(enrolled.mock.calls).toEqual([['shop.example', 'pk', expect.any(String), 'a'.repeat(64)]]);
+
+		enrolled.mockResolvedValue(ok(false));
+		expect(await listed()).toEqual(['to.bitkit']);
+		expect(pubkyData?.dispatchRevoking).toEqual([]);
+	});
+
+	it('stays listed until another try goes through', async () => {
+		await revokeShop();
+		await revokeShop();
+		expect(pubkyData?.dispatchRevoking).toEqual(['shop.example']);
+		revoke.mockResolvedValue(ok(true));
+		await revokeShop();
+		expect(await listed()).toEqual(['to.bitkit']);
+		expect(enrolled).not.toHaveBeenCalled();
+	});
+
+	it('is listed also when Ring was closed before the answer', async () => {
+		const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+		revoke.mockReturnValueOnce(answer.promise);
+		const revoked = revokeShop();
+		await new Promise(setImmediate);
+		const apps = await listed();
+		answer.resolve(offline);
+		await revoked;
+		expect(apps).toEqual(['to.bitkit', 'shop.example']);
+	});
+
+	it('is not left out silently when Ring cannot check it', async () => {
+		await revokeShop();
+		enrolled.mockResolvedValue(err(new Error('signer store: busy')));
+		expect(await listed()).toBeUndefined();
+	});
+});
+
 it.each([
 	['dispatch-pending/retry: offline', true],
 	['dispatch-pending/clock: 2020', true],

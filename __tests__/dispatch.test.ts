@@ -25,6 +25,7 @@ import {
 	resumeDispatchIfDue,
 	reviewDispatchEnrollment,
 	revokeDispatchApp,
+	watchDispatchTurns,
 	wipeDispatchStore,
 	wipeStage,
 	type DispatchEnrollmentReview,
@@ -1105,6 +1106,30 @@ it('has an approval wait for a run under way for the same pubky only', async () 
 	run.resolve(ok(0));
 	await Promise.all([resumed, waiting]);
 	expect(approve.mock.calls.map(([, secretKey]) => secretKey)).toEqual(['pk:next', 'pk']);
+});
+
+it('tells who watches a pubky once the last call that signs for it is done', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+	resume.mockReturnValueOnce(run.promise).mockResolvedValue(err(new Error('dispatch-pending/retry: offline')));
+	const onFree = jest.fn();
+	const onOtherFree = jest.fn();
+	const stop = watchDispatchTurns('pk', onFree);
+	const stopOther = watchDispatchTurns('pk:other', onOtherFree);
+	const both = [resumeDispatch('pk', 'secret'), resumeDispatch('pk', 'secret')];
+	await new Promise(setImmediate);
+	expect(onFree).not.toHaveBeenCalled();
+	run.resolve(ok(0));
+	await Promise.all(both);
+	await new Promise(setImmediate);
+	expect(onFree).toHaveBeenCalledTimes(1);
+
+	stop();
+	await resumeDispatch('pk', 'secret');
+	await new Promise(setImmediate);
+	expect(onFree).toHaveBeenCalledTimes(1);
+	expect(onOtherFree).not.toHaveBeenCalled();
+	stopOther();
 });
 
 describe('a revocation during a run', () => {

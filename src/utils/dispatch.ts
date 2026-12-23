@@ -176,9 +176,16 @@ const enqueue = <T>(calls: PubkyQueue, pubky: string, call: () => Promise<T>): P
 const signerCalls: PubkyQueue = new Map();
 // How many there were for each pubky.
 const signerTurns = new Map<string, number>();
+// Who is told when they are done, for each pubky.
+const turnWatchers = new Map<() => void, string>();
 const inTurn = <T>(pubky: string, call: () => Promise<T>): Promise<T> => {
 	signerTurns.set(pubky, (signerTurns.get(pubky) ?? 0) + 1);
-	return track(enqueue(signerCalls, pubky, call));
+	const next = track(enqueue(signerCalls, pubky, call));
+	signerCalls.get(pubky)?.then(() => {
+		if (signerCalls.has(pubky)) return;
+		for (const [onFree, watched] of turnWatchers) if (watched === pubky) onFree();
+	});
+	return next;
 };
 
 // When the last run that went through ended, for each pubky.
@@ -342,6 +349,17 @@ const finishTakeOver = (pubky: string, secretKey: string): Promise<Result<void>>
  */
 export const dispatchTurn = async (pubky: string): Promise<void> => {
 	await Promise.all([restores.get(pubky), signerCalls.get(pubky)]);
+};
+
+/**
+ * Calls `onFree` each time the calls that sign for `pubky` are done: one may have renewed the
+ * certificate that a review shows. Returns how to stop.
+ */
+export const watchDispatchTurns = (pubky: string, onFree: () => void): (() => void) => {
+	turnWatchers.set(onFree, pubky);
+	return () => {
+		turnWatchers.delete(onFree);
+	};
 };
 
 /**

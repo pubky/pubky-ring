@@ -35,6 +35,7 @@ import {
 	DispatchError,
 	isDispatchEnrollmentUrl,
 	reviewDispatchEnrollment,
+	watchDispatchTurns,
 	type DispatchEnrollmentReview,
 } from '../utils/dispatch.ts';
 
@@ -165,10 +166,12 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	useEffect(() => {
 		if (!isDispatchEnrollment) return;
 		let active = true;
+		const isOpen = (): boolean => active && !request.current.authorizing && !request.current.finished;
 		const refuse = (error: Error): void => {
-			if (!active) return;
+			if (!isOpen()) return;
 			if (error instanceof DispatchError) request.current.refusal = error;
 			setDispatchFailure(error);
+			setDispatchReview(undefined);
 		};
 		const refused = i18n.t('auth.dispatchRefused.any');
 		if (hasEncryption) {
@@ -176,27 +179,35 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			refuse(new DispatchError('dispatch-refused/encryption', refused));
 			return;
 		}
-		reviewDispatchEnrollment(authUrl, pubky)
-			.then(res => {
-				if (res.isErr()) {
-					refuse(res.error);
-					return;
-				}
-				if (!active) return;
-				if (!res.value.approvalSent) {
-					setDispatchReview(res.value);
-					return;
-				}
-				// Approved before, and the app has its answer: nothing to ask, back to the app.
-				if (request.current.finished) return;
-				const controller = new AbortController();
-				activeAuth.current = controller;
-				showSuccess();
-				leaveAfterSuccess(controller.signal).then();
-			})
-			.catch(() => refuse(new Error(refused)));
+		const review = (): Promise<void> =>
+			reviewDispatchEnrollment(authUrl, pubky)
+				.then(res => {
+					if (res.isErr()) {
+						refuse(res.error);
+						return;
+					}
+					if (!isOpen()) return;
+					if (!res.value.approvalSent) {
+						request.current.refusal = undefined;
+						setDispatchReview(res.value);
+						return;
+					}
+					// Approved before, and the app has its answer: nothing to ask, back to the app.
+					const controller = new AbortController();
+					activeAuth.current = controller;
+					showSuccess();
+					leaveAfterSuccess(controller.signal).then();
+				})
+				.catch(() => refuse(new Error(refused)));
+		review().then();
+		// A run may renew the certificate that this approval replaces, and only what the user confirmed is
+		// approved: show what the run left.
+		const stopWatching = watchDispatchTurns(pubky, () => {
+			if (isOpen()) review().then();
+		});
 		return () => {
 			active = false;
+			stopWatching();
 		};
 	}, [authUrl, dispatchRefusals, hasEncryption, isDispatchEnrollment, leaveAfterSuccess, pubky, showSuccess]);
 

@@ -5,7 +5,6 @@ import AuthorizedGrantList from './AuthorizedGrantList';
 import { PubkyData } from '../../navigation/types.ts';
 import { showBackupSheet } from '../../utils/sheetHelpers.ts';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
-import { canManagePubkyGrants } from '../../store/selectors/pubkySelectors.ts';
 import { HEADER_HEIGHT } from '../AppHeader.tsx';
 import SafeAreaInset from '../SafeAreaInset.tsx';
 
@@ -16,7 +15,6 @@ export interface PubkyDetailProps {
 
 export const PubkyDetail = ({ pubkyData, onQRPress }: PubkyDetailProps): ReactElement => {
 	const { pubky } = pubkyData;
-	const showAuthorizedApps = canManagePubkyGrants(pubkyData);
 
 	const handleDelete = useCallback(() => {
 		showSheet('delete-pubky', { pubky });
@@ -35,7 +33,10 @@ export const PubkyDetail = ({ pubkyData, onQRPress }: PubkyDetailProps): ReactEl
 				onDelete={handleDelete}
 				onBackup={handleBackup}
 			/>
-			{showAuthorizedApps && <AuthorizedGrantList pubkyData={pubkyData} />}
+			{!pubkyData.sourceApp && (
+				// A sign-in that ends with the page in front has the apps to load anew.
+				<AuthorizedGrantList key={String(pubkyData.signedUp)} pubkyData={pubkyData} />
+			)}
 			<SafeAreaInset edge="bottom" />
 		</ScrollView>
 	);

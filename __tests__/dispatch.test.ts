@@ -19,12 +19,14 @@ import {
 	enrolledDispatchApps,
 	isDispatchAppEnrolled,
 	isRevocationKept,
+	isSignedElsewhere,
 	openDispatchStore,
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
 	reviewDispatchEnrollment,
 	revokeDispatchApp,
+	watchDispatchTurns,
 	wipeDispatchStore,
 	wipeStage,
 	type DispatchEnrollmentReview,
@@ -259,13 +261,11 @@ it.each([
 it('lists the enrolled apps with the saved key, and none without one', async () => {
 	const list = jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(['shop.example']));
 	readEntry.mockResolvedValue({ status: 'not_found' });
-	const none = await enrolledDispatchApps('pk:abc');
-	expect(none.isOk() && none.value).toEqual([]);
+	expect(await enrolledDispatchApps('pk:abc')).toEqual({ apps: [], isComplete: true });
 	expect(list).not.toHaveBeenCalled();
 
 	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
-	const apps = await enrolledDispatchApps('pk:abc');
-	expect(apps.isOk() && apps.value).toEqual(['shop.example']);
+	expect(await enrolledDispatchApps('pk:abc')).toEqual({ apps: ['shop.example'], isComplete: true });
 	expect(list).toHaveBeenCalledWith('abc', expect.any(String), 'a'.repeat(64));
 });
 
@@ -621,6 +621,41 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData?.dispatchNotice).toBe('other');
 		});
 
+		describe('and finds that a later run finished a take-over that had failed', () => {
+			const signIn = async (): Promise<void> => {
+				pubkyData = { dispatchNotice: 'other' };
+				resume.mockResolvedValueOnce(ok(0));
+				expect((await resumeDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+			};
+
+			it('so the button goes, and the page can say who has to connect again', async () => {
+				restore.mockResolvedValueOnce(ok({ state: 'signing', reconnect: ['app'] }));
+				await signIn();
+				expect(restore.mock.calls).toEqual([native]);
+				expect(takeOverSigning).not.toHaveBeenCalled();
+				expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+			});
+
+			it.each([
+				// A first approval that never enrolled the pubky leaves a signer here, too.
+				['the signer here never managed it', ok({ state: 'none', reconnect: [] })],
+				['another one manages it', ok({ state: 'other', reconnect: [] })],
+				['Ring cannot tell', err<never>(new Error('dispatch-pending/retry: offline'))],
+			])('but not when %s', async (_, answer) => {
+				restore.mockResolvedValueOnce(answer);
+				await signIn();
+				expect(restore).toHaveBeenCalledTimes(1);
+				expect(pubkyData).toEqual({ dispatchNotice: 'other' });
+			});
+
+			it('nor asks when there is no signer here', async () => {
+				installId.mockResolvedValue(ok(undefined));
+				await signIn();
+				expect(restore).not.toHaveBeenCalled();
+				expect(pubkyData).toEqual({ dispatchNotice: 'other' });
+			});
+		});
+
 		it('also when an approval that waited for the take-over is refused after it failed', async () => {
 			const taking = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
 			takeOverSigning.mockReturnValueOnce(taking.promise);
@@ -662,13 +697,31 @@ describe('the signer ID of this install', () => {
 			expect([...entries.keys()]).toEqual([]);
 		});
 
-		it('never without knowing whether an ID was kept', async () => {
-			readEntry.mockImplementation(async ({ key }: { key: string }) =>
-				key === saved.key ? { status: 'error' } : { status: 'found', value: 'k' },
-			);
-			expect((await restoreDispatch('pk:abc', 'secret')).isErr()).toBe(true);
-			expect(restore).not.toHaveBeenCalled();
-			expect(pubkyData?.dispatchNotice).toBe('retry');
+		describe('while the ID kept from before cannot be read', () => {
+			beforeEach(() => {
+				pubkyData = { dispatchNotice: 'retry' };
+				readEntry.mockImplementation(async ({ key }: { key: string }) =>
+					key === saved.key ? { status: 'error' } : { status: 'found', value: 'k' },
+				);
+			});
+
+			it('when the Dispatch names the signer whose records are here', async () => {
+				restore.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+				expect((await restoreDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+				expect(restore.mock.calls).toEqual([['secret', expect.any(String), 'k', undefined]]);
+				expect(pubkyData?.dispatchNotice).toBeUndefined();
+			});
+
+			it.each([
+				['answers', ok({ state: 'other', reconnect: [] })],
+				['refuses', err<never>(new Error('dispatch-refused/other-signer: x'))],
+			])('but never says that another one manages the pubky when native %s so', async (_, answer) => {
+				restore.mockResolvedValueOnce(answer as Awaited<ReturnType<typeof dispatchRestore>>);
+				const restored = await restoreDispatch('pk:abc', 'secret');
+				expect(restored.isErr() && restored.error.message).toBe('auth.dispatchNotReady');
+				// It may be the one kept from before.
+				expect(pubkyData?.dispatchNotice).toBe('retry');
+			});
 		});
 
 		it('before an approval that finds no signer here, and only then', async () => {
@@ -689,6 +742,34 @@ describe('the signer ID of this install', () => {
 			restore.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
 			const offline = await openDispatchStore('pk:abc', 'secret');
 			expect(offline.isErr() && offline.error).not.toHaveProperty('code');
+		});
+
+		it('before an approval once a run that began meanwhile is over', async () => {
+			const signing = ok({ state: 'signing' as const, reconnect: [] });
+			const run = Promise.withResolvers<typeof signing>();
+			restore.mockResolvedValue(signing).mockReturnValueOnce(run.promise);
+			installId.mockResolvedValue(ok(undefined)).mockImplementationOnce(async () => {
+				restoreDispatch('pk:abc', 'secret');
+				return ok(undefined);
+			});
+			const wait = jest.fn(() => dispatchTurn('pk:abc'));
+			const opened = openDispatchStore('pk:abc', 'secret', wait);
+			await new Promise(resolve => setImmediate(resolve));
+			expect(wait).toHaveBeenCalledTimes(1);
+			expect(restore).toHaveBeenCalledTimes(1);
+			run.resolve(signing);
+			expect((await opened).isOk()).toBe(true);
+			expect(restore).toHaveBeenCalledTimes(2);
+
+			// With none to wait for, the approval gets no more time.
+			expect((await openDispatchStore('pk:abc', 'secret', wait)).isOk()).toBe(true);
+			expect(restore).toHaveBeenCalledTimes(3);
+			expect(wait).toHaveBeenCalledTimes(1);
+
+			installId.mockResolvedValue(ok(id));
+			const waitForSigner = jest.fn();
+			await openDispatchStore('pk:abc', 'secret', waitForSigner);
+			expect(waitForSigner).not.toHaveBeenCalled();
 		});
 
 		it('one at a time, before an approval, and before a wipe', async () => {
@@ -756,10 +837,7 @@ it('counts neither a revocation the Dispatch has yet to take nor a refused one a
 });
 
 describe('an app whose revocation the Dispatch has yet to take', () => {
-	const listed = async (): Promise<string[] | undefined> => {
-		const apps = await enrolledDispatchApps('pk');
-		return apps.isOk() ? apps.value : undefined;
-	};
+	const listed = async (): Promise<string[]> => (await enrolledDispatchApps('pk')).apps;
 	const revokeShop = (): Promise<Result<boolean>> => revokeDispatchApp('shop.example', 'pk', 'secret');
 	const offline = err<boolean>(new Error('dispatch-pending/retry: offline'));
 
@@ -802,10 +880,18 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 		expect(apps).toEqual(['to.bitkit', 'shop.example']);
 	});
 
-	it('is not left out silently when Ring cannot check it', async () => {
+	it('stays listed, as do the others, when Ring cannot check it', async () => {
 		await revokeShop();
 		enrolled.mockResolvedValue(err(new Error('signer store: busy')));
-		expect(await listed()).toBeUndefined();
+		// The list then says that it may not be complete.
+		expect(await enrolledDispatchApps('pk')).toEqual({ apps: ['to.bitkit', 'shop.example'], isComplete: false });
+		expect(pubkyData?.dispatchRevoking).toEqual(['shop.example']);
+	});
+
+	it('is listed also when Ring cannot read which others are approved', async () => {
+		await revokeShop();
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(err(new Error('signer store: busy')));
+		expect(await enrolledDispatchApps('pk')).toEqual({ apps: ['shop.example'], isComplete: false });
 	});
 });
 
@@ -1107,6 +1193,161 @@ it('has an approval wait for a run under way for the same pubky only', async () 
 	expect(approve.mock.calls.map(([, secretKey]) => secretKey)).toEqual(['pk:next', 'pk']);
 });
 
+it('tells who watches a pubky once the last call that signs for it is done', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+	resume.mockReturnValueOnce(run.promise).mockResolvedValue(err(new Error('dispatch-pending/retry: offline')));
+	const onFree = jest.fn();
+	const onOtherFree = jest.fn();
+	const stop = watchDispatchTurns('pk', onFree);
+	const stopOther = watchDispatchTurns('pk:other', onOtherFree);
+	const both = [resumeDispatch('pk', 'secret'), resumeDispatch('pk', 'secret')];
+	await new Promise(setImmediate);
+	expect(onFree).not.toHaveBeenCalled();
+	run.resolve(ok(0));
+	await Promise.all(both);
+	await new Promise(setImmediate);
+	expect(onFree).toHaveBeenCalledTimes(1);
+
+	stop();
+	await resumeDispatch('pk', 'secret');
+	await new Promise(setImmediate);
+	expect(onFree).toHaveBeenCalledTimes(1);
+	expect(onOtherFree).not.toHaveBeenCalled();
+	stopOther();
+});
+
+describe('a revocation while no run is under way', () => {
+	const busy = err<boolean>(new Error('dispatch-pending/retry: signer: the store is in use'));
+	const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+	beforeEach(() => {
+		readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+		enrolled.mockResolvedValue(ok(false));
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok([]));
+		resume.mockResolvedValue(ok(0));
+	});
+
+	it('holds up what else signs for the pubky, and sends one that overlaps it right after', async () => {
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+		revoke.mockReturnValueOnce(first.promise).mockResolvedValueOnce(busy);
+		const shop = revokeDispatchApp('shop.example', 'pk', 'secret');
+		await settle();
+		const other = revokeDispatchApp('other.example', 'pk', 'secret');
+		let isFree = false;
+		const turn = dispatchTurn('pk').then(() => {
+			isFree = true;
+		});
+		await settle();
+		// Both are recorded at once. The second needs the signer, which the first one has.
+		expect(revoke.mock.calls.map(([clientId]) => clientId)).toEqual(['shop.example', 'other.example']);
+		expect(resume).not.toHaveBeenCalled();
+		expect(isFree).toBe(false);
+		first.resolve(ok(true));
+		expect((await shop).isOk()).toBe(true);
+		expect((await other).isOk()).toBe(true);
+		expect(resume).toHaveBeenCalledTimes(1);
+		expect(revoke).toHaveBeenCalledTimes(2);
+		await turn;
+	});
+
+	it('is sent again also when one that began after it had the signer first', async () => {
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+		revoke.mockReturnValueOnce(first.promise).mockResolvedValueOnce(ok(true));
+		const shop = revokeDispatchApp('shop.example', 'pk', 'secret');
+		await settle();
+		const other = revokeDispatchApp('other.example', 'pk', 'secret');
+		await settle();
+		first.resolve(busy);
+		expect((await shop).isOk()).toBe(true);
+		expect((await other).isOk()).toBe(true);
+		expect(resume).toHaveBeenCalledTimes(1);
+	});
+
+	it('is saved before it starts, so its app can be tried again after Ring was closed', async () => {
+		const saving = Promise.withResolvers<void>();
+		jest.mocked(flushStore).mockReturnValueOnce(saving.promise);
+		revoke.mockResolvedValueOnce(ok(true));
+		const revoked = revokeDispatchApp('shop.example', 'pk', 'secret');
+		await settle();
+		expect(pubkyData?.dispatchRevoking).toEqual(['shop.example']);
+		expect(revoke).not.toHaveBeenCalled();
+		saving.resolve();
+		expect((await revoked).isOk()).toBe(true);
+		expect(pubkyData?.dispatchRevoking).toEqual([]);
+	});
+
+	it.each([
+		['the Dispatch answers so', 'dispatch-refused/other-signer: x'],
+		['the run that sends it finds out', 'dispatch-pending/retry: busy'],
+	])('leaves nothing to try again when another signer manages the pubky: %s', async (_, answer) => {
+		const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+		resume.mockReturnValueOnce(run.promise);
+		resume.mockResolvedValue(err(new Error('dispatch-refused/other-signer: x')));
+		const resumed = resumeDispatch('pk', 'secret');
+		await settle();
+		revoke.mockResolvedValueOnce(err(new Error(answer)));
+		// Native keeps it, and lists no app whose revocation is open.
+		enrolled.mockResolvedValue(ok(true));
+		const revoked = revokeDispatchApp('shop.example', 'pk', 'secret');
+		run.resolve(ok(0));
+		await resumed;
+		const result = await revoked;
+		expect(result.isErr() && isSignedElsewhere(result.error)).toBe(true);
+		expect(result.isErr() && isRevocationKept(result.error)).toBe(true);
+		expect((await enrolledDispatchApps('pk')).apps).toEqual([]);
+		// The pubky's page has the button. Once this Ring manages it, a run sends the revocation.
+		expect(pubkyData?.dispatchNotice).toBe('other');
+	});
+
+	describe('held up by another signer until this Ring takes the pubky over', () => {
+		const listed = async (): Promise<string[]> => (await enrolledDispatchApps('pk:held')).apps;
+		const readKey = async (): Promise<Result<string>> => ok('secret');
+		beforeEach(async () => {
+			// Within the hour after a run that went through.
+			resume.mockReset().mockResolvedValue(ok(0));
+			await resumeDispatch('pk:held', 'secret');
+			resume.mockClear();
+			// Native keeps it, and lists no app whose revocation is open.
+			enrolled.mockResolvedValue(ok(true));
+			jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok([]));
+			revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: x')));
+			await revokeDispatchApp('shop.example', 'pk:held', 'secret');
+			await resumeDispatchIfDue('pk:held', readKey);
+			expect(resume).not.toHaveBeenCalled();
+			expect(await listed()).toEqual([]);
+			takeOverSigning.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			await restoreDispatch('pk:held', 'secret', true);
+		});
+
+		it('is listed again after that, and goes out with the next check', async () => {
+			expect(await listed()).toEqual(['shop.example']);
+			resume.mockImplementationOnce(async () => {
+				enrolled.mockResolvedValue(ok(false));
+				return ok(0);
+			});
+			await resumeDispatchIfDue('pk:held', readKey);
+			expect(resume).toHaveBeenCalledTimes(1);
+			expect(await listed()).toEqual([]);
+			expect(pubkyData?.dispatchRevoking).toEqual([]);
+		});
+
+		it('can be tried again when the run fails', async () => {
+			resume.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+			await resumeDispatch('pk:held', 'secret');
+			expect(await listed()).toEqual(['shop.example']);
+			revoke.mockResolvedValueOnce(ok(true));
+			expect((await revokeDispatchApp('shop.example', 'pk:held', 'secret')).isOk()).toBe(true);
+			expect(await listed()).toEqual([]);
+		});
+	});
+
+	it('goes on when that could not be saved', async () => {
+		jest.mocked(flushStore).mockRejectedValueOnce(new Error('disk full'));
+		revoke.mockResolvedValueOnce(ok(true));
+		expect((await revokeDispatchApp('shop.example', 'pk', 'secret')).isOk()).toBe(true);
+	});
+});
+
 describe('a revocation during a run', () => {
 	const busy = err<boolean>(new Error('dispatch-pending/retry: signer: the store is in use'));
 	const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
@@ -1118,6 +1359,8 @@ describe('a revocation during a run', () => {
 		resume.mockReturnValueOnce(run.promise);
 		resumed = resumeDispatch('pk', 'secret');
 		await settle();
+		enrolled.mockResolvedValue(ok(false));
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok([]));
 	});
 
 	it('is recorded at once, and done once the Dispatch took it', async () => {
@@ -1128,9 +1371,9 @@ describe('a revocation during a run', () => {
 			steps.push('recorded');
 			return busy;
 		});
-		revoke.mockImplementationOnce(async () => {
+		resume.mockImplementationOnce(async () => {
 			steps.push('revoked at the Dispatch');
-			return ok(true);
+			return ok(0);
 		});
 		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret').finally(() => steps.push('answered'));
 		await settle();
@@ -1144,38 +1387,58 @@ describe('a revocation during a run', () => {
 		expect(pubkyData?.dispatchKeptAt).toBeUndefined();
 	});
 
-	it('is done also when a run started and ended before it was answered', async () => {
-		run.resolve(ok(0));
-		await resumed;
-		const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
-		revoke.mockReturnValueOnce(answer.promise).mockResolvedValueOnce(ok(true));
-		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
-		await settle();
-		resume.mockResolvedValueOnce(ok(0));
-		expect((await resumeDispatch('pk', 'secret')).isOk()).toBe(true);
-		answer.resolve(busy);
-		expect((await revoked).isOk()).toBe(true);
-		expect(revoke).toHaveBeenCalledTimes(2);
-	});
-
 	it('is done also when it is answered only after the run', async () => {
 		const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
-		revoke.mockReturnValueOnce(answer.promise).mockResolvedValueOnce(ok(true));
+		revoke.mockReturnValueOnce(answer.promise);
+		resume.mockResolvedValue(ok(0));
 		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
 		await settle();
 		run.resolve(ok(0));
 		await resumed;
 		answer.resolve(busy);
 		expect((await revoked).isOk()).toBe(true);
-		expect(revoke).toHaveBeenCalledTimes(2);
+		expect(resume).toHaveBeenCalledTimes(2);
 	});
 
-	it('is not done when the Dispatch cannot be reached after it either', async () => {
-		revoke.mockResolvedValueOnce(busy).mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+	it('is sent once by client ID, so an approval the user gave the app meanwhile stays', async () => {
+		revoke.mockResolvedValueOnce(busy).mockResolvedValue(ok(true));
+		resume.mockResolvedValue(ok(0));
+		// The app has its new approval by then: native lists no app whose revocation is still open.
+		enrolled.mockResolvedValue(ok(true));
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(['to.bitkit']));
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		await settle();
+		run.resolve(ok(0));
+		expect((await revoked).isOk()).toBe(true);
+		expect(revoke).toHaveBeenCalledTimes(1);
+		expect(pubkyData?.dispatchRevoking).toEqual([]);
+		await resumed;
+	});
+
+	it('is done also when only something else in the run that sent it failed', async () => {
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(err(new Error('dispatch-pending/retry: another approval')));
 		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
 		run.resolve(ok(0));
-		expect((await revoked).isErr()).toBe(true);
-		expect(revoke).toHaveBeenCalledTimes(2);
+		expect((await revoked).isOk()).toBe(true);
+		await resumed;
+	});
+
+	it.each([
+		['the Dispatch cannot be reached after it either', err<number>(new Error('dispatch-pending/retry: offline'))],
+		['a run went through that could not send it', ok(0)],
+		['Ring cannot read its records after it', err<number>(new Error('dispatch-refused/store: x'))],
+	])('is not done when %s', async (_, second) => {
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(second);
+		enrolled.mockResolvedValue(ok(true));
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(ok(0));
+		const result = await revoked;
+		// It is kept, whatever stopped the run.
+		expect(result.isErr() && isRevocationKept(result.error)).toBe(true);
+		expect(revoke).toHaveBeenCalledTimes(1);
+		expect(pubkyData?.dispatchRevoking).toEqual(['to.bitkit']);
 		// The next times Ring is opened, a run tries it.
 		expect(pubkyData?.dispatchKeptAt).toEqual(expect.any(Number));
 		await resumed;
@@ -1258,10 +1521,11 @@ describe('wipe', () => {
 		const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
 		resume.mockReturnValueOnce(run.promise);
 		revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: signer: the store is in use')));
-		revoke.mockImplementationOnce(async () => {
+		enrolled.mockResolvedValue(ok(false));
+		resume.mockImplementationOnce(async () => {
 			await new Promise(setImmediate);
 			steps.push('revoked');
-			return ok(true);
+			return ok(0);
 		});
 		const resumed = resumeDispatch('pk', 'secret');
 		await new Promise(setImmediate);

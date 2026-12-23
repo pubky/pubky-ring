@@ -13,13 +13,18 @@ jest.mock('../src/components/PubkyDetail/PubkyDetailCard.tsx', () => {
 	};
 });
 
+const mockLoadApps = jest.fn();
 jest.mock('../src/components/PubkyDetail/AuthorizedGrantList.tsx', () => {
 	const ReactMock = require('react');
 	const { View } = require('react-native');
 
 	return {
 		__esModule: true,
-		default: () => ReactMock.createElement(View, { testID: 'AuthorizedGrantList' }),
+		default: function List() {
+			// It loads the apps when it is shown.
+			ReactMock.useEffect(() => mockLoadApps(), []);
+			return ReactMock.createElement(View, { testID: 'AuthorizedGrantList' });
+		},
 	};
 });
 
@@ -48,12 +53,6 @@ jest.mock('../src/utils/sheetHelpers.ts', () => ({
 	showBackupSheet: jest.fn(),
 }));
 
-jest.mock('../src/store/selectors/pubkySelectors.ts', () => ({
-	__esModule: true,
-	canManagePubkyGrants: ({ signedUp, sourceApp }: { signedUp: boolean; sourceApp?: string }) =>
-		signedUp && !sourceApp,
-}));
-
 const pubkyData = {
 	pubky: 'test-pubky',
 	name: 'Test Pubky',
@@ -67,10 +66,10 @@ const pubkyData = {
 };
 
 describe('PubkyDetail', () => {
-	it('hides authorized apps when the pubky is not configured', () => {
+	it('leaves it to the list whether a pubky without a homeserver has authorized apps', () => {
 		render(<PubkyDetail pubkyData={pubkyData} onQRPress={jest.fn()} />);
 
-		expect(screen.queryByTestId('AuthorizedGrantList')).toBeNull();
+		expect(screen.getByTestId('AuthorizedGrantList')).toBeTruthy();
 		expect(screen.getByTestId('BottomSafeAreaInset')).toBeTruthy();
 	});
 
@@ -83,6 +82,15 @@ describe('PubkyDetail', () => {
 		);
 
 		expect(screen.getByTestId('AuthorizedGrantList')).toBeTruthy();
+	});
+
+	it('loads the authorized apps once a sign-in ends while the page is open', () => {
+		const { rerender } = render(<PubkyDetail pubkyData={pubkyData} onQRPress={jest.fn()} />);
+		mockLoadApps.mockClear();
+		rerender(<PubkyDetail pubkyData={{ ...pubkyData, name: 'Renamed' }} onQRPress={jest.fn()} />);
+		expect(mockLoadApps).not.toHaveBeenCalled();
+		rerender(<PubkyDetail pubkyData={{ ...pubkyData, signedUp: true }} onQRPress={jest.fn()} />);
+		expect(mockLoadApps).toHaveBeenCalledTimes(1);
 	});
 
 	it('hides authorized apps for an adopted pubky', () => {

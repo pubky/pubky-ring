@@ -56,10 +56,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 }));
 jest.mock('../src/utils/sharedPubky', () => ({ publishOwnedPubky: jest.fn() }));
 jest.mock('../src/utils/dispatch', () => ({
-	enrolledDispatchApps: jest.fn(async () => {
-		const { ok: resultOk } = require('@synonymdev/result');
-		return resultOk([]);
-	}),
+	enrolledDispatchApps: jest.fn(async () => ({ apps: [], isComplete: true })),
 	restoreDispatch: jest.fn(async () => undefined),
 }));
 jest.mock('../src/utils/keychain', () => ({
@@ -1018,6 +1015,38 @@ describe('homeserver discovery during import', () => {
 		await settled();
 		expect(native.signIn).toHaveBeenCalledTimes(1);
 		expect(types().at(-1)).toBe('pubky/removeProcessing');
+	});
+	it.each(['lookup', 'sign-in'])('is over once Ring signs out while it is held at the %s', async phase => {
+		const store = createStore();
+		const entered = deferred<void>();
+		const release = deferred<void>();
+		const hold = async <T>(at: string, answer: T): Promise<T> => {
+			if (at !== phase) return answer;
+			entered.resolve();
+			await release.promise;
+			return answer;
+		};
+		native.getHomeserver.mockImplementation(() => hold('lookup', ok(PRODUCTION_HOMESERVER)));
+		const imported = { ...temporary, grant_id: 'imported', grant_secret: 'imported-secret' };
+		native.signIn.mockImplementation(async () => {
+			// The first one is the import's while nothing else signs in before it.
+			const isImport = native.signIn.mock.calls.length === 1;
+			return isImport ? hold('sign-in', ok(imported)) : ok(temporary);
+		});
+		native.listGrants.mockImplementation(async () =>
+			ok(['imported', 'temporary', 'another-app'].map(grant_id => ({ grant_id }))),
+		);
+		native.get.mockResolvedValue(err('no profile'));
+		await importPubky({ secretKey: 'identity-secret', dispatch: store.dispatch });
+		await entered.promise;
+		const signingOut = signOutRingFromHomeserver(args(store.dispatch));
+		await settled();
+		release.resolve();
+		expect((await signingOut).isOk()).toBe(true);
+		await settled();
+		expect(store.getState().pubkys.user).toEqual(
+			expect.objectContaining({ signedUp: false, sessions: [] }),
+		);
 	});
 	it('leaves a pubky deleted meanwhile alone', async () => {
 		native.getHomeserver.mockImplementationOnce(async () => {

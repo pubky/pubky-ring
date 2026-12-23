@@ -36,7 +36,7 @@ const listed = (...ids: string[]): void => {
 describe('an app that was only approved for Paykit', () => {
 	const load = async () => {
 		const store = configureStore({ reducer: { authorizedGrants } });
-		jest.mocked(enrolledDispatchApps).mockResolvedValue(ok(['shop.example']));
+		jest.mocked(enrolledDispatchApps).mockResolvedValue({ apps: ['shop.example'], isComplete: true });
 		listed('first');
 		await refreshAuthorizedGrants({ pubky, dispatch: store.dispatch });
 		list.mockClear();

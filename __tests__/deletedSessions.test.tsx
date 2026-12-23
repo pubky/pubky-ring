@@ -216,6 +216,23 @@ describe('when the keychain could not tell at the deletion which sessions it hol
 		expect(store.getState().pubky.sessionsToClear).toEqual([]);
 	});
 
+	it('leaves nothing noted when the look-up of a later deletion ends first', async () => {
+		const list = keychain.getAllGenericPasswordServices.getMockImplementation()!;
+		keychain.getAllGenericPasswordServices.mockRejectedValue(new Error('locked'));
+		store.dispatch(addPubky({ pubky: PUBKY }));
+		await deletePubky(PUBKY, store.dispatch);
+		await settle();
+		expect(store.getState().pubky.sessionsToClear).toEqual([{ pubky: PUBKY }, { pubky: PUBKY }]);
+
+		const older = Promise.withResolvers<string[]>();
+		keychain.getAllGenericPasswordServices.mockImplementation(list).mockReturnValueOnce(older.promise);
+		await start();
+		older.resolve([...kept.keys()]);
+		await settle();
+		expect(store.getState().pubky.sessionsToClear).toEqual([]);
+		expect(keptSessions()).toEqual([secretOf('another', 'one')]);
+	});
+
 	it('leaves the session of a pubky that is added again during the look-up', async () => {
 		const answer = Promise.withResolvers<string[]>();
 		keychain.getAllGenericPasswordServices.mockReturnValueOnce(answer.promise);

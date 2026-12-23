@@ -79,11 +79,14 @@ export const refreshAuthorizedGrants = async ({
 
 	const result = await listAuthorizedGrantsOnce({ pubky, dispatch, forceReload });
 	if (result.isErr()) {
+		// Read on this device: they have Paykit access whether or not the Homeserver answers.
+		const { apps } = await enrolledDispatchApps(pubky);
 		dispatch(
 			loadAuthorizedGrantsFailed({
 				pubky,
 				requestId,
 				error: result.error.message,
+				enrolled: apps,
 			}),
 		);
 		return result;
@@ -92,8 +95,8 @@ export const refreshAuthorizedGrants = async ({
 		return result;
 	}
 	const listed = result.value.grants;
-	const enrolled = await enrolledDispatchApps(pubky);
-	const paykitOnly = (enrolled.isOk() ? enrolled.value : [])
+	const { apps, isComplete } = await enrolledDispatchApps(pubky);
+	const paykitOnly = apps
 		.filter(clientId => !listed.some(grant => grant.client_id === clientId))
 		.map(paykitOnlyGrant);
 
@@ -103,7 +106,7 @@ export const refreshAuthorizedGrants = async ({
 			requestId,
 			grants: sortGrantsForDisplay([...listed, ...paykitOnly]),
 			sessionId: result.value.sessionId,
-			...(enrolled.isErr() ? { error: i18n.t('grants.paykitUnavailable') } : {}),
+			...(isComplete ? {} : { error: i18n.t('grants.paykitUnavailable') }),
 		}),
 	);
 	return result;

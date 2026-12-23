@@ -86,6 +86,8 @@ interface AuthRequestContentProps {
 	detailsHeader?: ReactNode;
 	onShowDetails: () => void;
 	onConfirm: () => Promise<void>;
+	/** What a swipe confirms: when it changes, a swipe that began before no longer counts. */
+	confirmKey?: string;
 	/** Closes the success view. */
 	onDone?: () => void;
 	onEscape?: () => void;
@@ -109,6 +111,7 @@ const AuthRequestContent = ({
 	detailsHeader,
 	onShowDetails,
 	onConfirm,
+	confirmKey,
 	onDone,
 	onEscape,
 }: AuthRequestContentProps): ReactElement => {
@@ -242,6 +245,7 @@ const AuthRequestContent = ({
 				/>
 			) : (
 				<SwipeToConfirm
+					key={confirmKey}
 					disabled={Boolean(approvalError)}
 					text={t(authorizing ? 'auth.authorizing' : 'auth.swipeToAuthorize')}
 					loading={authorizing}

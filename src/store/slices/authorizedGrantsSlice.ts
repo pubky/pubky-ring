@@ -11,6 +11,8 @@ export interface AuthorizedGrantsEntry {
 	count: number;
 	/** How many of `count` the homeserver doesn't list. */
 	paykitOnly?: number;
+	/** The client IDs of the apps approved for Paykit on this device, while the homeserver's list fails. */
+	enrolled?: string[];
 	sessionId?: string;
 	status: AuthorizedGrantsStatus;
 	error?: string;
@@ -50,8 +52,9 @@ const authorizedGrantsSlice = createSlice({
 			const entry = state.byPubky[pubky] ?? emptyEntry();
 			state.byPubky[pubky] = {
 				...entry,
-				// Keeps the error: a revocation can drop this request's answer.
 				status: 'loading',
+				// Why some may be missing from the list stays true until this request is answered.
+				error: entry.status === 'error' ? undefined : entry.error,
 				requestId,
 			};
 		},
@@ -83,9 +86,9 @@ const authorizedGrantsSlice = createSlice({
 		},
 		loadAuthorizedGrantsFailed: (
 			state,
-			action: PayloadAction<{ pubky: string; requestId: number; error: string }>,
+			action: PayloadAction<{ pubky: string; requestId: number; error: string; enrolled: string[] }>,
 		) => {
-			const { pubky, requestId, error } = action.payload;
+			const { pubky, requestId, error, enrolled } = action.payload;
 			const entry = state.byPubky[pubky];
 			if (!entry || entry.requestId !== requestId) {
 				return;
@@ -95,6 +98,7 @@ const authorizedGrantsSlice = createSlice({
 				...entry,
 				status: 'error',
 				error,
+				enrolled,
 				requestId: undefined,
 			};
 		},

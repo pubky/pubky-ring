@@ -36,4 +36,15 @@ describe('authorized grants persistence', () => {
 			},
 		});
 	});
+
+	it.each([
+		[2, 1, 1],
+		[2, 3, undefined],
+		[2, -1, undefined],
+		[2, Number.NaN, undefined],
+		[-1, 1, undefined],
+	])('keeps no Paykit count that makes no sense: %s, %s', (count, paykitOnly, kept) => {
+		const entry = { grants: [], count, paykitOnly, status: 'success' as const, hasLoaded: true };
+		expect(persistAuthorizedGrantCounts({ byPubky: { pk: entry } }).byPubky.pk.paykitOnly).toBe(kept);
+	});
 });

@@ -3,6 +3,7 @@ import { BackHandler } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
+import { err } from '@synonymdev/result';
 import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
@@ -35,6 +36,7 @@ import {
 	DispatchError,
 	isDispatchEnrollmentUrl,
 	reviewDispatchEnrollment,
+	watchDispatchTurns,
 	type DispatchEnrollmentReview,
 } from '../utils/dispatch.ts';
 
@@ -42,18 +44,26 @@ const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 const LINK_ARRIVAL_MS = 1000;
 // A timer that is later than this was held up while Ring was suspended.
 const LATE_TIMER_MS = 100;
+/** How the signer refuses what is no longer as the review showed it. */
+const OUTDATED_REVIEW = ['dispatch-refused/request', 'dispatch-refused/origin'];
 
 /** The code and the text of a failure for the app that asked. */
 const errorForApp = (error: Error): [code: string, message: string] =>
 	error instanceof DispatchError ? [error.code, error.appMessage] : ['AUTH_FAILED', error.message];
 
-/** Says when Ring couldn't open the app that asked for a Paykit enrollment, so the user goes there. */
+/**
+ * Says when Ring couldn't open the app that asked for a Paykit enrollment, so the user goes there.
+ * Takes the place of the message with the `reason` of a failure, so it repeats that, but last: a
+ * toast cuts off a long text.
+ */
 const checkReturned = async (
 	opened: Promise<boolean>,
 	failed: 'auth.dispatchReturnFailed' | 'auth.dispatchCancelFailed',
+	reason?: string,
 ): Promise<void> => {
 	if (await opened) return;
-	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t(failed) });
+	const description = reason ? `${i18n.t(failed)} ${reason}` : i18n.t(failed);
+	showToast({ type: 'error', title: i18n.t('common.error'), description });
 };
 
 /** The app that a request returns to: the scheme of its URL, for a website the origin. */
@@ -107,7 +117,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const [showDetails, setShowDetails] = useState(isParentGrant || isDispatchEnrollment || alwaysShowDetails);
 	const [dispatchReview, setDispatchReview] = useState<DispatchEnrollmentReview>();
 	const [dispatchFailure, setDispatchFailure] = useState<Error>();
-	const [dispatchRefusals, setDispatchRefusals] = useState(0);
+	const [reviewRound, setReviewRound] = useState(0);
 	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent'>('idle');
 	const authorizing = progress !== 'idle';
 	const sendingParent = progress === 'sendingParent';
@@ -117,6 +127,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		authorizing: boolean;
 		finished: boolean;
 		parentSubmitted: boolean;
+		/** What the sheet shows may have changed while the approval was under way. */
+		reviewDue?: boolean;
 		refusal?: DispatchError;
 	}>({ authorizing: false, finished: false, parentSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
@@ -148,6 +160,14 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed');
 		else await opened;
 	}, [isDispatchEnrollment, xCallback]);
+	const returnError = useCallback(
+		async (code: string, message: string, reason: string): Promise<void> => {
+			const opened = openXError(xCallback, code, message);
+			if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed', reason);
+			else await opened;
+		},
+		[isDispatchEnrollment, xCallback],
+	);
 	const showSuccess = useCallback((): void => {
 		request.current.finished = true;
 		setIsAuthorized(true);
@@ -165,10 +185,12 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	useEffect(() => {
 		if (!isDispatchEnrollment) return;
 		let active = true;
+		const isOpen = (): boolean => active && !request.current.authorizing && !request.current.finished;
 		const refuse = (error: Error): void => {
-			if (!active) return;
+			if (!isOpen()) return;
 			if (error instanceof DispatchError) request.current.refusal = error;
 			setDispatchFailure(error);
+			setDispatchReview(undefined);
 		};
 		const refused = i18n.t('auth.dispatchRefused.any');
 		if (hasEncryption) {
@@ -176,29 +198,49 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			refuse(new DispatchError('dispatch-refused/encryption', refused));
 			return;
 		}
-		reviewDispatchEnrollment(authUrl, pubky)
-			.then(res => {
-				if (res.isErr()) {
-					refuse(res.error);
-					return;
-				}
-				if (!active) return;
-				if (!res.value.approvalSent) {
-					setDispatchReview(res.value);
-					return;
-				}
-				// Approved before, and the app has its answer: nothing to ask, back to the app.
-				if (request.current.finished) return;
-				const controller = new AbortController();
-				activeAuth.current = controller;
-				showSuccess();
-				leaveAfterSuccess(controller.signal).then();
-			})
-			.catch(() => refuse(new Error(refused)));
+		request.current.reviewDue = false;
+		let newest = 0;
+		const review = async (): Promise<void> => {
+			newest += 1;
+			const current = newest;
+			const res = await reviewDispatchEnrollment(authUrl, pubky).catch(() =>
+				err<DispatchEnrollmentReview>(new Error(refused)),
+			);
+			// A newer one shows what a run changed since.
+			if (current !== newest) return;
+			if (!isOpen()) {
+				// It counts if the approval under way comes to nothing.
+				request.current.reviewDue = true;
+				return;
+			}
+			if (res.isErr()) {
+				refuse(res.error);
+				return;
+			}
+			if (!res.value.approvalSent) {
+				request.current.refusal = undefined;
+				setDispatchFailure(undefined);
+				setDispatchReview(res.value);
+				return;
+			}
+			// Approved before, and the app has its answer: nothing to ask, back to the app.
+			const controller = new AbortController();
+			activeAuth.current = controller;
+			showSuccess();
+			leaveAfterSuccess(controller.signal).then();
+		};
+		review().then();
+		// A run may renew the certificate that this approval replaces, and only what the user confirmed is
+		// approved: show what the run left.
+		const stopWatching = watchDispatchTurns(pubky, () => {
+			if (isOpen()) review().then();
+			else request.current.reviewDue = true;
+		});
 		return () => {
 			active = false;
+			stopWatching();
 		};
-	}, [authUrl, dispatchRefusals, hasEncryption, isDispatchEnrollment, leaveAfterSuccess, pubky, showSuccess]);
+	}, [authUrl, reviewRound, hasEncryption, isDispatchEnrollment, leaveAfterSuccess, pubky, showSuccess]);
 
 	const dismissRequest = useCallback(() => {
 		activeAuth.current?.abort();
@@ -209,7 +251,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			return;
 		const { refusal } = request.current;
 		if (refusal && xCallback?.xError) {
-			openXError(xCallback, ...errorForApp(refusal));
+			checkReturned(openXError(xCallback, ...errorForApp(refusal)), 'auth.dispatchReturnFailed');
 			return;
 		}
 		const opened = openXCancel(xCallback);
@@ -314,7 +356,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					if (xCallback?.xSuccess) await returnSuccess();
 					else showToast({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
 				} else if (xCallback?.xError) {
-					await openXError(xCallback, ...errorForApp(res.error));
+					await returnError(...errorForApp(res.error), res.error.message);
 				} else {
 					showToast({ type: 'error', title: t('auth.parentDeliveryFailed'), description: res.error.message });
 				}
@@ -327,16 +369,16 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					title: t('common.error'),
 					description: res.error.message,
 				});
-				if (res.error instanceof DispatchError && res.error.code === 'dispatch-refused/request') {
-					// The signer may have renewed the app's certificate since the review: show it as it is now.
-					// The app hears how that ends, not of this refusal.
+				if (res.error instanceof DispatchError && OUTDATED_REVIEW.includes(res.error.code)) {
+					// The signer may have renewed the app's certificate since the review, or the pubky may be at
+					// another Dispatch: show it as it is now. The app hears how that ends, not of this refusal.
 					request.current.parentSubmitted = false;
+					request.current.reviewDue = true;
 					setDispatchReview(undefined);
-					setDispatchRefusals(count => count + 1);
 					return;
 				}
 				if (!(res.error instanceof DeviceAuthError))
-					await openXError(xCallback, ...errorForApp(res.error));
+					await returnError(...errorForApp(res.error), res.error.message);
 				return;
 			}
 			showSuccess();
@@ -357,11 +399,14 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				durationMs: 20000,
 			});
 			console.error('Auth error:', error);
-			await openXError(xCallback, 'AUTH_ERROR', errorMsg);
+			await returnError('AUTH_ERROR', errorMsg, errorMsg);
 		} finally {
 			request.current.authorizing = false;
 			if (activeAuth.current === controller) activeAuth.current = null;
-			if (!request.current.finished) setProgress('idle');
+			if (!request.current.finished) {
+				setProgress('idle');
+				if (request.current.reviewDue && !request.current.parentSubmitted) setReviewRound(count => count + 1);
+			}
 		}
 	}, [
 		approvedCapabilities,
@@ -378,6 +423,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		xCallback,
 		dispatch,
 		leaveAfterSuccess,
+		returnError,
 		returnSuccess,
 		showSuccess,
 		pubky,
@@ -448,6 +494,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				authorizing={authorizing}
 				onShowDetails={() => setShowDetails(true)}
 				onConfirm={handleAuth}
+				confirmKey={JSON.stringify(dispatchReview)}
 				onDone={handleClose}
 				onEscape={handleDeny}
 			/>

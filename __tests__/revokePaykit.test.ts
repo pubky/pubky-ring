@@ -8,6 +8,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	approveDispatchEnrollment: jest.fn(),
 	isDispatchAppEnrolled: jest.fn(),
 	isRevocationKept: (error: Error) => error.message.startsWith('dispatch-'),
+	isSignedElsewhere: (error: Error) => error.message.startsWith('dispatch-refused/other-signer'),
 	openDispatchStore: jest.fn(),
 	resumeDispatch: jest.fn(),
 	revokeDispatchApp: jest.fn(),
@@ -43,7 +44,7 @@ beforeEach(() => {
 it('unlocks nothing when no app is enrolled in Paykit', async () => {
 	const res = await revokeDispatchEnrollments({ pubky: 'user', clientIds: [], isCurrent: () => true });
 
-	expect(res.isOk() && res.value).toBe(true);
+	expect(res.isOk() && res.value).toBe('done');
 	expect(deviceAuth).not.toHaveBeenCalled();
 	expect(revoke).not.toHaveBeenCalled();
 });
@@ -55,7 +56,7 @@ it('asks for device authentication once and revokes each app it was given', asyn
 		isCurrent: () => true,
 	});
 
-	expect(res.isOk() && res.value).toBe(true);
+	expect(res.isOk() && res.value).toBe('done');
 	expect(deviceAuth).toHaveBeenCalledTimes(1);
 	expect(revoke.mock.calls).toEqual([
 		['suite', 'user', 'identity-secret'],
@@ -80,9 +81,14 @@ it('stops when the grant list changes', async () => {
 	expect(revoke).toHaveBeenCalledTimes(1);
 });
 
-it.each(['dispatch-pending/retry: offline', 'dispatch-pending/clock: 2020', 'dispatch-refused/other-signer: x'])(
-	'goes on with the other apps when the Dispatch has not taken one, which goes later: %s',
-	async failure => {
+it.each([
+	['dispatch-pending/retry: offline', 'later'],
+	['dispatch-pending/clock: 2020', 'later'],
+	// Tried again here, it is refused again: another app or phone manages the pubky.
+	['dispatch-refused/other-signer: x', 'elsewhere'],
+])(
+	'goes on with the other apps when the Dispatch has not taken one: %s',
+	async (failure, state) => {
 		revoke.mockResolvedValueOnce(err(new Error(failure)));
 		const res = await revokeDispatchEnrollments({
 			pubky: 'user',
@@ -90,7 +96,7 @@ it.each(['dispatch-pending/retry: offline', 'dispatch-pending/clock: 2020', 'dis
 			isCurrent: () => true,
 		});
 		expect(revoke.mock.calls.map(([clientId]) => clientId)).toEqual(['own.dispatch', 'chat']);
-		expect(res.isOk() && res.value).toBe(false);
+		expect(res.isOk() && res.value).toBe(state);
 	},
 );
 

@@ -33,6 +33,7 @@ import {
 	openDispatchStore,
 	resumeDispatch,
 	reviewDispatchEnrollment,
+	watchDispatchTurns,
 	type DispatchEnrollmentReview,
 } from '../src/utils/dispatch';
 
@@ -90,7 +91,7 @@ jest.mock('../src/utils/helpers.ts', () => ({
 }));
 jest.mock('../src/utils/xCallback.ts', () => ({
 	openXSuccess: jest.fn(async () => true),
-	openXError: jest.fn(),
+	openXError: jest.fn().mockResolvedValue(true),
 	openXCancel: jest.fn(async () => true),
 }));
 jest.mock('../src/passkey/readyHint.ts', () => ({
@@ -104,6 +105,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
 	dispatchTurn: jest.fn(async () => undefined),
+	watchDispatchTurns: jest.fn(() => jest.fn()),
 	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
 	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
 }));
@@ -210,12 +212,19 @@ jest.mock('../src/components/AuthSummary.tsx', () => ({
 }));
 jest.mock('../src/components/SwipeToConfirm.tsx', () => ({
 	__esModule: true,
-	default: ({ onConfirm, loading, ...props }: { onConfirm: () => Promise<void>; loading: boolean }) =>
-		require('react').createElement(require('react-native').Pressable, {
+	default: ({ onConfirm, loading, ...props }: { onConfirm: () => Promise<void>; loading: boolean }) => {
+		// A gesture lives as long as the control it began on, and calls what that was given last.
+		const swipe = require('react').useRef(false);
+		return require('react').createElement(require('react-native').Pressable, {
 			...props,
 			disabled: loading,
 			onPress: onConfirm,
-		}),
+			onPressIn: () => {
+				swipe.current = true;
+			},
+			onPressOut: () => (swipe.current ? onConfirm() : undefined),
+		});
+	},
 }));
 
 const renderRequest = (
@@ -710,12 +719,162 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
 		});
 
+		it('starts it anew behind a run that began while the signer was looked up', async () => {
+			reviewed();
+			const run = Promise.withResolvers<void>();
+			jest.mocked(openDispatchStore).mockImplementationOnce(async (_pubky, _secretKey, waitForSigner) => {
+				jest.mocked(dispatchTurn).mockReturnValueOnce(run.promise);
+				await waitForSigner!();
+				return ok({ dir: '/dispatch', key: 'key' });
+			});
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			await act(async () => jest.advanceTimersByTime(25000));
+			await act(async () => run.resolve());
+			jest.mocked(dispatchTurn).mockReset();
+			expect(openXError).not.toHaveBeenCalled();
+			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+		});
+
+		describe('once a run that began before it is over', () => {
+			const runEnds = (): Promise<void> =>
+				act(async () => jest.mocked(watchDispatchTurns).mock.calls.forEach(([, onFree]) => onFree()));
+			const show = async (): Promise<DispatchEnrollmentReview> => {
+				reviewed([], true);
+				const now = await reviewDispatchEnrollment(dispatchUrl, 'test-pubky');
+				if (now.isErr()) throw now.error;
+				jest
+					.mocked(reviewDispatchEnrollment)
+					.mockResolvedValueOnce(ok({ ...now.value, renewsCertificate: 'before' }));
+				jest.mocked(watchDispatchTurns).mockClear();
+				jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+				mountRequest(dispatchUrl, dispatchDetails, callbacks);
+				await act(async () => undefined);
+				expect(jest.mocked(watchDispatchTurns).mock.calls[0][0]).toBe('test-pubky');
+				return now.value;
+			};
+
+			it('has the user confirm the certificate which the run left', async () => {
+				const now = await show();
+				await runEnds();
+				await approve();
+				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([now]);
+				expect(openXSuccess).toHaveBeenCalledTimes(1);
+			});
+
+			it('takes a new swipe when the request changed under one', async () => {
+				const now = await show();
+				const button = 'ConfirmAuthAuthorizeButton';
+				fireEvent(screen.getByTestId(button), 'pressIn');
+				const moved = { ...now, dispatchOrigin: 'https://moved.example' };
+				jest.mocked(reviewDispatchEnrollment).mockImplementation(async () => ok({ ...moved }));
+				await runEnds();
+				expect(screen.getByText('https://moved.example')).toBeVisible();
+				await act(async () => fireEvent(screen.getByTestId(button), 'pressOut'));
+				expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+
+				// One that is still the same leaves the swipe alone.
+				fireEvent(screen.getByTestId(button), 'pressIn');
+				await runEnds();
+				await act(async () => fireEvent(screen.getByTestId(button), 'pressOut'));
+				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([moved]);
+			});
+
+			it.each(['shows an old certificate', 'fails'])(
+				'keeps the newest review when an older one that %s ends after it',
+				async late => {
+					const now = await show();
+					const older = Promise.withResolvers<Awaited<ReturnType<typeof reviewDispatchEnrollment>>>();
+					jest.mocked(reviewDispatchEnrollment).mockReturnValueOnce(older.promise);
+					await runEnds();
+					await runEnds();
+					await act(async () =>
+						older.resolve(late === 'fails' ? err(new Error('late')) : ok({ ...now, renewsCertificate: 'before' })),
+					);
+					expect(screen.queryByText('late')).toBeNull();
+					await approve();
+					expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([now]);
+				},
+			);
+
+			it.each(['run', 'review'])('shows what it left when the %s ended behind a cancelled unlock', async ended => {
+				const now = await show();
+				mockRequireDeviceAuth = true;
+				const unlock = Promise.withResolvers<boolean>();
+				NativeModules.DeviceAuthentication.authenticate.mockReturnValueOnce(unlock.promise);
+				const review = Promise.withResolvers<Awaited<ReturnType<typeof reviewDispatchEnrollment>>>();
+				if (ended === 'review') {
+					jest.mocked(reviewDispatchEnrollment).mockReturnValueOnce(review.promise);
+					await runEnds();
+				}
+				await approve();
+				if (ended === 'review') await act(async () => review.resolve(ok(now)));
+				else await runEnds();
+				await act(async () => unlock.reject({ code: 'cancelled' }));
+				expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+				await approve();
+				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([now]);
+			});
+
+			it('never shows an earlier refusal again while it checks the request', async () => {
+				await show();
+				jest.mocked(reviewDispatchEnrollment).mockResolvedValueOnce(err(new Error('not readable')));
+				await runEnds();
+				expect(screen.getByText('not readable')).toBeVisible();
+				await runEnds();
+				expect(screen.queryByText('not readable')).toBeNull();
+
+				jest
+					.mocked(approveDispatchEnrollment)
+					.mockResolvedValueOnce(err(new DispatchError('dispatch-refused/request', 'auth.dispatchRefused.any')));
+				jest.mocked(reviewDispatchEnrollment).mockReturnValueOnce(new Promise(() => undefined));
+				await approve();
+				expect(screen.getByText('auth.dispatchChecking')).toBeVisible();
+				expect(screen.queryByText('not readable')).toBeNull();
+			});
+
+			it('says why the request can no longer be approved', async () => {
+				await show();
+				const other = new DispatchError('dispatch-refused/other-signer', 'auth.dispatchRefused.other-signer');
+				jest.mocked(reviewDispatchEnrollment).mockResolvedValueOnce(err(other));
+				await runEnds();
+				expect(screen.getByText(other.message)).toBeVisible();
+				await approve();
+				expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+
+				// The next one lets it through again, so closing it is no refusal.
+				await runEnds();
+				expect(screen.queryByText(other.message)).toBeNull();
+				act(() => mockDismissSheet?.());
+				expect(openXError).not.toHaveBeenCalled();
+				expect(openXCancel).toHaveBeenCalledTimes(1);
+			});
+
+			it('leaves an approval under way, and a closed sheet, alone', async () => {
+				await show();
+				const approval = Promise.withResolvers<Awaited<ReturnType<typeof approveDispatchEnrollment>>>();
+				jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(approval.promise);
+				await approve();
+				jest.mocked(reviewDispatchEnrollment).mockClear();
+				await runEnds();
+				await act(async () => approval.resolve(ok('success')));
+				await runEnds();
+				expect(reviewDispatchEnrollment).not.toHaveBeenCalled();
+				screen.unmount();
+				expect(jest.mocked(watchDispatchTurns).mock.results[0].value).toHaveBeenCalledTimes(1);
+			});
+		});
+
 		it.each([
-			['approved', undefined],
-			['approved', callbacks],
-			['closed', callbacks],
-			['no longer valid', callbacks],
-		])('shows the request again after a refusal, and answers once it is %s', async (end, xCallback) => {
+			['approved', undefined, 'request'],
+			['approved', callbacks, 'request'],
+			// The pubky's Dispatch is another than the one the review showed.
+			['approved', callbacks, 'origin'],
+			['closed', callbacks, 'request'],
+			['no longer valid', callbacks, 'request'],
+		])('shows the request again after a refusal, and answers once it is %s', async (end, xCallback, refused) => {
 			reviewed([], true);
 			const shown = await reviewDispatchEnrollment(dispatchUrl, 'test-pubky');
 			if (shown.isErr()) throw shown.error;
@@ -726,7 +885,7 @@ describe('ConfirmAuth v14 integration', () => {
 			jest
 				.mocked(approveDispatchEnrollment)
 				.mockResolvedValue(ok('success'))
-				.mockResolvedValueOnce(err(new DispatchError('dispatch-refused/request', 'auth.dispatchRefused.any')));
+				.mockResolvedValueOnce(err(new DispatchError(`dispatch-refused/${refused}`, 'auth.dispatchRefused.any')));
 			mountRequest(dispatchUrl, dispatchDetails, xCallback);
 			await act(async () => undefined);
 			await approve();
@@ -796,6 +955,27 @@ describe('ConfirmAuth v14 integration', () => {
 			if (outcome === 'success') await approve();
 			else await act(async () => mockDismissSheet?.());
 			expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: failed }));
+		});
+
+		it.each([
+			{ when: 'the approval failed', shown: 'auth.dispatchReturnFailed expired' },
+			{ when: 'it failed after the sheet was closed', shown: 'auth.dispatchReturnFailed expired' },
+			// The sheet has said why.
+			{ when: 'a refused request was closed', shown: 'auth.dispatchReturnFailed' },
+		])('says so when the app cannot be told that $when', async ({ when, shown }) => {
+			const refusal = err<never>(new DispatchError('dispatch-refused/expired', 'expired'));
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof approveDispatchEnrollment>>>();
+			reviewed();
+			if (when === 'a refused request was closed') jest.mocked(reviewDispatchEnrollment).mockResolvedValue(refusal);
+			else jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(answer.promise);
+			jest.mocked(openXError).mockResolvedValueOnce(false);
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			if (when !== 'a refused request was closed') await approve();
+			if (when !== 'the approval failed') await act(async () => mockDismissSheet?.());
+			await act(async () => answer.resolve(refusal));
+			expect(openXError).toHaveBeenCalledTimes(1);
+			expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', description: shown }));
 		});
 
 		it('blocks approval while the request does not check out', async () => {

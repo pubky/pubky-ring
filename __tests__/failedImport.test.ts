@@ -1,9 +1,10 @@
+import { Platform } from 'react-native';
 import Keychain from 'react-native-keychain';
 import * as NativePubky from '@synonymdev/react-native-pubky';
 import { ok } from '@synonymdev/result';
 import { store } from '../src/store';
 import { addPubky, resetPubkys } from '../src/store/slices/pubkysSlice';
-import { importPubky } from '../src/utils/pubky';
+import { deletePubky, importPubky } from '../src/utils/pubky';
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('@synonymdev/react-native-pubky', () => ({
@@ -17,6 +18,7 @@ jest.mock('react-native-keychain', () => ({
 	__esModule: true,
 	default: {
 		ACCESSIBLE: {},
+		getAllGenericPasswordServices: jest.fn(async () => []),
 		getGenericPassword: jest.fn(),
 		setGenericPassword: jest.fn(),
 		resetGenericPassword: jest.fn(),
@@ -29,13 +31,18 @@ jest.mock('../src/store', () => {
 jest.mock('../src/utils/helpers.ts', () => ({ checkNetworkConnection: jest.fn(async () => true) }));
 jest.mock('../src/i18n', () => ({ __esModule: true, default: { t: (key: string) => key } }));
 jest.mock('../src/utils/dispatch.ts', () => ({ restoreDispatch: jest.fn(async () => undefined) }));
-jest.mock('../src/utils/sharedPubky.ts', () => ({ publishOwnedPubky: jest.fn(async () => undefined) }));
+jest.mock('../src/utils/sharedPubky.ts', () => ({
+	publishOwnedPubky: jest.fn(async () => undefined),
+	unpublishOwnedPubky: jest.fn(async () => ({ isErr: () => false })),
+}));
 
 const PUBKY = 'y'.repeat(52);
 const SECRET = 'a'.repeat(64);
 const PHRASE = 'abandon ability able';
 const secretEntry = `pubky-secret:${PUBKY}`;
 const phraseEntry = `pubky-mnemonic:${PUBKY}`;
+/** The one entry an older Ring kept both in. */
+const olderEntry = PUBKY;
 const saved = [
 	[secretEntry, SECRET],
 	[phraseEntry, PHRASE],
@@ -43,9 +50,12 @@ const saved = [
 
 /** What the keychain holds, by service. */
 const kept = new Map<string, string>();
-/** How often writing an entry still fails. As on iOS, a write deletes what is there first. */
+/** How often writing an entry still fails. On iOS a write deletes what is there first. */
 const failingWrites = new Map<string, number>();
-const unreadable = new Set<string>();
+/** The code that reading an entry fails with, until it is written again. */
+const unreadable = new Map<string, string>();
+const BROKEN = { ios: '-26275', android: 'E_CRYPTO_FAILED' };
+const LOCKED = { ios: '-25308', android: 'E_KEYSTORE_ACCESS_ERROR' };
 const keychain = jest.mocked(Keychain);
 const native = jest.mocked(NativePubky);
 
@@ -53,6 +63,7 @@ const importWith = (mnemonic: string) => importPubky({ secretKey: SECRET, mnemon
 const list = () => store.dispatch(addPubky({ pubky: PUBKY }));
 
 beforeEach(() => {
+	jest.clearAllMocks();
 	kept.clear();
 	failingWrites.clear();
 	unreadable.clear();
@@ -64,22 +75,24 @@ beforeEach(() => {
 	native.getHomeserver.mockResolvedValue(ok(''));
 	keychain.getGenericPassword.mockImplementation(async options => {
 		const service = options?.service ?? '';
-		if (unreadable.has(service)) throw Object.assign(new Error('Unable to decode the data.'), { code: '-26275' });
+		if (unreadable.has(service)) throw Object.assign(new Error('read failed'), { code: unreadable.get(service) });
 		const password = kept.get(service);
 		return password ? { service, username: service, password, storage: 'keychain' as never } : false;
 	});
 	keychain.setGenericPassword.mockImplementation(async (service, password) => {
-		kept.delete(service);
+		if (Platform.OS === 'ios') kept.delete(service);
 		const failures = failingWrites.get(service) ?? 0;
 		if (failures > 0) {
 			failingWrites.set(service, failures - 1);
 			throw new Error('write failed');
 		}
 		kept.set(service, password);
+		unreadable.delete(service);
 		return { service, storage: 'keychain' as never };
 	});
 	keychain.resetGenericPassword.mockImplementation(async options => {
 		kept.delete(options?.service ?? '');
+		unreadable.delete(options?.service ?? '');
 		return true;
 	});
 });
@@ -106,20 +119,70 @@ it('leaves the key that the keychain already held of a pubky Ring does not list'
 	expect([...kept]).toEqual([[secretEntry, SECRET]]);
 });
 
-describe.each([
-	['listed', true],
-	['not listed', false],
-])('of a pubky that is %s', (_, listed) => {
-	it.each([
-		['the key', secretEntry, PHRASE],
-		['the phrase', phraseEntry, PHRASE],
-		['the phrase, imported without one', phraseEntry, ''],
-	])('writes and clears nothing while %s cannot be read', async (__, entry, mnemonic) => {
-		if (listed) list();
+describe.each(['ios', 'android'] as const)('on %s', os => {
+	beforeEach(() => {
+		jest.replaceProperty(Platform, 'OS', os);
 		saved.forEach(([service, value]) => kept.set(service, value));
-		unreadable.add(entry);
-		failingWrites.set(entry, 1);
-		expect((await importWith(mnemonic)).isErr()).toBe(true);
+	});
+	const nothingDone = () => {
 		expect([...kept]).toEqual(saved);
+		expect(keychain.setGenericPassword).not.toHaveBeenCalled();
+		expect(keychain.resetGenericPassword).not.toHaveBeenCalled();
+	};
+
+	describe.each([
+		['listed', true],
+		['not listed', false],
+	])('of a pubky that is %s', (_, listed) => {
+		beforeEach(() => {
+			if (listed) list();
+		});
+
+		it.each([
+			['the key', secretEntry],
+			['the phrase', phraseEntry],
+		])('keeps %s that cannot be read when writing it fails', async (__, entry) => {
+			unreadable.set(entry, BROKEN[os]);
+			failingWrites.set(entry, 1);
+			expect((await importWith(PHRASE)).isErr()).toBe(true);
+			expect([...kept]).toEqual(saved);
+		});
+
+		it.each([
+			['the key', secretEntry],
+			['the phrase', phraseEntry],
+		])(`${os === 'ios' ? 'leaves' : 'writes again'} %s that cannot be read`, async (__, entry) => {
+			unreadable.set(entry, BROKEN[os]);
+			const imported = await importWith(PHRASE);
+			expect(imported.isOk()).toBe(os === 'android');
+			expect([...unreadable.keys()]).toEqual(os === 'android' ? [] : [entry]);
+			expect([...kept]).toEqual(saved);
+			expect(keychain.setGenericPassword).toHaveBeenCalledTimes(os === 'android' ? 1 : 0);
+		});
+
+		it.each([
+			['the phrase', phraseEntry],
+			['an older record', olderEntry],
+		])('writes and clears nothing without a phrase while %s cannot be read', async (__, entry) => {
+			unreadable.set(entry, BROKEN[os]);
+			expect((await importWith('')).isErr()).toBe(true);
+			nothingDone();
+		});
+
+		it.each([PHRASE, ''])('writes and clears nothing while the keychain is locked, phrase: "%s"', async phrase => {
+			[secretEntry, phraseEntry, olderEntry].forEach(entry => unreadable.set(entry, LOCKED[os]));
+			expect((await importWith(phrase)).isErr()).toBe(true);
+			nothingDone();
+		});
+	});
+
+	it('imports a pubky again whose entries could not be read, once it was deleted', async () => {
+		list();
+		[secretEntry, phraseEntry, olderEntry].forEach(entry => unreadable.set(entry, BROKEN[os]));
+		expect((await deletePubky(PUBKY, store.dispatch)).isOk()).toBe(true);
+		expect((await importWith(PHRASE)).isOk()).toBe(true);
+		expect([...kept]).toEqual(saved);
+		expect(unreadable.size).toBe(0);
+		expect(Object.keys(store.getState().pubky.pubkys)).toEqual([PUBKY]);
 	});
 });

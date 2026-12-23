@@ -577,12 +577,16 @@ const writePubkySecrets = async ({
 	mnemonic: string;
 	stored: KeychainReadOutcome[];
 }): Promise<Result<void>> => {
-	// On iOS a write deletes the stored entry first, so one that fails would lose it. Nothing is
-	// written while an entry can't be read, nor over the same value.
+	// On iOS a write deletes the stored entry first, so one that fails would lose it: an entry that
+	// can't be read, or has the same value already, isn't written. Android replaces it in one step, so
+	// there an import repairs an entry that can't be decrypted any more. Without a phrase in the import
+	// nothing is written while a phrase could be stored, since that would clear it unseen.
+	const isProtected = (entry: KeychainReadOutcome): boolean =>
+		entry.status === 'error' && (entry.locked || Platform.OS === 'ios');
 	if (
-		storedSecret.status === 'error' ||
-		storedMnemonic.status === 'error' ||
-		(!mnemonic && legacy.status === 'error')
+		isProtected(storedSecret) ||
+		isProtected(storedMnemonic) ||
+		(!mnemonic && [storedMnemonic, legacy].some(entry => entry.status === 'error'))
 	) {
 		return err(i18n.t('keychain.failedToGetValue'));
 	}

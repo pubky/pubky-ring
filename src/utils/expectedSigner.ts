@@ -8,6 +8,8 @@
  * request.
  */
 
+import { decodeQueryComponent, encodedQueryValues, requestQueryOf } from './requestQuery';
+
 const SPK_PARAM = 'spk';
 // 52 z-base-32 symbols encode 260 bits; a 32-byte key leaves the last symbol one
 // significant bit, so canonical keys end in `y` or `o`.
@@ -15,44 +17,15 @@ const Z32_PUBLIC_KEY = /^[ybndrfg8ejkmcpqxot1uwisza345h769]{51}[yo]$/;
 
 export type ExpectedSignerResult = { ok: true; expectedSigner?: string } | { ok: false };
 
-// Same decode depth as `parseInput`.
-const MAX_DECODE_PASSES = 3;
-
-const decodeQueryComponent = (component: string): string | undefined => {
-	try {
-		return decodeURIComponent(component.replace(/\+/g, ' '));
-	} catch {
-		return undefined;
-	}
-};
-
-/**
- * The values of `name` in a query string, which may start with `?`. The query
- * ends at the first `#`, and each pair splits at its first `=`. Names are
- * compared decoded, and only the values of `name` are decoded, once, as URL
- * parsers read them; nothing else in the query is decoded or can make reading
- * it fail. A value that cannot be decoded is returned as undefined.
- */
-const queryValues = (query: string, name: string): Array<string | undefined> => {
-	const fragmentStart = query.indexOf('#');
-	const body = (fragmentStart === -1 ? query : query.substring(0, fragmentStart)).replace(/^\?/, '');
-	if (!body) return [];
-	return body.split('&').flatMap(pair => {
-		const separator = pair.indexOf('=');
-		const pairName = separator === -1 ? pair : pair.substring(0, separator);
-		if ((decodeQueryComponent(pairName) ?? pairName) !== name) return [];
-		return [separator === -1 ? '' : decodeQueryComponent(pair.substring(separator + 1))];
-	});
-};
-
 /**
  * Reads `spk` from a pubkyauth query string, still percent-encoded as the app
  * sent it, so an `spk` inside an encoded callback URL is not mistaken for it.
  * Absent is fine; an empty, malformed or repeated value makes the request
- * invalid, as in the Pubky SDK parser.
+ * invalid, as in the Pubky SDK parser. Nothing else in the query is decoded or
+ * can make reading it fail.
  */
 export const parseExpectedSigner = (encodedQuery: string): ExpectedSignerResult => {
-	const values = queryValues(encodedQuery, SPK_PARAM);
+	const values = encodedQueryValues(encodedQuery, SPK_PARAM).map(decodeQueryComponent);
 	if (values.length === 0) return { ok: true };
 	const [value] = values;
 	if (values.length > 1 || value === undefined || !Z32_PUBLIC_KEY.test(value)) return { ok: false };
@@ -71,32 +44,6 @@ export const expectedSignerOfUrl = (url: string): ExpectedSignerResult => parseE
 const SIGNIN_GRANT_QUERY_START = /signin_grant\/?\?/i;
 
 /**
- * The query of the request as its app wrote it. A link wrapped whole in
- * percent-encoding (for example `pubkyring://` plus an encoded `pubkyauth://`
- * link) shows its query only after decoding, so the input is decoded one pass
- * at a time until the request's own query appears, and no further. A `?` that
- * appears earlier inside a value, such as a callback URL, is not the request's.
- * Undefined if the request's query never appears.
- */
-const requestQueryOf = (rawInput: string): string | undefined => {
-	let input = rawInput;
-	for (let pass = 0; pass <= MAX_DECODE_PASSES; pass++) {
-		const queryStart = SIGNIN_GRANT_QUERY_START.exec(input);
-		if (queryStart) return input.substring(queryStart.index + queryStart[0].length);
-		if (pass === MAX_DECODE_PASSES) break;
-		let decoded: string;
-		try {
-			decoded = decodeURIComponent(input);
-		} catch {
-			break;
-		}
-		if (decoded === input) break;
-		input = decoded;
-	}
-	return undefined;
-};
-
-/**
  * The expected pubky of an incoming request. Ring parses and signs the decoded URL,
  * so the `spk` in the request as its app wrote it must match the one in the decoded URL;
  * otherwise (`%26spk%3D` hidden in another value, an `spk` nested in a
@@ -105,7 +52,7 @@ const requestQueryOf = (rawInput: string): string | undefined => {
  */
 export const parseRequestExpectedSigner = (rawInput: string, decodedUrl: string): ExpectedSignerResult => {
 	const decoded = expectedSignerOfUrl(decodedUrl);
-	const requestQuery = requestQueryOf(rawInput);
+	const requestQuery = requestQueryOf(rawInput, SIGNIN_GRANT_QUERY_START);
 	const written: ExpectedSignerResult =
 		requestQuery === undefined ? { ok: true } : parseExpectedSigner(requestQuery);
 	if (!written.ok || !decoded.ok || written.expectedSigner !== decoded.expectedSigner) return { ok: false };

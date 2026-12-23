@@ -81,6 +81,12 @@ describe('parseInput', () => {
 		);
 	});
 
+	it('reads the callbacks of an invite up to the fragment, and none inside another value', async () => {
+		const link = 'https://example.com/invite/ABCD-1234-WXYZ?next=a?x-cancel=other://no&x-success=pubky://a+b%20c#top';
+		const { data } = await parseInput(link, 'scan');
+		expect(data.action === InputAction.Invite && data.params.xCallback).toEqual({ xSuccess: 'pubky://a+b c' });
+	});
+
 	it('parses standalone invite codes', async () => {
 		const parsed = await parseInput('ABCD-1234-WXYZ', 'clipboard');
 

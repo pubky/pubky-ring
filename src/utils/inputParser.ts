@@ -14,6 +14,7 @@ import { parseDeepLink, PubkyDeepLinkDetails } from '@synonymdev/react-native-pu
 import { mnemonicPhraseToKeypair, getPublicKeyFromSecretKey } from '@synonymdev/react-native-pubky';
 import { EBackupPreference } from '../types/pubky';
 import { parseRequestExpectedSigner } from './expectedSigner';
+import { readQueryValue } from './requestQuery';
 
 // Input source types
 export type InputSource = 'deeplink' | 'scan' | 'clipboard';
@@ -181,19 +182,6 @@ const parseInviteCodeFromUrl = (url: string): string | null => {
  */
 const isValidInviteCode = (code: string): boolean => {
 	return /^[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}$/i.test(code);
-};
-
-/** The decoded value of `key` in a link or query string that is still encoded. `key` is a fixed name. */
-export const readQueryValue = (encoded: string, key: string): string | undefined => {
-	// Match `key=...` at start, or `?key=...`, or `&key=...`, capturing up to
-	// the next `&` or end of string.
-	const value = encoded.match(new RegExp(`(?:^|[?&])${key}=([^&]*)`))?.[1];
-	if (value === undefined) return undefined;
-	try {
-		return decodeURIComponent(value);
-	} catch {
-		return value;
-	}
 };
 
 /**

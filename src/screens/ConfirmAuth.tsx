@@ -16,7 +16,8 @@ import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
 import { watchAuthReview } from '../utils/authReview.ts';
-import { extractXCallbackParams, readQueryValue, type XCallbackParams } from '../utils/inputParser.ts';
+import { extractXCallbackParams, type AuthParams, type XCallbackParams } from '../utils/inputParser.ts';
+import { readQueryValue, requestQueryOf } from '../utils/requestQuery.ts';
 import { SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
@@ -24,12 +25,7 @@ import AuthRequestContent, { AUTH_SUCCESS_FADE_DURATION } from '../components/Au
 import PermissionCard from '../components/PermissionCard.tsx';
 import GrantClientId from '../components/GrantClientId';
 import { TextSmM, TextXsM } from '../theme/typography';
-import type {
-	AuthStackParamList,
-	ConfirmAuthPayload,
-	PendingPasskeyAuth,
-	SelectPubkyPayload,
-} from '../sheets/types.ts';
+import type { AuthStackParamList, ConfirmAuthPayload, SelectPubkyPayload } from '../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { buildApprovedCapabilities, hasEncryptionCapabilities } from '../utils/authCapabilities.ts';
@@ -70,7 +66,7 @@ const returnsTo = ({ xCancel, xError, xSuccess }: XCallbackParams = {}): string 
 type RequestRoute = {
 	params?: {
 		params?: Partial<ConfirmAuthPayload & SelectPubkyPayload>;
-		pendingAuth?: PendingPasskeyAuth;
+		pendingAuth?: { parsedInput: { rawInput: string; data?: { params?: Partial<AuthParams> } } };
 	};
 };
 
@@ -84,17 +80,17 @@ const isAskedAgain = (
 	xCallback?: XCallbackParams,
 ): boolean => {
 	const { params: request, pendingAuth } = (routes.at(-1) as RequestRoute | undefined)?.params ?? {};
-	const link = request?.deepLink ?? pendingAuth?.parsedInput.rawInput ?? '';
+	const parsed = pendingAuth?.parsedInput.data?.params;
+	const query = requestQueryOf(request?.deepLink ?? pendingAuth?.parsedInput.rawInput ?? '') ?? '';
 	const newer = request?.authDetails ?? {
-		client_id: readQueryValue(link, 'cid'),
-		secret: readQueryValue(link, 'secret'),
+		client_id: readQueryValue(query, 'cid'),
+		secret: parsed?.secret ?? readQueryValue(query, 'secret'),
 	};
 	const app = client_id ?? secret;
+	const isSameApp = !!app && app === (newer.client_id ?? newer.secret);
 	const target = returnsTo(xCallback);
-	return (
-		(!!app && app === (newer.client_id ?? newer.secret)) ||
-		(!!target && target === returnsTo(request?.xCallback ?? extractXCallbackParams(link)))
-	);
+	const newerCallback = request?.xCallback ?? parsed?.xCallback ?? extractXCallbackParams(query);
+	return isSameApp || (!!target && target === returnsTo(newerCallback));
 };
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;

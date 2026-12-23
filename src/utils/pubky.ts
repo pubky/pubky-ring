@@ -1555,6 +1555,12 @@ export const performAuth = async ({
 			: undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let timedOut = false;
+	const startDeadline = (): void => {
+		timer = setTimeout(() => {
+			timedOut = true;
+			abort();
+		}, TIMEOUT_MS);
+	};
 	const checkActive = (): void => {
 		assertNotAborted(request.signal);
 		if (pubky && !getPubkyDataFromStore(pubky)) throw new DeviceAuthError('cancelled');
@@ -1567,14 +1573,9 @@ export const performAuth = async ({
 			request.signal,
 		);
 		onDeviceAuthResult?.(deviceAuthVerified === true);
-		if (dispatchEnrollment) await waitForActiveRequest(dispatchTurn(pubky), request.signal);
 		checkActive();
-		// The network deadline begins after the user completes the OS challenge, and once no other call
-		// has the pubky's signer.
-		timer = setTimeout(() => {
-			timedOut = true;
-			abort();
-		}, TIMEOUT_MS);
+		// The network deadline begins after the user completes the OS challenge.
+		startDeadline();
 		const isOnline = await waitForActiveRequest(
 			checkNetworkConnection({
 				displayToastIfOnline: false,
@@ -1608,6 +1609,10 @@ export const performAuth = async ({
 			if (!signedUp) {
 				await waitForActiveRequest(signUpToHomeserver({ pubky, secretKey, homeserver, dispatch }), request.signal);
 			}
+			// It starts anew once no other call has the pubky's signer: that wait isn't the network's.
+			clearTimeout(timer);
+			await waitForActiveRequest(dispatchTurn(pubky), request.signal);
+			startDeadline();
 			const store = await waitForActiveRequest(openDispatchStore(pubky, secretKey), request.signal);
 			if (store.isErr()) return err(store.error);
 			const precheck = beforeSign?.();

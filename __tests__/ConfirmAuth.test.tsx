@@ -680,6 +680,36 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
 		});
 
+		it('starts it anew behind a run that began after the unlock', async () => {
+			reviewed();
+			const run = Promise.withResolvers<void>();
+			let running = false;
+			// As `openDispatchStore` does, when it has a signer to restore.
+			jest.mocked(openDispatchStore).mockImplementationOnce(async () => {
+				if (running) await run.promise;
+				return ok({ dir: '/dispatch', key: 'key' });
+			});
+			jest.mocked(dispatchTurn).mockImplementation(async () => {
+				if (running) await run.promise;
+			});
+			jest.mocked(getPubkySigningSecret).mockImplementationOnce(async () => {
+				running = true;
+				return ok('a'.repeat(64));
+			});
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			await act(async () => jest.advanceTimersByTime(25000));
+			await act(async () => {
+				running = false;
+				run.resolve();
+			});
+			jest.mocked(dispatchTurn).mockReset();
+			expect(openXError).not.toHaveBeenCalled();
+			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+		});
+
 		it.each([
 			['approved', undefined],
 			['approved', callbacks],

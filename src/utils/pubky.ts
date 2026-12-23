@@ -528,12 +528,21 @@ const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: 
 	const importedName = getPubkyDataFromStore(pubky)?.name;
 	dispatch(addProcessing({ pubky }));
 	try {
-		const lookup = await resolveHomeserver(pubky);
-		// Deleted meanwhile, or nothing to sign in to.
-		if (lookup.isErr() || !lookup.value || !getPubkyDataFromStore(pubky)) return;
-		const homeserver = lookup.value;
-		dispatch(setHomeserver({ pubky, homeserver }));
-		await signInToHomeserver({ pubky, homeserver, dispatch, secretKey, allowRepublish: false });
+		// A sign-out asked for meanwhile waits for all of it, and ends this session too.
+		const homeserver = await withHomeserverOperation(pubky, async () => {
+			const lookup = await resolveHomeserver(pubky);
+			// Deleted meanwhile, or nothing to sign in to.
+			if (lookup.isErr() || !lookup.value || !getPubkyDataFromStore(pubky)) return undefined;
+			dispatch(setHomeserver({ pubky, homeserver: lookup.value }));
+			await signInToHomeserver({
+				pubky,
+				homeserver: lookup.value,
+				dispatch,
+				secretKey,
+				allowRepublish: false,
+			});
+			return lookup.value;
+		});
 		// If they're using Synonym's default or staging homeserver, fetch the profile name and set it accordingly.
 		if (homeserver !== PRODUCTION_HOMESERVER && homeserver !== STAGING_HOMESERVER) return;
 		const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;

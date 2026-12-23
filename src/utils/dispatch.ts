@@ -275,7 +275,6 @@ export const restoreDispatch = (pubky: string, secretKey: string, takeOver = fal
  * After that only they start it.
  */
 const finishTakeOver = async (pubky: string, secretKey: string): Promise<Result<void>> => {
-	if (!isTakeOverOpen(pubky)) return ok(undefined);
 	// One still running has this notice too: nothing is left to do once it went through.
 	const taken = await queueRestore(pubky, secretKey, true, () => isTakeOverOpen(pubky));
 	if (taken.isErr()) setNotice(pubky, 'other');
@@ -378,7 +377,7 @@ export const wipeDispatchStore = (
  * would count as another install's. A take-over that was stopped is finished first.
  */
 export const openDispatchStore = async (pubky: string, secretKey: string): Promise<Result<DispatchStore>> => {
-	await restoring;
+	// Waits for a restore under way too.
 	const taken = await finishTakeOver(pubky, secretKey);
 	if (taken.isErr()) return err(taken.error);
 	const store = await requireStore(pubky);
@@ -450,8 +449,10 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	if (refuseManagedPubky(pubky)) return ok(0);
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
-	const taken = await finishTakeOver(pubky, secretKey);
-	if (taken.isErr()) return err(taken.error);
+	if (notice === 'takeover-failed') {
+		const taken = await finishTakeOver(pubky, secretKey);
+		if (taken.isErr()) return err(taken.error);
+	}
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) return err(restored.error);

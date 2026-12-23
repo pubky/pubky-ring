@@ -188,6 +188,15 @@ const inTurn = <T>(pubky: string, call: () => Promise<T>): Promise<T> => {
 	return next;
 };
 
+/**
+ * Count `call`, which started without waiting for its turn, so that what comes after waits for it.
+ * For a revocation: native records it before it needs the signer.
+ */
+const holdTurn = <T>(pubky: string, call: Promise<T>): Promise<T> => {
+	inTurn(pubky, () => call).catch(() => undefined);
+	return call;
+};
+
 // When the last run that went through ended, for each pubky.
 const resumedAt = new Map<string, number>();
 
@@ -602,12 +611,13 @@ export const revokeDispatchApp = async (
 		(async (): Promise<Result<boolean>> => {
 			// Without waiting for a call under way: native records it first, and that call grants the app
 			// nothing from then on. Only the signer it uses is missing then, so a run sends it once that is
-			// free. Also when that call started and ended before the answer.
+			// free. Also when another revocation that began meanwhile had the signer.
 			const wasBusy = signerCalls.has(pubky);
-			const turns = signerTurns.get(pubky);
 			// Before it starts: Ring may be closed meanwhile.
 			noteRevoking(pubky, clientId, true);
-			let revoked = await dispatchRevokeApp(clientId, secretKey, dir, key);
+			const call = holdTurn(pubky, dispatchRevokeApp(clientId, secretKey, dir, key));
+			const turns = signerTurns.get(pubky);
+			let revoked = await call;
 			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;
 			if (isBusy && revoked.isErr() && dispatchPending(revoked.error)) {
 				// Not by its client ID again: the user may have approved the app anew by then.

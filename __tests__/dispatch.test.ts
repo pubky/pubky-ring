@@ -1202,6 +1202,53 @@ it('tells who watches a pubky once the last call that signs for it is done', asy
 	stopOther();
 });
 
+describe('a revocation while no run is under way', () => {
+	const busy = err<boolean>(new Error('dispatch-pending/retry: signer: the store is in use'));
+	const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+	beforeEach(() => {
+		readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+		enrolled.mockResolvedValue(ok(false));
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok([]));
+		resume.mockResolvedValue(ok(0));
+	});
+
+	it('holds up what else signs for the pubky, and sends one that overlaps it right after', async () => {
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+		revoke.mockReturnValueOnce(first.promise).mockResolvedValueOnce(busy);
+		const shop = revokeDispatchApp('shop.example', 'pk', 'secret');
+		await settle();
+		const other = revokeDispatchApp('other.example', 'pk', 'secret');
+		let isFree = false;
+		const turn = dispatchTurn('pk').then(() => {
+			isFree = true;
+		});
+		await settle();
+		// Both are recorded at once. The second needs the signer, which the first one has.
+		expect(revoke.mock.calls.map(([clientId]) => clientId)).toEqual(['shop.example', 'other.example']);
+		expect(resume).not.toHaveBeenCalled();
+		expect(isFree).toBe(false);
+		first.resolve(ok(true));
+		expect((await shop).isOk()).toBe(true);
+		expect((await other).isOk()).toBe(true);
+		expect(resume).toHaveBeenCalledTimes(1);
+		expect(revoke).toHaveBeenCalledTimes(2);
+		await turn;
+	});
+
+	it('is sent again also when one that began after it had the signer first', async () => {
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+		revoke.mockReturnValueOnce(first.promise).mockResolvedValueOnce(ok(true));
+		const shop = revokeDispatchApp('shop.example', 'pk', 'secret');
+		await settle();
+		const other = revokeDispatchApp('other.example', 'pk', 'secret');
+		await settle();
+		first.resolve(busy);
+		expect((await shop).isOk()).toBe(true);
+		expect((await other).isOk()).toBe(true);
+		expect(resume).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe('a revocation during a run', () => {
 	const busy = err<boolean>(new Error('dispatch-pending/retry: signer: the store is in use'));
 	const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
@@ -1239,20 +1286,6 @@ describe('a revocation during a run', () => {
 		await resumed;
 		expect(steps).toEqual(['recorded', 'run ended', 'revoked at the Dispatch', 'answered']);
 		expect(pubkyData?.dispatchKeptAt).toBeUndefined();
-	});
-
-	it('is done also when a run started and ended before it was answered', async () => {
-		run.resolve(ok(0));
-		await resumed;
-		const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
-		revoke.mockReturnValueOnce(answer.promise);
-		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
-		await settle();
-		resume.mockResolvedValue(ok(0));
-		expect((await resumeDispatch('pk', 'secret')).isOk()).toBe(true);
-		answer.resolve(busy);
-		expect((await revoked).isOk()).toBe(true);
-		expect(resume).toHaveBeenCalledTimes(3);
 	});
 
 	it('is done also when it is answered only after the run', async () => {

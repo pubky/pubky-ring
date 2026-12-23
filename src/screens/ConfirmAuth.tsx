@@ -43,7 +43,9 @@ const LINK_ARRIVAL_MS = 1000;
 const LATE_TIMER_MS = 100;
 
 /** What the app that asked gets as the error code: a Dispatch outcome keeps its own. */
-const errorCode = (error: Error): string => (error instanceof DispatchError ? error.code : 'AUTH_FAILED');
+/** The code and the text of a failure for the app that asked. */
+const errorForApp = (error: Error): [code: string, message: string] =>
+	error instanceof DispatchError ? [error.code, error.appMessage] : ['AUTH_FAILED', error.message];
 
 /** Says when Ring couldn't open the app that asked for a Paykit enrollment, so the user goes there. */
 const checkReturned = async (
@@ -184,7 +186,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			return;
 		const { refusal } = request.current;
 		if (refusal && xCallback?.xError) {
-			openXError(xCallback, refusal.code, refusal.message);
+			openXError(xCallback, ...errorForApp(refusal));
 			return;
 		}
 		const opened = openXCancel(xCallback);
@@ -289,7 +291,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					if (xCallback?.xSuccess) await returnSuccess();
 					else showToast({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
 				} else if (xCallback?.xError) {
-					await openXError(xCallback, errorCode(res.error), res.error.message);
+					await openXError(xCallback, ...errorForApp(res.error));
 				} else {
 					showToast({ type: 'error', title: t('auth.parentDeliveryFailed'), description: res.error.message });
 				}
@@ -302,7 +304,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					title: t('common.error'),
 					description: res.error.message,
 				});
-				if (errorCode(res.error) === 'dispatch-refused/request') {
+				if (res.error instanceof DispatchError && res.error.code === 'dispatch-refused/request') {
 					// The signer may have renewed the app's certificate since the review: show it as it is now.
 					// The app hears how that ends, not of this refusal.
 					request.current.parentSubmitted = false;
@@ -311,7 +313,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					return;
 				}
 				if (!(res.error instanceof DeviceAuthError))
-					await openXError(xCallback, errorCode(res.error), res.error.message);
+					await openXError(xCallback, ...errorForApp(res.error));
 				return;
 			}
 			showSuccess();

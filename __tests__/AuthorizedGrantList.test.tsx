@@ -98,6 +98,16 @@ it('names the apps approved for Paykit here when the Homeserver cannot list any'
 	expect(screen.getByText('common.retry')).toBeTruthy();
 });
 
+it('keeps naming them until the Homeserver answers the next try', () => {
+	const state = failed(loaded([grant]), ['shop.example']);
+	show(reducer(state, loadAuthorizedGrantsStarted({ pubky, requestId: 3 })));
+	expect(screen.getByText('shop.example')).toBeTruthy();
+	expect(screen.getByText('grants.loading')).toBeTruthy();
+	expect(screen.queryByTestId('AuthorizedGrantRow-grant-1')).toBeNull();
+	// Nor how many it had listed.
+	expect(screen.queryByText('1')).toBeNull();
+});
+
 describe('after Ring signed out of the Homeserver', () => {
 	it('names the apps that are still approved for Paykit here, and what to do to manage them', () => {
 		const state = failed(loaded([grant]), ['shop.example']);

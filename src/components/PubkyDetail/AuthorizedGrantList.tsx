@@ -72,8 +72,10 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 	const error = isSignedOut ? t('homeservers.signInRequired') : entry.error;
 	const loading = status === 'idle' || (status === 'loading' && !hasLoaded);
 	const reconciling = status === 'loading' && count > grants.length;
-	const showLoading = !isSignedOut && (loading || reconciling);
-	const showError = isSignedOut || status === 'error';
+	// After a failure the apps this device approved stay until the Homeserver answers.
+	const retrying = status === 'loading' && Boolean(enrolled?.length);
+	const showLoading = !isSignedOut && (loading || reconciling || retrying);
+	const showError = isSignedOut || status === 'error' || retrying;
 	const groups = useMemo(() => groupGrantsByParent(grants), [grants]);
 
 	const loadGrants = useCallback(async (): Promise<void> => {
@@ -97,12 +99,7 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 				)}
 			</View>
 
-			{showLoading ? (
-				<View style={styles.statusRow}>
-					<ActivityIndicator size="small" />
-					<TextSmM>{t('grants.loading')}</TextSmM>
-				</View>
-			) : !showError && sessionId ? (
+			{!showLoading && !showError && sessionId ? (
 				<View style={styles.list}>
 					{groups.map(({ grant, children }, grantIndex) => (
 						<Fragment key={grant.grant_id}>
@@ -136,6 +133,12 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 				</View>
 			) : null}
 
+			{showLoading && (
+				<View style={styles.statusRow}>
+					<ActivityIndicator size="small" />
+					<TextSmM>{t('grants.loading')}</TextSmM>
+				</View>
+			)}
 			{!showLoading && error && (
 				<View style={styles.errorContainer}>
 					<TextSmM>{error}</TextSmM>

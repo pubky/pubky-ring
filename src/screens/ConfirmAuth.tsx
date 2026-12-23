@@ -236,15 +236,12 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				if (isLatest()) handleDeny();
 				else expireAfterDeadline(watchAuthReview());
 			};
-			const expireAfter = (delay: number): void => {
-				const due = Date.now() + delay;
-				timeout = setTimeout(() => {
-					// The link that woke Ring may arrive just after this.
-					if (Date.now() - due > LATE_TIMER_MS) expireAfter(LINK_ARRIVAL_MS);
-					else expire();
-				}, delay);
-			};
-			expireAfter(CONFIRM_AUTH_TIMEOUT_MS);
+			const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
+			timeout = setTimeout(() => {
+				// The link that woke Ring may arrive just after this. Only one wait, as that can be late, too.
+				if (Date.now() - deadline > LATE_TIMER_MS) timeout = setTimeout(expire, LINK_ARRIVAL_MS);
+				else expire();
+			}, CONFIRM_AUTH_TIMEOUT_MS);
 		};
 		expireAfterDeadline(isLatestReview);
 		return () => clearTimeout(timeout);

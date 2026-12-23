@@ -1471,6 +1471,19 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(openXCancel).toHaveBeenCalledTimes(linkArrives ? 0 : 1);
 	});
 
+	it('waits for such a link only once, however late the timers are', () => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		for (const delay of [60000, 1000]) {
+			expect(openXCancel).not.toHaveBeenCalled();
+			jest.setSystemTime(Date.now() + 500);
+			act(() => {
+				jest.advanceTimersByTime(delay);
+			});
+		}
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+		expect(hideSheet).toHaveBeenCalledWith('auth');
+	});
+
 	it('returns success to the calling app without also cancelling', async () => {
 		renderRequest([], { xSuccess: 'example://success' });
 		await approve();

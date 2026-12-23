@@ -983,8 +983,34 @@ describe('saving an imported key', () => {
 		expect(resetPubkyKeychainData).not.toHaveBeenCalled();
 	});
 
-	it('fails without bringing the pubky back when Ring was wiped meanwhile', async () => {
-		(isKeychainWipeActiveOrCompleted as jest.Mock).mockReturnValueOnce(true);
+	it('takes nothing of a second import of the same key when the first one fails', async () => {
+		data.mockReturnValue(undefined);
+		const steps: string[] = [];
+		save.mockImplementationOnce(async () => {
+			steps.push('first save');
+			return err('Keychain unavailable');
+		});
+		save.mockImplementationOnce(async () => {
+			steps.push('second save');
+			return ok(undefined);
+		});
+		(resetPubkyKeychainData as jest.Mock).mockImplementationOnce(async () => {
+			steps.push('clear after the first');
+			return ok(true);
+		});
+		const [first, second] = await Promise.all([importKey(jest.fn()), importKey(jest.fn())]);
+		expect(first.isErr()).toBe(true);
+		expect(second.isOk()).toBe(true);
+		expect(steps).toEqual(['first save', 'clear after the first', 'second save']);
+	});
+
+	it.each([
+		['before the key was saved', [true]],
+		['while the key was saved', [false, true]],
+	])('fails without bringing the pubky back when Ring was wiped %s', async (_, wiped) => {
+		for (const answer of wiped) {
+			(isKeychainWipeActiveOrCompleted as jest.Mock).mockReturnValueOnce(answer);
+		}
 		const dispatch = jest.fn();
 		expect((await importKey(dispatch)).isErr()).toBe(true);
 		await settled();
@@ -1027,6 +1053,36 @@ describe('homeserver discovery during import', () => {
 		await settled();
 		expect(native.signIn).not.toHaveBeenCalled();
 		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/setHomeserver' }));
+	});
+	it.each([
+		[
+			'signing in',
+			() =>
+				native.signIn.mockImplementationOnce(async () => {
+					data.mockReturnValue(undefined);
+					return ok(temporary);
+				}),
+		],
+		[
+			'saving the session',
+			() =>
+				saveSecret.mockImplementationOnce(async () => {
+					data.mockReturnValue(undefined);
+					return ok('stored');
+				}),
+		],
+	])('keeps no session of a pubky deleted while %s', async (_, deleteMeanwhile) => {
+		deleteMeanwhile();
+		native.getHomeserver.mockResolvedValueOnce(ok(PRODUCTION_HOMESERVER));
+		const dispatch = jest.fn();
+		await importPubky({ secretKey: 'identity-secret', dispatch });
+		await settled();
+		for (const [{ sessionId }] of saveSecret.mock.calls) {
+			expect(resetSecret).toHaveBeenCalledWith({ pubky: 'user', sessionId });
+		}
+		expect(native.signOut).toHaveBeenCalledWith('temporary-secret');
+		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/addSession' }));
+		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/setSignedUp' }));
 	});
 	it('stores the imported key before signing into its discovered homeserver', async () => {
 		const homeserver = 'y'.repeat(52);

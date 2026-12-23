@@ -20,6 +20,7 @@ jest.mock('../src/utils/pubky.ts', () => ({
 }));
 
 jest.mock('../src/utils/dispatch.ts', () => ({ enrolledDispatchApps: jest.fn() }));
+jest.mock('../src/i18n', () => ({ __esModule: true, default: { t: (key: string) => key } }));
 
 jest.mock('../src/utils/store-helpers.ts', () => ({
 	canManagePubkyGrantsFromStore: jest.fn(() => true),
@@ -85,14 +86,19 @@ describe('refreshAuthorizedGrants', () => {
 		expect(result.isOk() && result.value.grants).toEqual([grant]);
 	});
 
-	it('still lists the grants when the enrolled apps cannot be read', async () => {
-		listAuthorizedGrantsMock.mockResolvedValue(ok({ grants: [grant], sessionId: 'ring-session' }));
-		jest.mocked(enrolledDispatchApps).mockResolvedValue(err('keychain locked'));
+	it.each([[[grant]], [[]]])(
+		'lists the grants and says so when the enrolled apps cannot be read: %j',
+		async grants => {
+			listAuthorizedGrantsMock.mockResolvedValue(ok({ grants, sessionId: 'ring-session' }));
+			jest.mocked(enrolledDispatchApps).mockResolvedValue(err('keychain locked'));
 
-		await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+			await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
 
-		expect(loadAuthorizedGrantsSucceeded).toHaveBeenCalledWith(expect.objectContaining({ grants: [grant] }));
-	});
+			expect(loadAuthorizedGrantsSucceeded).toHaveBeenCalledWith(
+				expect.objectContaining({ grants, error: 'grants.paykitUnavailable' }),
+			);
+		},
+	);
 
 	it('stores the grants in display order', async () => {
 		const older = { ...grant, grant_id: 'older', issued_at: 10 };

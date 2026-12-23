@@ -182,6 +182,7 @@
 		"title": "Authorized Apps",
 		"authorizedApp": "Authorized App",
 		"paykitOnly": "Approved for Paykit, not signed in",
+		"paykitUnavailable": "Ring can’t check which apps are approved for Paykit right now.",
 		"loading": "Loading authorized apps...",
 		"expires": "Expires {{date}}",
 		"neverExpires": "Never expires",

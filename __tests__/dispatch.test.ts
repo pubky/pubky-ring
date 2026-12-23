@@ -448,6 +448,34 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
 		});
 
+		it.each([
+			['no signer here', undefined],
+			['a signer here', id],
+		])('by finishing a stopped take-over before an approval, with %s', async (_, here) => {
+			installId.mockResolvedValue(ok(here));
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			takeOverSigning.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			expect((await openDispatchStore('pk:abc', 'secret')).isOk()).toBe(true);
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+
+			// That was the one time: after it only the user starts it.
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			takeOverSigning.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+			const opened = await openDispatchStore('pk:abc', 'secret');
+			expect(opened.isErr() && opened.error.message).toBe('auth.dispatchNotReady');
+			expect(takeOverSigning).toHaveBeenCalledTimes(2);
+			expect(pubkyData?.dispatchNotice).toBe('other');
+		});
+
+		it('and leaves a stopped take-over for later when only a sign-in asks', async () => {
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			restore.mockResolvedValue(ok({ state: 'other', reconnect: [] }));
+			expect((await restoreDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+			expect(restore).not.toHaveBeenCalled();
+			expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+		});
+
 		it('never for a pubky deleted or wiped meanwhile, and makes no store key for it', async () => {
 			entries.clear();
 			pubkyData = undefined;

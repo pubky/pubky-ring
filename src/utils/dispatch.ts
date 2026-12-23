@@ -260,6 +260,9 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 	});
 };
 
+const isTakeOverOpen = (pubky: string): boolean =>
+	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
+
 let restoring: Promise<unknown> = Promise.resolve();
 const queueRestore = (
 	pubky: string,
@@ -278,7 +281,20 @@ const queueRestore = (
  * for it: that one stops managing it. One at a time, and what it finds is on the pubky's page.
  */
 export const restoreDispatch = (pubky: string, secretKey: string, takeOver = false): Promise<Result<void>> =>
-	queueRestore(pubky, secretKey, takeOver);
+	// A stopped take-over stays noted until `finishTakeOver` goes on with it.
+	queueRestore(pubky, secretKey, takeOver, () => takeOver || !isTakeOverOpen(pubky));
+
+/**
+ * Go on with a take-over that was stopped: the user asked for it, so once more without a question.
+ * After that only they start it.
+ */
+const finishTakeOver = async (pubky: string, secretKey: string): Promise<Result<void>> => {
+	if (!isTakeOverOpen(pubky)) return ok(undefined);
+	// One still running has this notice too: nothing is left to do once it went through.
+	const taken = await queueRestore(pubky, secretKey, true, () => isTakeOverOpen(pubky));
+	if (taken.isErr()) setNotice(pubky, 'other');
+	return taken;
+};
 
 /**
  * What approving a Dispatch enrollment request grants. Needs no secret key, and makes no store
@@ -375,10 +391,12 @@ export const wipeDispatchStore = (
 /**
  * The signer's store, made on the first approval. Open it before the approval starts. Without a
  * signer for `pubky` in it, an earlier one of this install is set up again first: else the approval
- * would count as another install's.
+ * would count as another install's. A take-over that was stopped is finished first.
  */
 export const openDispatchStore = async (pubky: string, secretKey: string): Promise<Result<DispatchStore>> => {
 	await restoring;
+	const taken = await finishTakeOver(pubky, secretKey);
+	if (taken.isErr()) return err(taken.error);
 	const store = await requireStore(pubky);
 	if (store.isErr()) return store;
 	const { dir, key } = store.value;
@@ -462,16 +480,8 @@ export const revokeDispatchApp = async (
 export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	if (refuseManagedPubky(pubky)) return ok(0);
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
-	if (notice === 'takeover-failed') {
-		// The user asked for it, so once more without a question. After that only they start it. A
-		// take-over still running has this notice too: nothing is left to do once it went through.
-		const isOpen = (): boolean => getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
-		const taken = await queueRestore(pubky, secretKey, true, isOpen);
-		if (taken.isErr()) {
-			setNotice(pubky, 'other');
-			return err(taken.error);
-		}
-	}
+	const taken = await finishTakeOver(pubky, secretKey);
+	if (taken.isErr()) return err(taken.error);
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) return err(restored.error);

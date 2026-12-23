@@ -354,6 +354,20 @@ const linkParsing = [
 		validate: 'unsupported_link',
 	},
 	{
+		name: 'reject_dispatch_request',
+		rpId: RP_ID,
+		url: buildUrl([...basePairs(), 'x-pubky-dispatch-request=e30']),
+		parse: baseParsed({ dispatchRequest: 'e30' }),
+		validate: 'unsupported_link',
+	},
+	{
+		name: 'reject_bare_dispatch_request_with_encoded_name',
+		rpId: RP_ID,
+		url: buildUrl([...basePairs(), 'x%2Dpubky-dispatch-request']),
+		parse: baseParsed({ dispatchRequest: '' }),
+		validate: 'unsupported_link',
+	},
+	{
 		name: 'reject_empty_key',
 		rpId: RP_ID,
 		url: buildUrl([...basePairs(), '=value']),

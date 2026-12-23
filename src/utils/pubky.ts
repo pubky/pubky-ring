@@ -70,6 +70,16 @@ import {
 } from './constants.ts';
 import { appApplicationId } from './appInfo.ts';
 import {
+	approveDispatchEnrollment,
+	type DispatchEnrollmentReview,
+	isDispatchAppEnrolled,
+	isDispatchEnrollmentUrl,
+	openDispatchStore,
+	refuseManagedPubky,
+	resumeDispatch,
+	revokeDispatchApp,
+} from './dispatch.ts';
+import {
 	getExternalSecretKey,
 	listExternalPubkys,
 	publishOwnedPubky,
@@ -1171,6 +1181,51 @@ export const revokeAuthorizedGrant = async ({
 	return result;
 };
 
+/** The apps among `clientIds` that an approval on this device enrolled in Paykit for `pubky`. */
+export const paykitEnrolledApps = async (pubky: string, clientIds: string[]): Promise<Result<string[]>> => {
+	const enrolled: string[] = [];
+	for (const clientId of new Set(clientIds)) {
+		const res = await isDispatchAppEnrolled(clientId, pubky);
+		if (res.isErr()) return err(res.error);
+		if (res.value) enrolled.push(clientId);
+	}
+	return ok(enrolled);
+};
+
+/**
+ * Revoke at its Dispatch the Paykit enrollment an approval on this device gave each app in
+ * `clientIds`, as the caller found them enrolled with `paykitEnrolledApps` and showed the user,
+ * before their Homeserver access goes: their Dispatch certificates outlive it. Unlocks the
+ * identity key once, and only when there is one. Stops before each app once `isCurrent` turns
+ * false.
+ */
+export const revokeDispatchEnrollments = async ({
+	pubky,
+	clientIds,
+	isCurrent,
+}: {
+	pubky: string;
+	clientIds: string[];
+	isCurrent: () => boolean;
+}): Promise<Result<number>> => {
+	const enrolled = [...new Set(clientIds)];
+	if (enrolled.length === 0) return ok(0);
+	try {
+		await requireDeviceAuthentication(i18n.t('deviceAuth.revokePaykit', { pubky: truncatePubky(pubky) }));
+	} catch (error) {
+		return err(getErrorMessage(error, i18n.t('grants.revokeFailed')));
+	}
+	const secretKey = await getPubkySigningKey(pubky);
+	if (secretKey.isErr()) return err(secretKey.error);
+	for (const clientId of enrolled) {
+		if (!isCurrent()) return err(i18n.t('grants.listChanged'));
+		const revoked = await revokeDispatchApp(clientId, secretKey.value);
+		// The enrollment messages describe setting Paykit up: a failed revoke gets its own.
+		if (revoked.isErr()) return err(i18n.t('grants.revokePaykitFailed'));
+	}
+	return ok(enrolled.length);
+};
+
 type HomeserverSignOutArgs = { pubky: string; homeserver: string; dispatch: Dispatch };
 
 // These SDK restore errors refer to the grant's signed expiry, not its bearer token.
@@ -1359,6 +1414,7 @@ export const performAuth = async ({
 	onDeviceAuthResult,
 	beforeSign,
 	onParentGrantSubmit,
+	dispatchEnrollment,
 }: {
 	pubky?: string;
 	authUrl: string;
@@ -1368,11 +1424,28 @@ export const performAuth = async ({
 	signal?: AbortSignal;
 	onDeviceAuthResult?: (verified: boolean) => void;
 	beforeSign?: () => Result<void> | void;
+	/**
+	 * Called once native signing starts for a parent grant or a Dispatch enrollment: one call that
+	 * can't be stopped, so from then on only its result settles the request.
+	 */
 	onParentGrantSubmit?: () => void;
+	/**
+	 * The review the user confirmed of the app's Pubky Dispatch enrollment the URL carries: approve
+	 * it, then grant its access.
+	 */
+	dispatchEnrollment?: DispatchEnrollmentReview;
 }): Promise<Result<string>> => {
 	if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
 	if (isParentGrant && !approvedCapabilities) return err(i18n.t('errors.failedToParseAuth'));
-	if (isParentGrant && isParentGrantPending(authUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
+	// A Dispatch link is only ever approved with the review the user confirmed, never signed in
+	// as a plain request.
+	if (!dispatchEnrollment && isDispatchEnrollmentUrl(authUrl)) return err(i18n.t('auth.dispatchRefused.any'));
+	const managed = dispatchEnrollment && refuseManagedPubky(pubky);
+	if (managed) return err(managed);
+	// Parent grants and Dispatch enrollments finish in one native call that outlives the sheet.
+	const oneShot = isParentGrant || !!dispatchEnrollment;
+	if (oneShot && isParentGrantPending(authUrl))
+		return err(i18n.t(isParentGrant ? 'auth.parentApprovalInProgress' : 'auth.dispatchApprovalInProgress'));
 	const request = new AbortController();
 	const abort = (): void => request.abort();
 	signal?.addEventListener('abort', abort, { once: true });
@@ -1394,7 +1467,7 @@ export const performAuth = async ({
 		if (pubky && !getPubkyDataFromStore(pubky)) throw new DeviceAuthError('cancelled');
 	};
 	try {
-		if (isParentGrant) pendingParentGrants.add(authUrl);
+		if (oneShot) pendingParentGrants.add(authUrl);
 		checkActive();
 		const deviceAuthVerified = await requireDeviceAuthentication(
 			i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }),
@@ -1432,6 +1505,27 @@ export const performAuth = async ({
 			onParentGrantSubmit?.();
 			const result = await authWithCapabilities(authUrl, secretKey, approvedCapabilities);
 			return result.isErr() ? err(result.error) : ok('success');
+		}
+
+		if (dispatchEnrollment) {
+			// The signer signs in to the Homeserver itself: sign up first, as a plain sign-in does.
+			const { signedUp, homeserver } = getPubkyDataFromStore(pubky);
+			if (!signedUp) {
+				await waitForActiveRequest(signUpToHomeserver({ pubky, secretKey, homeserver, dispatch }), request.signal);
+			}
+			const store = await waitForActiveRequest(openDispatchStore(), request.signal);
+			if (store.isErr()) return err(store.error);
+			const precheck = beforeSign?.();
+			if (precheck?.isErr()) return err(precheck.error);
+			checkActive();
+			// Native enrolls, signs, posts the claim and grants in one call. Only its result can
+			// settle this approval: no deadline, dismissal or background cancels it from here.
+			clearTimeout(timer);
+			onParentGrantSubmit?.();
+			const approved = await approveDispatchEnrollment(authUrl, secretKey, store.value, dispatchEnrollment);
+			// While the key is unlocked: finish approvals an earlier failure interrupted.
+			if (approved.isOk()) resumeDispatch(pubky, secretKey).catch(() => undefined);
+			return approved;
 		}
 
 		const authPromise = (async (): Promise<Result<string>> => {
@@ -1490,6 +1584,9 @@ export const performAuth = async ({
 			if (!republishedDuringSignup && homeserver) {
 				republishHomeserver({ pubky, secretKey, homeserver, dispatch });
 			}
+			// While the key is unlocked: finish interrupted Dispatch approvals and run the signer's
+			// periodic work. It does nothing for an identity this device hasn't enrolled.
+			resumeDispatch(pubky, secretKey).catch(() => undefined);
 			return ok('success');
 		})();
 
@@ -1501,7 +1598,7 @@ export const performAuth = async ({
 		const errorMessage = error instanceof Error ? error.message : i18n.t('pubkyErrors.authorizationError');
 		return err(`Auth Error: ${errorMessage}`);
 	} finally {
-		if (isParentGrant) pendingParentGrants.delete(authUrl);
+		if (oneShot) pendingParentGrants.delete(authUrl);
 		clearTimeout(timer);
 		signal?.removeEventListener('abort', abort);
 		subscription.remove();

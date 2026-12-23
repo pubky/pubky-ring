@@ -6,3 +6,9 @@ export const beginAuthReview = (isActive: () => boolean = () => true): (() => bo
 	const reviewId = ++latestReviewId;
 	return () => reviewId === latestReviewId && isActive();
 };
+
+/** Whether the input being reviewed now is still the newest one. */
+export const watchAuthReview = (): (() => boolean) => {
+	const reviewId = latestReviewId;
+	return () => reviewId === latestReviewId;
+};

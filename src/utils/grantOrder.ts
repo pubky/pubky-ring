@@ -16,8 +16,35 @@ export const sortGrantsForDisplay = (grants: GrantInfo[]): GrantInfo[] =>
 			compareStrings(a.grant_id, b.grant_id),
 	);
 
-/** Keep the list's display order within each family. A missing parent leaves its child visible. */
+// The path of an app's own record at its Dispatch, which names the app.
+const APP_RECORD = /(?:^|,)\/pub\/pubky-dispatch\/v1\/apps\/\w+\.json:/;
+const isDirect = (grant: GrantInfo): boolean => (grant.kind ?? 'direct') === 'direct';
+
+/**
+ * The grants one row of the list stands for: an app that connects again gets a new grant beside its
+ * old one. They have the same client ID and the same rights, so a row never stands for more access
+ * than it shows.
+ */
+export const sameAppGrants = (grants: GrantInfo[], grant: GrantInfo): GrantInfo[] =>
+	isDirect(grant) && APP_RECORD.test(grant.capabilities)
+		? grants.filter(
+				other =>
+					isDirect(other) &&
+					other.client_id === grant.client_id &&
+					other.capabilities === grant.capabilities,
+			)
+		: [grant];
+
+/** The grants that have no row of their own: the first of their app stands for them. */
+export const repeatedGrants = (grants: GrantInfo[]): GrantInfo[] =>
+	grants.filter(grant => sameAppGrants(grants, grant)[0] !== grant);
+
+/**
+ * Keep the list's display order within each family. A missing parent leaves its child visible. An app
+ * that connected more than once has one row, its first grant in that order.
+ */
 export const groupGrantsByParent = (grants: GrantInfo[]): { grant: GrantInfo; children: GrantInfo[] }[] => {
+	const repeated = new Set(repeatedGrants(grants));
 	const families = new Map<string, GrantInfo[]>();
 	for (const grant of grants) {
 		if (grant.kind === 'parent') families.set(grant.grant_id, []);
@@ -26,7 +53,7 @@ export const groupGrantsByParent = (grants: GrantInfo[]): { grant: GrantInfo; ch
 	for (const grant of grants) {
 		const siblings = grant.kind === 'child' && grant.parent_id ? families.get(grant.parent_id) : undefined;
 		if (siblings) siblings.push(grant);
-		else roots.push(grant);
+		else if (!repeated.has(grant)) roots.push(grant);
 	}
 	return roots.map(grant => ({ grant, children: families.get(grant.grant_id) ?? [] }));
 };

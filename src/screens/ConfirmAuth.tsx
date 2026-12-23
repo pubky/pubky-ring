@@ -5,6 +5,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
+import i18n from '../i18n';
 import { hideSheet } from '../sheets/sheetNavigation.tsx';
 import { isParentGrantPending, performAuth } from '../utils/pubky';
 import { DeviceAuthError } from '../utils/deviceAuth';
@@ -13,6 +14,7 @@ import type { RootState } from '../store';
 import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
+import { watchAuthReview } from '../utils/authReview.ts';
 import { SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
@@ -25,8 +27,28 @@ import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { buildApprovedCapabilities, hasEncryptionCapabilities } from '../utils/authCapabilities.ts';
 import { publishPasskeyReadyHint } from '../passkey/readyHint.ts';
+import DispatchEnrollmentCard from '../components/DispatchEnrollmentCard.tsx';
+import {
+	DispatchError,
+	isDispatchEnrollmentUrl,
+	reviewDispatchEnrollment,
+	type DispatchEnrollmentReview,
+} from '../utils/dispatch.ts';
 
 const CONFIRM_AUTH_TIMEOUT_MS = 60000;
+const LINK_ARRIVAL_MS = 1000;
+
+/** What the app that asked gets as the error code: a Dispatch outcome keeps its own. */
+const errorCode = (error: Error): string => (error instanceof DispatchError ? error.code : 'AUTH_FAILED');
+
+/** Says when Ring couldn't open the app that asked for a Paykit enrollment, so the user goes there. */
+const checkReturned = async (
+	opened: Promise<boolean>,
+	failed: 'auth.dispatchReturnFailed' | 'auth.dispatchCancelFailed',
+): Promise<void> => {
+	if (await opened) return;
+	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t(failed) });
+};
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
 
@@ -34,16 +56,25 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const { t } = useTranslation();
 	const { pubky, authUrl, authDetails, xCallback, isDeeplink } = route.params;
 	const isParentGrant = authDetails.kind === 'parent_grant';
+	const isDispatchEnrollment = useMemo(() => !isParentGrant && isDispatchEnrollmentUrl(authUrl), [authUrl, isParentGrant]);
 	const dispatch = useDispatch();
 	const alwaysShowDetails = useSelector(getAlwaysShowAuthDetails);
-	const [showDetails, setShowDetails] = useState(isParentGrant || alwaysShowDetails);
+	const [showDetails, setShowDetails] = useState(isParentGrant || isDispatchEnrollment || alwaysShowDetails);
+	const [dispatchReview, setDispatchReview] = useState<DispatchEnrollmentReview>();
+	const [dispatchFailure, setDispatchFailure] = useState<Error>();
 	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent'>('idle');
 	const authorizing = progress !== 'idle';
 	const sendingParent = progress === 'sendingParent';
 	const [isAuthorized, setIsAuthorized] = useState(false);
 	const [encryptionApproved, setEncryptionApproved] = useState(!isParentGrant);
-	const request = useRef({ authorizing: false, finished: false, parentSubmitted: false });
+	const request = useRef<{
+		authorizing: boolean;
+		finished: boolean;
+		parentSubmitted: boolean;
+		refusal?: DispatchError;
+	}>({ authorizing: false, finished: false, parentSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
+	const [isLatestReview] = useState(watchAuthReview);
 	useEffect(
 		() => () => {
 			activeAuth.current?.abort();
@@ -60,55 +91,141 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		[capabilities, encryptionApproved],
 	);
 	const emptyParentApproval = isParentGrant && approvedCapabilities.length === 0;
+	const dispatchBlocked = isDispatchEnrollment && !dispatchReview;
 
 	const handleClose = useCallback(() => {
 		activeAuth.current?.abort();
 		hideSheet('auth');
 	}, []);
+	const returnSuccess = useCallback(async (): Promise<void> => {
+		const opened = openXSuccess(xCallback);
+		if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed');
+		else await opened;
+	}, [isDispatchEnrollment, xCallback]);
+	const showSuccess = useCallback((): void => {
+		request.current.finished = true;
+		setIsAuthorized(true);
+	}, []);
+	const leaveAfterSuccess = useCallback(
+		async (signal: AbortSignal): Promise<void> => {
+			if (!xCallback?.xSuccess) return;
+			await sleep(AUTH_SUCCESS_FADE_DURATION + 300);
+			if (!signal.aborted) handleClose();
+			await returnSuccess();
+		},
+		[handleClose, returnSuccess, xCallback],
+	);
+
+	useEffect(() => {
+		if (!isDispatchEnrollment) return;
+		let active = true;
+		const refuse = (error: Error): void => {
+			if (!active) return;
+			if (error instanceof DispatchError) request.current.refusal = error;
+			setDispatchFailure(error);
+		};
+		const refused = i18n.t('auth.dispatchRefused.any');
+		if (hasEncryption) {
+			// Granted exactly as the app asked, and an enrollment can't grant encrypted data.
+			refuse(new DispatchError('dispatch-refused/encryption', refused));
+			return;
+		}
+		reviewDispatchEnrollment(authUrl, pubky)
+			.then(res => {
+				if (res.isErr()) {
+					refuse(res.error);
+					return;
+				}
+				if (!active) return;
+				if (!res.value.approvalSent) {
+					setDispatchReview(res.value);
+					return;
+				}
+				// Approved before, and the app has its answer: nothing to ask, back to the app.
+				if (request.current.finished) return;
+				const controller = new AbortController();
+				activeAuth.current = controller;
+				showSuccess();
+				leaveAfterSuccess(controller.signal).then();
+			})
+			.catch(() => refuse(new Error(refused)));
+		return () => {
+			active = false;
+		};
+	}, [authUrl, hasEncryption, isDispatchEnrollment, leaveAfterSuccess, pubky, showSuccess]);
+
 	const dismissRequest = useCallback(() => {
 		activeAuth.current?.abort();
 		if (request.current.finished) return;
 		request.current.finished = true;
 		if (request.current.parentSubmitted) return;
-		if (isParentGrant && !request.current.authorizing && isParentGrantPending(authUrl)) return;
-		openXCancel(xCallback);
-	}, [authUrl, isParentGrant, xCallback]);
+		if ((isParentGrant || isDispatchEnrollment) && !request.current.authorizing && isParentGrantPending(authUrl))
+			return;
+		const { refusal } = request.current;
+		if (refusal && xCallback?.xError) {
+			openXError(xCallback, refusal.code, refusal.message);
+			return;
+		}
+		const opened = openXCancel(xCallback);
+		if (isDispatchEnrollment) checkReturned(opened, 'auth.dispatchCancelFailed');
+	}, [authUrl, isParentGrant, isDispatchEnrollment, xCallback]);
 
 	const handleDeny = useCallback(() => {
 		dismissRequest();
 		hideSheet('auth');
 	}, [dismissRequest]);
 	const onDetailsBack = useCallback(() => {
-		if (isParentGrant) handleDeny();
+		if (isParentGrant || isDispatchEnrollment) handleDeny();
 		else setShowDetails(false);
 		return true;
-	}, [isParentGrant, handleDeny]);
+	}, [isParentGrant, isDispatchEnrollment, handleDeny]);
 
 	useFocusEffect(
 		useCallback(() => {
-			if (!isParentGrant && (!showDetails || isAuthorized || authorizing)) return;
+			if (!isParentGrant && !isDispatchEnrollment && (!showDetails || isAuthorized || authorizing)) return;
 			const subscription = BackHandler.addEventListener('hardwareBackPress', onDetailsBack);
 			return () => subscription.remove();
-		}, [isParentGrant, showDetails, isAuthorized, authorizing, onDetailsBack]),
+		}, [isParentGrant, isDispatchEnrollment, showDetails, isAuthorized, authorizing, onDetailsBack]),
 	);
 
 	useEffect(
-		() => navigation.getParent()?.addListener('beforeRemove', dismissRequest),
+		() =>
+			navigation.getParent()?.addListener('beforeRemove', event => {
+				// A root RESET means that a newer link's sheet replaced this one. It can be the same request
+				// again, opened by the same app: a cancel would end that one.
+				if (event.data.action.type === 'RESET') {
+					activeAuth.current?.abort();
+					request.current.finished = true;
+					return;
+				}
+				dismissRequest();
+			}),
 		[navigation, dismissRequest],
 	);
 
 	useEffect(() => {
 		if (isAuthorized || sendingParent) return;
-		const timeout = setTimeout(() => {
+		const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
+		const end = (): void => {
 			if (request.current.authorizing && request.current.parentSubmitted) return;
 			handleDeny();
+		};
+		const expire = (): void => {
+			// A newer link is being opened and takes this sheet's place, unless it comes to nothing.
+			if (!isLatestReview()) timeout = setTimeout(end, CONFIRM_AUTH_TIMEOUT_MS);
+			else end();
+		};
+		let timeout = setTimeout(() => {
+			// Overdue: Ring was suspended, and the link that woke it may arrive just after this.
+			if (Date.now() - deadline > LINK_ARRIVAL_MS) timeout = setTimeout(expire, LINK_ARRIVAL_MS);
+			else expire();
 		}, CONFIRM_AUTH_TIMEOUT_MS);
 		return () => clearTimeout(timeout);
-	}, [handleDeny, isAuthorized, sendingParent]);
+	}, [handleDeny, isAuthorized, isLatestReview, sendingParent]);
 
 	const handleAuth = useCallback(async () => {
-		if (request.current.authorizing || request.current.finished || emptyParentApproval) return;
-		if (isParentGrant && isParentGrantPending(authUrl)) return;
+		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked) return;
+		if ((isParentGrant || isDispatchEnrollment) && isParentGrantPending(authUrl)) return;
 		request.current.authorizing = true;
 		request.current.parentSubmitted = false;
 		const controller = new AbortController();
@@ -125,6 +242,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				dispatch,
 				approvedCapabilities: approval,
 				isParentGrant,
+				dispatchEnrollment: isDispatchEnrollment ? dispatchReview : undefined,
 				signal: controller.signal,
 				onParentGrantSubmit: () => {
 					request.current.parentSubmitted = true;
@@ -135,9 +253,10 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				if (!request.current.parentSubmitted) return;
 				// Delivery continues after dismissal. A QR request may have no error callback.
 				if (res.isOk()) {
-					await openXSuccess(xCallback);
+					if (xCallback?.xSuccess) await returnSuccess();
+					else showToast({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
 				} else if (xCallback?.xError) {
-					await openXError(xCallback, 'AUTH_FAILED', res.error.message);
+					await openXError(xCallback, errorCode(res.error), res.error.message);
 				} else {
 					showToast({ type: 'error', title: t('auth.parentDeliveryFailed'), description: res.error.message });
 				}
@@ -151,11 +270,10 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					description: res.error.message,
 				});
 				if (!(res.error instanceof DeviceAuthError))
-					await openXError(xCallback, 'AUTH_FAILED', res.error.message);
+					await openXError(xCallback, errorCode(res.error), res.error.message);
 				return;
 			}
-			request.current.finished = true;
-			setIsAuthorized(true);
+			showSuccess();
 			if (!isParentGrant) publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
 			syncAuthorizedGrantsAfterAuth({
 				pubky,
@@ -163,11 +281,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				currentCount: authorizedGrantCount,
 				isGrantAuth: authDetails.kind === 'signin_grant' || authDetails.kind === 'signup_grant',
 			}).then();
-			if (xCallback?.xSuccess) {
-				await sleep(AUTH_SUCCESS_FADE_DURATION + 300);
-				if (!controller.signal.aborted) handleClose();
-				await openXSuccess(xCallback);
-			}
+			await leaveAfterSuccess(controller.signal);
 		} catch (e: unknown) {
 			if (controller.signal.aborted || request.current.finished) return;
 			const error = e as Error;
@@ -197,10 +311,15 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		hasEncryption,
 		isParentGrant,
 		emptyParentApproval,
+		dispatchBlocked,
+		isDispatchEnrollment,
+		dispatchReview,
 		isDeeplink,
 		xCallback,
 		dispatch,
-		handleClose,
+		leaveAfterSuccess,
+		returnSuccess,
+		showSuccess,
 		pubky,
 		t,
 		request,
@@ -219,7 +338,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			title={t(isAuthorized ? 'auth.authorizedTitle' : requestTitle)}
 			titleTestID="confirm-auth-title"
 			showBottomSafeAreaInset={false}
-			showBackButton={!isAuthorized && !authorizing}
+			showBackButton={!isAuthorized && (!authorizing || isParentGrant || isDispatchEnrollment)}
 			onBackPress={showDetails ? onDetailsBack : undefined}
 			headerRight={
 				!isAuthorized && !sendingParent ? (
@@ -227,6 +346,9 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				) : undefined
 			}
 		>
+			{sendingParent && !isAuthorized && (
+				<TextSmM accessibilityLiveRegion="polite">{t('common.staysRunning')}</TextSmM>
+			)}
 			<AuthRequestContent
 				view={isAuthorized ? 'success' : requestView}
 				pubky={pubky}
@@ -234,10 +356,20 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				capabilities={capabilities}
 				encryptionApproved={encryptionApproved}
 				onEncryptionApprovedChange={setEncryptionApproved}
+				encryptionFixed={isDispatchEnrollment}
 				isParentGrant={isParentGrant}
-				approvalError={emptyParentApproval ? t('auth.parentEmptySelection') : undefined}
+				approvalError={
+					emptyParentApproval
+						? t('auth.parentEmptySelection')
+						: dispatchBlocked
+							? (dispatchFailure?.message ?? t('auth.dispatchChecking'))
+							: undefined
+				}
 				detailsHeader={
-					isParentGrant && (
+					dispatchReview ? (
+						<DispatchEnrollmentCard review={dispatchReview} />
+					) : (
+						isParentGrant && (
 						<>
 							<PermissionCard testID="ParentGrantHolder">
 								<TextXsM>{t('auth.holderId')}</TextXsM>
@@ -249,6 +381,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 							</PermissionCard>
 							<TextSmM>{t('auth.parentDelegation')}</TextSmM>
 						</>
+						)
 					)
 				}
 				relay={authDetails.relay}

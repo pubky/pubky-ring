@@ -270,7 +270,7 @@ export const parseLegacyKeychainValue = (raw: string): IKeychainData | null => {
 	};
 };
 
-const readKeychainEntry = async ({
+export const readKeychainEntry = async ({
 	key,
 	scope = 'private',
 }: {

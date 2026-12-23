@@ -73,6 +73,8 @@ interface AuthRequestContentProps {
 	capabilities: AuthCapability[];
 	encryptionApproved: boolean;
 	onEncryptionApprovedChange: (approved: boolean) => void;
+	/** Hides the encryption switch: the request is granted as asked or not at all. */
+	encryptionFixed?: boolean;
 	isParentGrant?: boolean;
 	approvalError?: string;
 	relay?: string;
@@ -97,6 +99,7 @@ const AuthRequestContent = ({
 	capabilities,
 	encryptionApproved,
 	onEncryptionApprovedChange,
+	encryptionFixed = false,
 	isParentGrant,
 	approvalError,
 	relay,
@@ -118,7 +121,10 @@ const AuthRequestContent = ({
 		[capabilities, encryptionApproved],
 	);
 	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
-	const trustWarning = hasEncryption && !isParentGrant ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
+	// A request granted as asked or not at all (a Paykit enrollment) is refused when it asks for
+	// encrypted data: no encrypted-data card or warning for it.
+	const showsEncryption = hasEncryption && !isParentGrant && !encryptionFixed;
+	const trustWarning = showsEncryption ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -139,7 +145,7 @@ const AuthRequestContent = ({
 	}, [sheetDrag, view]);
 
 	const { fontScale } = useWindowDimensions();
-	const showEncryptionToggle = view === 'details' && hasEncryption;
+	const showEncryptionToggle = view === 'details' && hasEncryption && !encryptionFixed;
 	const parentKeySharing = showEncryptionToggle && isParentGrant;
 	// At larger text sizes keep only the switch pinned so the review has room to scroll.
 	const scrollActions = parentKeySharing && fontScale > 1;
@@ -316,7 +322,7 @@ const AuthRequestContent = ({
 										</>
 									)}
 								</PermissionCard>
-								{hasEncryption && !isParentGrant && (
+								{showsEncryption && (
 									<PermissionCard>
 										<TextXsM style={styles.sectionTitle}>{t('auth.encryptedData')}</TextXsM>
 										{encryptionToggle}
@@ -335,7 +341,8 @@ const AuthRequestContent = ({
 								)}
 							</View>
 							<View style={styles.spacer} />
-							<TextSmM>{t(identityOnly ? 'auth.identityVerificationWarning' : trustWarning)}</TextSmM>
+							{/* A Paykit enrollment grants Paykit access even with no Homeserver data: no "no access" warning. */}
+							<TextSmM>{t(identityOnly && !encryptionFixed ? 'auth.identityVerificationWarning' : trustWarning)}</TextSmM>
 							{approvalError && <TextSmM accessibilityRole="alert">{approvalError}</TextSmM>}
 						</>
 					) : (

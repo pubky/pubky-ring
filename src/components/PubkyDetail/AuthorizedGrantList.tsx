@@ -13,7 +13,7 @@ import { GrantInfo } from '../../types/pubky';
 import { getGrantListSubtitle } from '../../utils/sessionDisplay';
 import { groupGrantsByParent } from '../../utils/grantOrder';
 import { RootState } from '../../store';
-import { getAuthorizedGrantsEntry } from '../../store/selectors/authorizedGrantsSelectors.ts';
+import { getAuthorizedAppCount, getAuthorizedGrantsEntry } from '../../store/selectors/authorizedGrantsSelectors.ts';
 import { refreshAuthorizedGrants } from '../../utils/authorizedGrants.ts';
 import { useRefreshOnFocusAndForeground } from '../../hooks/useRefreshOnFocusAndForeground.ts';
 
@@ -60,6 +60,7 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 	const { grants, count, sessionId, status, error, hasLoaded } = useSelector((state: RootState) =>
 		getAuthorizedGrantsEntry(state, pubkyData.pubky),
 	);
+	const appCount = useSelector((state: RootState) => getAuthorizedAppCount(state, pubkyData.pubky));
 	const loading = status === 'idle' || (status === 'loading' && !hasLoaded);
 	const reconciling = status === 'loading' && count > grants.length;
 	const showLoading = loading || reconciling;
@@ -82,7 +83,7 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 				<Text2Xl>{t('grants.title')}</Text2Xl>
 				{!showError && count > 0 && (
 					<ThemedView style={styles.countBadge} colorName="pubkyApp">
-						<TextXsSb colorName="primaryForeground">{count}</TextXsSb>
+						<TextXsSb colorName="primaryForeground">{appCount}</TextXsSb>
 					</ThemedView>
 				)}
 			</View>

@@ -43,7 +43,7 @@ Key areas covered in [pubky/pubky-app#3311](https://github.com/pubky/pubky-app/p
    - On iOS, the page also encrypts `E` into the relay mailbox under a key derived from its PRF input (PLAN.md section 4.5).
 3. Ring validates `E`:
    - The lifetime is at most 300 seconds (plus 30 seconds of clock skew), and the nonce has not been seen before.
-   - The link is a `signin_grant` with `af=v1`, `epk` and `cpk`, and no `secret`.
+   - The link is a `signin_grant` with `af=v1`, `epk` and `cpk`, and no `secret` or `x-pubky-dispatch-request` (an app's request for Paykit access is reviewed in Ring itself).
    - The relay is `https`.
    - On Android, the host of the browser-verified origin equals the rpId.
    - `cid` equals the rpId exactly.

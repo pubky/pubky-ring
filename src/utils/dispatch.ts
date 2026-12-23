@@ -254,10 +254,10 @@ const restore = async (
 				setNotice(pubky, notices.stopped);
 				await flushStore();
 			}
-			const remembered = await readKeychainEntry({ key: installIdKey(pubky) });
-			// Without it another install would seem to manage the pubky.
-			if (remembered.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
-			const id = remembered.status === 'found' ? remembered.value : undefined;
+			const remembered = takeOver ? undefined : await readKeychainEntry({ key: installIdKey(pubky) });
+			// Without it another install would seem to manage the pubky. A take-over doesn't need it.
+			if (remembered?.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+			const id = remembered?.status === 'found' ? remembered.value : undefined;
 			const restored = takeOver
 				? await dispatchTakeOverSigning(secretKey, dir, key)
 				: await dispatchRestore(secretKey, dir, key, id);

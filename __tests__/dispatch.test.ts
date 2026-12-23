@@ -483,6 +483,15 @@ describe('the signer ID of this install', () => {
 			expect(steps).toEqual(['takeover-failed', 'started']);
 		});
 
+		it('for a take-over also while the ID kept from before cannot be read', async () => {
+			readEntry.mockImplementation(async ({ key }: { key: string }) =>
+				key === saved.key ? { status: 'error' } : { status: 'found', value: 'k' },
+			);
+			takeOverSigning.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			expect((await restoreDispatch('pk:abc', 'secret', true)).isOk()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+		});
+
 		it('at the next resume when the app was closed during a take-over', async () => {
 			pubkyData = { dispatchNotice: 'takeover-failed' };
 			takeOverSigning.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));

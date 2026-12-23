@@ -91,7 +91,7 @@ jest.mock('../src/utils/helpers.ts', () => ({
 }));
 jest.mock('../src/utils/xCallback.ts', () => ({
 	openXSuccess: jest.fn(async () => true),
-	openXError: jest.fn(),
+	openXError: jest.fn().mockResolvedValue(true),
 	openXCancel: jest.fn(async () => true),
 }));
 jest.mock('../src/passkey/readyHint.ts', () => ({
@@ -875,6 +875,27 @@ describe('ConfirmAuth v14 integration', () => {
 			if (outcome === 'success') await approve();
 			else await act(async () => mockDismissSheet?.());
 			expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: failed }));
+		});
+
+		it.each([
+			{ when: 'the approval failed', shown: 'expired auth.dispatchReturnFailed' },
+			{ when: 'it failed after the sheet was closed', shown: 'expired auth.dispatchReturnFailed' },
+			// The sheet has said why.
+			{ when: 'a refused request was closed', shown: 'auth.dispatchReturnFailed' },
+		])('says so when the app cannot be told that $when', async ({ when, shown }) => {
+			const refusal = err<never>(new DispatchError('dispatch-refused/expired', 'expired'));
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof approveDispatchEnrollment>>>();
+			reviewed();
+			if (when === 'a refused request was closed') jest.mocked(reviewDispatchEnrollment).mockResolvedValue(refusal);
+			else jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(answer.promise);
+			jest.mocked(openXError).mockResolvedValueOnce(false);
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			if (when !== 'a refused request was closed') await approve();
+			if (when !== 'the approval failed') await act(async () => mockDismissSheet?.());
+			await act(async () => answer.resolve(refusal));
+			expect(openXError).toHaveBeenCalledTimes(1);
+			expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', description: shown }));
 		});
 
 		it('blocks approval while the request does not check out', async () => {

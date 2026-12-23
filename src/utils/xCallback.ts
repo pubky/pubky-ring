@@ -31,21 +31,15 @@ export const openXSuccess = async (xCallback?: XCallbackParams): Promise<boolean
 	xCallback?.xSuccess ? safeOpenURL(xCallback.xSuccess) : true;
 
 /**
- * Opens the x-error URL with errorCode and errorMessage appended as query params.
+ * Opens the x-error URL with errorCode and errorMessage appended as query params. False when it
+ * couldn't be opened.
  */
 export const openXError = async (
 	xCallback: XCallbackParams | undefined,
 	errorCode: string,
 	errorMessage: string,
-): Promise<void> => {
-	if (xCallback?.xError) {
-		const url = appendParams(xCallback.xError, {
-			errorCode,
-			errorMessage,
-		});
-		await safeOpenURL(url);
-	}
-};
+): Promise<boolean> =>
+	xCallback?.xError ? safeOpenURL(appendParams(xCallback.xError, { errorCode, errorMessage })) : true;
 
 /**
  * Opens the x-cancel URL if provided. False when it couldn't be opened.

@@ -48,13 +48,18 @@ const LATE_TIMER_MS = 100;
 const errorForApp = (error: Error): [code: string, message: string] =>
 	error instanceof DispatchError ? [error.code, error.appMessage] : ['AUTH_FAILED', error.message];
 
-/** Says when Ring couldn't open the app that asked for a Paykit enrollment, so the user goes there. */
+/**
+ * Says when Ring couldn't open the app that asked for a Paykit enrollment, so the user goes there.
+ * Takes the place of the message with the `reason` of a failure, so it repeats that.
+ */
 const checkReturned = async (
 	opened: Promise<boolean>,
 	failed: 'auth.dispatchReturnFailed' | 'auth.dispatchCancelFailed',
+	reason?: string,
 ): Promise<void> => {
 	if (await opened) return;
-	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t(failed) });
+	const description = reason ? `${reason} ${i18n.t(failed)}` : i18n.t(failed);
+	showToast({ type: 'error', title: i18n.t('common.error'), description });
 };
 
 /** The app that a request returns to: the scheme of its URL, for a website the origin. */
@@ -149,6 +154,14 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed');
 		else await opened;
 	}, [isDispatchEnrollment, xCallback]);
+	const returnError = useCallback(
+		async (code: string, message: string, reason: string): Promise<void> => {
+			const opened = openXError(xCallback, code, message);
+			if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed', reason);
+			else await opened;
+		},
+		[isDispatchEnrollment, xCallback],
+	);
 	const showSuccess = useCallback((): void => {
 		request.current.finished = true;
 		setIsAuthorized(true);
@@ -220,7 +233,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			return;
 		const { refusal } = request.current;
 		if (refusal && xCallback?.xError) {
-			openXError(xCallback, ...errorForApp(refusal));
+			checkReturned(openXError(xCallback, ...errorForApp(refusal)), 'auth.dispatchReturnFailed');
 			return;
 		}
 		const opened = openXCancel(xCallback);
@@ -325,7 +338,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					if (xCallback?.xSuccess) await returnSuccess();
 					else showToast({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
 				} else if (xCallback?.xError) {
-					await openXError(xCallback, ...errorForApp(res.error));
+					await returnError(...errorForApp(res.error), res.error.message);
 				} else {
 					showToast({ type: 'error', title: t('auth.parentDeliveryFailed'), description: res.error.message });
 				}
@@ -347,7 +360,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					return;
 				}
 				if (!(res.error instanceof DeviceAuthError))
-					await openXError(xCallback, ...errorForApp(res.error));
+					await returnError(...errorForApp(res.error), res.error.message);
 				return;
 			}
 			showSuccess();
@@ -368,7 +381,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				durationMs: 20000,
 			});
 			console.error('Auth error:', error);
-			await openXError(xCallback, 'AUTH_ERROR', errorMsg);
+			await returnError('AUTH_ERROR', errorMsg, errorMsg);
 		} finally {
 			request.current.authorizing = false;
 			if (activeAuth.current === controller) activeAuth.current = null;
@@ -389,6 +402,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		xCallback,
 		dispatch,
 		leaveAfterSuccess,
+		returnError,
 		returnSuccess,
 		showSuccess,
 		pubky,

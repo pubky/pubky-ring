@@ -119,6 +119,29 @@ it('leaves the key that the keychain already held of a pubky Ring does not list'
 	expect([...kept]).toEqual([[secretEntry, SECRET]]);
 });
 
+it.each([PHRASE, ''])('takes back the new key when an older record keeps the pubky, phrase: "%s"', async phrase => {
+	const older = [olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE })] as const;
+	kept.set(...older);
+	failingWrites.set(phraseEntry, 1);
+	expect((await importWith(phrase)).isErr()).toBe(true);
+	expect([...kept]).toEqual([older]);
+	expect((await importWith(phrase)).isOk()).toBe(true);
+	expect([...kept]).toEqual(saved);
+});
+
+it('takes nothing back once the older record is damaged', async () => {
+	kept.set(olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE }));
+	const reset = keychain.resetGenericPassword.getMockImplementation()!;
+	// Android removes the encryption key first.
+	keychain.resetGenericPassword.mockImplementation(async options => {
+		if (options?.service !== olderEntry) return reset(options);
+		unreadable.set(olderEntry, BROKEN.android);
+		throw new Error('no space left');
+	});
+	expect((await importWith('')).isErr()).toBe(true);
+	expect([secretEntry, phraseEntry].map(entry => kept.get(entry))).toEqual([SECRET, PHRASE]);
+});
+
 describe.each(['ios', 'android'] as const)('on %s', os => {
 	beforeEach(() => {
 		jest.replaceProperty(Platform, 'OS', os);

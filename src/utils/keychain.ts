@@ -530,7 +530,7 @@ export const migrateAllPubkyKeychainEntries = async (
 /**
  * Stores a pubky's signing secret and optional mnemonic in separate device-only keychain entries,
  * verifying each write by read-back before cleaning up any legacy entry.
- * A save that fails keeps what was stored before, and leaves nothing if there was nothing.
+ * A save that fails keeps what was stored before and takes back what it added.
  * `isListed`: whether the user could delete the pubky first when its entries can't be read.
  */
 export const savePubkySecrets = ({
@@ -555,16 +555,18 @@ export const savePubkySecrets = ({
 
 		const secretEntry = { key: getPubkySecretKeyName(pubky), scope: 'passkey' } as const;
 		const mnemonicEntry = { key: getPubkyMnemonicKeyName(pubky), scope: 'private' } as const;
-		const stored = await Promise.all([
-			readKeychainEntry(secretEntry),
-			readKeychainEntry(mnemonicEntry),
-			readKeychainEntry({ key: pubky, scope: 'private' }),
-		]);
+		const olderEntry = { key: pubky, scope: 'private' } as const;
+		const stored = await Promise.all([secretEntry, mnemonicEntry, olderEntry].map(readKeychainEntry));
 		const saved = await writePubkySecrets({ pubky, secretKey, mnemonic, isListed, stored });
-		if (saved.isErr() && stored.every(entry => entry.status === 'not_found')) {
-			const cleared = await Promise.all([resetKeychainValue(secretEntry), resetKeychainValue(mnemonicEntry)]);
-			if (cleared.some(result => result.isErr())) console.error('Failed to clear a pubky that was not saved');
-		}
+		if (saved.isOk()) return saved;
+
+		// Take back what this save wrote, unless it changed the older record: then the new entries hold
+		// what was in there.
+		const valueOf = (entry: KeychainReadOutcome): string => (entry.status === 'found' ? entry.value : entry.status);
+		if (valueOf(await readKeychainEntry(olderEntry)) !== valueOf(stored[2])) return saved;
+		const added = [secretEntry, mnemonicEntry].filter((_, index) => stored[index].status === 'not_found');
+		const cleared = await Promise.all(added.map(resetKeychainValue));
+		if (cleared.some(result => result.isErr())) console.error('Failed to clear a pubky that was not saved');
 		return saved;
 	});
 };

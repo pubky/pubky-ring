@@ -79,6 +79,7 @@ import {
 	isDispatchAppEnrolled,
 	isDispatchEnrollmentUrl,
 	isRevocationKept,
+	isSignedElsewhere,
 	openDispatchStore,
 	refuseManagedPubky,
 	restoreDispatch,
@@ -1306,14 +1307,20 @@ export const paykitEnrolledApps = async (pubky: string, clientIds: string[]): Pr
 };
 
 /**
+ * What became of the Paykit access of apps: it is gone, a later run or another try takes it, or that
+ * needs whoever manages the pubky.
+ */
+export type PaykitRevocation = 'done' | 'later' | 'elsewhere';
+
+/**
  * Revoke at its Dispatch the Paykit enrollment an approval on this device gave each app in
  * `clientIds`, as the caller found them enrolled with `paykitEnrolledApps` and showed the user,
  * before their Homeserver access goes: their Dispatch certificates outlive it. Unlocks the
  * identity key once, and only when there is one. Stops before each app once `isCurrent` turns
  * false.
  *
- * Returns whether that is done. If not, some are kept for a later run, and the Homeserver access
- * goes all the same: an app could run the Dispatch that doesn't answer. After an error it stays.
+ * If that isn't done, it is kept, and the Homeserver access goes all the same: an app could run the
+ * Dispatch that doesn't answer. After an error it stays.
  */
 export const revokeDispatchEnrollments = async ({
 	pubky,
@@ -1323,9 +1330,9 @@ export const revokeDispatchEnrollments = async ({
 	pubky: string;
 	clientIds: string[];
 	isCurrent: () => boolean;
-}): Promise<Result<boolean>> => {
+}): Promise<Result<PaykitRevocation>> => {
 	const enrolled = [...new Set(clientIds)];
-	if (enrolled.length === 0) return ok(true);
+	if (enrolled.length === 0) return ok('done');
 	try {
 		await requireDeviceAuthentication(i18n.t('deviceAuth.revokePaykit', { pubky: truncatePubky(pubky) }));
 	} catch (error) {
@@ -1333,17 +1340,18 @@ export const revokeDispatchEnrollments = async ({
 	}
 	const secretKey = await getPubkySigningKey(pubky);
 	if (secretKey.isErr()) return err(secretKey.error);
-	let isDone = true;
+	let state: PaykitRevocation = 'done';
 	let isKept = true;
 	for (const clientId of enrolled) {
 		if (!isCurrent()) return err(i18n.t('grants.listChanged'));
 		const revoked = await revokeDispatchApp(clientId, pubky, secretKey.value);
 		if (revoked.isOk()) continue;
-		isDone = false;
 		isKept &&= isRevocationKept(revoked.error);
+		if (isSignedElsewhere(revoked.error)) state = 'elsewhere';
+		else if (state === 'done') state = 'later';
 	}
 	// The enrollment messages describe setting Paykit up: a failed revoke gets its own.
-	return isKept ? ok(isDone) : err(i18n.t('grants.revokePaykitFailed'));
+	return isKept ? ok(state) : err(i18n.t('grants.revokePaykitFailed'));
 };
 
 type HomeserverSignOutArgs = { pubky: string; homeserver: string; dispatch: Dispatch };

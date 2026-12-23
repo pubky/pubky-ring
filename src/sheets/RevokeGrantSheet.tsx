@@ -2,7 +2,7 @@ import React, { memo, ReactElement, useCallback, useEffect, useMemo, useRef, use
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
-import { showToast } from '../utils/toast';
+import { showToast, type TwoLineToastOptions } from '../utils/toast';
 import Button from '../components/Button.tsx';
 import Card from '../components/Card.tsx';
 import GrantClientId from '../components/GrantClientId';
@@ -17,6 +17,7 @@ import {
 	paykitEnrolledApps,
 	revokeAuthorizedGrant,
 	revokeDispatchEnrollments,
+	type PaykitRevocation,
 } from '../utils/pubky.ts';
 import { escapeGrantText, getGrantSubtitle } from '../utils/sessionDisplay.ts';
 import { hideSheet } from './sheetNavigation.tsx';
@@ -161,7 +162,7 @@ const RevokeGrantSheet = ({
 			grantIds(currentEntry(), revoked) === grantIds(entry, revoked);
 		const removeRevoked = (): void =>
 			revoked.forEach(grantId => dispatch(removeAuthorizedGrant({ pubky, grantId })));
-		let isPaykitDone = false;
+		let paykitState: PaykitRevocation = 'later';
 		setIsRevoking(true);
 		setFailure('');
 		try {
@@ -195,8 +196,8 @@ const RevokeGrantSheet = ({
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
-			isPaykitDone = revokedPaykit.value;
-			if (!isPaykitDone && isPaykitOnly(grant)) throw new Error(t('grants.revokePaykitFailed'));
+			paykitState = revokedPaykit.value;
+			if (paykitState === 'later' && isPaykitOnly(grant)) throw new Error(t('grants.revokePaykitFailed'));
 			for (const grantId of going) {
 				if (!isPaykitOnly(grant)) {
 					const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent });
@@ -220,11 +221,16 @@ const RevokeGrantSheet = ({
 		removeRevoked();
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
-		showToast(
-			isPaykitDone
-				? { type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') }
-				: { type: 'error', title: t('grants.revokeFailed'), description: t('grants.revokePaykitFailed') },
-		);
+		const told: Record<PaykitRevocation, TwoLineToastOptions> = {
+			done: { type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') },
+			later: { type: 'error', title: t('grants.revokeFailed'), description: t('grants.revokePaykitFailed') },
+			elsewhere: {
+				type: 'error',
+				title: t('auth.dispatchPaykit'),
+				description: t('auth.dispatchRefused.other-signer'),
+			},
+		};
+		showToast(told[paykitState]);
 	}, [canRevoke, clientIds, dispatch, entry, going, grant, navigation, paykit, pubky, sessionId, sharedIds, store, t]);
 
 	return (

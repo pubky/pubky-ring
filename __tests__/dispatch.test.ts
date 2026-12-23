@@ -19,6 +19,7 @@ import {
 	enrolledDispatchApps,
 	isDispatchAppEnrolled,
 	isRevocationKept,
+	isSignedElsewhere,
 	openDispatchStore,
 	restoreDispatch,
 	resumeDispatch,
@@ -1259,6 +1260,30 @@ describe('a revocation while no run is under way', () => {
 		saving.resolve();
 		expect((await revoked).isOk()).toBe(true);
 		expect(pubkyData?.dispatchRevoking).toEqual([]);
+	});
+
+	it.each([
+		['the Dispatch answers so', 'dispatch-refused/other-signer: x'],
+		['the run that sends it finds out', 'dispatch-pending/retry: busy'],
+	])('leaves nothing to try again when another signer manages the pubky: %s', async (_, answer) => {
+		const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+		resume.mockReturnValueOnce(run.promise);
+		resume.mockResolvedValue(err(new Error('dispatch-refused/other-signer: x')));
+		const resumed = resumeDispatch('pk', 'secret');
+		await settle();
+		revoke.mockResolvedValueOnce(err(new Error(answer)));
+		// Native keeps it, and lists no app whose revocation is open.
+		enrolled.mockResolvedValue(ok(true));
+		const revoked = revokeDispatchApp('shop.example', 'pk', 'secret');
+		run.resolve(ok(0));
+		await resumed;
+		const result = await revoked;
+		expect(result.isErr() && isSignedElsewhere(result.error)).toBe(true);
+		expect(result.isErr() && isRevocationKept(result.error)).toBe(true);
+		const listed = await enrolledDispatchApps('pk');
+		expect(listed.isOk() && listed.value).toEqual([]);
+		// The pubky's page has the button. Once this Ring manages it, a run sends the revocation.
+		expect(pubkyData?.dispatchNotice).toBe('other');
 	});
 
 	it('goes on when that could not be saved', async () => {

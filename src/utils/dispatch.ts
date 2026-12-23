@@ -45,6 +45,9 @@ export class DispatchError extends Error {
 // Another app or phone signs for the pubky. The user can have this Ring manage it instead.
 const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-enrollment-changed'];
 
+/** Whether a call failed with `error` because another app or phone signs for the pubky. */
+export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
+
 /**
  * A native error in the user's language, with its code. Only a refusal the user can do something
  * about has its own text, and native details stay off the screen.
@@ -239,6 +242,11 @@ const noteManaged = (pubky: string, reconnect: string[]): void => {
 const isTakeOverOpen = (pubky: string): boolean =>
 	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
 
+/** Another app or phone manages `pubky`. A take-over that is still to be finished says more. */
+const noteElsewhere = (pubky: string): void => {
+	if (!isTakeOverOpen(pubky)) setNotice(pubky, 'other');
+};
+
 /** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
 const signing = <T>(
 	call: () => Promise<Result<T>>,
@@ -250,11 +258,9 @@ const signing = <T>(
 		// Deleted while this waited.
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
-		const refusal = result.isErr() ? dispatchRefusal(result.error) : undefined;
-		if (refusal && OTHER_SIGNER.includes(refusal)) {
-			// The Dispatch names another signer. The ID made here isn't the one to look for later. A
-			// take-over that is still to be finished says more.
-			if (!isTakeOverOpen(pubky)) setNotice(pubky, 'other');
+		if (result.isErr() && isSignedElsewhere(result.error)) {
+			// The Dispatch names another signer. The ID made here isn't the one to look for later.
+			noteElsewhere(pubky);
 		} else {
 			await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
 		}
@@ -307,7 +313,7 @@ const restore = async (
 			if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
 			// The other texts are about a request to approve, and a take-over has none.
 			if (pending || takeOver) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
-			const another = OTHER_SIGNER.includes(dispatchRefusal(restored.error) ?? '');
+			const another = isSignedElsewhere(restored.error);
 			if (another && isUnsure) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
 			return failed(dispatchError(restored.error), another ? 'other' : 'failed');
 		}
@@ -623,8 +629,16 @@ export const revokeDispatchApp = async (
 			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;
 			if (isBusy && revoked.isErr() && dispatchPending(revoked.error)) {
 				// Not by its client ID again: the user may have approved the app anew by then.
-				await signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, value);
+				const sent = await signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, value);
 				if (!(await isRevocationOpen(clientId, pubky, value))) revoked = ok(true);
+				else if (sent.isErr() && isSignedElsewhere(sent.error)) revoked = err(sent.error);
+			}
+			if (revoked.isErr() && isSignedElsewhere(revoked.error)) {
+				// Kept until this Ring manages the pubky again. A run sends it then, and before that trying
+				// again can't work: nothing to list.
+				noteElsewhere(pubky);
+				noteRevoking(pubky, clientId, false);
+				return revoked;
 			}
 			// One still kept is no success: the Dispatch honors the app's certificate until it takes the
 			// revocation. The next run sends it, or the user's next try.

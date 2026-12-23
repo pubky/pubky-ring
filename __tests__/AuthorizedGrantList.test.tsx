@@ -81,3 +81,9 @@ it('still says that approvals are missing when a revocation ended the next try',
 	expect(screen.getByText('not all')).toBeTruthy();
 	expect(screen.getByText('common.retry')).toBeTruthy();
 });
+
+it('shows that it loads after the last app it knew was revoked', () => {
+	const none = reducer(incomplete([grant]), removeAuthorizedGrant({ pubky, grantId: 'grant-1' }));
+	show(reducer(none, loadAuthorizedGrantsStarted({ pubky, requestId: 2 })));
+	expect(screen.getByText('grants.loading')).toBeTruthy();
+});

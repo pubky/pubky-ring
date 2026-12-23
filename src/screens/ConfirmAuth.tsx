@@ -14,6 +14,7 @@ import type { RootState } from '../store';
 import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
+import { watchAuthReview } from '../utils/authReview.ts';
 import { SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
@@ -35,6 +36,7 @@ import {
 } from '../utils/dispatch.ts';
 
 const CONFIRM_AUTH_TIMEOUT_MS = 60000;
+const LINK_ARRIVAL_MS = 1000;
 
 /** What the app that asked gets as the error code: a Dispatch outcome keeps its own. */
 const errorCode = (error: Error): string => (error instanceof DispatchError ? error.code : 'AUTH_FAILED');
@@ -72,6 +74,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		refusal?: DispatchError;
 	}>({ authorizing: false, finished: false, parentSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
+	const [isLatestReview] = useState(watchAuthReview);
 	useEffect(
 		() => () => {
 			activeAuth.current?.abort();
@@ -186,18 +189,39 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	);
 
 	useEffect(
-		() => navigation.getParent()?.addListener('beforeRemove', dismissRequest),
+		() =>
+			navigation.getParent()?.addListener('beforeRemove', event => {
+				// A root RESET means that a newer link's sheet replaced this one. It can be the same request
+				// again, opened by the same app: a cancel would end that one.
+				if (event.data.action.type === 'RESET') {
+					activeAuth.current?.abort();
+					request.current.finished = true;
+					return;
+				}
+				dismissRequest();
+			}),
 		[navigation, dismissRequest],
 	);
 
 	useEffect(() => {
 		if (isAuthorized || sendingParent) return;
-		const timeout = setTimeout(() => {
+		const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
+		const end = (): void => {
 			if (request.current.authorizing && request.current.parentSubmitted) return;
 			handleDeny();
+		};
+		const expire = (): void => {
+			// A newer link is being opened and takes this sheet's place, unless it comes to nothing.
+			if (!isLatestReview()) timeout = setTimeout(end, CONFIRM_AUTH_TIMEOUT_MS);
+			else end();
+		};
+		let timeout = setTimeout(() => {
+			// Overdue: Ring was suspended, and the link that woke it may arrive just after this.
+			if (Date.now() - deadline > LINK_ARRIVAL_MS) timeout = setTimeout(expire, LINK_ARRIVAL_MS);
+			else expire();
 		}, CONFIRM_AUTH_TIMEOUT_MS);
 		return () => clearTimeout(timeout);
-	}, [handleDeny, isAuthorized, sendingParent]);
+	}, [handleDeny, isAuthorized, isLatestReview, sendingParent]);
 
 	const handleAuth = useCallback(async () => {
 		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked) return;

@@ -5,10 +5,11 @@ import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import { useManageInRingQuestion } from '../src/hooks/useManageInRingQuestion';
 import { findPubkyToAskAbout, manageInRing } from '../src/utils/manageInRing';
-import { setPubkyDataInStore } from '../src/utils/store-helpers';
+import { flushStore, setPubkyDataInStore } from '../src/utils/store-helpers';
 
 let mockFocused = true;
 let mockDeepLink = '';
+let mockPubky: { name: string } | undefined;
 let mockOpen: () => void = () => undefined;
 
 jest.mock('@react-navigation/native', () => ({
@@ -30,9 +31,10 @@ jest.mock('../src/utils/manageInRing.ts', () => ({
 	manageInRing: jest.fn(),
 }));
 jest.mock('../src/utils/store-helpers.ts', () => ({
-	getPubkyDataFromStore: () => ({ name: 'Anna' }),
+	getPubkyDataFromStore: () => mockPubky,
 	getStore: () => ({}),
 	setPubkyDataInStore: jest.fn(),
+	flushStore: jest.fn(),
 }));
 
 const find = jest.mocked(findPubkyToAskAbout);
@@ -51,8 +53,48 @@ describe('useManageInRingQuestion', () => {
 		jest.clearAllMocks();
 		mockFocused = true;
 		mockDeepLink = '';
+		mockPubky = { name: 'Anna' };
 		AppState.currentState = 'active';
 		find.mockResolvedValue('pk:abc');
+		jest.mocked(flushStore).mockResolvedValue(undefined);
+	});
+
+	it('is saved as asked before it is shown', async () => {
+		const saved = Promise.withResolvers<void>();
+		jest.mocked(flushStore).mockReturnValue(saved.promise);
+		renderHook(() => useManageInRingQuestion());
+		await open();
+		expect(setPubkyDataInStore).toHaveBeenCalledWith('pk:abc', { manageInRingAsked: true });
+		expect(alert).not.toHaveBeenCalled();
+		await act(async () => saved.resolve());
+		expect(alert).toHaveBeenCalledTimes(1);
+	});
+
+	it('is left out for a pubky deleted while it is saved', async () => {
+		jest.mocked(flushStore).mockImplementationOnce(async () => {
+			mockPubky = undefined;
+		});
+		renderHook(() => useManageInRingQuestion());
+		await open();
+		expect(alert).not.toHaveBeenCalled();
+		expect(setPubkyDataInStore).toHaveBeenCalledTimes(1);
+		// The next pubky is asked about.
+		mockPubky = { name: 'Bob' };
+		await open();
+		expect(alert).toHaveBeenCalledTimes(1);
+	});
+
+	it('stays open when an app sends a request while it is saved', async () => {
+		jest.mocked(flushStore).mockImplementationOnce(async () => {
+			mockDeepLink = 'pubkyauth://';
+		});
+		renderHook(() => useManageInRingQuestion());
+		await open();
+		expect(alert).not.toHaveBeenCalled();
+		expect(setPubkyDataInStore).toHaveBeenLastCalledWith('pk:abc', { manageInRingAsked: false });
+		mockDeepLink = '';
+		await open();
+		expect(alert).toHaveBeenCalledTimes(1);
 	});
 
 	it('asks one question at a time, and takes "Not now" as the answer for good', async () => {

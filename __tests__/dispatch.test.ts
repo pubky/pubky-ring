@@ -18,6 +18,7 @@ import {
 	dispatchTurn,
 	enrolledDispatchApps,
 	isDispatchAppEnrolled,
+	isRevocationKept,
 	openDispatchStore,
 	restoreDispatch,
 	resumeDispatch,
@@ -701,6 +702,15 @@ it('counts neither a revocation the Dispatch has yet to take nor a refused one a
 	expect((await revokeDispatchApp('to.bitkit', 'pk', 'secret')).isErr()).toBe(true);
 	revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
 	expect((await revokeDispatchApp('to.bitkit', 'pk', 'secret')).isErr()).toBe(true);
+});
+
+it.each([
+	['dispatch-pending/retry: offline', true],
+	['dispatch-pending/clock: 2020', true],
+	['dispatch-refused/other-signer: x', true],
+	["the client's apps aren't known: offline", false],
+])('knows whether a revocation is kept for later: %s', (failure, isKept) => {
+	expect(isRevocationKept(new Error(failure))).toBe(isKept);
 });
 
 describe('the periodic run', () => {

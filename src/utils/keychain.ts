@@ -530,7 +530,7 @@ export const migrateAllPubkyKeychainEntries = async (
 /**
  * Stores a pubky's signing secret and optional mnemonic in separate device-only keychain entries,
  * verifying each write by read-back before cleaning up any legacy entry.
- * A save that fails keeps what was stored before, and leaves nothing if there was nothing.
+ * A save that fails keeps what was stored before and takes back what it added.
  */
 export const savePubkySecrets = ({
 	pubky,
@@ -552,16 +552,23 @@ export const savePubkySecrets = ({
 
 		const secretEntry = { key: getPubkySecretKeyName(pubky), scope: 'passkey' } as const;
 		const mnemonicEntry = { key: getPubkyMnemonicKeyName(pubky), scope: 'private' } as const;
-		const stored = await Promise.all([
-			readKeychainEntry(secretEntry),
-			readKeychainEntry(mnemonicEntry),
-			readKeychainEntry({ key: pubky, scope: 'private' }),
-		]);
-		const saved = await writePubkySecrets({ pubky, secretKey, mnemonic, stored });
-		if (saved.isErr() && stored.every(entry => entry.status === 'not_found')) {
-			const cleared = await Promise.all([resetKeychainValue(secretEntry), resetKeychainValue(mnemonicEntry)]);
-			if (cleared.some(result => result.isErr())) console.error('Failed to clear a pubky that was not saved');
+		const olderEntry = { key: pubky, scope: 'private' } as const;
+		const stored = await Promise.all([secretEntry, mnemonicEntry, olderEntry].map(readKeychainEntry));
+		const written = await writePubkySecrets({ pubky, secretKey, mnemonic, stored });
+		const saved = written.isOk() ? await removeOlderRecord(pubky, secretKey) : written;
+		if (saved.isOk()) return saved;
+
+		const [, , older] = stored;
+		if (written.isOk() && older.status !== 'not_found') {
+			const left = await readKeychainEntry(olderEntry);
+			const isAsBefore = left.status === 'found' && older.status === 'found' && left.value === older.value;
+			// The new entries can be the only ones now that hold what was in there. They have all of it, so
+			// the pubky is saved, whatever is left of the older record.
+			if (!isAsBefore) return written;
 		}
+		const added = [secretEntry, mnemonicEntry].filter((_, index) => stored[index].status === 'not_found');
+		const cleared = await Promise.all(added.map(resetKeychainValue));
+		if (cleared.some(result => result.isErr())) console.error('Failed to clear a pubky that was not saved');
 		return saved;
 	});
 };
@@ -617,7 +624,11 @@ const writePubkySecrets = async ({
 			return err(mnemonicWrite.message);
 		}
 	}
+	return ok(undefined);
+};
 
+/** Removes the record an older Ring kept the key and the phrase in, once both have their own entries. */
+const removeOlderRecord = async (pubky: string, secretKey: string): Promise<Result<void>> => {
 	const legacyDeleteRes = await resetKeychainValue({ key: pubky, scope: 'private' });
 	if (legacyDeleteRes.isErr() || !legacyDeleteRes.value) {
 		const remainingLegacy = await readKeychainEntry({ key: pubky, scope: 'private' });

@@ -505,8 +505,7 @@ describe('H1 keychain hardening', () => {
 
 			const saveRes = await savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: '' });
 			expect(saveRes.isErr()).toBe(true);
-			const mnemonicKey = makeStoreKey(getPubkyMnemonicKeyName(PUBKY), 'TEAM123456.app.pubkyring');
-			expect(store.get(mnemonicKey)?.password).toBe(MNEMONIC);
+			expect(JSON.parse(store.get(legacyKey)!.password)).toEqual({ secretKey: OLD_SECRET, mnemonic: MNEMONIC });
 		});
 
 		it('keeps the recovery phrase when saving the key again without one fails', async () => {

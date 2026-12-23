@@ -2,7 +2,7 @@ name: iOS E2E Tests
 
 on:
   pull_request:
-    branches: [ main ]
+    branches: [ main, feat/paykit-v02 ]
   workflow_dispatch:
     inputs:
       commit-sha:

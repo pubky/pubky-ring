@@ -1,4 +1,4 @@
-import { store } from '../store';
+import { persistor, store } from '../store';
 import { getAutoAuth } from '../store/selectors/settingsSelectors';
 import { RootState } from '../types';
 import {
@@ -14,6 +14,11 @@ import { EBackupPreference, ISetPubkyData, Pubky, SessionToClear, TPubkys } from
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 
 export const getStore = (): RootState => store.getState();
+
+/** Saves now what was changed last. Otherwise that takes a moment, in which the app can be closed. */
+export const flushStore = async (): Promise<void> => {
+	await persistor.flush();
+};
 
 export const getAutoAuthFromStore = (): boolean => {
 	return getAutoAuth(getStore()) ?? false;

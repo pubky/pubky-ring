@@ -19,9 +19,10 @@ export interface GrantInfo extends Omit<NativeGrantInfo, 'kind'> {
 /**
  * What is open with a pubky's Dispatch signer. `other`: another app or phone manages the pubky.
  * `takeover-failed`: the user wanted this Ring to manage it, and that failed or was interrupted.
- * Ring tries it once more at its next start, and from then on it is `other` again. `retry`, `clock` and
- * `failed`: this Ring couldn't set its signer up again, and tries again at the next sign-in or
- * approval, or when it is opened and a run is due.
+ * Ring tries it once more at its next start, then it is `other` again. `retry`, `clock` and
+ * `failed`: this Ring couldn't set its signer up again, or was closed during that second try. At the
+ * next sign-in or approval, or when it is opened and a run is due, it finds out whether it manages
+ * the pubky.
  */
 export type DispatchNotice = 'other' | 'takeover-failed' | 'retry' | 'clock' | 'failed';
 
@@ -58,8 +59,11 @@ export type THomeservers = {
 
 export type ISetPubkyData = Partial<Pubky>;
 
-/** A session of a deleted pubky whose secret the keychain still holds. */
-export type SessionToClear = { pubky: string; sessionId: string };
+/**
+ * A session of a deleted pubky whose secret the keychain still holds. Without an ID: the sessions that
+ * are still to be looked up there.
+ */
+export type SessionToClear = { pubky: string; sessionId?: string };
 
 export interface PubkyState {
 	pubkys: TPubkys;

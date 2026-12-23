@@ -155,29 +155,41 @@ it('leaves nothing of a new pubky when it cannot tell whether an older record is
 	expect([...kept]).toEqual([]);
 });
 
-it('takes nothing back once the older record is damaged', async () => {
-	kept.set(olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE }));
-	const reset = keychain.resetGenericPassword.getMockImplementation()!;
-	// Android removes the encryption key first.
-	keychain.resetGenericPassword.mockImplementation(async options => {
-		if (options?.service !== olderEntry) return reset(options);
-		unreadable.set(olderEntry, BROKEN.android);
-		throw new Error('no space left');
+it('leaves both as they were when an older record can be neither removed nor replaced', async () => {
+	const older = [olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE })] as const;
+	kept.set(...older);
+	const [write, reset] = [keychain.setGenericPassword, keychain.resetGenericPassword].map(
+		mock => mock.getMockImplementation() as (...args: unknown[]) => Promise<never>,
+	);
+	keychain.setGenericPassword.mockImplementation(async (service, password) => {
+		if (service === olderEntry) throw new Error('no space left');
+		return write(service, password);
 	});
-	expect((await importWith('')).isErr()).toBe(true);
-	expect([secretEntry, phraseEntry].map(entry => kept.get(entry))).toEqual([SECRET, PHRASE]);
-});
-
-it('takes nothing back while nobody can tell whether the older record is damaged', async () => {
-	kept.set(olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE }));
-	unreadable.set(olderEntry, BROKEN.ios);
-	const reset = keychain.resetGenericPassword.getMockImplementation()!;
 	keychain.resetGenericPassword.mockImplementation(async options => {
-		if (options?.service !== olderEntry) return reset(options);
-		throw new Error('no space left');
+		if (options?.service === olderEntry) throw new Error('no space left');
+		return reset(options);
 	});
 	expect((await importWith(PHRASE)).isErr()).toBe(true);
+	expect([...kept]).toEqual([older]);
+	expect(store.getState().pubky.pubkys).toEqual({});
+});
+
+it.each([
+	['damaged by then', BROKEN.android, ''],
+	['unreadable all along', BROKEN.ios, PHRASE],
+])('has imported the pubky once both entries are saved, also if an older record that stays is %s', async (when, code, phrase) => {
+	kept.set(olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE }));
+	if (when === 'unreadable all along') unreadable.set(olderEntry, code);
+	const reset = keychain.resetGenericPassword.getMockImplementation()!;
+	keychain.resetGenericPassword.mockImplementation(async options => {
+		if (options?.service !== olderEntry) return reset(options);
+		// Android removes the encryption key first.
+		unreadable.set(olderEntry, code);
+		throw new Error('no space left');
+	});
+	expect((await importWith(phrase)).isOk()).toBe(true);
 	expect([secretEntry, phraseEntry].map(entry => kept.get(entry))).toEqual([SECRET, PHRASE]);
+	expect(Object.keys(store.getState().pubky.pubkys)).toEqual([PUBKY]);
 });
 
 describe.each(['ios', 'android'] as const)('on %s', os => {

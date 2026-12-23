@@ -43,7 +43,6 @@ const LINK_ARRIVAL_MS = 1000;
 // A timer that is later than this was held up while Ring was suspended.
 const LATE_TIMER_MS = 100;
 
-/** What the app that asked gets as the error code: a Dispatch outcome keeps its own. */
 /** The code and the text of a failure for the app that asked. */
 const errorForApp = (error: Error): [code: string, message: string] =>
 	error instanceof DispatchError ? [error.code, error.appMessage] : ['AUTH_FAILED', error.message];

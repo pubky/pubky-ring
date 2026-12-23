@@ -561,13 +561,13 @@ export const savePubkySecrets = ({
 		const saved = written.isOk() ? await removeOlderRecord(pubky, secretKey) : written;
 		if (saved.isOk()) return saved;
 
-		// Take back what this save wrote, unless it may have changed an older record: then the new
-		// entries hold what was in there.
 		const [, , older] = stored;
 		if (written.isOk() && older.status !== 'not_found') {
 			const left = await readKeychainEntry(olderEntry);
 			const isAsBefore = left.status === 'found' && older.status === 'found' && left.value === older.value;
-			if (!isAsBefore) return saved;
+			// The new entries can be the only ones now that hold what was in there. They have all of it, so
+			// the pubky is saved, whatever is left of the older record.
+			if (!isAsBefore) return written;
 		}
 		const added = [secretEntry, mnemonicEntry].filter((_, index) => stored[index].status === 'not_found');
 		const cleared = await Promise.all(added.map(resetKeychainValue));
@@ -811,11 +811,11 @@ export const resetSessionSecret = async ({
 	});
 };
 
-/** The IDs of every session whose secret is stored for `pubky`; none when that can't be read. */
-export const listStoredSessionIds = async (pubky: string): Promise<string[]> => {
+/** The IDs of every session whose secret is stored for `pubky`, or `undefined` when that can't be read. */
+export const listStoredSessionIds = async (pubky: string): Promise<string[] | undefined> => {
 	const prefix = getSessionSecretKeyPrefix(pubky);
-	const keys = await getAllKeychainKeys().catch((): string[] => []);
-	return [...new Set(keys)].filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+	const keys = await getAllKeychainKeys().catch(() => undefined);
+	return keys && [...new Set(keys)].filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
 };
 
 export const resetPubkySessionSecrets = async ({

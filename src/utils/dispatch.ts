@@ -202,6 +202,9 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): v
 	});
 };
 
+const isTakeOverOpen = (pubky: string): boolean =>
+	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
+
 /** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
 const signing = <T>(
 	call: () => Promise<Result<T>>,
@@ -215,8 +218,9 @@ const signing = <T>(
 		const result = await call();
 		const refusal = result.isErr() ? dispatchRefusal(result.error) : undefined;
 		if (refusal && OTHER_SIGNER.includes(refusal)) {
-			// The Dispatch names another signer. The ID made here isn't the one to look for later.
-			setNotice(pubky, 'other');
+			// The Dispatch names another signer. The ID made here isn't the one to look for later. A
+			// take-over that is still to be finished says more.
+			if (!isTakeOverOpen(pubky)) setNotice(pubky, 'other');
 		} else {
 			await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
 		}
@@ -265,9 +269,6 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 		return ok(undefined);
 	});
 };
-
-const isTakeOverOpen = (pubky: string): boolean =>
-	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
 
 const restores: PubkyQueue = new Map();
 const queueRestore = (

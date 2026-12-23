@@ -469,6 +469,26 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData?.dispatchNotice).toBe('other');
 		});
 
+		it('also when an approval that waited for the take-over is refused after it failed', async () => {
+			const taking = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(taking.promise);
+			const taken = restoreDispatch('pk:abc', 'secret', true);
+			await new Promise(resolve => setImmediate(resolve));
+			approve.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: another')));
+			const store = { dir: '/d', key: 'k' };
+			const review = {} as DispatchEnrollmentReview;
+			const approved = approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, review);
+			taking.resolve(err(new Error('dispatch-pending/retry: offline')));
+			expect((await taken).isErr()).toBe(true);
+			expect((await approved).isErr()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+
+			takeOverSigning.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			resume.mockResolvedValue(ok(0));
+			expect((await resumeDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+			expect(takeOverSigning).toHaveBeenCalledTimes(2);
+		});
+
 		it('and leaves a stopped take-over for later when only a sign-in asks', async () => {
 			pubkyData = { dispatchNotice: 'takeover-failed' };
 			restore.mockResolvedValue(ok({ state: 'other', reconnect: [] }));

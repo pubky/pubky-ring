@@ -168,6 +168,18 @@ it('takes nothing back once the older record is damaged', async () => {
 	expect([secretEntry, phraseEntry].map(entry => kept.get(entry))).toEqual([SECRET, PHRASE]);
 });
 
+it('takes nothing back while nobody can tell whether the older record is damaged', async () => {
+	kept.set(olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE }));
+	unreadable.set(olderEntry, BROKEN.ios);
+	const reset = keychain.resetGenericPassword.getMockImplementation()!;
+	keychain.resetGenericPassword.mockImplementation(async options => {
+		if (options?.service !== olderEntry) return reset(options);
+		throw new Error('no space left');
+	});
+	expect((await importWith(PHRASE)).isErr()).toBe(true);
+	expect([secretEntry, phraseEntry].map(entry => kept.get(entry))).toEqual([SECRET, PHRASE]);
+});
+
 describe.each(['ios', 'android'] as const)('on %s', os => {
 	beforeEach(() => {
 		jest.replaceProperty(Platform, 'OS', os);

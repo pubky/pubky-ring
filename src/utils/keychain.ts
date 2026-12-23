@@ -561,11 +561,14 @@ export const savePubkySecrets = ({
 		const saved = written.isOk() ? await removeOlderRecord(pubky, secretKey) : written;
 		if (saved.isOk()) return saved;
 
-		// Take back what this save wrote, unless it changed an older record: then the new entries hold
-		// what was in there.
-		const valueOf = (entry: KeychainReadOutcome): string => (entry.status === 'found' ? entry.value : entry.status);
-		const mayHoldOlder = written.isOk() && stored[2].status !== 'not_found';
-		if (mayHoldOlder && valueOf(await readKeychainEntry(olderEntry)) !== valueOf(stored[2])) return saved;
+		// Take back what this save wrote, unless it may have changed an older record: then the new
+		// entries hold what was in there.
+		const [, , older] = stored;
+		if (written.isOk() && older.status !== 'not_found') {
+			const left = await readKeychainEntry(olderEntry);
+			const isAsBefore = left.status === 'found' && older.status === 'found' && left.value === older.value;
+			if (!isAsBefore) return saved;
+		}
 		const added = [secretEntry, mnemonicEntry].filter((_, index) => stored[index].status === 'not_found');
 		const cleared = await Promise.all(added.map(resetKeychainValue));
 		if (cleared.some(result => result.isErr())) console.error('Failed to clear a pubky that was not saved');

@@ -93,7 +93,8 @@ for vector in linkVectors {
       ephemeralPublicKey: expected["ephemeralPublicKey"] as? String,
       clientPublicKey: expected["clientPublicKey"] as? String,
       hasSecret: expected["hasSecret"] as! Bool,
-      expectedSigner: expected["expectedSigner"] as? String)
+      expectedSigner: expected["expectedSigner"] as? String,
+      dispatchRequest: expected["dispatchRequest"] as? String)
     check("link parse \(name)", parsed == expectedLink)
   }
   let actualValidation = rejection(PasskeyPolicy.validate(envelopeBytes: makeEnvelope(url: url), rpId: vectorRpId, now: exp - 60, hasSeenNonce: { _ in false }))
@@ -116,13 +117,13 @@ let canonicalRelayLink = PasskeyPolicy.Link(
   route: validLink.route, capabilities: validLink.capabilities, clientId: validLink.clientId,
   relay: "HTTPS://HTTPRELAY.STAGING.PUBKY.APP:443/inbox", approvalFormat: validLink.approvalFormat,
   ephemeralPublicKey: validLink.ephemeralPublicKey, clientPublicKey: validLink.clientPublicKey,
-  hasSecret: false, expectedSigner: nil)
+  hasSecret: false, expectedSigner: nil, dispatchRequest: nil)
 check("verifyParsedDeepLink canonicalises relay scheme/host/:443", PasskeyPolicy.verifyParsedDeepLink(json: matchingRustJson, expected: canonicalRelayLink, rpId: rpId) != nil)
 let hostlessRelayLink = PasskeyPolicy.Link(
   route: validLink.route, capabilities: validLink.capabilities, clientId: validLink.clientId,
   relay: "https://:443", approvalFormat: validLink.approvalFormat,
   ephemeralPublicKey: validLink.ephemeralPublicKey, clientPublicKey: validLink.clientPublicKey,
-  hasSecret: false, expectedSigner: nil)
+  hasSecret: false, expectedSigner: nil, dispatchRequest: nil)
 let hostlessRelayJson = matchingRustJson.replacingOccurrences(of: "https://httprelay.staging.pubky.app/inbox", with: "https://:443")
 check("verifyParsedDeepLink rejects host-less https://:443 even if both sides match (H049/H044)", PasskeyPolicy.verifyParsedDeepLink(json: hostlessRelayJson, expected: hostlessRelayLink, rpId: rpId) == nil)
 check("canonicaliseRelay rejects host-less https://:443", PasskeyPolicy.canonicaliseRelay("https://:443") == nil)

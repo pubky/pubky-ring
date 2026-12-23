@@ -256,6 +256,7 @@ describe('parsePubkyAuthLink', () => {
 				clientPublicKey: vector.parse.clientPublicKey ?? undefined,
 				hasSecret: vector.parse.hasSecret,
 				expectedSigner: vector.parse.expectedSigner ?? undefined,
+				dispatchRequest: vector.parse.dispatchRequest,
 			});
 		}
 

@@ -151,8 +151,12 @@ const handleSignup = async (
 		pubky = generatedPubky;
 	}
 
+	let isProcessing = true;
+	const endProcessing = (): void => {
+		if (isProcessing) dispatch(removeProcessing({ pubky }));
+		isProcessing = false;
+	};
 	try {
-		// Set processing state
 		dispatch(addProcessing({ pubky }));
 
 		// Step 2: Save the pubky to keychain and Redux (new keys only)
@@ -184,7 +188,7 @@ const handleSignup = async (
 		});
 
 		if (signupRes.isErr()) {
-			dispatch(removeProcessing({ pubky }));
+			endProcessing();
 			// Check if user has existing signed-up pubkys - if so, forward to auth
 			const signedUpPubkys = getSignedUpPubkysFromStore();
 			const signedUpKeys = Object.keys(signedUpPubkys);
@@ -209,7 +213,7 @@ const handleSignup = async (
 			title: i18n.t('signup.signupSuccessful'),
 			description: i18n.t('signup.newPubkyCreated'),
 		});
-		dispatch(removeProcessing({ pubky }));
+		endProcessing();
 
 		hideSheet('add-pubky');
 
@@ -231,10 +235,7 @@ const handleSignup = async (
 		await openXError(xCallback, 'SIGNUP_ERROR', errorMessage);
 		return err(errorMessage);
 	} finally {
-		// Clear processing state
-		if (pubky) {
-			dispatch(removeProcessing({ pubky }));
-		}
+		endProcessing();
 	}
 };
 

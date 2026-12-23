@@ -124,7 +124,7 @@ const HomeScreen = (): ReactElement => {
 					drag={drag}
 					isActive={isActive}
 					index={index}
-					loading={pubkysProcessing[item.key]}
+					loading={!!pubkysProcessing[item.key]}
 				/>
 			);
 		},

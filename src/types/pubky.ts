@@ -67,7 +67,8 @@ export interface PubkyState {
 	homeservers: THomeservers;
 	preferredHomeserver?: string;
 	deepLink: string;
-	processing: { [key: string]: boolean };
+	/** How many actions are running for a pubky. */
+	processing: { [key: string]: number };
 }
 
 export type TPubkys = {

@@ -577,16 +577,21 @@ const writePubkySecrets = async ({
 	mnemonic: string;
 	stored: KeychainReadOutcome[];
 }): Promise<Result<void>> => {
+	// An older record can hold the only recovery phrase, which moves to its own entry before the record
+	// goes. An import without a phrase keeps the stored one: a pubky has one key, so it is still right.
+	const legacyMnemonic = legacy.status === 'found' ? parseLegacyKeychainValue(legacy.value)?.mnemonic : undefined;
+	const phrase = mnemonic || (legacyMnemonic ?? '');
+
 	// On iOS a write deletes the stored entry first, so one that fails would lose it: an entry that
 	// can't be read, or has the same value already, isn't written. Android replaces it in one step, so
-	// there an import repairs an entry that can't be decrypted any more. Without a phrase in the import
-	// nothing is written while a phrase could be stored but can't be read, since it could be lost unseen.
+	// there an import repairs an entry that can't be decrypted any more. An older record that can't be
+	// read stays, unless the import brings the phrase that it could hold.
 	const isProtected = (entry: KeychainReadOutcome): boolean =>
 		entry.status === 'error' && (entry.locked || Platform.OS === 'ios');
 	if (
 		isProtected(storedSecret) ||
-		isProtected(storedMnemonic) ||
-		(!mnemonic && [storedMnemonic, legacy].some(entry => entry.status === 'error'))
+		(phrase.length > 0 && isProtected(storedMnemonic)) ||
+		(!mnemonic && legacy.status === 'error')
 	) {
 		return err(i18n.t('keychain.failedToGetValue'));
 	}
@@ -602,10 +607,6 @@ const writePubkySecrets = async ({
 		}
 	}
 
-	// An older record can hold the only recovery phrase, which moves to its own entry before the record
-	// goes. An import without a phrase keeps the stored one: a pubky has one key, so it is still right.
-	const legacyMnemonic = legacy.status === 'found' ? parseLegacyKeychainValue(legacy.value)?.mnemonic : undefined;
-	const phrase = mnemonic || (legacyMnemonic ?? '');
 	if (phrase.length > 0 && (storedMnemonic.status !== 'found' || storedMnemonic.value !== phrase)) {
 		const mnemonicWrite = await writeAndVerifyKeychainValue({
 			key: getPubkyMnemonicKeyName(pubky),

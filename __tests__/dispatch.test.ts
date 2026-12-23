@@ -26,7 +26,7 @@ import {
 	wipeStage,
 	type DispatchEnrollmentReview,
 } from '../src/utils/dispatch';
-import { getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
+import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
 import type { ISetPubkyData } from '../src/types/pubky';
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
@@ -58,6 +58,7 @@ jest.mock('../src/utils/keychain', () => ({
 	setKeychainValue: jest.fn(),
 }));
 jest.mock('../src/utils/store-helpers', () => ({
+	flushStore: jest.fn(async () => undefined),
 	getPubkyDataFromStore: jest.fn(),
 	setPubkyDataInStore: jest.fn(),
 }));
@@ -466,6 +467,20 @@ describe('the signer ID of this install', () => {
 			expect((await signedIn).isOk()).toBe(true);
 			expect(takeOverSigning).toHaveBeenCalledTimes(1);
 			expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+		});
+
+		it('with the note about it saved before it starts', async () => {
+			const steps: unknown[] = [];
+			jest.mocked(flushStore).mockImplementationOnce(async () => {
+				await new Promise(resolve => setImmediate(resolve));
+				steps.push(pubkyData?.dispatchNotice);
+			});
+			takeOverSigning.mockImplementationOnce(async () => {
+				steps.push('started');
+				return ok({ state: 'signing', reconnect: [] });
+			});
+			expect((await restoreDispatch('pk:abc', 'secret', true)).isOk()).toBe(true);
+			expect(steps).toEqual(['takeover-failed', 'started']);
 		});
 
 		it('at the next resume when the app was closed during a take-over', async () => {

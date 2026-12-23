@@ -22,7 +22,7 @@ import {
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
-import { getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
+import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import type { DispatchNotice } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
@@ -247,10 +247,13 @@ const restore = async (
 	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 	if (store.isErr()) return failed(store.error, 'failed');
 	const { dir, key } = store.value;
-	// Noted before it starts: the app may be closed meanwhile.
-	if (notices) setNotice(pubky, notices.stopped);
 	return track(
 		(async (): Promise<Result<void>> => {
+			if (notices) {
+				// Noted and saved before it starts: the app may be closed meanwhile.
+				setNotice(pubky, notices.stopped);
+				await flushStore();
+			}
 			const remembered = await readKeychainEntry({ key: installIdKey(pubky) });
 			// Without it another install would seem to manage the pubky.
 			if (remembered.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');

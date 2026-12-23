@@ -38,7 +38,6 @@ import {
 const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 const LINK_ARRIVAL_MS = 1000;
 
-/** What the app that asked gets as the error code: a Dispatch outcome keeps its own. */
 /** The code and the text of a failure for the app that asked. */
 const errorForApp = (error: Error): [code: string, message: string] =>
 	error instanceof DispatchError ? [error.code, error.appMessage] : ['AUTH_FAILED', error.message];

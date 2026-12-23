@@ -57,10 +57,9 @@ const AuthorizedGrantRow = memo(({ grant, pubky, sessionId }: AuthorizedGrantRow
 const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElement | null => {
 	const { t } = useTranslation();
 	const dispatch = useDispatch();
-	const { grants, count, sessionId, status, hasLoaded, ...entry } = useSelector((state: RootState) =>
+	const { grants, count, sessionId, status, error, hasLoaded } = useSelector((state: RootState) =>
 		getAuthorizedGrantsEntry(state, pubkyData.pubky),
 	);
-	const error = status === 'loading' ? undefined : entry.error;
 	const appCount = useSelector((state: RootState) => getAuthorizedAppCount(state, pubkyData.pubky));
 	const loading = status === 'idle' || (status === 'loading' && !hasLoaded);
 	const reconciling = status === 'loading' && count > grants.length;

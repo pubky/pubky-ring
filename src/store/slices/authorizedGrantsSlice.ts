@@ -50,8 +50,9 @@ const authorizedGrantsSlice = createSlice({
 			const entry = state.byPubky[pubky] ?? emptyEntry();
 			state.byPubky[pubky] = {
 				...entry,
-				// Keeps the error: a revocation can drop this request's answer.
 				status: 'loading',
+				// Why some may be missing from the list stays true until this request is answered.
+				error: entry.status === 'error' ? undefined : entry.error,
 				requestId,
 			};
 		},

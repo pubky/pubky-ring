@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import AuthorizedGrantList from '../src/components/PubkyDetail/AuthorizedGrantList';
 import type { PubkyData } from '../src/navigation/types';
 import reducer, {
+	loadAuthorizedGrantsFailed,
 	loadAuthorizedGrantsStarted,
 	loadAuthorizedGrantsSucceeded,
 	removeAuthorizedGrant,
@@ -37,11 +38,12 @@ const grant = {
 } as unknown as GrantInfo;
 
 const pubky = 'pk';
-const incomplete = (grants: GrantInfo[]): AuthorizedGrantsState =>
+const loaded = (grants: GrantInfo[], error?: string): AuthorizedGrantsState =>
 	reducer(
 		reducer(undefined, loadAuthorizedGrantsStarted({ pubky, requestId: 1 })),
-		loadAuthorizedGrantsSucceeded({ pubky, requestId: 1, grants, sessionId: 's', error: 'not all' }),
+		loadAuthorizedGrantsSucceeded({ pubky, requestId: 1, grants, sessionId: 's', error }),
 	);
+const incomplete = (grants: GrantInfo[]): AuthorizedGrantsState => loaded(grants, 'not all');
 const show = (authorizedGrants: AuthorizedGrantsState): void => {
 	mockState = { authorizedGrants };
 	render(
@@ -60,15 +62,27 @@ it.each([[[grant]], [[]]])('lists %j, says that approvals are missing from it, a
 	expect(refreshAuthorizedGrants).toHaveBeenCalledWith(expect.objectContaining({ pubky }));
 });
 
-it('keeps the rows it knows while it tries again, and shows that it loads when there are none', () => {
+it('keeps the rows it knows and says that some are missing while it tries again', () => {
 	const again = loadAuthorizedGrantsStarted({ pubky, requestId: 2 });
 	show(reducer(incomplete([grant]), again));
 	expect(screen.getByTestId('AuthorizedGrantRow-grant-1')).toBeTruthy();
 	expect(screen.queryByText('grants.loading')).toBeNull();
-	expect(screen.queryByText('not all')).toBeNull();
+	expect(screen.getByText('not all')).toBeTruthy();
 
 	show(reducer(incomplete([]), again));
 	expect(screen.getByText('grants.loading')).toBeTruthy();
+	expect(screen.queryByText('not all')).toBeNull();
+});
+
+it('says no longer that the list failed while it loads again', () => {
+	const failed = reducer(
+		reducer(loaded([grant]), loadAuthorizedGrantsStarted({ pubky, requestId: 2 })),
+		loadAuthorizedGrantsFailed({ pubky, requestId: 2, error: 'offline' }),
+	);
+	show(failed);
+	expect(screen.getByText('offline')).toBeTruthy();
+	show(reducer(failed, loadAuthorizedGrantsStarted({ pubky, requestId: 3 })));
+	expect(screen.queryByText('offline')).toBeNull();
 });
 
 it('still says that approvals are missing when a revocation ended the next try', () => {

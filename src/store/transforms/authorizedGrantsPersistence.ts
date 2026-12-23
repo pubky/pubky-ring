@@ -8,6 +8,7 @@ export const persistAuthorizedGrantCounts = (state: AuthorizedGrantsState): Auth
 				grants: [],
 				count:
 					Number.isSafeInteger(entry.count) && entry.count >= 0 ? entry.count : (entry.grants?.length ?? 0),
+				paykitOnly: entry.paykitOnly,
 				status: 'idle' as const,
 				hasLoaded: false,
 			},

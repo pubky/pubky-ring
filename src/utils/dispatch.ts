@@ -167,8 +167,6 @@ const signerCalls: PubkyQueue = new Map();
 const inTurn = <T>(pubky: string, call: () => Promise<T>): Promise<T> =>
 	track(enqueue(signerCalls, pubky, call));
 
-// When an approval or a revocation of each pubky was last kept for a later resume.
-const keptAt = new Map<string, number>();
 // Pubkys with a revocation kept since their last run started: that run may be past it.
 const revocationKept = new Set<string>();
 // When the last run that went through ended, for each pubky.
@@ -392,7 +390,6 @@ export const wipeDispatchStore = (
 			);
 		}
 		await RNFS.unlink(moved ? aside : dir).catch(() => undefined);
-		keptAt.clear();
 		revocationKept.clear();
 		resumedAt.clear();
 		return ok(undefined);
@@ -423,7 +420,7 @@ export const openDispatchStore = async (pubky: string, secretKey: string): Promi
 
 const noteKept = (pubky: string, error: Error): boolean => {
 	if (!dispatchPending(error)) return false;
-	keptAt.set(pubky, Date.now());
+	setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now() });
 	return true;
 };
 
@@ -536,7 +533,7 @@ const isResumeDue = (pubky: string): boolean => {
 	if (data.dispatchNotice === 'other' || data.dispatchNotice === 'takeover-failed') return false;
 	// What was kept is tried each time, as an approval expires after an hour. A run that went through
 	// may have left it open.
-	return isWithinHour(keptAt.get(pubky)) || !isWithinHour(resumedAt.get(pubky));
+	return isWithinHour(data.dispatchKeptAt) || !isWithinHour(resumedAt.get(pubky));
 };
 
 /**

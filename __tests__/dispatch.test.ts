@@ -635,6 +635,16 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(3);
 	});
 
+	it('comes each time within the hour also when Ring was closed since an approval was kept', async () => {
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		// Another pubky with the same saved data: after a restart nothing but that is left.
+		await resumeDispatchIfDue('pk:restarted', readKey);
+		// Native leaves the approval for later while the relay asks for a pause, and says ok.
+		await resumeDispatchIfDue('pk:restarted', readKey);
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
 	it.each([
 		['an approval', approve, approveNow],
 		['a revocation', revoke, revokeNow],

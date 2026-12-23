@@ -123,8 +123,23 @@ describe('refreshAuthorizedGrants', () => {
 			pubky: 'user-pubky',
 			requestId: expect.any(Number),
 			error: 'Offline',
+			enrolled: [],
 		});
 		expect(dispatch).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		[ok(['shop.example']), ['shop.example']],
+		[err<string[]>('keychain locked'), []],
+	])('names the apps approved on this device also when the Homeserver cannot list any', async (apps, enrolled) => {
+		listAuthorizedGrantsMock.mockResolvedValue(err('Offline'));
+		jest.mocked(enrolledDispatchApps).mockResolvedValue(apps);
+
+		await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+
+		expect(loadAuthorizedGrantsFailed).toHaveBeenCalledWith(
+			expect.objectContaining({ error: 'Offline', enrolled }),
+		);
 	});
 
 	it('coalesces simultaneous refreshes for the same pubky', async () => {

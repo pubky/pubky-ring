@@ -48,12 +48,6 @@ jest.mock('../src/utils/sheetHelpers.ts', () => ({
 	showBackupSheet: jest.fn(),
 }));
 
-jest.mock('../src/store/selectors/pubkySelectors.ts', () => ({
-	__esModule: true,
-	canManagePubkyGrants: ({ signedUp, sourceApp }: { signedUp: boolean; sourceApp?: string }) =>
-		signedUp && !sourceApp,
-}));
-
 const pubkyData = {
 	pubky: 'test-pubky',
 	name: 'Test Pubky',
@@ -67,10 +61,10 @@ const pubkyData = {
 };
 
 describe('PubkyDetail', () => {
-	it('hides authorized apps when the pubky is not configured', () => {
+	it('leaves it to the list whether a pubky without a homeserver has authorized apps', () => {
 		render(<PubkyDetail pubkyData={pubkyData} onQRPress={jest.fn()} />);
 
-		expect(screen.queryByTestId('AuthorizedGrantList')).toBeNull();
+		expect(screen.getByTestId('AuthorizedGrantList')).toBeTruthy();
 		expect(screen.getByTestId('BottomSafeAreaInset')).toBeTruthy();
 	});
 

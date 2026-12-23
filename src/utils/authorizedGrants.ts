@@ -79,11 +79,14 @@ export const refreshAuthorizedGrants = async ({
 
 	const result = await listAuthorizedGrantsOnce({ pubky, dispatch, forceReload });
 	if (result.isErr()) {
+		// Read on this device: they have Paykit access whether or not the Homeserver answers.
+		const apps = await enrolledDispatchApps(pubky);
 		dispatch(
 			loadAuthorizedGrantsFailed({
 				pubky,
 				requestId,
 				error: result.error.message,
+				enrolled: apps.isOk() ? apps.value : [],
 			}),
 		);
 		return result;

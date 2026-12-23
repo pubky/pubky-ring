@@ -27,6 +27,18 @@ type AuthorizedGrantRowProps = {
 	sessionId: string;
 };
 
+const AppRow = ({ clientId, subtitle }: { clientId: string; subtitle: string }): ReactElement => (
+	<>
+		<ThemedView style={styles.iconBox} colorName="muted">
+			<Key />
+		</ThemedView>
+		<View style={styles.grantText}>
+			<GrantClientId value={clientId} compact />
+			<TextSmM numberOfLines={2}>{subtitle}</TextSmM>
+		</View>
+	</>
+);
+
 const AuthorizedGrantRow = memo(({ grant, pubky, sessionId }: AuthorizedGrantRowProps): ReactElement => {
 	const navigation = useTypedNavigation();
 	const { t } = useTranslation();
@@ -42,13 +54,7 @@ const AuthorizedGrantRow = memo(({ grant, pubky, sessionId }: AuthorizedGrantRow
 			testID={`AuthorizedGrantRow-${grant.grant_id}`}
 			onPress={handlePress}
 		>
-			<ThemedView style={styles.iconBox} colorName="muted">
-				<Key />
-			</ThemedView>
-			<View style={styles.grantText}>
-				<GrantClientId value={grant.client_id} compact />
-				<TextSmM numberOfLines={2}>{getGrantListSubtitle(t, grant)}</TextSmM>
-			</View>
+			<AppRow clientId={grant.client_id} subtitle={getGrantListSubtitle(t, grant)} />
 			<ChevronRight colorName="foreground" />
 		</TouchableOpacity>
 	);
@@ -57,14 +63,17 @@ const AuthorizedGrantRow = memo(({ grant, pubky, sessionId }: AuthorizedGrantRow
 const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElement | null => {
 	const { t } = useTranslation();
 	const dispatch = useDispatch();
-	const { grants, count, sessionId, status, error, hasLoaded } = useSelector((state: RootState) =>
+	const { grants, count, sessionId, status, hasLoaded, enrolled, ...entry } = useSelector((state: RootState) =>
 		getAuthorizedGrantsEntry(state, pubkyData.pubky),
 	);
 	const appCount = useSelector((state: RootState) => getAuthorizedAppCount(state, pubkyData.pubky));
+	// Then only what this device approved for Paykit is left to show.
+	const isSignedOut = !pubkyData.signedUp;
+	const error = isSignedOut ? t('homeservers.signInRequired') : entry.error;
 	const loading = status === 'idle' || (status === 'loading' && !hasLoaded);
 	const reconciling = status === 'loading' && count > grants.length;
-	const showLoading = loading || reconciling;
-	const showError = status === 'error';
+	const showLoading = !isSignedOut && (loading || reconciling);
+	const showError = isSignedOut || status === 'error';
 	const groups = useMemo(() => groupGrantsByParent(grants), [grants]);
 
 	const loadGrants = useCallback(async (): Promise<void> => {
@@ -73,7 +82,7 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 
 	useRefreshOnFocusAndForeground(loadGrants);
 
-	if (!showLoading && !error && (count === 0 || !sessionId)) {
+	if (isSignedOut ? !enrolled?.length : !showLoading && !error && (count === 0 || !sessionId)) {
 		return null;
 	}
 
@@ -116,12 +125,21 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 						</Fragment>
 					))}
 				</View>
+			) : showError && enrolled?.length ? (
+				<View style={styles.list}>
+					{enrolled.map(clientId => (
+						// Which grants use its ID, only the homeserver can tell: nothing to open or revoke until then.
+						<View key={clientId} style={styles.grantRow}>
+							<AppRow clientId={clientId} subtitle={t('auth.dispatchPaykit')} />
+						</View>
+					))}
+				</View>
 			) : null}
 
 			{!showLoading && error && (
 				<View style={styles.errorContainer}>
 					<TextSmM>{error}</TextSmM>
-					<Button text={t('common.retry')} size="small" onPress={loadGrants} />
+					{!isSignedOut && <Button text={t('common.retry')} size="small" onPress={loadGrants} />}
 				</View>
 			)}
 		</View>

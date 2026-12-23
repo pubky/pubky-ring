@@ -44,11 +44,16 @@ const loaded = (grants: GrantInfo[], error?: string): AuthorizedGrantsState =>
 		loadAuthorizedGrantsSucceeded({ pubky, requestId: 1, grants, sessionId: 's', error }),
 	);
 const incomplete = (grants: GrantInfo[]): AuthorizedGrantsState => loaded(grants, 'not all');
-const show = (authorizedGrants: AuthorizedGrantsState): void => {
+const failed = (state: AuthorizedGrantsState, enrolled: string[] = []): AuthorizedGrantsState =>
+	reducer(
+		reducer(state, loadAuthorizedGrantsStarted({ pubky, requestId: 2 })),
+		loadAuthorizedGrantsFailed({ pubky, requestId: 2, error: 'offline', enrolled }),
+	);
+const show = (authorizedGrants: AuthorizedGrantsState, signedUp = true): void => {
 	mockState = { authorizedGrants };
 	render(
 		<ThemeProvider theme={darkTheme}>
-			<AuthorizedGrantList pubkyData={{ pubky } as PubkyData} />
+			<AuthorizedGrantList pubkyData={{ pubky, signedUp } as PubkyData} />
 		</ThemeProvider>,
 	);
 };
@@ -75,14 +80,44 @@ it('keeps the rows it knows and says that some are missing while it tries again'
 });
 
 it('says no longer that the list failed while it loads again', () => {
-	const failed = reducer(
-		reducer(loaded([grant]), loadAuthorizedGrantsStarted({ pubky, requestId: 2 })),
-		loadAuthorizedGrantsFailed({ pubky, requestId: 2, error: 'offline' }),
-	);
-	show(failed);
+	const state = failed(loaded([grant]));
+	show(state);
 	expect(screen.getByText('offline')).toBeTruthy();
-	show(reducer(failed, loadAuthorizedGrantsStarted({ pubky, requestId: 3 })));
+	show(reducer(state, loadAuthorizedGrantsStarted({ pubky, requestId: 3 })));
 	expect(screen.queryByText('offline')).toBeNull();
+});
+
+it('names the apps approved for Paykit here when the Homeserver cannot list any', () => {
+	show(failed(loaded([grant]), ['shop.example']));
+	expect(screen.queryByTestId('AuthorizedGrantRow-grant-1')).toBeNull();
+	expect(screen.getByText('shop.example')).toBeTruthy();
+	// Whether it is signed in, too, is what Ring can't tell.
+	expect(screen.getByText('auth.dispatchPaykit')).toBeTruthy();
+	expect(screen.queryByText('grants.paykitOnly')).toBeNull();
+	expect(screen.getByText('offline')).toBeTruthy();
+	expect(screen.getByText('common.retry')).toBeTruthy();
+});
+
+describe('after Ring signed out of the Homeserver', () => {
+	it('names the apps that are still approved for Paykit here, and what to do to manage them', () => {
+		const state = failed(loaded([grant]), ['shop.example']);
+		for (const shown of [state, reducer(state, loadAuthorizedGrantsStarted({ pubky, requestId: 3 }))]) {
+			show(shown, false);
+			expect(screen.getByText('shop.example')).toBeTruthy();
+			expect(screen.getByText('homeservers.signInRequired')).toBeTruthy();
+			expect(screen.queryByTestId('AuthorizedGrantRow-grant-1')).toBeNull();
+			expect(screen.queryByText('common.retry')).toBeNull();
+			expect(screen.queryByText('grants.loading')).toBeNull();
+		}
+	});
+
+	it('shows nothing without one, as before', () => {
+		const loading = reducer(undefined, loadAuthorizedGrantsStarted({ pubky, requestId: 1 }));
+		for (const state of [loading, loaded([grant]), failed(loaded([grant]))]) {
+			show(state, false);
+			expect(screen.queryByText('grants.title')).toBeNull();
+		}
+	});
 });
 
 it('still says that approvals are missing when a revocation ended the next try', () => {

@@ -212,12 +212,19 @@ jest.mock('../src/components/AuthSummary.tsx', () => ({
 }));
 jest.mock('../src/components/SwipeToConfirm.tsx', () => ({
 	__esModule: true,
-	default: ({ onConfirm, loading, ...props }: { onConfirm: () => Promise<void>; loading: boolean }) =>
-		require('react').createElement(require('react-native').Pressable, {
+	default: ({ onConfirm, loading, ...props }: { onConfirm: () => Promise<void>; loading: boolean }) => {
+		// A gesture lives as long as the control it began on, and calls what that was given last.
+		const swipe = require('react').useRef(false);
+		return require('react').createElement(require('react-native').Pressable, {
 			...props,
 			disabled: loading,
 			onPress: onConfirm,
-		}),
+			onPressIn: () => {
+				swipe.current = true;
+			},
+			onPressOut: () => (swipe.current ? onConfirm() : undefined),
+		});
+	},
 }));
 
 const renderRequest = (
@@ -755,6 +762,24 @@ describe('ConfirmAuth v14 integration', () => {
 				await approve();
 				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([now]);
 				expect(openXSuccess).toHaveBeenCalledTimes(1);
+			});
+
+			it('takes a new swipe when the request changed under one', async () => {
+				const now = await show();
+				const button = 'ConfirmAuthAuthorizeButton';
+				fireEvent(screen.getByTestId(button), 'pressIn');
+				const moved = { ...now, dispatchOrigin: 'https://moved.example' };
+				jest.mocked(reviewDispatchEnrollment).mockImplementation(async () => ok({ ...moved }));
+				await runEnds();
+				expect(screen.getByText('https://moved.example')).toBeVisible();
+				await act(async () => fireEvent(screen.getByTestId(button), 'pressOut'));
+				expect(approveDispatchEnrollment).not.toHaveBeenCalled();
+
+				// One that is still the same leaves the swipe alone.
+				fireEvent(screen.getByTestId(button), 'pressIn');
+				await runEnds();
+				await act(async () => fireEvent(screen.getByTestId(button), 'pressOut'));
+				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([moved]);
 			});
 
 			it.each(['shows an old certificate', 'fails'])(

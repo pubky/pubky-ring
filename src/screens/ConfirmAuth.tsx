@@ -491,6 +491,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				authorizing={authorizing}
 				onShowDetails={() => setShowDetails(true)}
 				onConfirm={handleAuth}
+				confirmKey={JSON.stringify(dispatchReview)}
 				onDone={handleClose}
 				onEscape={handleDeny}
 			/>

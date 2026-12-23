@@ -136,5 +136,7 @@ export const resumeAllDispatch = (): Promise<void> => {
  * return to Ring the connection can still be reported as missing.
  */
 export const resumeSkippedDispatch = async (): Promise<void> => {
+	// A run that still looks for the connection can yet be left out.
+	await resumingAll;
 	if (skippedOffline) await resumeAllDispatch();
 };

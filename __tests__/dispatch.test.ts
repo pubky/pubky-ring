@@ -926,6 +926,25 @@ it('finishes revocations that are answered only after the run, with one more run
 	expect(resume).toHaveBeenCalledTimes(2);
 });
 
+it('keeps no signer ID for a run left out right after another signer was found', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+	resume.mockReturnValueOnce(run.promise);
+	resume.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: another one signs')));
+	revoke.mockResolvedValue(err(new Error('dispatch-pending/retry: signer: the store is in use')));
+	const resumed = resumeDispatch('pk', 'secret');
+	await new Promise(resolve => setImmediate(resolve));
+	await Promise.all(['to.bitkit', 'shop'].map(app => revokeDispatchApp(app, 'pk', 'secret')));
+	run.resolve(ok(0));
+	await resumed;
+	expect(installId).toHaveBeenCalledTimes(1);
+	await dispatchTurn('pk');
+	// One run finishes both revocations.
+	expect(resume).toHaveBeenCalledTimes(2);
+	expect(installId).toHaveBeenCalledTimes(1);
+	revoke.mockReset();
+});
+
 it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
 	expect((await isDispatchAppEnrolled('to.bitkit', 'pk:abc')).isOk()).toBe(true);

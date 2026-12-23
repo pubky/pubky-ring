@@ -72,6 +72,7 @@ import { appApplicationId } from './appInfo.ts';
 import {
 	approveDispatchEnrollment,
 	type DispatchEnrollmentReview,
+	dispatchTurn,
 	isDispatchAppEnrolled,
 	isDispatchEnrollmentUrl,
 	openDispatchStore,
@@ -1543,8 +1544,10 @@ export const performAuth = async ({
 			request.signal,
 		);
 		onDeviceAuthResult?.(deviceAuthVerified === true);
+		if (dispatchEnrollment) await waitForActiveRequest(dispatchTurn(pubky), request.signal);
 		checkActive();
-		// The network deadline begins after the user completes the OS challenge.
+		// The network deadline begins after the user completes the OS challenge, and once no other call
+		// has the pubky's signer.
 		timer = setTimeout(() => {
 			timedOut = true;
 			abort();

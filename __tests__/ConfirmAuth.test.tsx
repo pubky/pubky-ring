@@ -29,6 +29,7 @@ import { checkNetworkConnection } from '../src/utils/helpers';
 import {
 	approveDispatchEnrollment,
 	DispatchError,
+	dispatchTurn,
 	openDispatchStore,
 	resumeDispatch,
 	reviewDispatchEnrollment,
@@ -102,6 +103,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	approveDispatchEnrollment: jest.fn(),
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
+	dispatchTurn: jest.fn(async () => undefined),
 	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
 	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
 }));
@@ -658,6 +660,24 @@ describe('ConfirmAuth v14 integration', () => {
 				expect(resumeDispatch).toHaveBeenCalledWith('test-pubky', 'a'.repeat(64));
 				expect(dispatchResume).not.toHaveBeenCalled();
 			});
+		});
+
+		it('starts the network deadline only once the signer is free', async () => {
+			reviewed();
+			const turn = Promise.withResolvers<void>();
+			jest.mocked(dispatchTurn).mockReturnValueOnce(turn.promise);
+			jest.mocked(openDispatchStore).mockClear();
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			await act(async () => {
+				jest.advanceTimersByTime(25000);
+			});
+			expect(openDispatchStore).not.toHaveBeenCalled();
+			await act(async () => turn.resolve());
+			expect(openXError).not.toHaveBeenCalled();
+			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
 		});
 
 		it('leaves an identity Bitkit enrolled to Bitkit when its phrase was imported here', async () => {

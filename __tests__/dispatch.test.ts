@@ -15,6 +15,7 @@ import { err, ok } from '@synonymdev/result';
 import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
 import {
 	approveDispatchEnrollment,
+	dispatchTurn,
 	enrolledDispatchApps,
 	isDispatchAppEnrolled,
 	openDispatchStore,
@@ -718,15 +719,20 @@ describe('the periodic run', () => {
 			await periodic;
 		});
 
-		it('is an approval, looks for a signer to restore only after it', async () => {
-			installId.mockClear();
-			const opened = openDispatchStore('pk:due', 'secret');
-			await settle();
-			expect(installId).not.toHaveBeenCalled();
+		it('is an approval, has a wait of its own, for this pubky and for a restore', async () => {
+			const steps: string[] = [];
+			const restored = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+			restore.mockReturnValueOnce(restored.promise);
+			const restoring = restoreDispatch('pk:due', 'secret');
+			const turn = dispatchTurn('pk:due').then(() => steps.push('turn'));
+			await dispatchTurn('pk:next');
 			run.resolve(ok(0));
 			await periodic;
-			expect((await opened).isOk()).toBe(true);
-			expect(restore).toHaveBeenCalledTimes(1);
+			await settle();
+			expect(steps).toEqual([]);
+			restored.resolve(ok({ state: 'none', reconnect: [] }));
+			await Promise.all([restoring, turn]);
+			expect(steps).toEqual(['turn']);
 		});
 
 		it('is a take-over, leaves it to the next start should Ring be closed', async () => {
@@ -806,23 +812,21 @@ describe('the periodic run', () => {
 	});
 });
 
-it('has an approval wait for a run under way', async () => {
+it('has an approval wait for a run under way for the same pubky only', async () => {
 	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
 	const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
 	resume.mockReturnValueOnce(run.promise);
 	approve.mockResolvedValue(ok(undefined));
+	const approveFor = (pubky: string): Promise<unknown> =>
+		approveDispatchEnrollment('pubkyauth://x', pubky, pubky, { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 	const resumed = resumeDispatch('pk', 'secret');
 	await new Promise(resolve => setImmediate(resolve));
-	expect(resume).toHaveBeenCalledTimes(1);
-	const all = [
-		resumed,
-		approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview),
-	];
-	await new Promise(resolve => setImmediate(resolve));
-	expect(approve).not.toHaveBeenCalled();
+	const waiting = approveFor('pk');
+	await approveFor('pk:next');
+	expect(approve.mock.calls.map(([, secretKey]) => secretKey)).toEqual(['pk:next']);
 	run.resolve(ok(0));
-	expect((await Promise.all(all)).every(result => result.isOk())).toBe(true);
-	expect(approve).toHaveBeenCalledTimes(1);
+	await Promise.all([resumed, waiting]);
+	expect(approve.mock.calls.map(([, secretKey]) => secretKey)).toEqual(['pk:next', 'pk']);
 });
 
 it('revokes at once during a run, which then grants nothing, and finishes it right after', async () => {

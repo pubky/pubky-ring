@@ -153,13 +153,19 @@ const track = <T>(call: Promise<T>): Promise<T> => {
 	return call;
 };
 
-// Native calls that open a signer, one at a time: a second one for the same pubky would be refused.
-let signerCalls: Promise<unknown> = Promise.resolve();
-const inTurn = <T>(call: () => Promise<T>): Promise<T> => {
-	const next = signerCalls.then(call);
-	signerCalls = next.catch(() => undefined);
-	return track(next);
+type PubkyQueue = Map<string, Promise<unknown>>;
+/** Run `call` after those queued for `pubky` before it. Other pubkys don't wait. */
+const enqueue = <T>(calls: PubkyQueue, pubky: string, call: () => Promise<T>): Promise<T> => {
+	const next = Promise.resolve(calls.get(pubky)).then(call);
+	const settled = next.catch(() => undefined);
+	calls.set(pubky, settled);
+	return next;
 };
+
+// Native calls that sign for a pubky, one at a time: a second one would be refused.
+const signerCalls: PubkyQueue = new Map();
+const inTurn = <T>(pubky: string, call: () => Promise<T>): Promise<T> =>
+	track(enqueue(signerCalls, pubky, call));
 
 // When an approval or a revocation of each pubky was last kept for a later resume.
 const keptAt = new Map<string, number>();
@@ -205,7 +211,7 @@ const signing = <T>(
 	secretKey: string,
 	store: Store,
 ): Promise<Result<T>> =>
-	inTurn(async (): Promise<Result<T>> => {
+	inTurn(pubky, async (): Promise<Result<T>> => {
 		// Deleted while this waited.
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
@@ -231,7 +237,7 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 	const { dir, key } = store.value;
 	// Noted before: if the app is closed meanwhile, the next start goes on with it.
 	if (takeOver) setNotice(pubky, 'takeover-failed');
-	return inTurn(async (): Promise<Result<void>> => {
+	return inTurn(pubky, async (): Promise<Result<void>> => {
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		// The call before this one may have noted something else.
 		if (takeOver) setNotice(pubky, 'takeover-failed');
@@ -265,17 +271,14 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 const isTakeOverOpen = (pubky: string): boolean =>
 	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
 
-let restoring: Promise<unknown> = Promise.resolve();
+const restores: PubkyQueue = new Map();
 const queueRestore = (
 	pubky: string,
 	secretKey: string,
 	takeOver: boolean,
 	isDue: () => boolean = () => true,
-): Promise<Result<void>> => {
-	const next = restoring.then(() => (isDue() ? restore(pubky, secretKey, takeOver) : ok(undefined)));
-	restoring = next.catch(() => undefined);
-	return next;
-};
+): Promise<Result<void>> =>
+	enqueue(restores, pubky, async () => (isDue() ? restore(pubky, secretKey, takeOver) : ok(undefined)));
 
 /**
  * Set this install's signer for `pubky` up again when its records are gone, as after a reinstall.
@@ -295,6 +298,14 @@ const finishTakeOver = async (pubky: string, secretKey: string): Promise<Result<
 	const taken = await queueRestore(pubky, secretKey, true, () => isTakeOverOpen(pubky));
 	if (taken.isErr()) setNotice(pubky, 'other');
 	return taken;
+};
+
+/**
+ * Settles once the restores and the other calls that sign for `pubky`, asked for until now, are
+ * done: an approval waits for them, and its deadline starts after that.
+ */
+export const dispatchTurn = async (pubky: string): Promise<void> => {
+	await Promise.all([restores.get(pubky), signerCalls.get(pubky)]);
 };
 
 /**
@@ -402,8 +413,9 @@ export const openDispatchStore = async (pubky: string, secretKey: string): Promi
 	const store = await requireStore(pubky);
 	if (store.isErr()) return store;
 	const { dir, key } = store.value;
-	const id = await inTurn(() => dispatchInstallId(secretKey, dir, key));
-	// The approval itself says what is wrong with records that can't be read.
+	const id = await track(dispatchInstallId(secretKey, dir, key));
+	// The approval itself says what is wrong with records that can't be read. A signer that is busy
+	// is there.
 	if (id.isErr() || id.value) return store;
 	const restored = await restoreDispatch(pubky, secretKey);
 	return restored.isErr() ? err(restored.error) : store;
@@ -542,6 +554,6 @@ export const resumeDispatchIfDue = async (
 	const secretKey = await readKey(pubky);
 	if (secretKey.isErr()) return;
 	// A run or a take-over the user started meanwhile counts.
-	await signerCalls;
+	await signerCalls.get(pubky);
 	if (isResumeDue(pubky)) await resumeDispatch(pubky, secretKey.value);
 };

@@ -429,6 +429,34 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData?.dispatchNotice).toBeUndefined();
 		});
 
+		it('with a resume of the same pubky waiting for it, and none of another one', async () => {
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			jest.mocked(getPubkyDataFromStore).mockImplementation(pubky =>
+				(pubky === 'pk:abc' ? pubkyData : {}) as ReturnType<typeof getPubkyDataFromStore>,
+			);
+			let taken = false;
+			resume.mockImplementation(async (secret: string) =>
+				taken || secret === 'other' ? ok(1) : err(new Error('dispatch-refused/other-signer: x')),
+			);
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(run.promise);
+			const started = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+
+			const signedIn = resumeDispatch('pk:abc', 'secret');
+			expect((await resumeDispatch('pk:def', 'other')).isOk()).toBe(true);
+			await new Promise(resolve => setImmediate(resolve));
+			expect(resume.mock.calls.map(([secret]) => secret)).toEqual(['other']);
+
+			taken = true;
+			run.resolve(ok({ state: 'signing', reconnect: ['app'] }));
+			expect((await started).isOk()).toBe(true);
+			expect((await signedIn).isOk()).toBe(true);
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+		});
+
 		it('at the next resume when the app was closed during a take-over', async () => {
 			pubkyData = { dispatchNotice: 'takeover-failed' };
 			takeOverSigning.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));

@@ -158,6 +158,20 @@ const track = <T>(call: Promise<T>): Promise<T> => {
 	return call;
 };
 
+/** The last call queued for each pubky, until it is done. */
+type PubkyQueue = Map<string, Promise<unknown>>;
+/** Run `call` after those queued for `pubky` before it. Other pubkys don't wait. */
+const enqueue = <T>(calls: PubkyQueue, pubky: string, call: () => Promise<T>): Promise<T> => {
+	const next = Promise.resolve(calls.get(pubky)).then(call);
+	const settled: Promise<unknown> = next
+		.catch(() => undefined)
+		.then(() => {
+			if (calls.get(pubky) === settled) calls.delete(pubky);
+		});
+	calls.set(pubky, settled);
+	return next;
+};
+
 const requireStore = async (pubky: string): Promise<Result<Store>> => {
 	const store = await getStore(pubky);
 	if (store.isErr()) return err(store.error);
@@ -262,17 +276,14 @@ const restore = async (
 const isTakeOverOpen = (pubky: string): boolean =>
 	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
 
-let restoring: Promise<unknown> = Promise.resolve();
+const restores: PubkyQueue = new Map();
 const queueRestore = (
 	pubky: string,
 	secretKey: string,
 	takeOver: StoppedTakeOver | undefined,
 	isDue: () => boolean = () => true,
-): Promise<Result<void>> => {
-	const next = restoring.then(() => (isDue() ? restore(pubky, secretKey, takeOver) : ok(undefined)));
-	restoring = next.catch(() => undefined);
-	return next;
-};
+): Promise<Result<void>> =>
+	enqueue(restores, pubky, async () => (isDue() ? restore(pubky, secretKey, takeOver) : ok(undefined)));
 
 /**
  * Set this install's signer for `pubky` up again when its records are gone, as after a reinstall.
@@ -463,11 +474,10 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
  */
 export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	if (refuseManagedPubky(pubky)) return ok(0);
+	// Waits for a take-over or a restore under way too: the signer isn't settled before.
+	const taken = await finishTakeOver(pubky, secretKey);
+	if (taken.isErr()) return err(taken.error);
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
-	if (notice === 'takeover-failed') {
-		const taken = await finishTakeOver(pubky, secretKey);
-		if (taken.isErr()) return err(taken.error);
-	}
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) return err(restored.error);

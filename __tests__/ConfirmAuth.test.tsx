@@ -1380,7 +1380,13 @@ describe('ConfirmAuth v14 integration', () => {
 	});
 
 	it.each([
-		['ConfirmAuth', (link: string) => ({ screen: 'ConfirmAuth', params: { authUrl: link } })],
+		[
+			'ConfirmAuth',
+			(link: string) => ({
+				screen: 'ConfirmAuth',
+				params: { authUrl: link, authDetails: { client_id: 'example.app' } },
+			}),
+		],
 		['the choice of a pubky', (link: string) => ({ screen: 'SelectPubky', params: { deepLink: link } })],
 		['the passkey prompt', (link: string) => ({ pendingAuth: { parsedInput: { rawInput: link } } })],
 	])('tells the app nothing when it asks again and %s replaces the sheet', (_, params) => {
@@ -1395,10 +1401,50 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(openXCancel).not.toHaveBeenCalled();
 	});
 
+	const picker = (link: string) => ({ screen: 'SelectPubky', params: { deepLink: link } });
+	const passkeyPrompt = (link: string) => ({ pendingAuth: { parsedInput: { rawInput: link } } });
+
+	it.each([
+		['the choice of a pubky', picker, 1],
+		['the passkey prompt', passkeyPrompt, 1],
+		['the choice of a pubky', picker, 3],
+		['the passkey prompt', passkeyPrompt, 3],
+	])('knows the same app in a link that is wrapped whole, too: %s, %#', (_, params, wraps) => {
+		const link = renderRequest([], { xCancel: 'example://cancel' });
+		let wrapped = `${link}&x-cancel=${encodeURIComponent('example://cancel')}`;
+		for (let wrap = 0; wrap < wraps; wrap += 1) wrapped = encodeURIComponent(wrapped);
+		const sheet = { name: 'Sheet', params: params(`pubkyring://${wrapped}`) };
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, sheet] }));
+		expect(openXCancel).not.toHaveBeenCalled();
+	});
+
+	it('knows the same app in a link with white space around it', () => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		const params = picker(' pubkyauth://signin_grant?cid=example.app\n');
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, { name: 'Sheet', params }] }));
+		expect(openXCancel).not.toHaveBeenCalled();
+	});
+
+	it('goes by the parsed callback where the passkey prompt has one', () => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		const { pendingAuth } = passkeyPrompt('pubkyauth://signin_grant?cid=other.app');
+		const data = { params: { xCallback: { xCancel: 'example://other' } } };
+		const params = { pendingAuth: { parsedInput: { ...pendingAuth.parsedInput, data } } };
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, { name: 'EnablePasskeySheet', params }] }));
+		expect(openXCancel).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		['example://cancel', 'example://refused', 0],
 		['https://shop.example/cancel', 'https://shop.example/other?request=2', 0],
+		['https://shop.example:443/cancel', 'https://Shop.example/other', 0],
+		['https://shop.example/cancel', 'https://shop.example:0443/other', 0],
+		['http://shop.example:0080/cancel', 'http://shop.example/other', 0],
+		['https://shop.example/cancel', 'https://shop.example:4430/cancel', 1],
+		['https://shop.example/cancel', 'https://shop.example.other/cancel', 1],
+		['https://shop.example/cancel', 'https://shop.example:8443/cancel', 1],
 		['https://shop.example/cancel', 'https://another.example/cancel', 1],
+		['https:///cancel', 'https:///other', 1],
 	])('goes by the app that %s leads to when a request for another one follows from %s', (xCancel, next, cancels) => {
 		renderRequest([], { xCancel });
 		// Bitkit asks for each shop, so its requests name different apps.
@@ -1409,7 +1455,31 @@ describe('ConfirmAuth v14 integration', () => {
 	});
 
 	it.each([
-		['another app', { screen: 'ConfirmAuth', params: { authUrl: 'pubkyauth://signin_grant?cid=other.app' } }],
+		['the same app, written another way', 'cid=example%2Eapp', 0],
+		['an app whose relay has its name', 'cid=other.app&relay=https%3A%2F%2Frelay.example.app%2Finbox', 1],
+		['an app that asks for its data', 'cid=other.app&caps=%2Fpub%2Fexample.app%2F%3Ar', 1],
+		['an app whose name begins with its name', 'cid=example.app.other', 1],
+		['the same app, before a fragment', 'cid=example.app#done', 0],
+		['an app that names it in a fragment', 'cid=other.app#&cid=example.app', 1],
+		['an app whose relay names it', 'relay=https://relay.other/inbox?cid=example.app&cid=other.app', 1],
+		['a request without one whose secret reads like it', 'secret=example.app', 1],
+		['an app that returns to the same place after an error', 'cid=other.app&x-cancel=&x-error=example://e', 0],
+	])('goes by the client ID of the newer request: %s', (_, query, cancels) => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		const params = { deepLink: `pubkyauth://signin_grant?${query}` };
+		const sheet = { name: 'AuthSheet', params: { screen: 'SelectPubky', params } };
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, sheet] }));
+		expect(openXCancel).toHaveBeenCalledTimes(cancels);
+	});
+
+	it.each([
+		[
+			'another app',
+			{
+				screen: 'ConfirmAuth',
+				params: { authUrl: 'pubkyauth://signin_grant?cid=other.app', authDetails: { client_id: 'other.app' } },
+			},
+		],
 		['an import', { pubky: 'imported' }],
 	])('cancels once when %s replaces the sheet', (_, params) => {
 		renderRequest([], { xCancel: 'example://cancel' });
@@ -1430,7 +1500,8 @@ describe('ConfirmAuth v14 integration', () => {
 	])('goes by the secret for a request that names no app: %s', (secret, cancels) => {
 		const details = { kind: 'signin', relay: 'https://relay.example.com', secret: 'first', capabilities: [] };
 		mountRequest('pubkyauth://signin?secret=first', details as PubkyAuthDetails, { xCancel: 'example://cancel' });
-		const newer = { name: 'AuthSheet', params: { authUrl: `pubkyauth://signin?secret=${secret}` } };
+		const params = { screen: 'SelectPubky', params: { deepLink: `pubkyauth://signin?secret=${secret}` } };
+		const newer = { name: 'AuthSheet', params };
 		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, newer] }));
 		expect(openXCancel).toHaveBeenCalledTimes(cancels);
 	});

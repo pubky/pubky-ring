@@ -109,7 +109,7 @@ let skippedOffline = false;
 
 const resumeAllDue = async (): Promise<void> => {
 	const options = { displayToastIfOnline: false, displayToastIfOffline: false };
-	skippedOffline = !(await checkNetworkConnection(options));
+	skippedOffline = !(await checkNetworkConnection(options).catch(() => false));
 	if (skippedOffline) return;
 	for (const pubky of Object.keys(getAllPubkysFromStore())) {
 		await resumeDispatchIfDue(pubky, getPubkySigningKey).catch(() => undefined);
@@ -136,5 +136,7 @@ export const resumeAllDispatch = (): Promise<void> => {
  * return to Ring the connection can still be reported as missing.
  */
 export const resumeSkippedDispatch = async (): Promise<void> => {
+	// A run that still looks for the connection can yet be left out.
+	await resumingAll;
 	if (skippedOffline) await resumeAllDispatch();
 };

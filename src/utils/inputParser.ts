@@ -14,6 +14,7 @@ import { parseDeepLink, PubkyDeepLinkDetails } from '@synonymdev/react-native-pu
 import { mnemonicPhraseToKeypair, getPublicKeyFromSecretKey } from '@synonymdev/react-native-pubky';
 import { EBackupPreference } from '../types/pubky';
 import { parseRequestExpectedSigner } from './expectedSigner';
+import { readQueryValue } from './requestQuery';
 
 // Input source types
 export type InputSource = 'deeplink' | 'scan' | 'clipboard';
@@ -192,49 +193,21 @@ const isValidInviteCode = (code: string): boolean => {
  * they originally supplied, so the URL must round-trip byte-for-byte after a
  * single decode.
  *
- * Supports legacy `callback` parameter as fallback for `x-success`.
+ * Supports legacy `callback` parameter as fallback for `x-success`. A callback
+ * without a value counts as missing.
  */
 export const extractXCallbackParams = (encodedQueryString: string): XCallbackParams | undefined => {
-	const getRawValue = (key: string): string | undefined => {
-		// Match `key=...` at start, or `?key=...`, or `&key=...`, capturing up to
-		// the next `&` or end of string. Keys are fixed identifiers (letters and
-		// dashes); safe to interpolate without escape.
-		const re = new RegExp(`(?:^|[?&])${key}=([^&]*)`);
-		const m = encodedQueryString.match(re);
-		return m ? m[1] : undefined;
-	};
+	const read = (name: string): string | undefined => readQueryValue(encodedQueryString, name) || undefined;
+	const xSuccess = read('x-success') ?? read('callback');
+	const xError = read('x-error');
+	const xCancel = read('x-cancel');
+	const xSource = read('x-source');
 
-	const safeDecode = (s: string): string => {
-		try {
-			return decodeURIComponent(s);
-		} catch {
-			return s;
-		}
-	};
-
-	const xSuccessRaw = getRawValue('x-success');
-	const xErrorRaw = getRawValue('x-error');
-	const xCancelRaw = getRawValue('x-cancel');
-	const xSourceRaw = getRawValue('x-source');
-	const callbackRaw = getRawValue('callback');
-
-	const successRaw = xSuccessRaw ?? callbackRaw;
-
-	if (
-		successRaw === undefined &&
-		xErrorRaw === undefined &&
-		xCancelRaw === undefined &&
-		xSourceRaw === undefined
-	) {
+	if (xSuccess === undefined && xError === undefined && xCancel === undefined && xSource === undefined) {
 		return undefined;
 	}
 
-	return {
-		xSuccess: successRaw !== undefined ? safeDecode(successRaw) : undefined,
-		xError: xErrorRaw !== undefined ? safeDecode(xErrorRaw) : undefined,
-		xCancel: xCancelRaw !== undefined ? safeDecode(xCancelRaw) : undefined,
-		xSource: xSourceRaw !== undefined ? safeDecode(xSourceRaw) : undefined,
-	};
+	return { xSuccess, xError, xCancel, xSource };
 };
 
 const xCallbackFromDeepLink = (details: PubkyDeepLinkDetails): XCallbackParams | undefined => {

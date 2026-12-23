@@ -63,7 +63,7 @@ import { showToast } from './toast';
 import { getErrorMessage } from './errorHandler.ts';
 import { getAllPubkysFromStore, getPubkyDataFromStore, getSessionsToClearFromStore } from './store-helpers.ts';
 import { EBackupPreference, GrantInfo, IKeychainData, PubkySession, TProfile } from '../types/pubky.ts';
-import type { TPubkys } from '../types/pubky.ts';
+import type { SessionToClear, TPubkys } from '../types/pubky.ts';
 import {
 	DEFAULT_HOMESERVER,
 	PRODUCTION_APP_HOST,
@@ -174,8 +174,9 @@ const revokeUnsavedHomeserverSession = async (sessionToken: string): Promise<Res
 	return signOutRes;
 };
 
-/** Notes the IDs of the sessions that are still stored for a deleted pubky. */
-const lookUpSessionsOf = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+/** Notes the IDs of the sessions that are still stored for a deleted pubky, as `lookUp` asks for. */
+const lookUpSessionsOf = async (lookUp: SessionToClear, dispatch: Dispatch): Promise<void> => {
+	const { pubky } = lookUp;
 	const ids = await listStoredSessionIds(pubky);
 	// Added again: one of them may be its new session. Its next deletion clears the others.
 	if (!ids || getPubkyDataFromStore(pubky)) return;
@@ -183,7 +184,8 @@ const lookUpSessionsOf = async (pubky: string, dispatch: Dispatch): Promise<void
 	for (const sessionId of ids) {
 		if (!noted.some(session => session.sessionId === sessionId)) dispatch(addSessionToClear({ pubky, sessionId }));
 	}
-	dispatch(removeSessionToClear({ pubky }));
+	// A later deletion of the pubky has a look-up of its own: this one may not know its sessions.
+	if (getSessionsToClearFromStore().includes(lookUp)) dispatch(removeSessionToClear(lookUp));
 };
 
 /**
@@ -193,7 +195,7 @@ const lookUpSessionsOf = async (pubky: string, dispatch: Dispatch): Promise<void
  */
 export const clearDeletedSessions = async (dispatch: Dispatch): Promise<void> => {
 	const toLookUp = getSessionsToClearFromStore().filter(({ sessionId }) => !sessionId);
-	await Promise.all(toLookUp.map(({ pubky }) => lookUpSessionsOf(pubky, dispatch)));
+	await Promise.all(toLookUp.map(lookUp => lookUpSessionsOf(lookUp, dispatch)));
 	await Promise.all(
 		getSessionsToClearFromStore().map(async ({ pubky, sessionId }) => {
 			if (!sessionId) return;

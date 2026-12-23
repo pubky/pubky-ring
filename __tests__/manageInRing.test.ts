@@ -237,6 +237,24 @@ describe('resumeAllDispatch', () => {
 		expect(resumeIfDue).toHaveBeenCalledTimes(2);
 	});
 
+	it('makes up for it also when the connection came back while Ring still looked for it', async () => {
+		const looking = Promise.withResolvers<boolean>();
+		connected.mockReturnValueOnce(looking.promise);
+		const started = resumeAllDispatch();
+		const back = resumeSkippedDispatch();
+		looking.resolve(false);
+		await Promise.all([started, back]);
+		expect(resumeIfDue).toHaveBeenCalledTimes(2);
+	});
+
+	it('counts a connection that could not be looked up as missing', async () => {
+		connected.mockRejectedValueOnce(new Error('no answer'));
+		await resumeAllDispatch();
+		expect(resumeIfDue).not.toHaveBeenCalled();
+		await resumeSkippedDispatch();
+		expect(resumeIfDue).toHaveBeenCalledTimes(2);
+	});
+
 	it('takes one pubky after the other, once for calls made together', async () => {
 		const first = Promise.withResolvers<void>();
 		resumeIfDue.mockReturnValueOnce(first.promise);

@@ -16,7 +16,8 @@ import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
 import { watchAuthReview } from '../utils/authReview.ts';
-import type { XCallbackParams } from '../utils/inputParser.ts';
+import { extractXCallbackParams, type AuthParams, type XCallbackParams } from '../utils/inputParser.ts';
+import { readQueryValue, requestQueryOf } from '../utils/requestQuery.ts';
 import { SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
@@ -24,7 +25,7 @@ import AuthRequestContent, { AUTH_SUCCESS_FADE_DURATION } from '../components/Au
 import PermissionCard from '../components/PermissionCard.tsx';
 import GrantClientId from '../components/GrantClientId';
 import { TextSmM, TextXsM } from '../theme/typography';
-import type { AuthStackParamList } from '../sheets/types.ts';
+import type { AuthStackParamList, ConfirmAuthPayload, SelectPubkyPayload } from '../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { buildApprovedCapabilities, hasEncryptionCapabilities } from '../utils/authCapabilities.ts';
@@ -55,20 +56,43 @@ const checkReturned = async (
 	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t(failed) });
 };
 
+/** The app that a request returns to: the scheme of its URL, for a website the origin. */
+const returnsTo = ({ xCancel, xError, xSuccess }: XCallbackParams = {}): string | undefined =>
+	(xCancel || xError || xSuccess)
+		?.match(/^https?:\/\/[^/?#]+|^(?!https?:)[^:]+:\/\//i)?.[0]
+		.toLowerCase()
+		.replace(/^(https:.*):0*443$|^(http:.*):0*80$/, '$1$2');
+
+/** What a sheet that opens for a request is given: the parsed request, or the link as it came. */
+type RequestRoute = {
+	params?: {
+		params?: Partial<ConfirmAuthPayload & SelectPubkyPayload>;
+		pendingAuth?: { parsedInput: { rawInput: string; data?: { params?: Partial<AuthParams> } } };
+	};
+};
+
 /**
- * Whether the newest of `routes` is a request of the same app: one with its client ID, or for a
- * request that has none the same secret, or one that returns to the same app.
+ * Whether the newest of `routes` is a request of the same app: one with its client ID, or the same
+ * secret if neither has a client ID, or one that returns to the same app.
  */
 const isAskedAgain = (
 	routes: unknown[] = [],
 	{ client_id, secret }: PubkyAuthDetails,
 	xCallback?: XCallbackParams,
 ): boolean => {
-	const [returnsTo] = (xCallback?.xCancel ?? xCallback?.xError)?.match(/^https?:\/\/[^/?#]+|^[^:]+:\/\//i) ?? [];
-	const opened = JSON.stringify(routes.at(-1) ?? '');
-	return [client_id ?? secret, returnsTo].some(
-		id => !!id && (opened.includes(id) || opened.includes(encodeURIComponent(id))),
-	);
+	const { params: request, pendingAuth } = (routes.at(-1) as RequestRoute | undefined)?.params ?? {};
+	const parsed = pendingAuth?.parsedInput.data?.params;
+	const link = (request?.deepLink ?? pendingAuth?.parsedInput.rawInput ?? '').trim();
+	const query = requestQueryOf(link) ?? '';
+	const newer = request?.authDetails ?? {
+		client_id: readQueryValue(query, 'cid'),
+		secret: parsed?.secret ?? readQueryValue(query, 'secret'),
+	};
+	const hasClientId = client_id || newer.client_id;
+	const isSameApp = hasClientId ? client_id === newer.client_id : !!secret && secret === newer.secret;
+	const target = returnsTo(xCallback);
+	const newerCallback = request?.xCallback ?? parsed?.xCallback ?? extractXCallbackParams(query);
+	return isSameApp || (!!target && target === returnsTo(newerCallback));
 };
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;

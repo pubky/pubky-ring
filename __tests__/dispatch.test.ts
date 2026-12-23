@@ -940,6 +940,35 @@ describe('wipe', () => {
 		expect(paths.size).toBe(0);
 	});
 
+	it.each([
+		['waits for the run that finishes a revocation, too', false, ['revocation finished', 'keys wiped']],
+		['starts no such run for a pubky deleted meanwhile', true, ['keys wiped']],
+	])('%s', async (_, deleted, expected) => {
+		live(true);
+		const steps: string[] = [];
+		const first = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+		resume.mockReturnValueOnce(first.promise);
+		resume.mockImplementationOnce(async () => {
+			await new Promise(setImmediate);
+			steps.push('revocation finished');
+			return ok(0);
+		});
+		revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: signer: the store is in use')));
+		const resumed = resumeDispatch('pk', 'secret');
+		await new Promise(setImmediate);
+		expect((await revokeDispatchApp('to.bitkit', 'pk', 'secret')).isOk()).toBe(true);
+		const wipe = wipeDispatchStore(async () => {
+			steps.push('keys wiped');
+			return ok(true);
+		});
+		await new Promise(setImmediate);
+		if (deleted) pubkyData = undefined;
+		first.resolve(ok(0));
+		await Promise.all([resumed, wipe]);
+		expect(steps).toEqual(expected);
+		resume.mockReset();
+	});
+
 	it('deletes the records once the keys are wiped', async () => {
 		live(true);
 		const res = await wipeDispatchStore(async () => ok(true));

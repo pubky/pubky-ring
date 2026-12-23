@@ -508,14 +508,16 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(0);
 	const { dir, key } = store.value;
-	const run = (): Promise<Result<number>> => {
-		revocationKept.delete(pubky);
-		return dispatchResume(secretKey, dir, key);
+	// In one turn, so that a wipe waits for the last run too.
+	const run = async (): Promise<Result<number>> => {
+		let done: Result<number>;
+		do {
+			revocationKept.delete(pubky);
+			done = await dispatchResume(secretKey, dir, key);
+		} while (done.isOk() && revocationKept.has(pubky) && getPubkyDataFromStore(pubky));
+		return done;
 	};
-	let resumed: Result<number>;
-	do {
-		resumed = await signing(run, pubky, secretKey, store.value);
-	} while (resumed.isOk() && revocationKept.has(pubky));
+	const resumed = await signing(run, pubky, secretKey, store.value);
 	if (resumed.isOk()) resumedAt.set(pubky, Date.now());
 	return resumed;
 };

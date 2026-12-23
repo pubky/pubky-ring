@@ -255,15 +255,16 @@ describe('resumeAllDispatch', () => {
 		expect(resumeIfDue).toHaveBeenCalledTimes(2);
 	});
 
-	it('takes one pubky after the other, once for calls made together', async () => {
+	it('takes one pubky after the other, and once more for returns meanwhile', async () => {
 		const first = Promise.withResolvers<void>();
 		resumeIfDue.mockReturnValueOnce(first.promise);
-		const all = [resumeAllDispatch(), resumeAllDispatch()];
+		const all = [resumeAllDispatch(), resumeAllDispatch(), resumeAllDispatch()];
 		await new Promise(resolve => setImmediate(resolve));
 		expect(resumeIfDue).toHaveBeenCalledTimes(1);
 		first.resolve();
 		await Promise.all(all);
-		expect(resumeIfDue).toHaveBeenCalledTimes(2);
+		// One that failed before the return is tried again. Those that went through aren't due.
+		expect(resumeIfDue.mock.calls.map(([pubky]) => pubky)).toEqual(['first', 'second', 'first', 'second']);
 	});
 
 	it('goes on after a failure without showing it', async () => {

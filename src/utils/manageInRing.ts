@@ -117,17 +117,23 @@ const resumeAllDue = async (): Promise<void> => {
 };
 
 let resumingAll: Promise<void> | undefined;
+// Whether Ring was opened again during the run.
+let isAskedAgain = false;
 
 /**
  * When Ring is opened: run the periodic work of the signers this Ring has, one pubky after the
- * other. Shows nothing. A call during a run waits for that one.
+ * other. Shows nothing. A call during a run has it go around once more, for what failed before.
  */
 export const resumeAllDispatch = (): Promise<void> => {
-	resumingAll ??= resumeAllDue()
-		.catch(() => undefined)
-		.finally(() => {
-			resumingAll = undefined;
-		});
+	isAskedAgain = !!resumingAll;
+	resumingAll ??= (async (): Promise<void> => {
+		do {
+			isAskedAgain = false;
+			await resumeAllDue().catch(() => undefined);
+		} while (isAskedAgain);
+	})().finally(() => {
+		resumingAll = undefined;
+	});
 	return resumingAll;
 };
 

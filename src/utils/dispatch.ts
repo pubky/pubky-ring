@@ -623,7 +623,7 @@ export const enrolledDispatchApps = async (pubky: string): Promise<EnrolledApps>
  * grants may then be all that tells which app it is.
  */
 export const isRevocationKept = (error: Error): boolean => {
-	const refusal: string | undefined = dispatchRefusal(error);
+	const refusal = dispatchRefusal(error);
 	// `restore` is kept, and can come from what the Dispatch answers: it must not hold up a removal.
 	return refusal ? refusal !== 'store' : !!dispatchPending(error);
 };

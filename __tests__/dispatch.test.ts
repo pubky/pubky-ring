@@ -251,8 +251,7 @@ it.each([
 	},
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
 	{ native: 'dispatch-refused/signature: x', text: 'auth.dispatchRefused.any' },
-	{ native: 'dispatch-refused/first-enrollment-held: x', text: 'auth.dispatchRefused.any' },
-	{ native: 'dispatch-refused/first-enrollment-expired: x', text: 'auth.dispatchRefused.any' },
+	{ native: 'dispatch-refused/update-required: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-pending/clock: x', text: 'auth.dispatchPending.clock' },
 	{ native: 'dispatch-pending/unconfirmed: x', text: 'auth.dispatchPending.unconfirmed' },
 ])('keeps the code of $native for the app and the text for the user', async ({ native, text, appText = text }) => {
@@ -360,6 +359,23 @@ describe('the signer ID of this install', () => {
 		(takeOver ? takeOverSigning : restore).mockResolvedValueOnce(err(new Error(failure)));
 		expect((await restoreDispatch('pk:abc', 'secret', takeOver)).isErr()).toBe(true);
 		expect(setValue.mock.calls).toEqual([[saved]]);
+	});
+
+	it('is of a signer that stays when only a newer Ring can read it', async () => {
+		const newer = err<never>(new Error('dispatch-refused/update-required: x'));
+		for (const call of [installId, restore, takeOverSigning, approve, resume, revoke]) call.mockResolvedValue(newer);
+		jest.mocked(RNFS.exists).mockResolvedValue(true);
+		const opened = await openDispatchStore('pk:abc', 'secret');
+		expect(opened.isOk() && opened.value.key).toBe('k');
+		await approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, {} as DispatchEnrollmentReview);
+		await restoreDispatch('pk:abc', 'secret');
+		await resumeDispatch('pk:abc', 'secret');
+		await revokeDispatchApp('shop.example', 'pk:abc', 'secret');
+		await restoreDispatch('pk:abc', 'secret', true);
+		expect(random).not.toHaveBeenCalled();
+		expect(setValue).not.toHaveBeenCalled();
+		expect(RNFS.moveFile).not.toHaveBeenCalled();
+		expect(RNFS.unlink).not.toHaveBeenCalledWith(expect.stringMatching(/signer$/));
 	});
 
 	describe('names the apps to connect again although Ring was closed', () => {
@@ -574,7 +590,7 @@ describe('the signer ID of this install', () => {
 		it.each([
 			['dispatch-pending/retry: offline', 'auth.dispatchNotReady'],
 			['dispatch-pending/clock: 2020', 'auth.dispatchPending.clock'],
-			['dispatch-refused/first-enrollment-expired: x', 'auth.dispatchNotReady'],
+			['dispatch-refused/update-required: x', 'auth.dispatchNotReady'],
 		])('once more for a take-over stopped by %s, then only for the user', async (failure, message) => {
 			resume.mockResolvedValue(ok(0));
 			takeOverSigning.mockResolvedValue(err(new Error(failure)));
@@ -1072,6 +1088,7 @@ it.each([
 	['dispatch-refused/restore: signer: the Dispatch went back to an older version', true],
 	["the client's apps aren't known: offline", false],
 	['dispatch-refused/store: the records cannot be read', false],
+	['dispatch-refused/update-required: newer records', true],
 ])('knows whether a revocation is kept for later: %s', (failure, isKept) => {
 	expect(isRevocationKept(new Error(failure))).toBe(isKept);
 });

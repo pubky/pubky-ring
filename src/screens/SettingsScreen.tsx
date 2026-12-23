@@ -106,20 +106,26 @@ const SettingsScreen = ({ navigation }: Props): ReactElement => {
 							description: t('settings.wipeWaiting'),
 						}),
 					);
+					const failedAt = wipeRes.isErr() ? wipeStage(wipeRes.error) : undefined;
+					// Once the keys are gone, no pubky stays listed, even with records left to delete.
+					if (wipeRes.isOk() || failedAt === 'cleanup') {
+						dispatch(resetSettings());
+						dispatch(resetPubkys());
+					}
 					if (wipeRes.isErr()) {
 						showToast({
 							type: 'error',
 							title: t('common.error'),
 							description: t(
-								wipeStage(wipeRes.error) === 'records'
+								failedAt === 'records'
 									? 'settings.wipePaykitFailed'
-									: 'keychain.failedToResetValue',
+									: failedAt === 'cleanup'
+										? 'pubkyErrors.unexpectedError'
+										: 'keychain.failedToResetValue',
 							),
 						});
 						return;
 					}
-					dispatch(resetSettings());
-					dispatch(resetPubkys());
 					navigation.reset({
 						index: 0,
 						routes: [{ name: 'Onboarding' }],

@@ -109,7 +109,7 @@ let skippedOffline = false;
 
 const resumeAllDue = async (): Promise<void> => {
 	const options = { displayToastIfOnline: false, displayToastIfOffline: false };
-	skippedOffline = !(await checkNetworkConnection(options));
+	skippedOffline = !(await checkNetworkConnection(options).catch(() => false));
 	if (skippedOffline) return;
 	for (const pubky of Object.keys(getAllPubkysFromStore())) {
 		await resumeDispatchIfDue(pubky, getPubkySigningKey).catch(() => undefined);

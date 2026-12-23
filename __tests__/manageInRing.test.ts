@@ -247,6 +247,14 @@ describe('resumeAllDispatch', () => {
 		expect(resumeIfDue).toHaveBeenCalledTimes(2);
 	});
 
+	it('counts a connection that could not be looked up as missing', async () => {
+		connected.mockRejectedValueOnce(new Error('no answer'));
+		await resumeAllDispatch();
+		expect(resumeIfDue).not.toHaveBeenCalled();
+		await resumeSkippedDispatch();
+		expect(resumeIfDue).toHaveBeenCalledTimes(2);
+	});
+
 	it('takes one pubky after the other, once for calls made together', async () => {
 		const first = Promise.withResolvers<void>();
 		resumeIfDue.mockReturnValueOnce(first.promise);

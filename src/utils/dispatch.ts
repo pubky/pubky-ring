@@ -609,12 +609,14 @@ export const revokeDispatchApp = async (
 	const { dir, key } = value;
 	return track(
 		(async (): Promise<Result<boolean>> => {
+			// Saved before it starts: closing Ring then doesn't take the app's row away. A revocation that
+			// can't be saved here still counts.
+			noteRevoking(pubky, clientId, true);
+			await flushStore().catch(() => undefined);
 			// Without waiting for a call under way: native records it first, and that call grants the app
 			// nothing from then on. Only the signer it uses is missing then, so a run sends it once that is
 			// free. Also when another revocation that began meanwhile had the signer.
 			const wasBusy = signerCalls.has(pubky);
-			// Before it starts: Ring may be closed meanwhile.
-			noteRevoking(pubky, clientId, true);
 			const call = holdTurn(pubky, dispatchRevokeApp(clientId, secretKey, dir, key));
 			const turns = signerTurns.get(pubky);
 			let revoked = await call;

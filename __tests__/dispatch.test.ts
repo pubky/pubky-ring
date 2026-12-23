@@ -1247,6 +1247,25 @@ describe('a revocation while no run is under way', () => {
 		expect((await other).isOk()).toBe(true);
 		expect(resume).toHaveBeenCalledTimes(1);
 	});
+
+	it('is saved before it starts, so its app can be tried again after Ring was closed', async () => {
+		const saving = Promise.withResolvers<void>();
+		jest.mocked(flushStore).mockReturnValueOnce(saving.promise);
+		revoke.mockResolvedValueOnce(ok(true));
+		const revoked = revokeDispatchApp('shop.example', 'pk', 'secret');
+		await settle();
+		expect(pubkyData?.dispatchRevoking).toEqual(['shop.example']);
+		expect(revoke).not.toHaveBeenCalled();
+		saving.resolve();
+		expect((await revoked).isOk()).toBe(true);
+		expect(pubkyData?.dispatchRevoking).toEqual([]);
+	});
+
+	it('goes on when that could not be saved', async () => {
+		jest.mocked(flushStore).mockRejectedValueOnce(new Error('disk full'));
+		revoke.mockResolvedValueOnce(ok(true));
+		expect((await revokeDispatchApp('shop.example', 'pk', 'secret')).isOk()).toBe(true);
+	});
 });
 
 describe('a revocation during a run', () => {

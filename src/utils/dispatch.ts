@@ -209,9 +209,17 @@ const signing = <T>(
 		})(),
 	);
 
-const restore = async (pubky: string, secretKey: string, takeOver: boolean): Promise<Result<void>> => {
+// What stays noted of a take-over that fails, or that closing the app stops: the user's own is tried
+// once more without them (`takeover-failed`), that one more time is not (`other`).
+type StoppedTakeOver = 'takeover-failed' | 'other';
+
+const restore = async (
+	pubky: string,
+	secretKey: string,
+	takeOver: StoppedTakeOver | undefined,
+): Promise<Result<void>> => {
 	const failed = (error: Error, notice: DispatchNotice): Result<void> => {
-		setNotice(pubky, takeOver ? 'takeover-failed' : notice);
+		setNotice(pubky, takeOver ?? notice);
 		return err(error);
 	};
 	const store = await requireStore(pubky);
@@ -219,8 +227,8 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 	if (store.isErr()) return failed(store.error, 'failed');
 	const { dir, key } = store.value;
-	// Noted before: if the app is closed meanwhile, the next start goes on with it.
-	if (takeOver) setNotice(pubky, 'takeover-failed');
+	// Noted before it starts: the app may be closed meanwhile.
+	if (takeOver) setNotice(pubky, takeOver);
 	return track(
 		(async (): Promise<Result<void>> => {
 			const remembered = await readKeychainEntry({ key: installIdKey(pubky) });
@@ -258,7 +266,7 @@ let restoring: Promise<unknown> = Promise.resolve();
 const queueRestore = (
 	pubky: string,
 	secretKey: string,
-	takeOver: boolean,
+	takeOver: StoppedTakeOver | undefined,
 	isDue: () => boolean = () => true,
 ): Promise<Result<void>> => {
 	const next = restoring.then(() => (isDue() ? restore(pubky, secretKey, takeOver) : ok(undefined)));
@@ -273,18 +281,20 @@ const queueRestore = (
  */
 export const restoreDispatch = (pubky: string, secretKey: string, takeOver = false): Promise<Result<void>> =>
 	// A stopped take-over stays noted until `finishTakeOver` goes on with it.
-	queueRestore(pubky, secretKey, takeOver, () => takeOver || !isTakeOverOpen(pubky));
+	queueRestore(
+		pubky,
+		secretKey,
+		takeOver ? 'takeover-failed' : undefined,
+		() => takeOver || !isTakeOverOpen(pubky),
+	);
 
 /**
  * Go on with a take-over that was stopped: the user asked for it, so once more without a question.
  * After that only they start it.
  */
-const finishTakeOver = async (pubky: string, secretKey: string): Promise<Result<void>> => {
+const finishTakeOver = (pubky: string, secretKey: string): Promise<Result<void>> =>
 	// One still running has this notice too: nothing is left to do once it went through.
-	const taken = await queueRestore(pubky, secretKey, true, () => isTakeOverOpen(pubky));
-	if (taken.isErr()) setNotice(pubky, 'other');
-	return taken;
-};
+	queueRestore(pubky, secretKey, 'other', () => isTakeOverOpen(pubky));
 
 /**
  * What approving a Dispatch enrollment request grants. Needs no secret key, and makes no store

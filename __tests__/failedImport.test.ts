@@ -4,7 +4,7 @@ import * as NativePubky from '@synonymdev/react-native-pubky';
 import { ok } from '@synonymdev/result';
 import { store } from '../src/store';
 import { addPubky, resetPubkys } from '../src/store/slices/pubkysSlice';
-import { deletePubky, importPubky } from '../src/utils/pubky';
+import { deletePubky, getPubkySecretKey, importPubky } from '../src/utils/pubky';
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('@synonymdev/react-native-pubky', () => ({
@@ -200,6 +200,12 @@ describe.each(['ios', 'android'] as const)('on %s', os => {
 			expect((await importWith('')).isOk()).toBe(true);
 			expect(Object.fromEntries(kept)).toEqual(Object.fromEntries(saved));
 			expect([...unreadable.keys()]).toEqual([phraseEntry]);
+
+			const exported = (includeMnemonic: boolean) => getPubkySecretKey(PUBKY, { includeMnemonic });
+			expect(await exported(false)).toEqual(ok({ secretKey: SECRET, mnemonic: '' }));
+			expect((await exported(true)).isErr()).toBe(true);
+			unreadable.set(secretEntry, LOCKED[os]);
+			expect((await exported(false)).isErr()).toBe(true);
 		});
 
 		it('moves the phrase of an older record only where it can replace the one that cannot be read', async () => {

@@ -83,7 +83,7 @@ const RecoveryFilePassphraseScreen = ({
 
 	const handleBackupSubmit = useCallback(
 		async (signal: AbortSignal): Promise<void> => {
-			const key = await getSecretForExport(pubky, signal);
+			const key = await getSecretForExport(pubky, signal, { includeMnemonic: false });
 
 			const createRecoveryFileRes = await createRecoveryFile(key.secretKey, password);
 			assertNotAborted(signal);

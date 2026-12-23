@@ -19,7 +19,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 		pubky: { pubkys: { identity: { name: 'name' } } },
 	}),
 	getPubkyDataFromStore: () => ({}),
-	getBackupPreference: () => 'encryptedFile',
+	getBackupPreference: () => mockBackupPreference,
 }));
 jest.mock('../src/utils/pubky', () => ({
 	getPubkySecretKey: jest.fn(),
@@ -112,6 +112,7 @@ jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
 const phrase = 'one two three four five six seven eight nine ten eleven twelve';
 let mockFocused = true;
 let mockPubkyKeys = ['identity'];
+let mockBackupPreference = 'encryptedFile';
 const mockAppStateListeners = new Set<(state: string) => void>();
 const mockBackground = (state: string): void => {
 	mockAppStateListeners.forEach(listener => listener(state));
@@ -120,6 +121,7 @@ beforeEach(() => {
 	jest.clearAllMocks();
 	mockFocused = true;
 	mockPubkyKeys = ['identity'];
+	mockBackupPreference = 'encryptedFile';
 	mockAppStateListeners.clear();
 	jest.spyOn(AppState, 'addEventListener').mockImplementation(((
 		event: string,
@@ -130,7 +132,9 @@ beforeEach(() => {
 	}) as never);
 	NativeModules.DeviceAuthentication = { authenticate: jest.fn(async () => true), cancel: jest.fn() };
 	NativeModules.PrivacyCover = { setEnabled: jest.fn() };
-	jest.mocked(getPubkySecretKey).mockResolvedValue(ok({ secretKey: 'private-key', mnemonic: phrase }));
+	jest.mocked(getPubkySecretKey).mockImplementation(async (_, options) =>
+		ok({ secretKey: 'private-key', mnemonic: options?.includeMnemonic === false ? '' : phrase }),
+	);
 	jest.mocked(createRecoveryFile).mockResolvedValue(ok('encrypted-content'));
 	jest.mocked(backupPubky).mockResolvedValue(ok('backup.pkarr'));
 });
@@ -465,4 +469,49 @@ it('authenticates before creating and exporting an encrypted backup', async () =
 	});
 	expect(createRecoveryFile).toHaveBeenCalledWith('private-key', 'a long enough password');
 	expect(backupPubky).toHaveBeenCalledWith('encrypted-content', 'backup', expect.any(Object));
+});
+
+describe('while the stored recovery phrase cannot be read', () => {
+	beforeEach(() => {
+		jest.mocked(getPubkySecretKey).mockImplementation(async (_, options) =>
+			options?.includeMnemonic === false
+				? ok({ secretKey: 'private-key', mnemonic: '' })
+				: err('unreadable phrase'),
+		);
+	});
+
+	it('exports an encrypted backup, which holds only the key', async () => {
+		render(
+			<RecoveryFilePassphraseScreen
+				promptPayload={{ mode: 'backup', pubky: 'identity' }}
+				sheetId="backup"
+				onImportSuccess={jest.fn()}
+			/>,
+		);
+		fireEvent.changeText(screen.getByTestId('BackupFilePassphraseInput'), 'a long enough password');
+		await act(async () => fireEvent.press(screen.getByTestId('BackupFileSubmitButton')));
+		expect(createRecoveryFile).toHaveBeenCalledWith('private-key', 'a long enough password');
+	});
+
+	it('migrates an identity whose QR holds only the key', async () => {
+		render(<MigrateQRCode />);
+		await act(async () => fireEvent.press(screen.getByTestId('MigrateQRCodeRevealButton')));
+		expect(screen.getByTestId('qr-data').props.children).toContain('private-key');
+		expect(screen.queryByText('settings.migrationKeysSkipped:1')).toBeNull();
+	});
+
+	it.each(['recoveryPhrase', 'unknown'])('does not leave the phrase out of the QR unseen (%s)', async preference => {
+		mockBackupPreference = preference;
+		render(<MigrateQRCode />);
+		await act(async () => fireEvent.press(screen.getByTestId('MigrateQRCodeRevealButton')));
+		expect(screen.getByTestId('qr-data').props.children).not.toContain('private-key');
+		expect(screen.getByText('backup.couldNotRetrieveSecretKey')).toBeTruthy();
+	});
+
+	it('does not show the recovery phrase sheet as if there were none', async () => {
+		render(sensitiveScreens[0][1]);
+		await act(async () => fireEvent.press(screen.getByTestId('RecoveryPhraseRevealButton')));
+		expect(screen.getByText('backup.couldNotRetrieveSecretKey')).toBeTruthy();
+		expect(screen.queryByText('backup.recoveryPhraseUnavailable')).toBeNull();
+	});
 });

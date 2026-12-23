@@ -425,8 +425,10 @@ export const openDispatchStore = async (pubky: string, secretKey: string): Promi
 	return restored.isErr() ? err(restored.error) : store;
 };
 
+/** Note what a later run can finish. None can tell whether an unconfirmed approval reached its app. */
 const noteKept = (pubky: string, error: Error): boolean => {
-	if (!dispatchPending(error)) return false;
+	const pending = dispatchPending(error);
+	if (!pending || pending === 'unconfirmed') return false;
 	setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now() });
 	return true;
 };

@@ -672,6 +672,8 @@ describe('the periodic run', () => {
 	it.each([
 		['an approval was refused', approve, approveNow, 'dispatch-refused/request: no'],
 		['a revocation was refused', revoke, revokeNow, 'dispatch-refused/request: no'],
+		// No run can tell whether the app got it.
+		['an approval stayed unconfirmed', approve, approveNow, 'dispatch-pending/unconfirmed: x'],
 	])('still comes once an hour after %s', async (_, native, ask, answer) => {
 		await runIfDue();
 		native.mockResolvedValueOnce(err(new Error(answer)));

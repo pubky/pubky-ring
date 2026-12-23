@@ -50,7 +50,8 @@ const errorForApp = (error: Error): [code: string, message: string] =>
 
 /**
  * Says when Ring couldn't open the app that asked for a Paykit enrollment, so the user goes there.
- * Takes the place of the message with the `reason` of a failure, so it repeats that.
+ * Takes the place of the message with the `reason` of a failure, so it repeats that, but last: a
+ * toast cuts off a long text.
  */
 const checkReturned = async (
 	opened: Promise<boolean>,
@@ -58,7 +59,7 @@ const checkReturned = async (
 	reason?: string,
 ): Promise<void> => {
 	if (await opened) return;
-	const description = reason ? `${reason} ${i18n.t(failed)}` : i18n.t(failed);
+	const description = reason ? `${i18n.t(failed)} ${reason}` : i18n.t(failed);
 	showToast({ type: 'error', title: i18n.t('common.error'), description });
 };
 

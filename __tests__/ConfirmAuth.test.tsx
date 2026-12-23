@@ -878,8 +878,8 @@ describe('ConfirmAuth v14 integration', () => {
 		});
 
 		it.each([
-			{ when: 'the approval failed', shown: 'expired auth.dispatchReturnFailed' },
-			{ when: 'it failed after the sheet was closed', shown: 'expired auth.dispatchReturnFailed' },
+			{ when: 'the approval failed', shown: 'auth.dispatchReturnFailed expired' },
+			{ when: 'it failed after the sheet was closed', shown: 'auth.dispatchReturnFailed expired' },
 			// The sheet has said why.
 			{ when: 'a refused request was closed', shown: 'auth.dispatchReturnFailed' },
 		])('says so when the app cannot be told that $when', async ({ when, shown }) => {

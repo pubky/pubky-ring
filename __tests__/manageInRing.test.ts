@@ -288,6 +288,18 @@ describe('resumeAllDispatch', () => {
 		expect(resumeIfDue.mock.calls.map(([pubky]) => pubky)).toEqual(['first', 'second', 'first', 'second']);
 	});
 
+	it('goes around once more for a return at any moment until it is over', async () => {
+		for (let step = 0; step < 40; step += 1) {
+			connected.mockClear();
+			const all = [resumeAllDispatch()];
+			for (let i = 0; i < step; i += 1) await Promise.resolve();
+			all.push(resumeAllDispatch());
+			await Promise.all(all);
+			await new Promise(resolve => setImmediate(resolve));
+			expect([step, connected.mock.calls.length]).toEqual([step, 2]);
+		}
+	});
+
 	it('goes on after a failure without showing it', async () => {
 		resumeIfDue.mockRejectedValueOnce(new Error('no store'));
 		await resumeAllDispatch();

@@ -135,13 +135,15 @@ let isAskedAgain = false;
 export const resumeAllDispatch = (): Promise<void> => {
 	isAskedAgain = !!resumingAll;
 	resumingAll ??= (async (): Promise<void> => {
-		do {
-			isAskedAgain = false;
-			await resumeAllDue().catch(() => undefined);
-		} while (isAskedAgain);
-	})().finally(() => {
-		resumingAll = undefined;
-	});
+		try {
+			do {
+				isAskedAgain = false;
+				await resumeAllDue().catch(() => undefined);
+			} while (isAskedAgain);
+		} finally {
+			resumingAll = undefined;
+		}
+	})();
 	return resumingAll;
 };
 

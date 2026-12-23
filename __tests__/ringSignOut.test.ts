@@ -1054,6 +1054,36 @@ describe('homeserver discovery during import', () => {
 		expect(native.signIn).not.toHaveBeenCalled();
 		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/setHomeserver' }));
 	});
+	it.each([
+		[
+			'signing in',
+			() =>
+				native.signIn.mockImplementationOnce(async () => {
+					data.mockReturnValue(undefined);
+					return ok(temporary);
+				}),
+		],
+		[
+			'saving the session',
+			() =>
+				saveSecret.mockImplementationOnce(async () => {
+					data.mockReturnValue(undefined);
+					return ok('stored');
+				}),
+		],
+	])('keeps no session of a pubky deleted while %s', async (_, deleteMeanwhile) => {
+		deleteMeanwhile();
+		native.getHomeserver.mockResolvedValueOnce(ok(PRODUCTION_HOMESERVER));
+		const dispatch = jest.fn();
+		await importPubky({ secretKey: 'identity-secret', dispatch });
+		await settled();
+		for (const [{ sessionId }] of saveSecret.mock.calls) {
+			expect(resetSecret).toHaveBeenCalledWith({ pubky: 'user', sessionId });
+		}
+		expect(native.signOut).toHaveBeenCalledWith('temporary-secret');
+		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/addSession' }));
+		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/setSignedUp' }));
+	});
 	it('stores the imported key before signing into its discovered homeserver', async () => {
 		const homeserver = 'y'.repeat(52);
 		native.getHomeserver.mockResolvedValueOnce(ok(homeserver));

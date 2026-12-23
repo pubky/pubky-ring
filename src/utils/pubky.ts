@@ -198,6 +198,14 @@ const saveHomeserverSession = async ({
 		await revokeUnsavedHomeserverSession(sessionInfo.grant_secret);
 		return err(secretRes.error);
 	}
+	// Deleted meanwhile: nothing would list this session, or sign it out.
+	if (!getPubkyDataFromStore(pubky)) {
+		await Promise.all([
+			resetSessionSecret({ pubky, sessionId: session.id }),
+			revokeUnsavedHomeserverSession(sessionInfo.grant_secret),
+		]);
+		return err(i18n.t('errors.signInFailed'));
+	}
 
 	dispatch(addSession({ pubky, session }));
 	return ok(session);

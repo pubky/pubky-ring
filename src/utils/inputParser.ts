@@ -193,14 +193,15 @@ const isValidInviteCode = (code: string): boolean => {
  * they originally supplied, so the URL must round-trip byte-for-byte after a
  * single decode.
  *
- * Supports legacy `callback` parameter as fallback for `x-success`.
+ * Supports legacy `callback` parameter as fallback for `x-success`. A callback
+ * without a value counts as missing.
  */
 export const extractXCallbackParams = (encodedQueryString: string): XCallbackParams | undefined => {
-	const xSuccess =
-		readQueryValue(encodedQueryString, 'x-success') ?? readQueryValue(encodedQueryString, 'callback');
-	const xError = readQueryValue(encodedQueryString, 'x-error');
-	const xCancel = readQueryValue(encodedQueryString, 'x-cancel');
-	const xSource = readQueryValue(encodedQueryString, 'x-source');
+	const read = (name: string): string | undefined => readQueryValue(encodedQueryString, name) || undefined;
+	const xSuccess = read('x-success') ?? read('callback');
+	const xError = read('x-error');
+	const xCancel = read('x-cancel');
+	const xSource = read('x-source');
 
 	if (xSuccess === undefined && xError === undefined && xCancel === undefined && xSource === undefined) {
 		return undefined;

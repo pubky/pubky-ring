@@ -87,6 +87,12 @@ describe('parseInput', () => {
 		expect(data.action === InputAction.Invite && data.params.xCallback).toEqual({ xSuccess: 'pubky://a+b c' });
 	});
 
+	it.each(['x-success', 'x-success='])('takes the older callback of an invite with an empty %s', async empty => {
+		const link = `https://example.com/invite/ABCD-1234-WXYZ?${empty}&callback=pubky://done`;
+		const { data } = await parseInput(link, 'scan');
+		expect(data.action === InputAction.Invite && data.params.xCallback).toEqual({ xSuccess: 'pubky://done' });
+	});
+
 	it('parses standalone invite codes', async () => {
 		const parsed = await parseInput('ABCD-1234-WXYZ', 'clipboard');
 

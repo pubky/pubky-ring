@@ -401,11 +401,17 @@ it('says when it cannot check Paykit, and still revokes the access', async () =>
 	expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
 });
 
-it('goes on when the app being removed can be checked again and turns out enrolled', async () => {
+it('asks again when the sheet said that Paykit stays and Ring now finds that it goes', async () => {
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(err('keychain locked'));
 	await renderSheet(direct);
 	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{.*independent/);
+	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: ['independent'] }));

@@ -1375,6 +1375,19 @@ describe('ConfirmAuth v14 integration', () => {
 	});
 
 	it.each([
+		['example://cancel', 'example://refused', 0],
+		['https://shop.example/cancel', 'https://shop.example/other?request=2', 0],
+		['https://shop.example/cancel', 'https://another.example/cancel', 1],
+	])('goes by the app that %s leads to when a request for another one follows from %s', (xCancel, next, cancels) => {
+		renderRequest([], { xCancel });
+		// Bitkit asks for each shop, so its requests name different apps.
+		const newer = `pubkyauth://signin_grant?cid=other.app&x-cancel=${encodeURIComponent(next)}`;
+		const sheet = { name: 'Sheet', params: { screen: 'SelectPubky', params: { deepLink: newer } } };
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, sheet] }));
+		expect(openXCancel).toHaveBeenCalledTimes(cancels);
+	});
+
+	it.each([
 		['another app', { screen: 'ConfirmAuth', params: { authUrl: 'pubkyauth://signin_grant?cid=other.app' } }],
 		['an import', { pubky: 'imported' }],
 	])('cancels once when %s replaces the sheet', (_, params) => {

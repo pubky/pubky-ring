@@ -16,6 +16,7 @@ import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
 import { watchAuthReview } from '../utils/authReview.ts';
+import type { XCallbackParams } from '../utils/inputParser.ts';
 import { SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
@@ -55,12 +56,18 @@ const checkReturned = async (
 
 /**
  * Whether the newest of `routes` is a request of the same app: one with its client ID, or for a
- * request that has none the same secret.
+ * request that has none the same secret, or one that returns to the same app.
  */
-const isAskedAgain = (routes: unknown[] = [], { client_id, secret }: PubkyAuthDetails): boolean => {
-	const app = client_id ?? secret;
+const isAskedAgain = (
+	routes: unknown[] = [],
+	{ client_id, secret }: PubkyAuthDetails,
+	xCallback?: XCallbackParams,
+): boolean => {
+	const [returnsTo] = (xCallback?.xCancel ?? xCallback?.xError)?.match(/^https?:\/\/[^/?#]+|^[^:]+:\/\//i) ?? [];
 	const opened = JSON.stringify(routes.at(-1) ?? '');
-	return !!app && [app, encodeURIComponent(app)].some(id => opened.includes(id));
+	return [client_id ?? secret, returnsTo].some(
+		id => !!id && (opened.includes(id) || opened.includes(encodeURIComponent(id))),
+	);
 };
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
@@ -209,14 +216,14 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				// cancel would take the user back to it, and could end the newer request.
 				const { type, payload } = event.data.action;
 				const routes = (payload as { routes?: unknown[] } | undefined)?.routes;
-				if (type === 'RESET' && isAskedAgain(routes, authDetails)) {
+				if (type === 'RESET' && isAskedAgain(routes, authDetails, xCallback)) {
 					activeAuth.current?.abort();
 					request.current.finished = true;
 					return;
 				}
 				dismissRequest();
 			}),
-		[authDetails, navigation, dismissRequest],
+		[authDetails, navigation, dismissRequest, xCallback],
 	);
 
 	useEffect(() => {

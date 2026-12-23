@@ -545,6 +545,16 @@ export const isRevocationKept = (error: Error): boolean => {
 	return refusal ? refusal !== 'store' : !!dispatchPending(error);
 };
 
+/** Whether the Dispatch has yet to take the revocation kept for the app `clientId`. */
+const isRevocationOpen = async (clientId: string, pubky: string, { dir, key }: Store): Promise<boolean> => {
+	const publicKey = toZ32Pubky(pubky);
+	const enrolled = await dispatchAppEnrolled(clientId, publicKey, dir, key);
+	if (enrolled.isOk() && !enrolled.value) return false;
+	// Native lists no app whose revocation is open: one it lists was approved anew since.
+	const listed = await dispatchEnrolledApps(publicKey, dir, key);
+	return listed.isErr() || !listed.value.includes(clientId);
+};
+
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
 export const revokeDispatchApp = async (
 	clientId: string,
@@ -554,21 +564,24 @@ export const revokeDispatchApp = async (
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
-	const { dir, key } = store.value;
-	const revoke = (): Promise<Result<boolean>> => dispatchRevokeApp(clientId, secretKey, dir, key);
+	const { value } = store;
+	const { dir, key } = value;
 	return track(
 		(async (): Promise<Result<boolean>> => {
 			// Without waiting for a call under way: native records it first, and that call grants the app
-			// nothing from then on. Only the signer it uses is missing then, so ask again once it is free.
-			// Also when that call started and ended before the answer.
+			// nothing from then on. Only the signer it uses is missing then, so a run sends it once that is
+			// free. Also when that call started and ended before the answer.
 			const wasBusy = signerCalls.has(pubky);
 			const turns = signerTurns.get(pubky);
 			// Before it starts: Ring may be closed meanwhile.
 			noteRevoking(pubky, clientId, true);
-			let revoked = await revoke();
+			let revoked = await dispatchRevokeApp(clientId, secretKey, dir, key);
 			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;
-			if (isBusy && revoked.isErr() && dispatchPending(revoked.error))
-				revoked = await inTurn(pubky, revoke);
+			if (isBusy && revoked.isErr() && dispatchPending(revoked.error)) {
+				// Not by its client ID again: the user may have approved the app anew by then.
+				await signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, value);
+				if (!(await isRevocationOpen(clientId, pubky, value))) revoked = ok(true);
+			}
 			// One still kept is no success: the Dispatch honors the app's certificate until it takes the
 			// revocation. The next run sends it, or the user's next try.
 			if (revoked.isErr()) noteKept(pubky, revoked.error);

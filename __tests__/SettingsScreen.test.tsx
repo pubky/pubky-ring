@@ -224,15 +224,18 @@ describe('wipe', () => {
 	});
 
 	it.each([
-		{ wiped: true, toast: undefined },
-		{ wiped: false, toast: 'keychain.failedToResetValue' },
-	])('resets Ring only once records and keys are both wiped ($wiped)', async ({ wiped, toast }) => {
+		{ stage: undefined, resets: 1, leaves: 1, toast: undefined },
+		{ stage: 'keys', resets: 0, leaves: 0, toast: 'keychain.failedToResetValue' },
+		// The keys are gone, so are their pubkys. The wipe stays at hand for the records left.
+		{ stage: 'cleanup', resets: 1, leaves: 0, toast: 'pubkyErrors.unexpectedError' },
+	])('shows no pubky whose key is wiped, and is done only without records ($stage)', async row => {
+		const { stage, resets, leaves, toast } = row;
 		jest.replaceProperty(global as typeof global & { __DEV__: boolean }, '__DEV__', true);
 		const { ok, err } = require('@synonymdev/result');
 		jest.mocked(wipeDispatchStore).mockResolvedValueOnce(
-			wiped ? ok(undefined) : err(Object.assign(new Error('locked'), { stage: 'keys' })),
+			stage ? err(Object.assign(new Error('locked'), { stage })) : ok(undefined),
 		);
-		if (wiped) jest.mocked(resetPubkys).mockReturnValueOnce({ type: 'pubkys/reset' } as never);
+		if (resets) jest.mocked(resetPubkys).mockReturnValueOnce({ type: 'pubkys/reset' } as never);
 		const alert = jest.spyOn(Alert, 'alert');
 		const navigation = { reset: jest.fn() };
 		const store = configureStore({ reducer: { settings: settingsReducer } });
@@ -247,9 +250,9 @@ describe('wipe', () => {
 		await act(async () => {
 			await alert.mock.calls[0][2]?.[1].onPress?.();
 		});
-		expect(navigation.reset).toHaveBeenCalledTimes(wiped ? 1 : 0);
-		expect(resetPubkys).toHaveBeenCalledTimes(wiped ? 1 : 0);
-		if (toast) expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: toast }));
+		expect(navigation.reset).toHaveBeenCalledTimes(leaves);
+		expect(resetPubkys).toHaveBeenCalledTimes(resets);
+		expect(jest.mocked(showToast).mock.calls.map(([shown]) => shown.description)).toEqual(toast ? [toast] : []);
 	});
 });
 

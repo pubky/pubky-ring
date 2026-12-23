@@ -331,8 +331,8 @@ export const reviewDispatchEnrollment = async (
 };
 
 /**
- * Which step of a wipe failed. `records`: nothing was wiped. `keys`: some keys may be gone; the
- * records stay unless their key went too.
+ * Which step of a wipe failed. `records`: nothing was wiped. `keys`: some keys may be gone, or all;
+ * the records stay unless their key went too.
  */
 export type WipeStage = 'records' | 'keys';
 export const wipeStage = (error: Error): WipeStage | undefined => (error as { stage?: WipeStage }).stage;
@@ -399,6 +399,9 @@ export const wipeDispatchStore = (
 		await RNFS.unlink(moved ? aside : dir).catch(() => undefined);
 		revocationKept.clear();
 		resumedAt.clear();
+		// Left in place, they would block every later approval.
+		if (!moved && (await RNFS.exists(dir).catch(() => false)))
+			return failed('keys', 'The records are still there');
 		return ok(undefined);
 	});
 	queue = next.catch(() => undefined);

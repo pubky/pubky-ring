@@ -336,9 +336,10 @@ export const reviewDispatchEnrollment = async (
 
 /**
  * Which step of a wipe failed. `records`: nothing was wiped. `keys`: some keys may be gone; the
- * records stay unless their key went too.
+ * records stay unless their key went too. `cleanup`: the keys are gone, but not the records, which
+ * nothing can read any more. The next wipe or load tries to delete them again.
  */
-export type WipeStage = 'records' | 'keys';
+export type WipeStage = 'records' | 'keys' | 'cleanup';
 export const wipeStage = (error: Error): WipeStage | undefined => (error as { stage?: WipeStage }).stage;
 
 /**
@@ -399,8 +400,10 @@ export const wipeDispatchStore = (
 				() => false,
 			);
 		}
-		await RNFS.unlink(moved ? aside : dir).catch(() => undefined);
-		return ok(undefined);
+		const left = moved ? aside : dir;
+		await RNFS.unlink(left).catch(() => undefined);
+		const isLeft = await RNFS.exists(left).catch(() => true);
+		return isLeft ? failed('cleanup', 'The records could not be deleted') : ok(undefined);
 	});
 	queue = next.catch(() => undefined);
 	return next;
@@ -469,11 +472,9 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
-	const revoked = await track(dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key));
-	// Kept: its App IDs are never approved again and the next resume finishes it, so the app's
-	// Homeserver access goes now.
-	if (revoked.isErr() && dispatchPending(revoked.error)) return ok(true);
-	return revoked;
+	// One kept for later (`dispatch-pending`) is no success: the Dispatch honors the app's
+	// certificate until it takes the revocation. The next resume sends it, or the user's next try.
+	return track(dispatchRevokeApp(clientId, secretKey, store.value.dir, store.value.key));
 };
 
 /**

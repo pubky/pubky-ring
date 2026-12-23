@@ -646,11 +646,11 @@ it('keeps native details off the screen', async () => {
 	expect(res.isErr() && res.error.message).toBe('auth.dispatchRefused.any');
 });
 
-it('counts a revocation kept for the next resume as revoked, and a refused one as failed', async () => {
+it('counts neither a revocation the Dispatch has yet to take nor a refused one as revoked', async () => {
 	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	// The Dispatch honors the app's certificate until it takes the revocation.
 	revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
-	const kept = await revokeDispatchApp('to.bitkit', 'secret');
-	expect(kept.isOk() && kept.value).toBe(true);
+	expect((await revokeDispatchApp('to.bitkit', 'secret')).isErr()).toBe(true);
 	revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
 	expect((await revokeDispatchApp('to.bitkit', 'secret')).isErr()).toBe(true);
 });
@@ -790,10 +790,24 @@ describe('wipe', () => {
 		readEntry.mockResolvedValue({ status: 'not_found' });
 		fs.unlink.mockRejectedValueOnce(new Error('busy'));
 		const res = await wipeDispatchStore(async () => ok(true));
-		expect(res.isOk()).toBe(true);
+		expect(!res.isOk() && wipeStage(res.error)).toBe('cleanup');
 		// The delete failed: they wait aside, and the next load deletes them.
 		expect([...paths]).toEqual(['store.wiped']);
 		await isDispatchAppEnrolled('to.bitkit', 'pk:abc');
+		expect(paths.size).toBe(0);
+	});
+
+	it('says when the records could not be deleted, and deletes them when it is tried again', async () => {
+		live(true);
+		const wipeKeys = async (): Promise<ReturnType<typeof ok<boolean>>> => {
+			readEntry.mockResolvedValue({ status: 'not_found' });
+			return ok(true);
+		};
+		fs.unlink.mockRejectedValueOnce(new Error('busy'));
+		const res = await wipeDispatchStore(wipeKeys);
+		expect(!res.isOk() && wipeStage(res.error)).toBe('cleanup');
+		expect([...paths]).toEqual(['store.wiped']);
+		expect((await wipeDispatchStore(wipeKeys)).isOk()).toBe(true);
 		expect(paths.size).toBe(0);
 	});
 

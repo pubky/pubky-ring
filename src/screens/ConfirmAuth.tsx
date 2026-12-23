@@ -264,6 +264,15 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					setProgress('sendingParent');
 				},
 			});
+			// Also when the sheet was closed meanwhile: the app is approved.
+			if (res.isOk()) {
+				syncAuthorizedGrantsAfterAuth({
+					pubky,
+					dispatch,
+					currentCount: authorizedGrantCount,
+					isGrantAuth: authDetails.kind === 'signin_grant' || authDetails.kind === 'signup_grant',
+				}).then();
+			}
 			if (controller.signal.aborted || request.current.finished) {
 				if (!request.current.parentSubmitted) return;
 				// Delivery continues after dismissal. A QR request may have no error callback.
@@ -298,12 +307,6 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			}
 			showSuccess();
 			if (!isParentGrant) publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
-			syncAuthorizedGrantsAfterAuth({
-				pubky,
-				dispatch,
-				currentCount: authorizedGrantCount,
-				isGrantAuth: authDetails.kind === 'signin_grant' || authDetails.kind === 'signup_grant',
-			}).then();
 			await leaveAfterSuccess(controller.signal);
 		} catch (e: unknown) {
 			if (controller.signal.aborted || request.current.finished) return;

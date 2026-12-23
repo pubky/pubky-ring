@@ -893,6 +893,8 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(authWithCapabilities).toHaveBeenCalledTimes(1);
 			expect(openXCancel).not.toHaveBeenCalled();
 			expect(openXSuccess).toHaveBeenCalledTimes(success ? 1 : 0);
+			// The list of authorized apps has the new one, too.
+			expect(syncAuthorizedGrantsAfterAuth).toHaveBeenCalledTimes(success ? 1 : 0);
 			expect(openXError).toHaveBeenCalledTimes(outcome === 'error' ? 1 : 0);
 			if (success) expect(openXSuccess).toHaveBeenCalledWith(callbacks);
 			if (outcome === 'error')

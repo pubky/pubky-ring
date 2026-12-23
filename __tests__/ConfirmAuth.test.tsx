@@ -1438,23 +1438,25 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(openXCancel).toHaveBeenCalledTimes(1);
 	});
 
-	it.each([true, false])(
-		'waits for the link that may have woken Ring past the deadline (link=%s)',
-		linkArrives => {
-			renderRequest([], { xCancel: 'example://cancel' });
-			// Suspended: the timer fires at once when Ring is opened again, before the link arrives.
-			jest.setSystemTime(Date.now() + 5 * 60000);
-			act(() => {
-				jest.advanceTimersByTime(60000);
-			});
-			expect(openXCancel).not.toHaveBeenCalled();
-			if (linkArrives) beginAuthReview();
-			act(() => {
-				jest.advanceTimersByTime(1000);
-			});
-			expect(openXCancel).toHaveBeenCalledTimes(linkArrives ? 0 : 1);
-		},
-	);
+	it.each([
+		['minutes', 5 * 60000, true],
+		['minutes', 5 * 60000, false],
+		['half a second', 500, true],
+		['half a second', 500, false],
+	])('waits for the link that may have woken Ring %s past the deadline (%i ms, link=%s)', (_, late, linkArrives) => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		// Suspended: the timer fires at once when Ring is opened again, before the link arrives.
+		jest.setSystemTime(Date.now() + late);
+		act(() => {
+			jest.advanceTimersByTime(60000);
+		});
+		expect(openXCancel).not.toHaveBeenCalled();
+		if (linkArrives) beginAuthReview();
+		act(() => {
+			jest.advanceTimersByTime(1000);
+		});
+		expect(openXCancel).toHaveBeenCalledTimes(linkArrives ? 0 : 1);
+	});
 
 	it('returns success to the calling app without also cancelling', async () => {
 		renderRequest([], { xSuccess: 'example://success' });

@@ -38,6 +38,8 @@ import {
 
 const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 const LINK_ARRIVAL_MS = 1000;
+// A timer that is later than this was held up while Ring was suspended.
+const LATE_TIMER_MS = 100;
 
 /** What the app that asked gets as the error code: a Dispatch outcome keeps its own. */
 const errorCode = (error: Error): string => (error instanceof DispatchError ? error.code : 'AUTH_FAILED');
@@ -221,18 +223,21 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		if (isAuthorized || sendingParent) return;
 		let timeout: ReturnType<typeof setTimeout>;
 		const expireAfterDeadline = (isLatest: () => boolean): void => {
-			const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
 			const expire = (): void => {
 				if (request.current.authorizing && request.current.parentSubmitted) return;
 				// A newer link is being opened and takes this sheet's place, unless it comes to nothing.
 				if (isLatest()) handleDeny();
 				else expireAfterDeadline(watchAuthReview());
 			};
-			timeout = setTimeout(() => {
-				// Overdue: Ring was suspended, and the link that woke it may arrive just after this.
-				if (Date.now() - deadline > LINK_ARRIVAL_MS) timeout = setTimeout(expire, LINK_ARRIVAL_MS);
-				else expire();
-			}, CONFIRM_AUTH_TIMEOUT_MS);
+			const expireAfter = (delay: number): void => {
+				const due = Date.now() + delay;
+				timeout = setTimeout(() => {
+					// The link that woke Ring may arrive just after this.
+					if (Date.now() - due > LATE_TIMER_MS) expireAfter(LINK_ARRIVAL_MS);
+					else expire();
+				}, delay);
+			};
+			expireAfter(CONFIRM_AUTH_TIMEOUT_MS);
 		};
 		expireAfterDeadline(isLatestReview);
 		return () => clearTimeout(timeout);

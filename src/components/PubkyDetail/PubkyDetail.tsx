@@ -33,7 +33,10 @@ export const PubkyDetail = ({ pubkyData, onQRPress }: PubkyDetailProps): ReactEl
 				onDelete={handleDelete}
 				onBackup={handleBackup}
 			/>
-			{!pubkyData.sourceApp && <AuthorizedGrantList pubkyData={pubkyData} />}
+			{!pubkyData.sourceApp && (
+				// A sign-in that ends with the page in front has the apps to load anew.
+				<AuthorizedGrantList key={String(pubkyData.signedUp)} pubkyData={pubkyData} />
+			)}
 			<SafeAreaInset edge="bottom" />
 		</ScrollView>
 	);

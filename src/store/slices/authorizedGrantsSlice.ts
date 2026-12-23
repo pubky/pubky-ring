@@ -101,8 +101,10 @@ const authorizedGrantsSlice = createSlice({
 				);
 				const removed = previousLength - entry.grants.length;
 				entry.count = Math.max(0, (entry.count ?? previousLength) - removed);
-				// Ignore a list response started before the server confirmed this revocation.
+				// Ignore a list response started before the server confirmed this revocation. What is left
+				// of the list is right without it.
 				entry.requestId = undefined;
+				if (entry.status === 'loading') entry.status = 'success';
 			}
 		},
 	},

@@ -293,6 +293,32 @@ describe('an app that connected again', () => {
 		expect(revokedIds()).toEqual(['old', 'newest', 'newest']);
 		expect(left(store)).toEqual(['direct']);
 	});
+
+	it('offers Retry when one could not be revoked while the list was loading again', async () => {
+		const store = await renderSheet(newest, rows);
+		jest.mocked(revokeAuthorizedGrant)
+			.mockImplementationOnce(async () => {
+				store.dispatch(loadAuthorizedGrantsStarted({ pubky: 'user', requestId: 2 }));
+				return ok('revoked');
+			})
+			.mockResolvedValueOnce(err('offline'))
+			.mockResolvedValueOnce(ok('revoked'));
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(screen.getByText('offline')).toBeVisible();
+		// The answer to a request from before the revocation still changes nothing.
+		act(() => {
+			store.dispatch(
+				loadAuthorizedGrantsSucceeded({ pubky: 'user', requestId: 2, sessionId: 'session', grants: rows }),
+			);
+		});
+		expect(left(store)).toEqual(['newest', 'direct']);
+		jest.mocked(listAuthorizedGrants).mockResolvedValue(
+			ok({ grants: [newest, direct], sessionId: 'session' }),
+		);
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(revokedIds()).toEqual(['old', 'newest', 'newest']);
+		expect(left(store)).toEqual(['direct']);
+	});
 });
 
 it('keeps the access when its Paykit enrollment could not be revoked', async () => {

@@ -567,23 +567,6 @@ export const savePubkySecrets = ({
 			if (mnemonicWrite.status === 'error') {
 				return err(mnemonicWrite.message);
 			}
-		} else {
-			const clearMnemonicRes = await resetKeychainValue({
-				key: getPubkyMnemonicKeyName(pubky),
-				scope: 'private',
-			});
-			if (clearMnemonicRes.isErr()) {
-				return err(clearMnemonicRes.error);
-			}
-			if (!clearMnemonicRes.value) {
-				const remainingMnemonic = await readKeychainEntry({
-					key: getPubkyMnemonicKeyName(pubky),
-					scope: 'private',
-				});
-				if (remainingMnemonic.status !== 'not_found') {
-					return err(i18n.t('keychain.failedToResetValue'));
-				}
-			}
 		}
 
 		const legacyDeleteRes = await resetKeychainValue({ key: pubky, scope: 'private' });
@@ -606,6 +589,26 @@ export const savePubkySecrets = ({
 				});
 				if (overwriteLegacy.status === 'error') {
 					return err(overwriteLegacy.message);
+				}
+			}
+		}
+
+		// Last, so a save that fails before keeps the phrase that was there.
+		if (mnemonic.length === 0) {
+			const clearMnemonicRes = await resetKeychainValue({
+				key: getPubkyMnemonicKeyName(pubky),
+				scope: 'private',
+			});
+			if (clearMnemonicRes.isErr()) {
+				return err(clearMnemonicRes.error);
+			}
+			if (!clearMnemonicRes.value) {
+				const remainingMnemonic = await readKeychainEntry({
+					key: getPubkyMnemonicKeyName(pubky),
+					scope: 'private',
+				});
+				if (remainingMnemonic.status !== 'not_found') {
+					return err(i18n.t('keychain.failedToResetValue'));
 				}
 			}
 		}

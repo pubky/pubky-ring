@@ -507,6 +507,33 @@ describe('H1 keychain hardening', () => {
 			expect(saveRes.isErr()).toBe(true);
 		});
 
+		it('keeps the recovery phrase when saving the key again without one fails', async () => {
+			const store = createMemoryKeychain();
+			await savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: MNEMONIC });
+			const legacyKey = makeStoreKey(PUBKY, 'TEAM123456.app.pubkyring');
+			store.set(legacyKey, { password: SECRET });
+
+			const resetMock = Keychain.resetGenericPassword as jest.Mock;
+			const baseReset = resetMock.getMockImplementation()!;
+			resetMock.mockImplementation(async (options?: { service?: string; accessGroup?: string }) => {
+				if (options?.service === PUBKY) throw new Error('reset failed');
+				return await baseReset(options);
+			});
+			const setMock = Keychain.setGenericPassword as jest.Mock;
+			const baseSet = setMock.getMockImplementation()!;
+			setMock.mockImplementation(async (username: string, password: string, options?: { service?: string }) => {
+				if (options?.service === PUBKY) throw new Error('overwrite failed');
+				return await baseSet(username, password, options);
+			});
+
+			expect((await savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: '' })).isErr()).toBe(true);
+			resetMock.mockImplementation(baseReset);
+			setMock.mockImplementation(baseSet);
+			store.delete(legacyKey);
+			const kept = await getPubkyKeychainData(PUBKY);
+			expect(kept.isOk() && kept.value).toEqual({ secretKey: SECRET, mnemonic: MNEMONIC });
+		});
+
 		it('succeeds without creating a legacy record when legacy delete fails and no legacy record exists', async () => {
 			const store = createMemoryKeychain();
 			const legacyKey = makeStoreKey(PUBKY, 'TEAM123456.app.pubkyring');

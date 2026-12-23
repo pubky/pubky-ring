@@ -499,9 +499,15 @@ const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: 
 };
 
 /** Save a key to the keychain and wait until it reads back. A failure leaves Ring as it was. */
-const saveImportedKey = async (pubky: string, secretKey: string, mnemonic: string): Promise<Result<void>> => {
-	const startEpoch = getKeychainWipeEpoch();
+const saveImportedKey = async (
+	pubky: string,
+	secretKey: string,
+	mnemonic: string,
+	startEpoch: number,
+): Promise<Result<void>> => {
 	const failed = i18n.t('pubkyErrors.failedToSaveToKeychain');
+	// Wiped while this import waited its turn.
+	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
 	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic }).catch((error: unknown) =>
 		err<void>(error instanceof Error ? error.message : failed),
 	);
@@ -518,6 +524,9 @@ const saveImportedKey = async (pubky: string, secretKey: string, mnemonic: strin
 	return err(failed);
 };
 
+// One import at a time: a failed one clears what it wrote, and must not take the key of the next.
+let importing: Promise<unknown> = Promise.resolve();
+
 /**
  * Import a key: done once the keychain holds it. Finding and signing in to its homeserver goes on
  * in the background.
@@ -532,6 +541,7 @@ export const importPubky = async ({
 	mnemonic?: string;
 }): Promise<Result<string>> => {
 	try {
+		const startEpoch = getKeychainWipeEpoch();
 		const pubkyRes = await getPublicKeyFromSecretKey(secretKey);
 		if (pubkyRes.isErr()) {
 			console.error('Failed to get public key from secret key');
@@ -541,11 +551,17 @@ export const importPubky = async ({
 		const backupPreference = mnemonic ? EBackupPreference.recoveryPhrase : EBackupPreference.encryptedFile;
 		const matches = await checkMnemonic(mnemonic, secretKey, pubky);
 		if (matches.isErr()) return err(matches.error);
-		const saved = await saveImportedKey(pubky, secretKey, mnemonic);
-		if (saved.isErr()) return err(saved.error);
-		const name = nextDefaultPubkyName(getAllPubkysFromStore());
-		dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
-		ownPubky(pubky, secretKey, dispatch);
+		const importKey = importing.then(async (): Promise<Result<void>> => {
+			const saved = await saveImportedKey(pubky, secretKey, mnemonic, startEpoch);
+			if (saved.isErr()) return saved;
+			const name = nextDefaultPubkyName(getAllPubkysFromStore());
+			dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
+			ownPubky(pubky, secretKey, dispatch);
+			return saved;
+		});
+		importing = importKey.catch(() => undefined);
+		const imported = await importKey;
+		if (imported.isErr()) return err(imported.error);
 		connectImportedPubky(pubky, secretKey, dispatch);
 		return ok(pubky);
 	} catch (error) {

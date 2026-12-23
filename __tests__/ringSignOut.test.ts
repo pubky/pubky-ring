@@ -983,8 +983,34 @@ describe('saving an imported key', () => {
 		expect(resetPubkyKeychainData).not.toHaveBeenCalled();
 	});
 
-	it('fails without bringing the pubky back when Ring was wiped meanwhile', async () => {
-		(isKeychainWipeActiveOrCompleted as jest.Mock).mockReturnValueOnce(true);
+	it('takes nothing of a second import of the same key when the first one fails', async () => {
+		data.mockReturnValue(undefined);
+		const steps: string[] = [];
+		save.mockImplementationOnce(async () => {
+			steps.push('first save');
+			return err('Keychain unavailable');
+		});
+		save.mockImplementationOnce(async () => {
+			steps.push('second save');
+			return ok(undefined);
+		});
+		(resetPubkyKeychainData as jest.Mock).mockImplementationOnce(async () => {
+			steps.push('clear after the first');
+			return ok(true);
+		});
+		const [first, second] = await Promise.all([importKey(jest.fn()), importKey(jest.fn())]);
+		expect(first.isErr()).toBe(true);
+		expect(second.isOk()).toBe(true);
+		expect(steps).toEqual(['first save', 'clear after the first', 'second save']);
+	});
+
+	it.each([
+		['before the key was saved', [true]],
+		['while the key was saved', [false, true]],
+	])('fails without bringing the pubky back when Ring was wiped %s', async (_, wiped) => {
+		for (const answer of wiped) {
+			(isKeychainWipeActiveOrCompleted as jest.Mock).mockReturnValueOnce(answer);
+		}
 		const dispatch = jest.fn();
 		expect((await importKey(dispatch)).isErr()).toBe(true);
 		await settled();

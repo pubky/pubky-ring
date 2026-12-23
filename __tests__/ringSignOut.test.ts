@@ -53,6 +53,7 @@ jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }))
 jest.mock('../src/utils/store-helpers', () => ({
 	getPubkyDataFromStore: jest.fn(),
 	getAllPubkysFromStore: jest.fn(() => ({})),
+	getSessionsToClearFromStore: jest.fn(() => []),
 }));
 jest.mock('../src/utils/sharedPubky', () => ({ publishOwnedPubky: jest.fn() }));
 jest.mock('../src/utils/dispatch', () => ({
@@ -91,6 +92,7 @@ jest.mock('../src/store/slices/pubkysSlice', () => ({
 	removeProcessing: (payload: unknown) => ({ type: 'pubky/removeProcessing', payload }),
 	addSession: (payload: unknown) => ({ type: 'pubky/addSession', payload }),
 	removeSession: (payload: unknown) => ({ type: 'pubky/removeSession', payload }),
+	addSessionToClear: (payload: unknown) => ({ type: 'pubky/addSessionToClear', payload }),
 	setPubkyData: (payload: unknown) => ({ type: 'pubky/setPubkyData', payload }),
 	setSignedUp: (payload: unknown) => ({ type: 'pubky/setSignedUp', payload }),
 	addPubky: (payload: unknown) => ({ type: 'pubky/addPubky', payload }),
@@ -1078,7 +1080,10 @@ describe('homeserver discovery during import', () => {
 		await importPubky({ secretKey: 'identity-secret', dispatch });
 		await settled();
 		for (const [{ sessionId }] of saveSecret.mock.calls) {
-			expect(resetSecret).toHaveBeenCalledWith({ pubky: 'user', sessionId });
+			expect(dispatch).toHaveBeenCalledWith({
+				type: 'pubky/addSessionToClear',
+				payload: { pubky: 'user', sessionId },
+			});
 		}
 		expect(native.signOut).toHaveBeenCalledWith('temporary-secret');
 		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/addSession' }));

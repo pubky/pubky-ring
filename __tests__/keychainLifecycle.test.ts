@@ -46,6 +46,7 @@ jest.mock('../src/utils/sharedPubky', () => ({
 jest.mock('../src/utils/store-helpers', () => ({
 	__esModule: true,
 	getPubkyDataFromStore: jest.fn(() => undefined),
+	getSessionsToClearFromStore: jest.fn(() => []),
 }));
 
 jest.mock('../src/utils/helpers.ts', () => ({

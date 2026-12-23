@@ -804,15 +804,6 @@ export const resetPubkySessionSecrets = async ({
 	}
 };
 
-/** Clears the session secrets of pubkys Ring doesn't list: what a deletion could not clear stays behind. */
-export const resetUnlistedSessionSecrets = async (isListed: (pubky: string) => boolean): Promise<void> => {
-	const unlisted = [...new Set(await getAllKeychainKeys())].filter(key => {
-		const [prefix, pubky] = key.split(':');
-		return prefix === SESSION_SECRET_KEY_PREFIX && !isListed(pubky);
-	});
-	await Promise.all(unlisted.map(key => resetKeychainValue({ key, scope: 'private' })));
-};
-
 /**
  * Wipes all known device keychain data across both private and passkey access groups,
  * draining any in-flight per-pubky operations first and clearing per-identity native passkey state.

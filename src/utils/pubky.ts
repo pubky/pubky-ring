@@ -47,6 +47,8 @@ import {
 	addSession,
 	removeProcessing,
 	removePubky,
+	addSessionToClear,
+	removeSessionToClear,
 	removeSession,
 	setHomeserver,
 	setPubkyData,
@@ -58,7 +60,7 @@ import { defaultProfile, defaultPubkyState } from '../store/shapes/pubky';
 import { checkNetworkConnection } from './helpers.ts';
 import { showToast } from './toast';
 import { getErrorMessage } from './errorHandler.ts';
-import { getAllPubkysFromStore, getPubkyDataFromStore } from './store-helpers.ts';
+import { getAllPubkysFromStore, getPubkyDataFromStore, getSessionsToClearFromStore } from './store-helpers.ts';
 import { EBackupPreference, GrantInfo, IKeychainData, PubkySession, TProfile } from '../types/pubky.ts';
 import type { TPubkys } from '../types/pubky.ts';
 import {
@@ -169,6 +171,26 @@ const revokeUnsavedHomeserverSession = async (sessionToken: string): Promise<Res
 	return signOutRes;
 };
 
+/**
+ * Clears the session secrets that deleted pubkys left. One that fails stays noted for the next start
+ * or return to Ring. Only what is noted goes: other Ring builds on the phone share the keychain.
+ */
+export const clearDeletedSessions = async (dispatch: Dispatch): Promise<void> => {
+	await Promise.all(
+		getSessionsToClearFromStore().map(async session => {
+			const cleared = await resetSessionSecret(session);
+			if (cleared.isOk() && cleared.value) dispatch(removeSessionToClear(session));
+		}),
+	);
+};
+
+/** Clears every session secret of a pubky that was just deleted, listed or not. */
+const clearSessionsOf = async (pubky: string, dispatch: Dispatch): Promise<Result<boolean>> => {
+	const cleared = await resetPubkySessionSecrets({ pubky });
+	await clearDeletedSessions(dispatch);
+	return cleared;
+};
+
 const saveHomeserverSession = async ({
 	pubky,
 	sessionInfo,
@@ -200,8 +222,9 @@ const saveHomeserverSession = async ({
 	}
 	// Deleted meanwhile: nothing would list this session, or sign it out.
 	if (!getPubkyDataFromStore(pubky)) {
+		dispatch(addSessionToClear({ pubky, sessionId: session.id }));
 		await Promise.all([
-			resetSessionSecret({ pubky, sessionId: session.id }),
+			clearDeletedSessions(dispatch),
 			revokeUnsavedHomeserverSession(sessionInfo.grant_secret),
 		]);
 		return err(i18n.t('errors.signInFailed'));
@@ -710,7 +733,7 @@ export const savePubky = async ({
 /** The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear. */
 const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	dispatch(removePubky(pubky));
-	await Promise.all([resetPubkySessionSecrets({ pubky }), prunePasskeyIdentity(pubky)]);
+	await Promise.all([clearSessionsOf(pubky, dispatch), prunePasskeyIdentity(pubky)]);
 };
 
 export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Result<string>> => {
@@ -727,7 +750,7 @@ export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Re
 		}
 		dispatch(removePubky(pubky));
 		// Don't await this, we don't want to block the UI for devices with slower Keychains.
-		Promise.all([resetPubkyKeychainData(pubky), resetPubkySessionSecrets({ pubky })])
+		Promise.all([resetPubkyKeychainData(pubky), clearSessionsOf(pubky, dispatch)])
 			.then(([keychainRes, sessionRes]) => {
 				const error = [keychainRes, sessionRes].find(result => result.isErr());
 				if (error?.isErr()) {

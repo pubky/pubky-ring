@@ -49,13 +49,20 @@ const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-
 export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
 
 /**
+ * Whether native names a connected app only by its ID at the Dispatch, which says nothing to the user:
+ * after a restore or a take-over it doesn't know the client ID of an app without a Homeserver grant.
+ */
+const isUnnamedApp = (clientId: string): boolean => clientId.startsWith('dispatch-app:');
+
+/**
  * A native error in the user's language, with its code. Only a refusal the user can do something
  * about has its own text, and native details stay off the screen.
  */
 const dispatchError = (error: Error): Error => {
 	const refusal = dispatchRefusal(error);
 	if (refusal === 'label-taken') {
-		const app = dispatchLabelHolder(error);
+		const holder = dispatchLabelHolder(error);
+		const app = holder && !isUnnamedApp(holder) ? holder : undefined;
 		const unnamed = i18n.t('auth.dispatchRefused.label-taken-unknown');
 		return new DispatchError(
 			`dispatch-refused/${refusal}`,

@@ -244,6 +244,10 @@ it.each([
 		appText: 'auth.dispatchRefused.label-taken-unknown',
 	},
 	{ native: 'dispatch-refused/label-taken: ', text: 'auth.dispatchRefused.label-taken-unknown' },
+	{
+		native: 'dispatch-refused/label-taken: dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy',
+		text: 'auth.dispatchRefused.label-taken-unknown',
+	},
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
 	{ native: 'dispatch-refused/signature: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-refused/first-enrollment-held: x', text: 'auth.dispatchRefused.any' },

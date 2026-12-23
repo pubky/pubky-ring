@@ -20,6 +20,7 @@ import {
 	isDispatchAppEnrolled,
 	isRevocationKept,
 	isSignedElsewhere,
+	knownDispatchApps,
 	openDispatchStore,
 	restoreDispatch,
 	resumeDispatch,
@@ -892,6 +893,47 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 		expect(pubkyData?.dispatchRevoking).toEqual(['shop.example']);
 	});
 
+	describe('while native cannot tell, as an app without a known client ID is listed', () => {
+		const unnamed = 'dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy';
+		beforeEach(() => {
+			// It then says "enrolled" for every app.
+			enrolled.mockResolvedValue(ok(true));
+			jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(['to.bitkit', unnamed]));
+			resume.mockReset().mockResolvedValue(ok(0));
+		});
+
+		it('stays listed until a run went through', async () => {
+			await revokeShop();
+			resume.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+			await resumeDispatch('pk', 'secret');
+			expect(await listed()).toEqual(['to.bitkit', unnamed, 'shop.example']);
+			await resumeDispatch('pk', 'secret');
+			expect(await listed()).toEqual(['to.bitkit', unnamed]);
+		});
+
+		it('is done when the run after a busy signer went through', async () => {
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+			resume.mockReturnValueOnce(run.promise);
+			const resumed = resumeDispatch('pk', 'secret');
+			await new Promise(setImmediate);
+			const revoked = revokeShop();
+			run.resolve(ok(0));
+			await resumed;
+			expect((await revoked).isOk()).toBe(true);
+			expect(await listed()).toEqual(['to.bitkit', unnamed]);
+		});
+
+		it('stays listed when it failed after a run that began before it was kept', async () => {
+			// A run started while this one is only noted: it can't send it.
+			const saving = Promise.withResolvers<void>();
+			jest.mocked(flushStore).mockReturnValueOnce(saving.promise);
+			const revoked = revokeShop();
+			await resumeDispatch('pk', 'secret').finally(saving.resolve);
+			expect((await revoked).isErr()).toBe(true);
+			expect(await listed()).toEqual(['to.bitkit', unnamed, 'shop.example']);
+		});
+	});
+
 	it('is listed also when Ring cannot read which others are approved', async () => {
 		await revokeShop();
 		jest.mocked(dispatchEnrolledApps).mockResolvedValue(err(new Error('signer store: busy')));
@@ -1447,6 +1489,22 @@ describe('a revocation during a run', () => {
 		expect(pubkyData?.dispatchKeptAt).toEqual(expect.any(Number));
 		await resumed;
 	});
+});
+
+it('names only the apps native lists while it says "enrolled" for every one', async () => {
+	const list = jest.mocked(dispatchEnrolledApps);
+	const known = (): Promise<string[]> => knownDispatchApps(['shop.example', 'plain'], 'pk:abc');
+	readEntry.mockResolvedValue({ status: 'not_found' });
+	expect(await known()).toEqual(['shop.example', 'plain']);
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	// One kept but not signed yet, or being revoked, isn't listed, and native found it all the same.
+	list.mockResolvedValue(ok(['shop.example']));
+	expect(await known()).toEqual(['shop.example', 'plain']);
+	list.mockResolvedValue(ok(['shop.example', 'dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy']));
+	expect(await known()).toEqual(['shop.example']);
+	expect(list).toHaveBeenLastCalledWith('abc', expect.any(String), 'a'.repeat(64));
+	list.mockResolvedValue(err(new Error('signer store: busy')));
+	expect(await known()).toEqual(['shop.example', 'plain']);
 });
 
 it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {

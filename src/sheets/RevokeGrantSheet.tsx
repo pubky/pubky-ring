@@ -27,21 +27,30 @@ import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSel
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
+import { knownDispatchApps } from '../utils/dispatch.ts';
 import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
 
 /**
- * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that
- * keep Paykit because another grant uses their ID (each undefined when Ring can't tell).
+ * What the sheet found about Paykit: the enrolled apps it revokes, those of them it names, and the
+ * enrolled ones that keep Paykit because another grant uses their ID (each undefined when Ring can't
+ * tell).
  */
-type PaykitCheck = { key: string; enrolled?: string[]; shared?: string[] };
+type PaykitCheck = { key: string; enrolled?: string[]; named?: string[]; shared?: string[] };
 
 /** The apps in `ids` enrolled in Paykit on this device, or undefined when Ring can't tell. */
-const readPaykit = async (pubky: string, ids: string[]): Promise<string[] | undefined> =>
+const readEnrolled = async (pubky: string, ids: string[]): Promise<string[] | undefined> =>
 	ids.length === 0
 		? []
 		: paykitEnrolledApps(pubky, ids)
 				.then(res => (res.isOk() ? res.value : undefined))
 				.catch(() => undefined);
+
+const readPaykit = async (pubky: string, going: string[], staying: string[]): Promise<Omit<PaykitCheck, 'key'>> => {
+	const [enrolled, shared] = await Promise.all([readEnrolled(pubky, going), readEnrolled(pubky, staying)]);
+	const known = async (ids: string[] | undefined): Promise<string[] | undefined> =>
+		ids?.length ? knownDispatchApps(ids, pubky).catch(() => ids) : ids;
+	return { enrolled, named: await known(enrolled), shared: await known(shared) };
+};
 
 /** Whether what Ring reads now holds something the sheet didn't show. */
 const isNew = (now: string[] | undefined, shown: string[] | undefined): boolean =>
@@ -123,18 +132,18 @@ const RevokeGrantSheet = ({
 	const paykit = checked?.key === checkKey ? checked : undefined;
 	useEffect(() => {
 		let active = true;
-		Promise.all([readPaykit(pubky, clientIds), readPaykit(pubky, sharedIds)]).then(([enrolled, shared]) => {
-			if (active) setChecked({ key: checkKey, enrolled, shared });
+		readPaykit(pubky, clientIds, sharedIds).then(found => {
+			if (active) setChecked({ key: checkKey, ...found });
 		});
 		return () => {
 			active = false;
 		};
 	}, [checkKey, clientIds, pubky, sharedIds]);
-	// An app found enrolled is always named as losing Paykit. When Ring can't tell, it says so:
-	// revoking then leaves any Paykit access in place.
+	// An app that has Paykit is always named as losing it. When Ring can't tell, it says so: revoking then
+	// leaves any Paykit access in place.
 	const paykitNotice = !paykit
 		? undefined
-		: paykit.enrolled?.length
+		: paykit.named?.length
 			? 'grants.revokePaykit'
 			: !isPaykitOnly(grant) && (paykit.enrolled === undefined || paykit.shared === undefined)
 				? 'grants.revokePaykitUnknown'
@@ -172,10 +181,11 @@ const RevokeGrantSheet = ({
 			// Read once more, and revoked exactly as read. One of the apps going that enrolled since the
 			// sheet checked goes with them. The user first sees an app that stays, and whether Ring can
 			// check the ones going, if that changed: when it can't, the sheet says that their Paykit stays.
-			const [enrolled, shared] = await Promise.all([readPaykit(pubky, clientIds), readPaykit(pubky, sharedIds)]);
+			const found = await readPaykit(pubky, clientIds, sharedIds);
+			const { enrolled, shared } = found;
 			const saidOtherwise = enrolled ? enrolled.length > 0 && !paykit.enrolled : !!paykit.enrolled;
 			if (saidOtherwise || isNew(shared, paykit.shared)) {
-				setChecked({ ...paykit, enrolled, shared });
+				setChecked({ ...paykit, ...found });
 				throw new Error(t(closed.current ? 'grants.listChanged' : 'grants.revokePaykitChanged'));
 			}
 			if (enrolled?.length) {
@@ -244,7 +254,7 @@ const RevokeGrantSheet = ({
 				{canRevoke && paykitNotice && (
 					<TextSmM testID="RevokeGrantPaykit">
 						{paykitNotice === 'grants.revokePaykit'
-							? t(paykitNotice, { apps: (paykit?.enrolled ?? []).map(escapeGrantText).join(', ') })
+							? t(paykitNotice, { apps: (paykit?.named ?? []).map(escapeGrantText).join(', ') })
 							: t(paykitNotice)}
 					</TextSmM>
 				)}

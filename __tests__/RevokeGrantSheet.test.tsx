@@ -11,6 +11,7 @@ import {
 	revokeDispatchEnrollments,
 } from '../src/utils/pubky';
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
+import { knownDispatchApps } from '../src/utils/dispatch';
 import reducer, {
 	loadAuthorizedGrantsStarted,
 	loadAuthorizedGrantsSucceeded,
@@ -55,6 +56,7 @@ jest.mock('../src/navigation/hooks.ts', () => ({ useTypedNavigation: () => mockN
 jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ hideSheet: jest.fn() }));
 jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/utils/authorizedGrants.ts', () => ({ refreshAuthorizedGrants: jest.fn() }));
+jest.mock('../src/utils/dispatch.ts', () => ({ knownDispatchApps: jest.fn() }));
 jest.mock('../src/utils/pubky.ts', () => ({
 	listAuthorizedGrants: jest.fn(),
 	paykitEnrolledApps: jest.fn(),
@@ -86,6 +88,7 @@ beforeEach(() => {
 	jest.clearAllMocks();
 	jest.mocked(revokeDispatchEnrollments).mockResolvedValue(ok('done'));
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok([]));
+	jest.mocked(knownDispatchApps).mockImplementation(async ids => ids);
 	jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants, sessionId: 'session' }));
 });
 
@@ -360,6 +363,41 @@ it('leaves Paykit to an app whose client ID another remaining grant uses, and sa
 	expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: [] }));
+});
+
+describe('while every app counts as enrolled, as one has no known client ID', () => {
+	beforeEach(() => {
+		jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+		jest.mocked(knownDispatchApps).mockImplementation(async ids => ids.filter(id => id === 'chat'));
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+	});
+
+	it('names only the apps that have Paykit access, and revokes that of all', async () => {
+		await renderSheet();
+		expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykit {"apps":"chat"}');
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(jest.mocked(revokeDispatchEnrollments).mock.calls[0][0].clientIds).toEqual([
+			'suite',
+			'chat',
+			'photos\u2029app',
+		]);
+	});
+
+	it('says nothing about Paykit for an app without it', async () => {
+		await renderSheet(direct);
+		expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(jest.mocked(revokeDispatchEnrollments).mock.calls[0][0].clientIds).toEqual(['independent']);
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+	});
+
+	it('says that Paykit access stays only for an app that has it', async () => {
+		await renderSheet({ ...child, client_id: 'independent' });
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(jest.mocked(revokeDispatchEnrollments).mock.calls[0][0].clientIds).toEqual([]);
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+	});
 });
 
 it('revokes an app without Paykit without listing the grants again', async () => {

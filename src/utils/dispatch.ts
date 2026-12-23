@@ -156,9 +156,10 @@ export const reviewDispatchEnrollment = async (
 
 /**
  * Which step of a wipe failed. `records`: nothing was wiped. `keys`: some keys may be gone; the
- * records stay unless their key went too.
+ * records stay unless their key went too. `cleanup`: the keys are gone, but not the records, which
+ * nothing can read any more. The next wipe or load tries to delete them again.
  */
-export type WipeStage = 'records' | 'keys';
+export type WipeStage = 'records' | 'keys' | 'cleanup';
 export const wipeStage = (error: Error): WipeStage | undefined => (error as { stage?: WipeStage }).stage;
 
 /**
@@ -219,8 +220,10 @@ export const wipeDispatchStore = (
 				() => false,
 			);
 		}
-		await RNFS.unlink(moved ? aside : dir).catch(() => undefined);
-		return ok(undefined);
+		const left = moved ? aside : dir;
+		await RNFS.unlink(left).catch(() => undefined);
+		const isLeft = await RNFS.exists(left).catch(() => true);
+		return isLeft ? failed('cleanup', 'The records could not be deleted') : ok(undefined);
 	});
 	queue = next.catch(() => undefined);
 	return next;

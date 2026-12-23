@@ -74,6 +74,10 @@ describe('listBitkitSignerIds', () => {
 		expect(await listBitkitSignerIds(PUBKY)).toEqual(['ab'.repeat(16)]);
 		expect(signerIdsMock).toHaveBeenCalledWith(PUBKY);
 
+		// A provider can answer without an ID.
+		signerIdsMock.mockResolvedValueOnce([null, 'cd'.repeat(16)]);
+		expect(await listBitkitSignerIds(PUBKY)).toEqual(['cd'.repeat(16)]);
+
 		signerIdsMock.mockRejectedValueOnce(new Error('Keychain error -25308'));
 		expect(await listBitkitSignerIds(PUBKY)).toEqual([]);
 	});

@@ -2,9 +2,8 @@
 #import <Security/Security.h>
 
 static NSString *const kSharedService = @"pubky.shared.v1";
-// The signer IDs Bitkit shares for Ring's pubkys. Every Bitkit account under kSharedService is a pubky made in Bitkit.
+// The signer IDs each Bitkit shares for Ring's pubkys, as "<source app>:<pubky>". Every Bitkit account under kSharedService is a pubky made in Bitkit.
 static NSString *const kSignerService = @"pubky.signer.v1";
-static NSString *const kSignerAccountPrefix = @"to.bitkit:";
 static NSString *const kSharedAccessGroupSuffix = @"pubky.shared";
 static NSString *const kOwnSourceApp = @"app.pubkyring";
 static NSString *const kErrorDomain = @"shared_pubky";
@@ -136,25 +135,25 @@ RCT_EXPORT_METHOD(getBitkitSignerIds:(NSString *)pubky
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  NSMutableDictionary *query = SharedQuery([kSignerAccountPrefix stringByAppendingString:pubky]);
-  query[(__bridge id)kSecAttrService] = kSignerService;
-  query[(__bridge id)kSecReturnData] = @YES;
-  query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+  NSMutableArray<NSString *> *signerIds = [NSMutableArray array];
+  for (NSString *sourceApp in ExternalSourceApps()) {
+    NSMutableDictionary *query = SharedQuery([NSString stringWithFormat:@"%@:%@", sourceApp, pubky]);
+    query[(__bridge id)kSecAttrService] = kSignerService;
+    query[(__bridge id)kSecReturnData] = @YES;
+    query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
 
-  CFTypeRef result = NULL;
-  OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-  if (status == errSecItemNotFound) {
-    resolve(@[]);
-    return;
+    CFTypeRef result = NULL;
+    // One Bitkit that can't be read doesn't hide the others.
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) != errSecSuccess) {
+      continue;
+    }
+    NSData *data = (__bridge_transfer NSData *)result;
+    NSString *signerId = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (signerId) {
+      [signerIds addObject:signerId];
+    }
   }
-  if (status != errSecSuccess) {
-    RejectStatus(reject, status);
-    return;
-  }
-
-  NSData *data = (__bridge_transfer NSData *)result;
-  NSString *signerId = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-  resolve(signerId ? @[signerId] : @[]);
+  resolve(signerIds);
 }
 
 RCT_EXPORT_METHOD(setOwned:(NSString *)pubky

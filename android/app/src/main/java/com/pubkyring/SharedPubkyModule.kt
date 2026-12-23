@@ -2,6 +2,7 @@ package to.pubkyring
 
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -64,9 +65,9 @@ class SharedPubkyModule(private val reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun getBitkitSignerIds(pubky: String, promise: Promise) {
-    try {
-      val signerIds = Arguments.createArray()
-      BITKIT_PACKAGES.forEach { sourceApp ->
+    val signerIds = Arguments.createArray()
+    BITKIT_PACKAGES.forEach { sourceApp ->
+      try {
         val authority = trustedAuthority(sourceApp) ?: return@forEach
         reactContext.contentResolver
             .query(Uri.parse("content://$authority/$SHARED_PUBKY_SIGNERS_PATH"), null, null, null, null)
@@ -75,15 +76,16 @@ class SharedPubkyModule(private val reactContext: ReactApplicationContext) :
               val signerIdColumn = cursor.getColumnIndexOrThrow(SHARED_PUBKY_COLUMN_SIGNER_ID)
               while (cursor.moveToNext()) {
                 if (cursor.getString(pubkyColumn) == pubky) {
-                  signerIds.pushString(cursor.getString(signerIdColumn))
+                  cursor.getString(signerIdColumn)?.let { signerIds.pushString(it) }
                 }
               }
             }
+      } catch (e: Exception) {
+        // One Bitkit that can't be read doesn't hide the others.
+        Log.w("SharedPubky", "Failed to read the signer IDs of $sourceApp", e)
       }
-      promise.resolve(signerIds)
-    } catch (e: Exception) {
-      promise.reject(ERROR_CODE, e)
     }
+    promise.resolve(signerIds)
   }
 
   @ReactMethod

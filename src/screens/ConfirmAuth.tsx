@@ -273,8 +273,11 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				});
 				if (errorCode(res.error) === 'dispatch-refused/request') {
 					// The signer may have renewed the app's certificate since the review: show it as it is now.
+					// The app hears how that ends, not of this refusal.
+					request.current.parentSubmitted = false;
 					setDispatchReview(undefined);
 					setDispatchRefusals(count => count + 1);
+					return;
 				}
 				if (!(res.error instanceof DeviceAuthError))
 					await openXError(xCallback, errorCode(res.error), res.error.message);

@@ -680,24 +680,40 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
 		});
 
-		it('shows the request again after a refusal, and approves what it shows then', async () => {
+		it.each([
+			['approved', undefined],
+			['approved', callbacks],
+			['closed', callbacks],
+			['no longer valid', callbacks],
+		])('shows the request again after a refusal, and answers once it is %s', async (end, xCallback) => {
 			reviewed([], true);
 			const shown = await reviewDispatchEnrollment(dispatchUrl, 'test-pubky');
 			if (shown.isErr()) throw shown.error;
 			// The signer renewed the app's certificate while the sheet was open.
 			jest.mocked(reviewDispatchEnrollment).mockResolvedValueOnce(ok({ ...shown.value, renewsCertificate: 'before' }));
+			const expired = new DispatchError('dispatch-refused/expired', 'auth.dispatchRefused.expired');
+			if (end === 'no longer valid') jest.mocked(reviewDispatchEnrollment).mockResolvedValueOnce(err(expired));
 			jest
 				.mocked(approveDispatchEnrollment)
-				.mockResolvedValueOnce(err(new DispatchError('dispatch-refused/request', 'auth.dispatchRefused.any')))
-				.mockResolvedValueOnce(ok('success'));
-			mountRequest(dispatchUrl, dispatchDetails);
+				.mockResolvedValue(ok('success'))
+				.mockResolvedValueOnce(err(new DispatchError('dispatch-refused/request', 'auth.dispatchRefused.any')));
+			mountRequest(dispatchUrl, dispatchDetails, xCallback);
 			await act(async () => undefined);
 			await approve();
-			await approve();
-			expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4].renewsCertificate)).toEqual([
-				'before',
-				'cd',
-			]);
+			expect(openXError).not.toHaveBeenCalled();
+			if (end === 'approved') {
+				await approve();
+				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4].renewsCertificate)).toEqual([
+					'before',
+					'cd',
+				]);
+			} else {
+				act(() => mockDismissSheet?.());
+			}
+			expect(openXSuccess).toHaveBeenCalledTimes(xCallback && end === 'approved' ? 1 : 0);
+			expect(openXCancel).toHaveBeenCalledTimes(end === 'closed' ? 1 : 0);
+			expect(openXError).toHaveBeenCalledTimes(end === 'no longer valid' ? 1 : 0);
+			if (end === 'no longer valid') expect(openXError).toHaveBeenCalledWith(callbacks, expired.code, expired.message);
 		});
 
 		it('leaves an identity Bitkit enrolled to Bitkit when its phrase was imported here', async () => {

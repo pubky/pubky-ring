@@ -540,7 +540,8 @@ const saveImportedKey = async (
 	const failed = i18n.t('pubkyErrors.failedToSaveToKeychain');
 	// Wiped since the import began.
 	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
-	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic }).catch((error: unknown) =>
+	const isListed = !!getPubkyDataFromStore(pubky);
+	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic, isListed }).catch((error: unknown) =>
 		err<void>(error instanceof Error ? error.message : failed),
 	);
 	// The wipe took the key with it.

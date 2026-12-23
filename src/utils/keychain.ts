@@ -531,15 +531,18 @@ export const migrateAllPubkyKeychainEntries = async (
  * Stores a pubky's signing secret and optional mnemonic in separate device-only keychain entries,
  * verifying each write by read-back before cleaning up any legacy entry.
  * A save that fails keeps what was stored before, and leaves nothing if there was nothing.
+ * `isListed`: whether the user could delete the pubky first when its entries can't be read.
  */
 export const savePubkySecrets = ({
 	pubky,
 	secretKey,
 	mnemonic = '',
+	isListed = true,
 }: {
 	pubky: string;
 	secretKey: string;
 	mnemonic?: string;
+	isListed?: boolean;
 }): Promise<Result<void>> => {
 	if (!secretKey) {
 		return Promise.resolve(err(i18n.t('keychain.failedToSetValue')));
@@ -557,7 +560,7 @@ export const savePubkySecrets = ({
 			readKeychainEntry(mnemonicEntry),
 			readKeychainEntry({ key: pubky, scope: 'private' }),
 		]);
-		const saved = await writePubkySecrets({ pubky, secretKey, mnemonic, stored });
+		const saved = await writePubkySecrets({ pubky, secretKey, mnemonic, isListed, stored });
 		if (saved.isErr() && stored.every(entry => entry.status === 'not_found')) {
 			const cleared = await Promise.all([resetKeychainValue(secretEntry), resetKeychainValue(mnemonicEntry)]);
 			if (cleared.some(result => result.isErr())) console.error('Failed to clear a pubky that was not saved');
@@ -570,19 +573,23 @@ const writePubkySecrets = async ({
 	pubky,
 	secretKey,
 	mnemonic,
+	isListed,
 	stored: [storedSecret, storedMnemonic, legacy],
 }: {
 	pubky: string;
 	secretKey: string;
 	mnemonic: string;
+	isListed: boolean;
 	stored: KeychainReadOutcome[];
 }): Promise<Result<void>> => {
 	// On iOS a write deletes the stored entry first, so one that fails would lose it: an entry that
 	// can't be read, or has the same value already, isn't written. Android replaces it in one step, so
-	// there an import repairs an entry that can't be decrypted any more. Without a phrase in the import
-	// nothing is written while a phrase could be stored, since that would clear it unseen.
+	// there an import repairs an entry that can't be decrypted any more. On iOS it does that only for a
+	// pubky Ring doesn't list, which can't be deleted first: whoever imports it has the key. Without a
+	// phrase in the import nothing is written while a phrase could be stored, since that would clear it
+	// unseen.
 	const isProtected = (entry: KeychainReadOutcome): boolean =>
-		entry.status === 'error' && (entry.locked || Platform.OS === 'ios');
+		entry.status === 'error' && (entry.locked || (Platform.OS === 'ios' && isListed));
 	if (
 		isProtected(storedSecret) ||
 		isProtected(storedMnemonic) ||

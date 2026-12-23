@@ -43,7 +43,7 @@ const secretEntry = `pubky-secret:${PUBKY}`;
 const phraseEntry = `pubky-mnemonic:${PUBKY}`;
 /** The one entry an older Ring kept both in. */
 const olderEntry = PUBKY;
-const saved = [
+const saved: [string, string][] = [
 	[secretEntry, SECRET],
 	[phraseEntry, PHRASE],
 ];
@@ -134,6 +134,8 @@ describe.each(['ios', 'android'] as const)('on %s', os => {
 		['listed', true],
 		['not listed', false],
 	])('of a pubky that is %s', (_, listed) => {
+		// On iOS a failed write loses the entry, and only an unlisted pubky can't be deleted first.
+		const repairs = os === 'android' || !listed;
 		beforeEach(() => {
 			if (listed) list();
 		});
@@ -141,23 +143,26 @@ describe.each(['ios', 'android'] as const)('on %s', os => {
 		it.each([
 			['the key', secretEntry],
 			['the phrase', phraseEntry],
-		])('keeps %s that cannot be read when writing it fails', async (__, entry) => {
+		])('keeps or brings back %s that cannot be read when writing it fails', async (__, entry) => {
 			unreadable.set(entry, BROKEN[os]);
 			failingWrites.set(entry, 1);
 			expect((await importWith(PHRASE)).isErr()).toBe(true);
-			expect([...kept]).toEqual(saved);
+			expect(kept.has(entry)).toBe(os === 'android' || listed);
+			// The next import saves both, unless it has to leave the entry.
+			expect((await importWith(PHRASE)).isOk()).toBe(repairs);
+			expect(kept).toEqual(new Map(saved));
 		});
 
 		it.each([
 			['the key', secretEntry],
 			['the phrase', phraseEntry],
-		])(`${os === 'ios' ? 'leaves' : 'writes again'} %s that cannot be read`, async (__, entry) => {
+		])(`${repairs ? 'writes again' : 'leaves'} %s that cannot be read`, async (__, entry) => {
 			unreadable.set(entry, BROKEN[os]);
 			const imported = await importWith(PHRASE);
-			expect(imported.isOk()).toBe(os === 'android');
-			expect([...unreadable.keys()]).toEqual(os === 'android' ? [] : [entry]);
-			expect([...kept]).toEqual(saved);
-			expect(keychain.setGenericPassword).toHaveBeenCalledTimes(os === 'android' ? 1 : 0);
+			expect(imported.isOk()).toBe(repairs);
+			expect([...unreadable.keys()]).toEqual(repairs ? [] : [entry]);
+			expect(kept).toEqual(new Map(saved));
+			expect(keychain.setGenericPassword).toHaveBeenCalledTimes(repairs ? 1 : 0);
 		});
 
 		it.each([

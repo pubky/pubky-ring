@@ -745,6 +745,23 @@ describe('the signer ID of this install', () => {
 			expect(offline.isErr() && offline.error).not.toHaveProperty('code');
 		});
 
+		it('before an approval once a run that began meanwhile is over', async () => {
+			installId.mockResolvedValue(ok(undefined));
+			restore.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
+			const run = Promise.withResolvers<void>();
+			const opened = openDispatchStore('pk:abc', 'secret', () => run.promise);
+			await new Promise(resolve => setImmediate(resolve));
+			expect(restore).not.toHaveBeenCalled();
+			run.resolve();
+			expect((await opened).isOk()).toBe(true);
+			expect(restore).toHaveBeenCalledTimes(1);
+
+			installId.mockResolvedValue(ok(id));
+			const waitForSigner = jest.fn();
+			await openDispatchStore('pk:abc', 'secret', waitForSigner);
+			expect(waitForSigner).not.toHaveBeenCalled();
+		});
+
 		it('one at a time, before an approval, and before a wipe', async () => {
 			const steps: string[] = [];
 			let finish: () => void = () => undefined;

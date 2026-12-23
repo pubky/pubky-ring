@@ -1637,10 +1637,16 @@ export const performAuth = async ({
 				await waitForActiveRequest(signUpToHomeserver({ pubky, secretKey, homeserver, dispatch }), request.signal);
 			}
 			// It starts anew once no other call has the pubky's signer: that wait isn't the network's.
-			clearTimeout(timer);
-			await waitForActiveRequest(dispatchTurn(pubky), request.signal);
-			startDeadline();
-			const store = await waitForActiveRequest(openDispatchStore(pubky, secretKey), request.signal);
+			const waitForSigner = async (): Promise<void> => {
+				clearTimeout(timer);
+				await waitForActiveRequest(dispatchTurn(pubky), request.signal);
+				startDeadline();
+			};
+			await waitForSigner();
+			const store = await waitForActiveRequest(
+				openDispatchStore(pubky, secretKey, waitForSigner),
+				request.signal,
+			);
 			if (store.isErr()) return err(store.error);
 			const precheck = beforeSign?.();
 			if (precheck?.isErr()) return err(precheck.error);

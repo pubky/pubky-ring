@@ -712,6 +712,25 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
 		});
 
+		it('starts it anew behind a run that began while the signer was looked up', async () => {
+			reviewed();
+			const run = Promise.withResolvers<void>();
+			jest.mocked(openDispatchStore).mockImplementationOnce(async (_pubky, _secretKey, waitForSigner) => {
+				jest.mocked(dispatchTurn).mockReturnValueOnce(run.promise);
+				await waitForSigner!();
+				return ok({ dir: '/dispatch', key: 'key' });
+			});
+			jest.mocked(approveDispatchEnrollment).mockResolvedValue(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			await act(async () => jest.advanceTimersByTime(25000));
+			await act(async () => run.resolve());
+			jest.mocked(dispatchTurn).mockReset();
+			expect(openXError).not.toHaveBeenCalled();
+			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
+		});
+
 		describe('once a run that began before it is over', () => {
 			const runEnds = (): Promise<void> =>
 				act(async () => jest.mocked(watchDispatchTurns).mock.calls.forEach(([, onFree]) => onFree()));

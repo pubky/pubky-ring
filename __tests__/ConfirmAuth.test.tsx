@@ -757,6 +757,23 @@ describe('ConfirmAuth v14 integration', () => {
 				expect(openXSuccess).toHaveBeenCalledTimes(1);
 			});
 
+			it.each(['shows an old certificate', 'fails'])(
+				'keeps the newest review when an older one that %s ends after it',
+				async late => {
+					const now = await show();
+					const older = Promise.withResolvers<Awaited<ReturnType<typeof reviewDispatchEnrollment>>>();
+					jest.mocked(reviewDispatchEnrollment).mockReturnValueOnce(older.promise);
+					await runEnds();
+					await runEnds();
+					await act(async () =>
+						older.resolve(late === 'fails' ? err(new Error('late')) : ok({ ...now, renewsCertificate: 'before' })),
+					);
+					expect(screen.queryByText('late')).toBeNull();
+					await approve();
+					expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([now]);
+				},
+			);
+
 			it('says why the request can no longer be approved', async () => {
 				await show();
 				const other = new DispatchError('dispatch-refused/other-signer', 'auth.dispatchRefused.other-signer');

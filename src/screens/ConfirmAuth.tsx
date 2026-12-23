@@ -3,6 +3,7 @@ import { BackHandler } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
+import { err } from '@synonymdev/result';
 import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
@@ -193,26 +194,30 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			refuse(new DispatchError('dispatch-refused/encryption', refused));
 			return;
 		}
-		const review = (): Promise<void> =>
-			reviewDispatchEnrollment(authUrl, pubky)
-				.then(res => {
-					if (res.isErr()) {
-						refuse(res.error);
-						return;
-					}
-					if (!isOpen()) return;
-					if (!res.value.approvalSent) {
-						request.current.refusal = undefined;
-						setDispatchReview(res.value);
-						return;
-					}
-					// Approved before, and the app has its answer: nothing to ask, back to the app.
-					const controller = new AbortController();
-					activeAuth.current = controller;
-					showSuccess();
-					leaveAfterSuccess(controller.signal).then();
-				})
-				.catch(() => refuse(new Error(refused)));
+		let newest = 0;
+		const review = async (): Promise<void> => {
+			newest += 1;
+			const current = newest;
+			const res = await reviewDispatchEnrollment(authUrl, pubky).catch(() =>
+				err<DispatchEnrollmentReview>(new Error(refused)),
+			);
+			// A newer one shows what a run changed since.
+			if (current !== newest || !isOpen()) return;
+			if (res.isErr()) {
+				refuse(res.error);
+				return;
+			}
+			if (!res.value.approvalSent) {
+				request.current.refusal = undefined;
+				setDispatchReview(res.value);
+				return;
+			}
+			// Approved before, and the app has its answer: nothing to ask, back to the app.
+			const controller = new AbortController();
+			activeAuth.current = controller;
+			showSuccess();
+			leaveAfterSuccess(controller.signal).then();
+		};
 		review().then();
 		// A run may renew the certificate that this approval replaces, and only what the user confirmed is
 		// approved: show what the run left.

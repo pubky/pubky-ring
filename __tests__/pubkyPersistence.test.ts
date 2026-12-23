@@ -37,6 +37,7 @@ describe('pubky persistence', () => {
 					],
 					backupPreference: EBackupPreference.encryptedFile,
 					isBackedUp: true,
+					dispatchRevoking: ['shop.example'],
 				},
 			},
 		};
@@ -61,6 +62,7 @@ describe('pubky persistence', () => {
 					],
 					backupPreference: EBackupPreference.encryptedFile,
 					isBackedUp: true,
+					dispatchRevoking: ['shop.example'],
 				},
 			},
 		});

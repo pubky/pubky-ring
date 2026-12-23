@@ -6,7 +6,7 @@ const PAYKIT_ONLY = 'paykit:';
 
 /**
  * The row of an app this device approved for Paykit that the Homeserver doesn't list: it never used
- * its approval, or its sign-in ended.
+ * its approval, its sign-in ended, or only its Homeserver access could be revoked yet.
  */
 export const paykitOnlyGrant = (clientId: string): GrantInfo => ({
 	grant_id: `${PAYKIT_ONLY}${clientId}`,

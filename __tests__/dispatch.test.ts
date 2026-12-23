@@ -663,13 +663,31 @@ describe('the signer ID of this install', () => {
 			expect([...entries.keys()]).toEqual([]);
 		});
 
-		it('never without knowing whether an ID was kept', async () => {
-			readEntry.mockImplementation(async ({ key }: { key: string }) =>
-				key === saved.key ? { status: 'error' } : { status: 'found', value: 'k' },
-			);
-			expect((await restoreDispatch('pk:abc', 'secret')).isErr()).toBe(true);
-			expect(restore).not.toHaveBeenCalled();
-			expect(pubkyData?.dispatchNotice).toBe('retry');
+		describe('while the ID kept from before cannot be read', () => {
+			beforeEach(() => {
+				pubkyData = { dispatchNotice: 'retry' };
+				readEntry.mockImplementation(async ({ key }: { key: string }) =>
+					key === saved.key ? { status: 'error' } : { status: 'found', value: 'k' },
+				);
+			});
+
+			it('when the Dispatch names the signer whose records are here', async () => {
+				restore.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+				expect((await restoreDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+				expect(restore.mock.calls).toEqual([['secret', expect.any(String), 'k', undefined]]);
+				expect(pubkyData?.dispatchNotice).toBeUndefined();
+			});
+
+			it.each([
+				['answers', ok({ state: 'other', reconnect: [] })],
+				['refuses', err<never>(new Error('dispatch-refused/other-signer: x'))],
+			])('but never says that another one manages the pubky when native %s so', async (_, answer) => {
+				restore.mockResolvedValueOnce(answer as Awaited<ReturnType<typeof dispatchRestore>>);
+				const restored = await restoreDispatch('pk:abc', 'secret');
+				expect(restored.isErr() && restored.error.message).toBe('auth.dispatchNotReady');
+				// It may be the one kept from before.
+				expect(pubkyData?.dispatchNotice).toBe('retry');
+			});
 		});
 
 		it('before an approval that finds no signer here, and only then', async () => {

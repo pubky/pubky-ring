@@ -280,8 +280,9 @@ const restore = async (
 			await flushStore();
 		}
 		const remembered = takeOver ? undefined : await readKeychainEntry({ key: installIdKey(pubky) });
-		// Without it another install would seem to manage the pubky. A take-over doesn't need it.
-		if (remembered?.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+		// Native knows this install by its records, too. Without those, and with the ID unreadable, a signer
+		// that seems to be another one may have been this one.
+		const isUnsure = remembered?.status === 'error';
 		const id = remembered?.status === 'found' ? remembered.value : undefined;
 		const restored = takeOver
 			? await dispatchTakeOverSigning(secretKey, dir, key)
@@ -292,6 +293,7 @@ const restore = async (
 			// The other texts are about a request to approve, and a take-over has none.
 			if (pending || takeOver) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
 			const another = OTHER_SIGNER.includes(dispatchRefusal(restored.error) ?? '');
+			if (another && isUnsure) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
 			return failed(dispatchError(restored.error), another ? 'other' : 'failed');
 		}
 		const { state, reconnect } = restored.value;
@@ -302,6 +304,7 @@ const restore = async (
 			return err(i18n.t('auth.dispatchNotReady'));
 		}
 		if (state === 'other') {
+			if (isUnsure) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
 			setNotice(pubky, 'other');
 			return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));
 		}

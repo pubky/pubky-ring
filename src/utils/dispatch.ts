@@ -260,7 +260,10 @@ const noteElsewhere = (pubky: string): void => {
 	if (!isTakeOverOpen(pubky)) setNotice(pubky, 'other');
 };
 
-/** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
+/**
+ * Run a call that signs for `pubky`, then keep the signer ID it may have made, also when it failed: it
+ * can have finished a restore.
+ */
 const signing = <T>(
 	call: () => Promise<Result<T>>,
 	pubky: string,
@@ -271,12 +274,8 @@ const signing = <T>(
 		// Deleted while this waited.
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
-		if (result.isErr() && isSignedElsewhere(result.error)) {
-			// The Dispatch names another signer. The ID made here isn't the one to look for later.
-			noteElsewhere(pubky);
-		} else {
-			await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
-		}
+		if (result.isErr() && isSignedElsewhere(result.error)) noteElsewhere(pubky);
+		await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
 		return result;
 	});
 
@@ -321,6 +320,7 @@ const restore = async (
 		const restored = takeOver
 			? await dispatchTakeOverSigning(secretKey, dir, key)
 			: await dispatchRestore(secretKey, dir, key, id);
+		await rememberInstallId(pubky, secretKey, store.value).catch(() => undefined);
 		if (restored.isErr()) {
 			const pending = dispatchPending(restored.error);
 			if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
@@ -343,7 +343,6 @@ const restore = async (
 			return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));
 		}
 		noteManaged(pubky, reconnect);
-		if (state === 'signing') await rememberInstallId(pubky, secretKey, store.value).catch(() => undefined);
 		return ok(undefined);
 	});
 };
@@ -675,7 +674,13 @@ export const revokeDispatchApp = async (
 			// nothing from then on. Only the signer it uses is missing then, so a run sends it once that is
 			// free. Also when another revocation that began meanwhile had the signer.
 			const wasBusy = signerCalls.has(pubky);
-			const call = holdTurn(pubky, dispatchRevokeApp(clientId, secretKey, dir, key));
+			const call = holdTurn(
+				pubky,
+				dispatchRevokeApp(clientId, secretKey, dir, key).then(async result => {
+					await rememberInstallId(pubky, secretKey, value).catch(() => undefined);
+					return result;
+				}),
+			);
 			const turns = signerTurns.get(pubky);
 			let revoked = await call;
 			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;

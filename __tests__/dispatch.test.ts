@@ -313,9 +313,17 @@ describe('the signer ID of this install', () => {
 		expect(setValue.mock.calls).toEqual([[saved], [saved]]);
 	});
 
-	it.each(['other-signer', 'first-account-present', 'first-enrollment-changed'])(
-		'is not kept after %s: the Dispatch names another one',
-		async refusal => {
+	it.each([
+		['other-signer', id],
+		['first-enrollment-changed', id],
+		// Native names none then: this install signed nothing.
+		['first-account-present', undefined],
+	])(
+		'is read again also after %s, and the one kept from before stays without a new one',
+		async (refusal, now) => {
+			const before = 'ab'.repeat(16);
+			entries.set(saved.key, before);
+			installId.mockResolvedValue(ok(now));
 			pubkyData = { dispatchReconnect: ['app'] };
 			approve.mockResolvedValue(err(new Error(`dispatch-refused/${refusal}: x`)));
 			const res = await approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, {} as DispatchEnrollmentReview);
@@ -323,10 +331,36 @@ describe('the signer ID of this install', () => {
 				code: `dispatch-refused/${refusal}`,
 				message: 'auth.dispatchRefused.other-signer',
 			});
-			expect(setValue).not.toHaveBeenCalled();
+			expect(entries.get(saved.key)).toBe(now ?? before);
 			expect(pubkyData).toEqual({ dispatchNotice: 'other', dispatchReconnect: undefined });
+
+			// Before the next approval, Ring finds out whether that one managed the pubky.
+			if (!now) restore.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			expect((await openDispatchStore('pk:abc', 'secret')).isOk()).toBe(true);
+			expect(restore.mock.calls).toEqual(now ? [] : [['secret', expect.any(String), 'k', before]]);
 		},
 	);
+
+	it.each([
+		['revoked', ok(true)],
+		['kept for later', err<boolean>(new Error('dispatch-pending/retry: offline'))],
+		['refused', err<boolean>(new Error('dispatch-refused/restore: records'))],
+	])('is kept also once a revocation is %s: it can have finished a restore', async (_, answer) => {
+		revoke.mockResolvedValueOnce(answer);
+		await revokeDispatchApp('shop.example', 'pk:abc', 'secret');
+		expect(setValue.mock.calls).toEqual([[saved]]);
+	});
+
+	it.each([
+		['a restore', false, 'dispatch-pending/retry: offline'],
+		['a restore', false, 'dispatch-refused/restore: records'],
+		['a take-over', true, 'dispatch-pending/retry: offline'],
+		['a take-over', true, 'dispatch-refused/restore: records'],
+	])('is kept also after %s that failed: it can be a new one', async (_, takeOver, failure) => {
+		(takeOver ? takeOverSigning : restore).mockResolvedValueOnce(err(new Error(failure)));
+		expect((await restoreDispatch('pk:abc', 'secret', takeOver)).isErr()).toBe(true);
+		expect(setValue.mock.calls).toEqual([[saved]]);
+	});
 
 	describe('sets the signer up again', () => {
 		const native = ['secret', expect.stringMatching(/dispatch-signer$/), 'k', id];
@@ -358,7 +392,6 @@ describe('the signer ID of this install', () => {
 			expect(restore.mock.calls).toEqual([['secret', expect.any(String), 'k', undefined]]);
 			expect(res.isErr() && res.error).toMatchObject({ code: `dispatch-refused/${refusal}` });
 			expect(pubkyData?.dispatchNotice).toBe('other');
-			expect(setValue).not.toHaveBeenCalled();
 		});
 
 		describe('not when going on would disconnect apps', () => {
@@ -366,7 +399,6 @@ describe('the signer ID of this install', () => {
 			const isNotDone = (res: Result<unknown>): void => {
 				expect(res.isErr() && res.error.message).toBe('auth.dispatchNotReady');
 				expect(pubkyData?.dispatchReconnect).toBeUndefined();
-				expect(setValue).not.toHaveBeenCalled();
 			};
 
 			it('although the user asked for it: the button stays, and only another tap tries again', async () => {
@@ -433,7 +465,6 @@ describe('the signer ID of this install', () => {
 			const res = await restoreDispatch('pk:abc', 'secret');
 			expect(res.isErr() && res.error.message).toBe(message);
 			expect(pubkyData?.dispatchNotice).toBe(notice);
-			expect(setValue).not.toHaveBeenCalled();
 
 			// The next resume tries again, never as a take-over.
 			resume.mockResolvedValue(ok(2));

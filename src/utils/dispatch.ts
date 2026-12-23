@@ -22,17 +22,21 @@ import {
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
-import { getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
+import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import type { DispatchNotice } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
 
-/** Why an enrollment didn't go through: `code` for the app that asked, the message for the user. */
+/**
+ * Why an enrollment didn't go through: the message for the user, `code` and `appMessage` for the app
+ * that asked.
+ */
 export class DispatchError extends Error {
 	constructor(
 		readonly code: string,
 		message: string,
+		readonly appMessage: string = message,
 	) {
 		super(message);
 	}
@@ -49,11 +53,12 @@ const dispatchError = (error: Error): Error => {
 	const refusal = dispatchRefusal(error);
 	if (refusal === 'label-taken') {
 		const app = dispatchLabelHolder(error);
+		const unnamed = i18n.t('auth.dispatchRefused.label-taken-unknown');
 		return new DispatchError(
 			`dispatch-refused/${refusal}`,
-			app
-				? i18n.t('auth.dispatchRefused.label-taken', { app: escapeGrantText(app) })
-				: i18n.t('auth.dispatchRefused.label-taken-unknown'),
+			app ? i18n.t('auth.dispatchRefused.label-taken', { app: escapeGrantText(app) }) : unnamed,
+			// Which apps the user connected is not for the one that asks.
+			unnamed,
 		);
 	}
 	if (refusal) {
@@ -153,11 +158,16 @@ const track = <T>(call: Promise<T>): Promise<T> => {
 	return call;
 };
 
+/** The last call queued for each pubky, until it is done. */
 type PubkyQueue = Map<string, Promise<unknown>>;
 /** Run `call` after those queued for `pubky` before it. Other pubkys don't wait. */
 const enqueue = <T>(calls: PubkyQueue, pubky: string, call: () => Promise<T>): Promise<T> => {
 	const next = Promise.resolve(calls.get(pubky)).then(call);
-	const settled = next.catch(() => undefined);
+	const settled: Promise<unknown> = next
+		.catch(() => undefined)
+		.then(() => {
+			if (calls.get(pubky) === settled) calls.delete(pubky);
+		});
 	calls.set(pubky, settled);
 	return next;
 };
@@ -223,9 +233,23 @@ const signing = <T>(
 		return result;
 	});
 
-const restore = async (pubky: string, secretKey: string, takeOver: boolean): Promise<Result<void>> => {
+/** The take-over the user asked for, or the one more try after it was stopped. */
+type TakeOver = 'asked' | 'again';
+// What stays noted of a take-over that closing the app stops, and of one that fails. After the second
+// try only the user goes on: Ring just finds out whether it manages the pubky by then (`retry`).
+const TAKE_OVER_NOTICES: Record<TakeOver, { stopped: DispatchNotice; failed: DispatchNotice }> = {
+	asked: { stopped: 'takeover-failed', failed: 'takeover-failed' },
+	again: { stopped: 'retry', failed: 'other' },
+};
+
+const restore = async (
+	pubky: string,
+	secretKey: string,
+	takeOver: TakeOver | undefined,
+): Promise<Result<void>> => {
+	const notices = takeOver && TAKE_OVER_NOTICES[takeOver];
 	const failed = (error: Error, notice: DispatchNotice): Result<void> => {
-		setNotice(pubky, takeOver ? 'takeover-failed' : notice);
+		setNotice(pubky, notices?.failed ?? notice);
 		return err(error);
 	};
 	const store = await requireStore(pubky);
@@ -233,16 +257,19 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 	if (store.isErr()) return failed(store.error, 'failed');
 	const { dir, key } = store.value;
-	// Noted before: if the app is closed meanwhile, the next start goes on with it.
+	// Open while it waits: if the app is closed meanwhile, the next start goes on with it.
 	if (takeOver) setNotice(pubky, 'takeover-failed');
 	return inTurn(pubky, async (): Promise<Result<void>> => {
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
-		// The call before this one may have noted something else.
-		if (takeOver) setNotice(pubky, 'takeover-failed');
-		const remembered = await readKeychainEntry({ key: installIdKey(pubky) });
-		// Without it another install would seem to manage the pubky.
-		if (remembered.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
-		const id = remembered.status === 'found' ? remembered.value : undefined;
+		if (notices) {
+			// Noted and saved before it starts: the app may be closed meanwhile.
+			setNotice(pubky, notices.stopped);
+			await flushStore();
+		}
+		const remembered = takeOver ? undefined : await readKeychainEntry({ key: installIdKey(pubky) });
+		// Without it another install would seem to manage the pubky. A take-over doesn't need it.
+		if (remembered?.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+		const id = remembered?.status === 'found' ? remembered.value : undefined;
 		const restored = takeOver
 			? await dispatchTakeOverSigning(secretKey, dir, key)
 			: await dispatchRestore(secretKey, dir, key, id);
@@ -273,7 +300,7 @@ const restores: PubkyQueue = new Map();
 const queueRestore = (
 	pubky: string,
 	secretKey: string,
-	takeOver: boolean,
+	takeOver: TakeOver | undefined,
 	isDue: () => boolean = () => true,
 ): Promise<Result<void>> =>
 	enqueue(restores, pubky, async () => (isDue() ? restore(pubky, secretKey, takeOver) : ok(undefined)));
@@ -285,18 +312,20 @@ const queueRestore = (
  */
 export const restoreDispatch = (pubky: string, secretKey: string, takeOver = false): Promise<Result<void>> =>
 	// A stopped take-over stays noted until `finishTakeOver` goes on with it.
-	queueRestore(pubky, secretKey, takeOver, () => takeOver || !isTakeOverOpen(pubky));
+	queueRestore(
+		pubky,
+		secretKey,
+		takeOver ? 'asked' : undefined,
+		() => takeOver || !isTakeOverOpen(pubky),
+	);
 
 /**
  * Go on with a take-over that was stopped: the user asked for it, so once more without a question.
  * After that only they start it.
  */
-const finishTakeOver = async (pubky: string, secretKey: string): Promise<Result<void>> => {
+const finishTakeOver = (pubky: string, secretKey: string): Promise<Result<void>> =>
 	// One still running has this notice too: nothing is left to do once it went through.
-	const taken = await queueRestore(pubky, secretKey, true, () => isTakeOverOpen(pubky));
-	if (taken.isErr()) setNotice(pubky, 'other');
-	return taken;
-};
+	queueRestore(pubky, secretKey, 'again', () => isTakeOverOpen(pubky));
 
 /**
  * Settles once the restores and the other calls that sign for `pubky`, asked for until now, are
@@ -495,11 +524,13 @@ export const revokeDispatchApp = async (
  */
 export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	if (refuseManagedPubky(pubky)) return ok(0);
-	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
-	if (notice === 'takeover-failed') {
+	// Waits for a take-over or a restore under way too: the signer isn't settled before. With neither,
+	// the run is queued at once, where `resumeDispatchIfDue` finds it.
+	if (restores.has(pubky) || isTakeOverOpen(pubky)) {
 		const taken = await finishTakeOver(pubky, secretKey);
 		if (taken.isErr()) return err(taken.error);
 	}
+	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) return err(restored.error);

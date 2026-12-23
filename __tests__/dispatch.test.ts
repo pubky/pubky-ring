@@ -28,7 +28,7 @@ import {
 	wipeStage,
 	type DispatchEnrollmentReview,
 } from '../src/utils/dispatch';
-import { getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
+import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
 import type { ISetPubkyData } from '../src/types/pubky';
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
@@ -60,6 +60,7 @@ jest.mock('../src/utils/keychain', () => ({
 	setKeychainValue: jest.fn(),
 }));
 jest.mock('../src/utils/store-helpers', () => ({
+	flushStore: jest.fn(async () => undefined),
 	getPubkyDataFromStore: jest.fn(),
 	setPubkyDataInStore: jest.fn(),
 }));
@@ -237,6 +238,7 @@ it.each([
 	{
 		native: 'dispatch-refused/label-taken: shop\u202e.example',
 		text: `auth.dispatchRefused.label-taken ${JSON.stringify({ app: 'shop\\u{202E}.example' })}`,
+		appText: 'auth.dispatchRefused.label-taken-unknown',
 	},
 	{ native: 'dispatch-refused/label-taken: ', text: 'auth.dispatchRefused.label-taken-unknown' },
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
@@ -245,12 +247,12 @@ it.each([
 	{ native: 'dispatch-refused/first-enrollment-expired: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-pending/clock: x', text: 'auth.dispatchPending.clock' },
 	{ native: 'dispatch-pending/unconfirmed: x', text: 'auth.dispatchPending.unconfirmed' },
-])('keeps the code of $native for the app and the text for the user', async ({ native, text }) => {
+])('keeps the code of $native for the app and the text for the user', async ({ native, text, appText = text }) => {
 	approve.mockResolvedValue(err(new Error(native)));
 
 	const res = await approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 
-	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text });
+	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text, appMessage: appText });
 });
 
 it('lists the enrolled apps with the saved key, and none without one', async () => {
@@ -412,6 +414,84 @@ describe('the signer ID of this install', () => {
 			await resumeDispatch('pk:abc', 'secret');
 			expect(takeOverSigning).toHaveBeenCalledTimes(2);
 			expect(pubkyData?.dispatchNotice).toBe('other');
+		});
+
+		it.each([
+			['finds out that this Ring manages the pubky', ok({ state: 'signing', reconnect: ['app'] }), undefined],
+			['leaves the pubky to the one that manages it', ok({ state: 'other', reconnect: [] }), 'other'],
+		])('never a third time: once the app was closed during the second, Ring %s', async (_, found, notice) => {
+			entries.set(saved.key, id);
+			resume.mockResolvedValue(ok(1));
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(run.promise);
+			const resumed = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			const kept = pubkyData;
+			run.resolve(ok({ state: 'signing', reconnect: [] }));
+			expect((await resumed).isOk()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+			expect(restore).not.toHaveBeenCalled();
+
+			// What was kept while it ran is all that a start after closing the app has.
+			pubkyData = kept;
+			restore.mockResolvedValueOnce(found);
+			await resumeDispatch('pk:abc', 'secret');
+			expect(restore.mock.calls).toEqual([native]);
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData?.dispatchNotice).toBe(notice);
+		});
+
+		it('with a resume of the same pubky waiting for it, and none of another one', async () => {
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			jest.mocked(getPubkyDataFromStore).mockImplementation(pubky =>
+				(pubky === 'pk:abc' ? pubkyData : {}) as ReturnType<typeof getPubkyDataFromStore>,
+			);
+			let taken = false;
+			resume.mockImplementation(async (secret: string) =>
+				taken || secret === 'other' ? ok(1) : err(new Error('dispatch-refused/other-signer: x')),
+			);
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(run.promise);
+			const started = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+
+			const signedIn = resumeDispatch('pk:abc', 'secret');
+			expect((await resumeDispatch('pk:def', 'other')).isOk()).toBe(true);
+			await new Promise(resolve => setImmediate(resolve));
+			expect(resume.mock.calls.map(([secret]) => secret)).toEqual(['other']);
+
+			taken = true;
+			run.resolve(ok({ state: 'signing', reconnect: ['app'] }));
+			expect((await started).isOk()).toBe(true);
+			expect((await signedIn).isOk()).toBe(true);
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+		});
+
+		it('with the note about it saved before it starts', async () => {
+			const steps: unknown[] = [];
+			jest.mocked(flushStore).mockImplementationOnce(async () => {
+				await new Promise(resolve => setImmediate(resolve));
+				steps.push(pubkyData?.dispatchNotice);
+			});
+			takeOverSigning.mockImplementationOnce(async () => {
+				steps.push('started');
+				return ok({ state: 'signing', reconnect: [] });
+			});
+			expect((await restoreDispatch('pk:abc', 'secret', true)).isOk()).toBe(true);
+			expect(steps).toEqual(['takeover-failed', 'started']);
+		});
+
+		it('for a take-over also while the ID kept from before cannot be read', async () => {
+			readEntry.mockImplementation(async ({ key }: { key: string }) =>
+				key === saved.key ? { status: 'error' } : { status: 'found', value: 'k' },
+			);
+			takeOverSigning.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			expect((await restoreDispatch('pk:abc', 'secret', true)).isOk()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
 		});
 
 		it('at the next resume when the app was closed during a take-over', async () => {

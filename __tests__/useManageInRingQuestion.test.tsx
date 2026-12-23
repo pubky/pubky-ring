@@ -62,9 +62,10 @@ describe('useManageInRingQuestion', () => {
 		expect(find).toHaveBeenCalledTimes(1);
 		expect(alert).toHaveBeenCalledTimes(1);
 		expect(alert).toHaveBeenCalledWith('Anna', 'manageInRing.question', expect.any(Array));
+		// Counts from now on, should Ring be closed instead of an answer.
+		expect(jest.mocked(setPubkyDataInStore).mock.calls).toEqual([['pk:abc', { manageInRingAsked: true }]]);
 
 		tap('manageInRing.later');
-		expect(setPubkyDataInStore).toHaveBeenCalledWith('pk:abc', { manageInRingAsked: true });
 		expect(manageInRing).not.toHaveBeenCalled();
 		find.mockResolvedValue(undefined);
 		await open();

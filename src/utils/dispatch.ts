@@ -153,11 +153,16 @@ const track = <T>(call: Promise<T>): Promise<T> => {
 	return call;
 };
 
+/** The last call queued for each pubky, until it is done. */
 type PubkyQueue = Map<string, Promise<unknown>>;
 /** Run `call` after those queued for `pubky` before it. Other pubkys don't wait. */
 const enqueue = <T>(calls: PubkyQueue, pubky: string, call: () => Promise<T>): Promise<T> => {
 	const next = Promise.resolve(calls.get(pubky)).then(call);
-	const settled = next.catch(() => undefined);
+	const settled: Promise<unknown> = next
+		.catch(() => undefined)
+		.then(() => {
+			if (calls.get(pubky) === settled) calls.delete(pubky);
+		});
 	calls.set(pubky, settled);
 	return next;
 };
@@ -167,7 +172,7 @@ const signerCalls: PubkyQueue = new Map();
 const inTurn = <T>(pubky: string, call: () => Promise<T>): Promise<T> =>
 	track(enqueue(signerCalls, pubky, call));
 
-// Pubkys with a revocation kept since their last run started: that run may be past it.
+// Pubkys with a revocation kept while the signer was busy, until a run starts that finishes it.
 const revocationKept = new Set<string>();
 // When the last run that went through ended, for each pubky.
 const resumedAt = new Map<string, number>();
@@ -359,7 +364,8 @@ export const wipeDispatchStore = (
 			// Records already without their key stay in place until the keys are gone: set aside,
 			// a later load could only delete them.
 			if (running.size) onWait?.();
-			await Promise.all(running);
+			// One that ends can have started another.
+			while (running.size) await Promise.all(running);
 			if (keyBefore && (await RNFS.exists(dir))) {
 				await RNFS.moveFile(dir, aside);
 				moved = true;
@@ -467,6 +473,23 @@ export const enrolledDispatchApps = async (pubky: string): Promise<Result<string
 	return track(dispatchEnrolledApps(toZ32Pubky(pubky), store.value.dir, store.value.key));
 };
 
+/** The signer's periodic work, which also finishes what was kept, if `isDue` once it is its turn. */
+const runSigner = (
+	pubky: string,
+	secretKey: string,
+	store: Store,
+	isDue: () => boolean = () => true,
+): Promise<Result<number>> => {
+	const run = async (): Promise<Result<number>> => {
+		if (!isDue()) return ok(0);
+		revocationKept.delete(pubky);
+		const done = await dispatchResume(secretKey, store.dir, store.key);
+		if (done.isOk()) resumedAt.set(pubky, Date.now());
+		return done;
+	};
+	return signing(run, pubky, secretKey, store);
+};
+
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
 export const revokeDispatchApp = async (
 	clientId: string,
@@ -476,17 +499,23 @@ export const revokeDispatchApp = async (
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
-	const { dir, key } = store.value;
-	// Without waiting for a run under way: native records it first, and the run grants the app
-	// nothing from then on.
-	const revoked = await track(dispatchRevokeApp(clientId, secretKey, dir, key));
-	// Kept: its App IDs are never approved again and the next resume finishes it, so the app's
-	// Homeserver access goes now.
-	if (revoked.isErr() && noteKept(pubky, revoked.error)) {
-		revocationKept.add(pubky);
+	const signer = store.value;
+	const revoke = async (): Promise<Result<boolean>> => {
+		// Without waiting for a run under way: native records it first, and the run grants the app
+		// nothing from then on.
+		const isBusy = (): boolean => signerCalls.has(pubky);
+		const wasBusy = isBusy();
+		const revoked = await dispatchRevokeApp(clientId, secretKey, signer.dir, signer.key);
+		if (revoked.isOk() || !noteKept(pubky, revoked.error)) return revoked;
+		// Kept: its App IDs are never approved again and the next run finishes it, so the app's
+		// Homeserver access goes now. If only the busy signer was in the way, that run comes at once.
+		if (wasBusy || isBusy()) {
+			revocationKept.add(pubky);
+			runSigner(pubky, secretKey, signer, () => revocationKept.has(pubky)).catch(() => undefined);
+		}
 		return ok(true);
-	}
-	return revoked;
+	};
+	return track(revoke());
 };
 
 /**
@@ -507,20 +536,7 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	}
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
-	if (!store.value) return ok(0);
-	const { dir, key } = store.value;
-	// In one turn, so that a wipe waits for the last run too.
-	const run = async (): Promise<Result<number>> => {
-		let done: Result<number>;
-		do {
-			revocationKept.delete(pubky);
-			done = await dispatchResume(secretKey, dir, key);
-		} while (done.isOk() && revocationKept.has(pubky) && getPubkyDataFromStore(pubky));
-		return done;
-	};
-	const resumed = await signing(run, pubky, secretKey, store.value);
-	if (resumed.isOk()) resumedAt.set(pubky, Date.now());
-	return resumed;
+	return store.value ? runSigner(pubky, secretKey, store.value) : ok(0);
 };
 
 const HOUR_MS = 60 * 60 * 1000;

@@ -475,9 +475,13 @@ describe('the signer ID of this install', () => {
 			const taken = restoreDispatch('pk:abc', 'secret', true);
 			await new Promise(resolve => setImmediate(resolve));
 			approve.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: another')));
-			const store = { dir: '/d', key: 'k' };
-			const review = {} as DispatchEnrollmentReview;
-			const approved = approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, review);
+			const approved = approveDispatchEnrollment(
+				'pubkyauth://x',
+				'pk:abc',
+				'secret',
+				{ dir: '/d', key: 'k' },
+				{} as DispatchEnrollmentReview,
+			);
 			taking.resolve(err(new Error('dispatch-pending/retry: offline')));
 			expect((await taken).isErr()).toBe(true);
 			expect((await approved).isErr()).toBe(true);
@@ -666,11 +670,11 @@ describe('the periodic run', () => {
 	});
 
 	it.each([
-		['an approval', approve, approveNow],
-		['a revocation', revoke, revokeNow],
-	])('still comes once an hour after %s was refused', async (_, native, ask) => {
+		['an approval was refused', approve, approveNow, 'dispatch-refused/request: no'],
+		['a revocation was refused', revoke, revokeNow, 'dispatch-refused/request: no'],
+	])('still comes once an hour after %s', async (_, native, ask, answer) => {
 		await runIfDue();
-		native.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
+		native.mockResolvedValueOnce(err(new Error(answer)));
 		await ask();
 		await runIfDue();
 		expect(resume).toHaveBeenCalledTimes(1);
@@ -886,8 +890,38 @@ it('revokes at once during a run, which then grants nothing, and finishes it rig
 	const result = await revoked;
 	expect(result.isOk() && result.value).toBe(true);
 	await resumed;
+	await dispatchTurn('pk');
 	expect(steps).toEqual(['nothing granted', 'revoked at the Dispatch']);
 	resume.mockReset();
+});
+
+it('finishes revocations that are answered only after the run, with one more run', async () => {
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	resume.mockResolvedValue(ok(0));
+	const kept = err<boolean>(new Error('dispatch-pending/retry: signer: the store is in use'));
+	const answers = [0, 1].map(() => Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>());
+	answers.forEach(({ promise }) => revoke.mockReturnValueOnce(promise));
+	const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+
+	const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+	resume.mockReturnValueOnce(run.promise);
+	const resumed = resumeDispatch('pk', 'secret');
+	await settle();
+	const revoked = ['to.bitkit', 'shop'].map(app => revokeDispatchApp(app, 'pk', 'secret'));
+	await settle();
+	run.resolve(ok(0));
+	await resumed;
+	expect(resume).toHaveBeenCalledTimes(1);
+	answers.forEach(({ resolve }) => resolve(kept));
+	expect((await Promise.all(revoked)).map(result => result.isOk() && result.value)).toEqual([true, true]);
+	await settle();
+	expect(resume).toHaveBeenCalledTimes(2);
+
+	// Kept for another reason, with nothing under way: another try right now wouldn't help.
+	revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+	await revokeDispatchApp('to.bitkit', 'pk', 'secret');
+	await settle();
+	expect(resume).toHaveBeenCalledTimes(2);
 });
 
 it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {
@@ -961,9 +995,10 @@ describe('wipe', () => {
 	});
 
 	it.each([
-		['waits for the run that finishes a revocation, too', false, ['revocation finished', 'keys wiped']],
-		['starts no such run for a pubky deleted meanwhile', true, ['keys wiped']],
-	])('%s', async (_, deleted, expected) => {
+		['waits for the run that finishes a revocation, too', false, false, ['revocation finished', 'keys wiped']],
+		['waits for it also when the revocation is answered last', true, false, ['revocation finished', 'keys wiped']],
+		['starts no such run for a pubky deleted meanwhile', false, true, ['keys wiped']],
+	])('%s', async (_, late, deleted, expected) => {
 		live(true);
 		const steps: string[] = [];
 		const first = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
@@ -973,10 +1008,14 @@ describe('wipe', () => {
 			steps.push('revocation finished');
 			return ok(0);
 		});
-		revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: signer: the store is in use')));
+		const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+		revoke.mockReturnValueOnce(answer.promise);
+		const kept = err<boolean>(new Error('dispatch-pending/retry: signer: the store is in use'));
 		const resumed = resumeDispatch('pk', 'secret');
 		await new Promise(setImmediate);
-		expect((await revokeDispatchApp('to.bitkit', 'pk', 'secret')).isOk()).toBe(true);
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		if (!late) answer.resolve(kept);
+		await new Promise(setImmediate);
 		const wipe = wipeDispatchStore(async () => {
 			steps.push('keys wiped');
 			return ok(true);
@@ -984,6 +1023,9 @@ describe('wipe', () => {
 		await new Promise(setImmediate);
 		if (deleted) pubkyData = undefined;
 		first.resolve(ok(0));
+		await new Promise(setImmediate);
+		answer.resolve(kept);
+		expect((await revoked).isOk()).toBe(true);
 		await Promise.all([resumed, wipe]);
 		expect(steps).toEqual(expected);
 		resume.mockReset();

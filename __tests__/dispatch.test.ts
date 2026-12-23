@@ -28,7 +28,7 @@ import {
 	wipeStage,
 	type DispatchEnrollmentReview,
 } from '../src/utils/dispatch';
-import { getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
+import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
 import type { ISetPubkyData } from '../src/types/pubky';
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
@@ -60,6 +60,7 @@ jest.mock('../src/utils/keychain', () => ({
 	setKeychainValue: jest.fn(),
 }));
 jest.mock('../src/utils/store-helpers', () => ({
+	flushStore: jest.fn(async () => undefined),
 	getPubkyDataFromStore: jest.fn(),
 	setPubkyDataInStore: jest.fn(),
 }));
@@ -415,19 +416,81 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData?.dispatchNotice).toBe('other');
 		});
 
-		it('counts the one more time as used before it starts, should the app be closed meanwhile', async () => {
+		it.each([
+			['finds out that this Ring manages the pubky', ok({ state: 'signing', reconnect: ['app'] }), undefined],
+			['leaves the pubky to the one that manages it', ok({ state: 'other', reconnect: [] }), 'other'],
+		])('never a third time: once the app was closed during the second, Ring %s', async (_, found, notice) => {
+			entries.set(saved.key, id);
+			resume.mockResolvedValue(ok(1));
 			pubkyData = { dispatchNotice: 'takeover-failed' };
 			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
 			takeOverSigning.mockReturnValueOnce(run.promise);
 			const resumed = resumeDispatch('pk:abc', 'secret');
 			await new Promise(resolve => setImmediate(resolve));
 			expect(takeOverSigning).toHaveBeenCalledTimes(1);
-			// What a start after closing the app finds: only the user goes on.
-			expect(pubkyData?.dispatchNotice).toBe('other');
-
-			resume.mockResolvedValue(ok(1));
+			const kept = pubkyData;
 			run.resolve(ok({ state: 'signing', reconnect: [] }));
 			expect((await resumed).isOk()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+			expect(restore).not.toHaveBeenCalled();
+
+			// What was kept while it ran is all that a start after closing the app has.
+			pubkyData = kept;
+			restore.mockResolvedValueOnce(found);
+			await resumeDispatch('pk:abc', 'secret');
+			expect(restore.mock.calls).toEqual([native]);
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData?.dispatchNotice).toBe(notice);
+		});
+
+		it('with a resume of the same pubky waiting for it, and none of another one', async () => {
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			jest.mocked(getPubkyDataFromStore).mockImplementation(pubky =>
+				(pubky === 'pk:abc' ? pubkyData : {}) as ReturnType<typeof getPubkyDataFromStore>,
+			);
+			let taken = false;
+			resume.mockImplementation(async (secret: string) =>
+				taken || secret === 'other' ? ok(1) : err(new Error('dispatch-refused/other-signer: x')),
+			);
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(run.promise);
+			const started = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+
+			const signedIn = resumeDispatch('pk:abc', 'secret');
+			expect((await resumeDispatch('pk:def', 'other')).isOk()).toBe(true);
+			await new Promise(resolve => setImmediate(resolve));
+			expect(resume.mock.calls.map(([secret]) => secret)).toEqual(['other']);
+
+			taken = true;
+			run.resolve(ok({ state: 'signing', reconnect: ['app'] }));
+			expect((await started).isOk()).toBe(true);
+			expect((await signedIn).isOk()).toBe(true);
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+		});
+
+		it('with the note about it saved before it starts', async () => {
+			const steps: unknown[] = [];
+			jest.mocked(flushStore).mockImplementationOnce(async () => {
+				await new Promise(resolve => setImmediate(resolve));
+				steps.push(pubkyData?.dispatchNotice);
+			});
+			takeOverSigning.mockImplementationOnce(async () => {
+				steps.push('started');
+				return ok({ state: 'signing', reconnect: [] });
+			});
+			expect((await restoreDispatch('pk:abc', 'secret', true)).isOk()).toBe(true);
+			expect(steps).toEqual(['takeover-failed', 'started']);
+		});
+
+		it('for a take-over also while the ID kept from before cannot be read', async () => {
+			readEntry.mockImplementation(async ({ key }: { key: string }) =>
+				key === saved.key ? { status: 'error' } : { status: 'found', value: 'k' },
+			);
+			takeOverSigning.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			expect((await restoreDispatch('pk:abc', 'secret', true)).isOk()).toBe(true);
 			expect(pubkyData?.dispatchNotice).toBeUndefined();
 		});
 
@@ -450,7 +513,7 @@ describe('the signer ID of this install', () => {
 			await running;
 			await new Promise(resolve => setImmediate(resolve));
 			expect(takeOverSigning).toHaveBeenCalledTimes(1);
-			expect(pubkyData?.dispatchNotice).toBe('other');
+			expect(pubkyData?.dispatchNotice).toBe('retry');
 			taking.resolve(ok({ state: 'signing', reconnect: [] }));
 			expect((await resumed).isOk()).toBe(true);
 			expect(pubkyData?.dispatchNotice).toBeUndefined();
@@ -737,6 +800,18 @@ describe('the periodic run', () => {
 		expect(readKey).not.toHaveBeenCalled();
 		expect(resume).not.toHaveBeenCalled();
 		expect(takeOverSigning).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['its regular work once it finds that this Ring manages the pubky', 'signing', undefined, 1],
+		['nothing more once it finds another signer', 'other', 'other', 0],
+	] as const)('after the app was closed during a take-over does %s', async (_, state, notice, runs) => {
+		pubkyData = { dispatchNotice: 'retry' };
+		restore.mockResolvedValueOnce(ok({ state, reconnect: [] }));
+		await runIfDue();
+		expect(takeOverSigning).not.toHaveBeenCalled();
+		expect(pubkyData?.dispatchNotice).toBe(notice);
+		expect(resume).toHaveBeenCalledTimes(runs);
 	});
 
 	it('counts the hour for each pubky', async () => {

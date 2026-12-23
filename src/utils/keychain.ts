@@ -557,13 +557,18 @@ export const savePubkySecrets = ({
 		const mnemonicEntry = { key: getPubkyMnemonicKeyName(pubky), scope: 'private' } as const;
 		const olderEntry = { key: pubky, scope: 'private' } as const;
 		const stored = await Promise.all([secretEntry, mnemonicEntry, olderEntry].map(readKeychainEntry));
-		const saved = await writePubkySecrets({ pubky, secretKey, mnemonic, isListed, stored });
+		const written = await writePubkySecrets({ pubky, secretKey, mnemonic, isListed, stored });
+		const saved = written.isOk() ? await removeOlderRecord(pubky, secretKey) : written;
 		if (saved.isOk()) return saved;
 
-		// Take back what this save wrote, unless it changed the older record: then the new entries hold
-		// what was in there.
-		const valueOf = (entry: KeychainReadOutcome): string => (entry.status === 'found' ? entry.value : entry.status);
-		if (valueOf(await readKeychainEntry(olderEntry)) !== valueOf(stored[2])) return saved;
+		const [, , older] = stored;
+		if (written.isOk() && older.status !== 'not_found') {
+			const left = await readKeychainEntry(olderEntry);
+			const isAsBefore = left.status === 'found' && older.status === 'found' && left.value === older.value;
+			// The new entries can be the only ones now that hold what was in there. They have all of it, so
+			// the pubky is saved, whatever is left of the older record.
+			if (!isAsBefore) return written;
+		}
 		const added = [secretEntry, mnemonicEntry].filter((_, index) => stored[index].status === 'not_found');
 		const cleared = await Promise.all(added.map(resetKeychainValue));
 		if (cleared.some(result => result.isErr())) console.error('Failed to clear a pubky that was not saved');
@@ -625,7 +630,11 @@ const writePubkySecrets = async ({
 			return err(mnemonicWrite.message);
 		}
 	}
+	return ok(undefined);
+};
 
+/** Removes the record an older Ring kept the key and the phrase in, once both have their own entries. */
+const removeOlderRecord = async (pubky: string, secretKey: string): Promise<Result<void>> => {
 	const legacyDeleteRes = await resetKeychainValue({ key: pubky, scope: 'private' });
 	if (legacyDeleteRes.isErr() || !legacyDeleteRes.value) {
 		const remainingLegacy = await readKeychainEntry({ key: pubky, scope: 'private' });

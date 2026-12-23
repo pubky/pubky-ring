@@ -160,9 +160,11 @@ const pubkysSlice = createSlice({
 		},
 		removeSessionToClear: (state, action: PayloadAction<SessionToClear>) => {
 			const { pubky, sessionId } = action.payload;
-			state.sessionsToClear = state.sessionsToClear.filter(
-				session => session.pubky !== pubky || session.sessionId !== sessionId,
+			// Only the oldest: a pubky that was deleted again meanwhile is noted again.
+			const index = state.sessionsToClear.findIndex(
+				session => session.pubky === pubky && session.sessionId === sessionId,
 			);
+			if (index !== -1) state.sessionsToClear.splice(index, 1);
 		},
 		reorderPubkys: (state, action: PayloadAction<{ [key: string]: Pubky }>) => {
 			state.pubkys = action.payload;

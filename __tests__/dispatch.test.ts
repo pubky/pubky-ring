@@ -235,6 +235,7 @@ it.each([
 	{
 		native: 'dispatch-refused/label-taken: shop\u202e.example',
 		text: `auth.dispatchRefused.label-taken ${JSON.stringify({ app: 'shop\\u{202E}.example' })}`,
+		appText: 'auth.dispatchRefused.label-taken-unknown',
 	},
 	{ native: 'dispatch-refused/label-taken: ', text: 'auth.dispatchRefused.label-taken-unknown' },
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
@@ -243,12 +244,12 @@ it.each([
 	{ native: 'dispatch-refused/first-enrollment-expired: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-pending/clock: x', text: 'auth.dispatchPending.clock' },
 	{ native: 'dispatch-pending/unconfirmed: x', text: 'auth.dispatchPending.unconfirmed' },
-])('keeps the code of $native for the app and the text for the user', async ({ native, text }) => {
+])('keeps the code of $native for the app and the text for the user', async ({ native, text, appText = text }) => {
 	approve.mockResolvedValue(err(new Error(native)));
 
 	const res = await approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 
-	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text });
+	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text, appMessage: appText });
 });
 
 it('lists the enrolled apps with the saved key, and none without one', async () => {

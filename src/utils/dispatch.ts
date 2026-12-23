@@ -28,11 +28,15 @@ import type { DispatchNotice } from '../types/pubky.ts';
 export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
 
-/** Why an enrollment didn't go through: `code` for the app that asked, the message for the user. */
+/**
+ * Why an enrollment didn't go through: the message for the user, `code` and `appMessage` for the app
+ * that asked.
+ */
 export class DispatchError extends Error {
 	constructor(
 		readonly code: string,
 		message: string,
+		readonly appMessage: string = message,
 	) {
 		super(message);
 	}
@@ -49,11 +53,12 @@ const dispatchError = (error: Error): Error => {
 	const refusal = dispatchRefusal(error);
 	if (refusal === 'label-taken') {
 		const app = dispatchLabelHolder(error);
+		const unnamed = i18n.t('auth.dispatchRefused.label-taken-unknown');
 		return new DispatchError(
 			`dispatch-refused/${refusal}`,
-			app
-				? i18n.t('auth.dispatchRefused.label-taken', { app: escapeGrantText(app) })
-				: i18n.t('auth.dispatchRefused.label-taken-unknown'),
+			app ? i18n.t('auth.dispatchRefused.label-taken', { app: escapeGrantText(app) }) : unnamed,
+			// Which apps the user connected is not for the one that asks.
+			unnamed,
 		);
 	}
 	if (refusal) {

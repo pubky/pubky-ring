@@ -39,7 +39,9 @@ const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 const LINK_ARRIVAL_MS = 1000;
 
 /** What the app that asked gets as the error code: a Dispatch outcome keeps its own. */
-const errorCode = (error: Error): string => (error instanceof DispatchError ? error.code : 'AUTH_FAILED');
+/** The code and the text of a failure for the app that asked. */
+const errorForApp = (error: Error): [code: string, message: string] =>
+	error instanceof DispatchError ? [error.code, error.appMessage] : ['AUTH_FAILED', error.message];
 
 /** Says when Ring couldn't open the app that asked for a Paykit enrollment, so the user goes there. */
 const checkReturned = async (
@@ -163,7 +165,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			return;
 		const { refusal } = request.current;
 		if (refusal && xCallback?.xError) {
-			openXError(xCallback, refusal.code, refusal.message);
+			openXError(xCallback, ...errorForApp(refusal));
 			return;
 		}
 		const opened = openXCancel(xCallback);
@@ -257,7 +259,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					if (xCallback?.xSuccess) await returnSuccess();
 					else showToast({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
 				} else if (xCallback?.xError) {
-					await openXError(xCallback, errorCode(res.error), res.error.message);
+					await openXError(xCallback, ...errorForApp(res.error));
 				} else {
 					showToast({ type: 'error', title: t('auth.parentDeliveryFailed'), description: res.error.message });
 				}
@@ -271,7 +273,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					description: res.error.message,
 				});
 				if (!(res.error instanceof DeviceAuthError))
-					await openXError(xCallback, errorCode(res.error), res.error.message);
+					await openXError(xCallback, ...errorForApp(res.error));
 				return;
 			}
 			showSuccess();

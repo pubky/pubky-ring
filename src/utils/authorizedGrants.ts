@@ -1,5 +1,6 @@
 import type { Result } from '@synonymdev/result';
 import type { Dispatch } from 'redux';
+import i18n from '../i18n';
 import {
 	incrementAuthorizedGrantCount,
 	loadAuthorizedGrantsFailed,
@@ -102,6 +103,7 @@ export const refreshAuthorizedGrants = async ({
 			requestId,
 			grants: sortGrantsForDisplay([...listed, ...paykitOnly]),
 			sessionId: result.value.sessionId,
+			...(enrolled.isErr() ? { error: i18n.t('grants.paykitUnavailable') } : {}),
 		}),
 	);
 	return result;

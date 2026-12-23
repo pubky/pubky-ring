@@ -182,6 +182,7 @@
 		"title": "Aplicaciones autorizadas",
 		"authorizedApp": "Aplicación autorizada",
 		"paykitOnly": "Aprobada para Paykit, sin sesión iniciada",
+		"paykitUnavailable": "Ring no puede comprobar ahora qué apps están aprobadas para Paykit.",
 		"loading": "Cargando aplicaciones autorizadas...",
 		"expires": "Caduca el {{date}}",
 		"neverExpires": "No caduca",

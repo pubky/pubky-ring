@@ -2,6 +2,21 @@ import type { GrantInfo } from '../types/pubky.ts';
 
 const compareStrings = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+const PAYKIT_ONLY = 'paykit:';
+
+/**
+ * The row of an app this device approved for Paykit that the Homeserver doesn't list: it never used
+ * its approval, or its sign-in ended.
+ */
+export const paykitOnlyGrant = (clientId: string): GrantInfo => ({
+	grant_id: `${PAYKIT_ONLY}${clientId}`,
+	client_id: clientId,
+	capabilities: '',
+	issued_at: 0,
+	expires_at: 0,
+});
+export const isPaykitOnly = (grant: GrantInfo): boolean => grant.grant_id.startsWith(PAYKIT_ONLY);
+
 /**
  * Display order for the authorized apps list. The homeserver returns grants in
  * no defined order, so grants are grouped by client id in a fixed, case-sensitive

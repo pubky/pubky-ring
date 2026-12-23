@@ -73,7 +73,7 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 
 	useRefreshOnFocusAndForeground(loadGrants);
 
-	if (!showLoading && !showError && (count === 0 || !sessionId)) {
+	if (!showLoading && !error && (count === 0 || !sessionId)) {
 		return null;
 	}
 
@@ -93,12 +93,7 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 					<ActivityIndicator size="small" />
 					<TextSmM>{t('grants.loading')}</TextSmM>
 				</View>
-			) : showError ? (
-				<View style={styles.errorContainer}>
-					<TextSmM>{error}</TextSmM>
-					<Button text={t('common.retry')} size="small" onPress={loadGrants} />
-				</View>
-			) : sessionId ? (
+			) : !showError && sessionId ? (
 				<View style={styles.list}>
 					{groups.map(({ grant, children }, grantIndex) => (
 						<Fragment key={grant.grant_id}>
@@ -122,6 +117,13 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 					))}
 				</View>
 			) : null}
+
+			{!showLoading && error && (
+				<View style={styles.errorContainer}>
+					<TextSmM>{error}</TextSmM>
+					<Button text={t('common.retry')} size="small" onPress={loadGrants} />
+				</View>
+			)}
 		</View>
 	);
 };

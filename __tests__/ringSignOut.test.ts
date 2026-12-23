@@ -10,13 +10,17 @@ import {
 	signUpToHomeserver,
 } from '../src/utils/pubky';
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
+import { restoreDispatch } from '../src/utils/dispatch';
 import { getAllPubkysFromStore, getPubkyDataFromStore } from '../src/utils/store-helpers';
 import {
 	getSessionSecret,
+	isKeychainWipeActiveOrCompleted,
 	resetSessionSecret,
 	resetPubkySessionSecrets,
+	savePubkySecrets,
 	setSessionSecret,
 } from '../src/utils/keychain';
+import { publishOwnedPubky } from '../src/utils/sharedPubky';
 import { defaultPubkyState, initialState } from '../src/store/shapes/pubky';
 import { PRODUCTION_HOMESERVER, STAGING_HOMESERVER } from '../src/utils/constants';
 import { HomeserverChangedError } from '../src/utils/homeserverChangedError';
@@ -48,8 +52,16 @@ jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }))
 jest.mock('../src/utils/store-helpers', () => ({
 	getPubkyDataFromStore: jest.fn(),
 	getAllPubkysFromStore: jest.fn(() => ({})),
+	getSessionsToClearFromStore: jest.fn(() => []),
 }));
 jest.mock('../src/utils/sharedPubky', () => ({ publishOwnedPubky: jest.fn() }));
+jest.mock('../src/utils/dispatch', () => ({
+	enrolledDispatchApps: jest.fn(async () => {
+		const { ok: resultOk } = require('@synonymdev/result');
+		return resultOk([]);
+	}),
+	restoreDispatch: jest.fn(async () => undefined),
+}));
 jest.mock('../src/utils/keychain', () => ({
 	getKeychainWipeEpoch: jest.fn(() => 0),
 	isKeychainWipeActiveOrCompleted: jest.fn(() => false),
@@ -57,6 +69,7 @@ jest.mock('../src/utils/keychain', () => ({
 		const { ok: resultOk } = require('@synonymdev/result');
 		return resultOk('identity-secret');
 	}),
+	readKeychainEntry: jest.fn(async () => ({ status: 'not_found' })),
 	setSessionSecret: jest.fn(),
 	getSessionSecret: jest.fn(),
 	resetSessionSecret: jest.fn(async () => {
@@ -74,8 +87,11 @@ jest.mock('../src/utils/keychain', () => ({
 	resetPubkySessionSecrets: jest.fn(),
 }));
 jest.mock('../src/store/slices/pubkysSlice', () => ({
+	addProcessing: (payload: unknown) => ({ type: 'pubky/addProcessing', payload }),
+	removeProcessing: (payload: unknown) => ({ type: 'pubky/removeProcessing', payload }),
 	addSession: (payload: unknown) => ({ type: 'pubky/addSession', payload }),
 	removeSession: (payload: unknown) => ({ type: 'pubky/removeSession', payload }),
+	addSessionToClear: (payload: unknown) => ({ type: 'pubky/addSessionToClear', payload }),
 	setPubkyData: (payload: unknown) => ({ type: 'pubky/setPubkyData', payload }),
 	setSignedUp: (payload: unknown) => ({ type: 'pubky/setSignedUp', payload }),
 	addPubky: (payload: unknown) => ({ type: 'pubky/addPubky', payload }),
@@ -797,6 +813,16 @@ describe('reconnecting without changing the public mapping', () => {
 		expect(native.signUp).not.toHaveBeenCalled();
 		expect(native.republishHomeserver).not.toHaveBeenCalled();
 	});
+	it('sets the Dispatch signer up again at the first sign-in on this device only', async () => {
+		native.signIn.mockResolvedValueOnce(err('Offline'));
+		await signInToHomeserver({ ...args(), allowRepublish: false });
+		data.mockReturnValue({ ...defaultPubkyState, signedUp: true });
+		await signInToHomeserver({ ...args(), allowRepublish: false });
+		expect(restoreDispatch).not.toHaveBeenCalled();
+		data.mockReturnValue({ ...defaultPubkyState, signedUp: false });
+		await signInToHomeserver({ ...args(), allowRepublish: false });
+		expect(jest.mocked(restoreDispatch).mock.calls).toEqual([['user', 'identity-secret']]);
+	});
 	it('returns a network error without signup or republishing', async () => {
 		native.signIn.mockResolvedValueOnce(err('Offline'));
 		expect((await signInToHomeserver({ ...args(), allowRepublish: false })).isErr()).toBe(true);
@@ -876,9 +902,166 @@ describe('reconnecting without changing the public mapping', () => {
 	});
 });
 
+// An import goes on in the background.
+const settled = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+describe('saving an imported key', () => {
+	const save = savePubkySecrets as jest.Mock;
+	const importKey = (dispatch: Dispatch) => importPubky({ secretKey: 'identity-secret', dispatch });
+	const types = (dispatch: jest.Mock): string[] => dispatch.mock.calls.map(([action]) => action.type);
+	beforeEach(() => {
+		native.getPublicKeyFromSecretKey.mockResolvedValue(ok({ public_key: 'user' }));
+		native.getHomeserver.mockResolvedValue(ok(PRODUCTION_HOMESERVER));
+		native.get.mockResolvedValue(err('no profile'));
+	});
+
+	it('is done only once the keychain write is verified', async () => {
+		const { promise, resolve } = deferred<unknown>();
+		save.mockReturnValueOnce(promise);
+		const dispatch = jest.fn();
+		const done = jest.fn();
+		const importing = importKey(dispatch).then(done);
+		await settled();
+		expect(done).not.toHaveBeenCalled();
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(native.signIn).not.toHaveBeenCalled();
+
+		resolve(ok(undefined));
+		await importing;
+		expect(done.mock.calls[0][0].isOk()).toBe(true);
+		expect(types(dispatch)).toEqual(expect.arrayContaining(['pubky/addPubky', 'pubky/addProcessing']));
+		expect(publishOwnedPubky).toHaveBeenCalledWith('user', 'identity-secret');
+	});
+
+	it.each([
+		{ failure: 'returns an error', fail: async () => err('Keychain unavailable') },
+		{
+			failure: 'throws',
+			fail: async () => {
+				throw new Error('Keychain unavailable');
+			},
+		},
+	])('fails and adds nothing when the write $failure', async ({ fail }) => {
+		data.mockReturnValue(undefined);
+		save.mockImplementationOnce(fail);
+		const dispatch = jest.fn();
+		const res = await importKey(dispatch);
+		expect(res.isErr() && res.error.message).toBe('pubkyErrors.failedToSaveToKeychain');
+		await settled();
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(native.signIn).not.toHaveBeenCalled();
+		expect(publishOwnedPubky).not.toHaveBeenCalled();
+	});
+
+	it('keeps the link to Bitkit until the key is saved, and when saving it fails', async () => {
+		const store = createStore({ sourceApp: 'to.bitkit', name: 'pubky #1 (Bitkit)' });
+		const linked = store.getState().pubkys.user;
+		const { promise, resolve } = deferred<unknown>();
+		save.mockReturnValueOnce(promise);
+		const importing = importKey(store.dispatch);
+		await settled();
+		expect(store.getState().pubkys.user).toEqual(linked);
+
+		resolve(err('Keychain unavailable'));
+		expect((await importing).isErr()).toBe(true);
+		await settled();
+		expect(store.getState().pubkys.user).toEqual(linked);
+
+		expect((await importKey(store.dispatch)).isOk()).toBe(true);
+		expect(store.getState().pubkys.user.sourceApp).toBeUndefined();
+	});
+
+	it('keeps a pubky Ring already holds, and its key, when importing it again fails', async () => {
+		const store = createStore();
+		const held = store.getState().pubkys.user;
+		save.mockResolvedValueOnce(err('Keychain unavailable'));
+		expect((await importKey(store.dispatch)).isErr()).toBe(true);
+		await settled();
+		expect(store.getState().pubkys.user).toEqual(held);
+	});
+
+	it.each([
+		['before the key was saved', [true]],
+		['while the key was saved', [false, true]],
+	])('fails without bringing the pubky back when Ring was wiped %s', async (_, wiped) => {
+		for (const answer of wiped) {
+			(isKeychainWipeActiveOrCompleted as jest.Mock).mockReturnValueOnce(answer);
+		}
+		const dispatch = jest.fn();
+		expect((await importKey(dispatch)).isErr()).toBe(true);
+		await settled();
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(publishOwnedPubky).not.toHaveBeenCalled();
+	});
+});
+
 describe('homeserver discovery during import', () => {
 	beforeEach(() => {
 		native.getPublicKeyFromSecretKey.mockResolvedValue(ok({ public_key: 'user' }));
+	});
+	it('is done before the homeserver answers, and shows that it still connects', async () => {
+		const homeserver = 'y'.repeat(52);
+		let answer: (value: unknown) => void = () => undefined;
+		native.getHomeserver.mockReturnValueOnce(
+			new Promise(resolve => {
+				answer = resolve;
+			}),
+		);
+		native.signIn.mockResolvedValueOnce(ok({ ...temporary, homeserver }));
+		const dispatch = jest.fn();
+		expect((await importPubky({ secretKey: 'identity-secret', dispatch })).isOk()).toBe(true);
+		const types = (): string[] => dispatch.mock.calls.map(([action]) => action.type);
+		expect(types()).toEqual(expect.arrayContaining(['pubky/addPubky', 'pubky/addProcessing']));
+		expect(types()).not.toContain('pubky/removeProcessing');
+		expect(native.signIn).not.toHaveBeenCalled();
+		answer(ok(homeserver));
+		await settled();
+		expect(native.signIn).toHaveBeenCalledTimes(1);
+		expect(types().at(-1)).toBe('pubky/removeProcessing');
+	});
+	it('leaves a pubky deleted meanwhile alone', async () => {
+		native.getHomeserver.mockImplementationOnce(async () => {
+			data.mockReturnValue(undefined);
+			return ok('y'.repeat(52));
+		});
+		const dispatch = jest.fn();
+		await importPubky({ secretKey: 'identity-secret', dispatch });
+		await settled();
+		expect(native.signIn).not.toHaveBeenCalled();
+		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/setHomeserver' }));
+	});
+	it.each([
+		[
+			'signing in',
+			() =>
+				native.signIn.mockImplementationOnce(async () => {
+					data.mockReturnValue(undefined);
+					return ok(temporary);
+				}),
+		],
+		[
+			'saving the session',
+			() =>
+				saveSecret.mockImplementationOnce(async () => {
+					data.mockReturnValue(undefined);
+					return ok('stored');
+				}),
+		],
+	])('keeps no session of a pubky deleted while %s', async (_, deleteMeanwhile) => {
+		deleteMeanwhile();
+		native.getHomeserver.mockResolvedValueOnce(ok(PRODUCTION_HOMESERVER));
+		const dispatch = jest.fn();
+		await importPubky({ secretKey: 'identity-secret', dispatch });
+		await settled();
+		for (const [{ sessionId }] of saveSecret.mock.calls) {
+			expect(dispatch).toHaveBeenCalledWith({
+				type: 'pubky/addSessionToClear',
+				payload: { pubky: 'user', sessionId },
+			});
+		}
+		expect(native.signOut).toHaveBeenCalledWith('temporary-secret');
+		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/addSession' }));
+		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/setSignedUp' }));
 	});
 	it('stores the imported key before signing into its discovered homeserver', async () => {
 		const homeserver = 'y'.repeat(52);
@@ -886,6 +1069,7 @@ describe('homeserver discovery during import', () => {
 		native.signIn.mockResolvedValueOnce(ok({ ...temporary, homeserver }));
 		const dispatch = jest.fn();
 		expect((await importPubky({ secretKey: 'identity-secret', dispatch })).isOk()).toBe(true);
+		await settled();
 		expect(dispatch).toHaveBeenCalledWith({
 			type: 'pubky/setHomeserver',
 			payload: { pubky: 'user', homeserver },
@@ -903,6 +1087,7 @@ describe('homeserver discovery during import', () => {
 			native.getHomeserver.mockResolvedValueOnce(err(message));
 			const dispatch = jest.fn();
 			expect((await importPubky({ secretKey: 'identity-secret', dispatch })).isOk()).toBe(true);
+			await settled();
 			expect(native.signIn).not.toHaveBeenCalled();
 			expect(native.signUp).not.toHaveBeenCalled();
 			expect(native.republishHomeserver).not.toHaveBeenCalled();
@@ -918,12 +1103,16 @@ describe('default names for new keys', () => {
 			first: { ...defaultPubkyState, name: 'pubky #1' },
 			third: { ...defaultPubkyState, name: 'pubky #3' },
 		});
-		const importWithProfileName = async (profileName: unknown) => {
+		const importWithProfileName = async (profileName: unknown, renamed?: string) => {
 			native.getHomeserver.mockResolvedValueOnce(ok(PRODUCTION_HOMESERVER));
 			native.signIn.mockResolvedValueOnce(ok(temporary));
-			native.get.mockResolvedValueOnce(ok(JSON.stringify({ name: profileName })));
+			native.get.mockImplementationOnce(async () => {
+				if (renamed) data.mockReturnValue({ ...defaultPubkyState, name: renamed });
+				return ok(JSON.stringify({ name: profileName }));
+			});
 			const dispatch = jest.fn();
 			expect((await importPubky({ secretKey: 'identity-secret', dispatch })).isOk()).toBe(true);
+			await settled();
 			expect(dispatch).toHaveBeenCalledWith({
 				type: 'pubky/addPubky',
 				payload: expect.objectContaining({ pubky: 'user', name: 'pubky #2' }),
@@ -939,6 +1128,8 @@ describe('default names for new keys', () => {
 		for (const rejected of ['Pubky #3', '   ', 42]) {
 			expect(await importWithProfileName(rejected)).toEqual([]);
 		}
+		// The user named it while the profile was loading.
+		expect(await importWithProfileName('Alice', 'Mine')).toEqual([]);
 		(getAllPubkysFromStore as jest.Mock).mockReturnValue({});
 	});
 });
@@ -964,6 +1155,7 @@ describe('signing in to an existing account on another homeserver', () => {
 		expect(native.republishHomeserver.mock.calls).toEqual([['identity-secret', PRODUCTION_HOMESERVER]]);
 		expect(user(store).homeserver).toBe(PRODUCTION_HOMESERVER);
 		expect(user(store).sessions.map(session => session.id)).toEqual(['temporary-session']);
+		expect(restoreDispatch).toHaveBeenCalledWith('user', 'identity-secret');
 	});
 
 	it("restores the live mapping, not Ring's stored one, when sign-in fails", async () => {

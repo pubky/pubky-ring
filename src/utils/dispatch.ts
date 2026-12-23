@@ -5,31 +5,45 @@ import i18n from '../i18n';
 import {
 	dispatchAppEnrolled,
 	dispatchApproveRequest,
+	dispatchEnrolledApps,
+	dispatchInstallId,
+	dispatchLabelHolder,
 	dispatchPending,
 	dispatchRefusal,
+	dispatchRestore,
 	dispatchResume,
 	dispatchReviewRequest,
 	dispatchRevokeApp,
+	dispatchTakeOverSigning,
 	generateSecretKey,
 	isDispatchEnrollmentUrl,
 	type DispatchEnrollmentReview,
 } from '@synonymdev/react-native-pubky';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
-import { getPubkyDataFromStore } from './store-helpers.ts';
+import { escapeGrantText } from './sessionDisplay.ts';
+import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
+import type { DispatchNotice } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
 
-/** Why an enrollment didn't go through: `code` for the app that asked, the message for the user. */
+/**
+ * Why an enrollment didn't go through: the message for the user, `code` and `appMessage` for the app
+ * that asked.
+ */
 export class DispatchError extends Error {
 	constructor(
 		readonly code: string,
 		message: string,
+		readonly appMessage: string = message,
 	) {
 		super(message);
 	}
 }
+
+// Another app or phone signs for the pubky. The user can have this Ring manage it instead.
+const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-enrollment-changed'];
 
 /**
  * A native error in the user's language, with its code. Only a refusal the user can do something
@@ -37,8 +51,22 @@ export class DispatchError extends Error {
  */
 const dispatchError = (error: Error): Error => {
 	const refusal = dispatchRefusal(error);
+	if (refusal === 'label-taken') {
+		const app = dispatchLabelHolder(error);
+		const unnamed = i18n.t('auth.dispatchRefused.label-taken-unknown');
+		return new DispatchError(
+			`dispatch-refused/${refusal}`,
+			app ? i18n.t('auth.dispatchRefused.label-taken', { app: escapeGrantText(app) }) : unnamed,
+			// Which apps the user connected is not for the one that asks.
+			unnamed,
+		);
+	}
 	if (refusal) {
-		const known = refusal === 'other-pubky' || refusal === 'first-account-present' ? refusal : 'any';
+		const known = OTHER_SIGNER.includes(refusal)
+			? 'other-signer'
+			: refusal === 'other-pubky'
+				? refusal
+				: 'any';
 		return new DispatchError(`dispatch-refused/${refusal}`, i18n.t(`auth.dispatchRefused.${known}`));
 	}
 	const pending = dispatchPending(error);
@@ -84,8 +112,8 @@ const settleWiped = async (keySaved: boolean): Promise<void> => {
 	else await RNFS.unlink(aside);
 };
 
-// `undefined` when no key is saved and `create` is off.
-const loadStore = async (create: boolean): Promise<Result<Store | undefined>> => {
+// `undefined` when no key is saved. Makes one only for `createFor`, a pubky not deleted or wiped by then.
+const loadStore = async (createFor: string | false): Promise<Result<Store | undefined>> => {
 	const dir = storeDir();
 	const saved = await readKeychainEntry({ key: STORE_KEY_NAME });
 	if (saved.status === 'error') return err(i18n.t('keychain.failedToGetValue'));
@@ -103,7 +131,7 @@ const loadStore = async (create: boolean): Promise<Result<Store | undefined>> =>
 	} catch {
 		return err(i18n.t('auth.dispatchRefused.any'));
 	}
-	if (!create) return ok(undefined);
+	if (!createFor || !getPubkyDataFromStore(createFor)) return ok(undefined);
 	const random = await generateSecretKey();
 	if (random.isErr()) return err(random.error);
 	const stored = await setKeychainValue({ key: STORE_KEY_NAME, value: random.value.secret_key });
@@ -113,8 +141,8 @@ const loadStore = async (create: boolean): Promise<Result<Store | undefined>> =>
 
 // One load at a time, so two first calls can't each make a key.
 let queue: Promise<unknown> = Promise.resolve();
-const getStore = (create = true): Promise<Result<Store | undefined>> => {
-	const next = queue.then(() => loadStore(create));
+const getStore = (createFor: string | false): Promise<Result<Store | undefined>> => {
+	const next = queue.then(() => loadStore(createFor));
 	queue = next.catch(() => undefined);
 	return next;
 };
@@ -130,11 +158,169 @@ const track = <T>(call: Promise<T>): Promise<T> => {
 	return call;
 };
 
-const requireStore = async (): Promise<Result<Store>> => {
-	const store = await getStore();
+/** The last call queued for each pubky, until it is done. */
+type PubkyQueue = Map<string, Promise<unknown>>;
+/** Run `call` after those queued for `pubky` before it. Other pubkys don't wait. */
+const enqueue = <T>(calls: PubkyQueue, pubky: string, call: () => Promise<T>): Promise<T> => {
+	const next = Promise.resolve(calls.get(pubky)).then(call);
+	const settled: Promise<unknown> = next
+		.catch(() => undefined)
+		.then(() => {
+			if (calls.get(pubky) === settled) calls.delete(pubky);
+		});
+	calls.set(pubky, settled);
+	return next;
+};
+
+const requireStore = async (pubky: string): Promise<Result<Store>> => {
+	const store = await getStore(pubky);
 	if (store.isErr()) return err(store.error);
 	return store.value ? ok(store.value) : err(i18n.t('keychain.failedToGetValue'));
 };
+
+const installIdKey = (pubky: string): string => `dispatch-install-id:${toZ32Pubky(pubky)}`;
+
+/**
+ * Keep this install's signer ID for `pubky` apart from the signer's records: when they are lost, an
+ * identity whose Dispatch names this ID was managed by this Ring. Tried again at the next resume.
+ */
+const rememberInstallId = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
+	const key = installIdKey(pubky);
+	const id = await dispatchInstallId(secretKey, store.dir, store.key);
+	if (id.isErr() || !id.value) return;
+	const saved = await readKeychainEntry({ key });
+	if (saved.status === 'found' && saved.value === id.value) return;
+	await setKeychainValue({ key, value: id.value });
+};
+
+const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): void => {
+	if (getPubkyDataFromStore(pubky)?.dispatchNotice === dispatchNotice) return;
+	setPubkyDataInStore(pubky, {
+		dispatchNotice,
+		// Who has to connect again is up to the one that manages the pubky now.
+		...(dispatchNotice === 'other' ? { dispatchReconnect: undefined } : {}),
+	});
+};
+
+/** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
+const signing = <T>(
+	call: () => Promise<Result<T>>,
+	pubky: string,
+	secretKey: string,
+	store: Store,
+): Promise<Result<T>> =>
+	track(
+		(async (): Promise<Result<T>> => {
+			const result = await call();
+			const refusal = result.isErr() ? dispatchRefusal(result.error) : undefined;
+			if (refusal && OTHER_SIGNER.includes(refusal)) {
+				// The Dispatch names another signer. The ID made here isn't the one to look for later.
+				setNotice(pubky, 'other');
+			} else {
+				await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
+			}
+			return result;
+		})(),
+	);
+
+/** The take-over the user asked for, or the one more try after it was stopped. */
+type TakeOver = 'asked' | 'again';
+// What stays noted of a take-over that closing the app stops, and of one that fails. After the second
+// try only the user goes on: Ring just finds out whether it manages the pubky by then (`retry`).
+const TAKE_OVER_NOTICES: Record<TakeOver, { stopped: DispatchNotice; failed: DispatchNotice }> = {
+	asked: { stopped: 'takeover-failed', failed: 'takeover-failed' },
+	again: { stopped: 'retry', failed: 'other' },
+};
+
+const restore = async (
+	pubky: string,
+	secretKey: string,
+	takeOver: TakeOver | undefined,
+): Promise<Result<void>> => {
+	const notices = takeOver && TAKE_OVER_NOTICES[takeOver];
+	const failed = (error: Error, notice: DispatchNotice): Result<void> => {
+		setNotice(pubky, notices?.failed ?? notice);
+		return err(error);
+	};
+	const store = await requireStore(pubky);
+	// Deleted, or wiped, while this waited.
+	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
+	if (store.isErr()) return failed(store.error, 'failed');
+	const { dir, key } = store.value;
+	return track(
+		(async (): Promise<Result<void>> => {
+			if (notices) {
+				// Noted and saved before it starts: the app may be closed meanwhile.
+				setNotice(pubky, notices.stopped);
+				await flushStore();
+			}
+			const remembered = takeOver ? undefined : await readKeychainEntry({ key: installIdKey(pubky) });
+			// Without it another install would seem to manage the pubky. A take-over doesn't need it.
+			if (remembered?.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+			const id = remembered?.status === 'found' ? remembered.value : undefined;
+			const restored = takeOver
+				? await dispatchTakeOverSigning(secretKey, dir, key)
+				: await dispatchRestore(secretKey, dir, key, id);
+			if (restored.isErr()) {
+				const pending = dispatchPending(restored.error);
+				if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
+				// The other texts are about a request to approve, and a take-over has none.
+				if (pending || takeOver) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+				const another = OTHER_SIGNER.includes(dispatchRefusal(restored.error) ?? '');
+				return failed(dispatchError(restored.error), another ? 'other' : 'failed');
+			}
+			const { state, reconnect } = restored.value;
+			// Going on would disconnect apps, which only the user can agree to. Nothing was changed: the pubky's
+			// page has the button, and the next start doesn't ask again for a take-over the user started.
+			if (state === 'confirm') {
+				setNotice(pubky, 'other');
+				return err(i18n.t('auth.dispatchNotReady'));
+			}
+			if (state === 'other') {
+				setNotice(pubky, 'other');
+				return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));
+			}
+			setNotice(pubky, undefined);
+			if (reconnect.length) setPubkyDataInStore(pubky, { dispatchReconnect: reconnect });
+			if (state === 'signing') await rememberInstallId(pubky, secretKey, store.value).catch(() => undefined);
+			return ok(undefined);
+		})(),
+	);
+};
+
+const isTakeOverOpen = (pubky: string): boolean =>
+	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
+
+const restores: PubkyQueue = new Map();
+const queueRestore = (
+	pubky: string,
+	secretKey: string,
+	takeOver: TakeOver | undefined,
+	isDue: () => boolean = () => true,
+): Promise<Result<void>> =>
+	enqueue(restores, pubky, async () => (isDue() ? restore(pubky, secretKey, takeOver) : ok(undefined)));
+
+/**
+ * Set this install's signer for `pubky` up again when its records are gone, as after a reinstall.
+ * Does nothing for a pubky another app or phone manages, unless `takeOver` says that the user asked
+ * for it: that one stops managing it. One at a time, and what it finds is on the pubky's page.
+ */
+export const restoreDispatch = (pubky: string, secretKey: string, takeOver = false): Promise<Result<void>> =>
+	// A stopped take-over stays noted until `finishTakeOver` goes on with it.
+	queueRestore(
+		pubky,
+		secretKey,
+		takeOver ? 'asked' : undefined,
+		() => takeOver || !isTakeOverOpen(pubky),
+	);
+
+/**
+ * Go on with a take-over that was stopped: the user asked for it, so once more without a question.
+ * After that only they start it.
+ */
+const finishTakeOver = (pubky: string, secretKey: string): Promise<Result<void>> =>
+	// One still running has this notice too: nothing is left to do once it went through.
+	queueRestore(pubky, secretKey, 'again', () => isTakeOverOpen(pubky));
 
 /**
  * What approving a Dispatch enrollment request grants. Needs no secret key, and makes no store
@@ -229,8 +415,24 @@ export const wipeDispatchStore = (
 	return next;
 };
 
-/** The signer's store, made on the first approval. Open it before the approval starts. */
-export const openDispatchStore = (): Promise<Result<DispatchStore>> => requireStore();
+/**
+ * The signer's store, made on the first approval. Open it before the approval starts. Without a
+ * signer for `pubky` in it, an earlier one of this install is set up again first: else the approval
+ * would count as another install's. A take-over that was stopped is finished first.
+ */
+export const openDispatchStore = async (pubky: string, secretKey: string): Promise<Result<DispatchStore>> => {
+	// Waits for a restore under way too.
+	const taken = await finishTakeOver(pubky, secretKey);
+	if (taken.isErr()) return err(taken.error);
+	const store = await requireStore(pubky);
+	if (store.isErr()) return store;
+	const { dir, key } = store.value;
+	const id = await track(dispatchInstallId(secretKey, dir, key));
+	// The approval itself says what is wrong with records that can't be read.
+	if (id.isErr() || id.value) return store;
+	const restored = await restoreDispatch(pubky, secretKey);
+	return restored.isErr() ? err(restored.error) : store;
+};
 
 /**
  * Enroll the identity if needed, approve the app, hand it the approval, then grant its access.
@@ -239,12 +441,20 @@ export const openDispatchStore = (): Promise<Result<DispatchStore>> => requireSt
  */
 export const approveDispatchEnrollment = async (
 	authUrl: string,
+	pubky: string,
 	secretKey: string,
 	store: DispatchStore,
 	review: DispatchEnrollmentReview,
 ): Promise<Result<string>> => {
-	const res = await track(dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review));
-	return res.isErr() ? err(dispatchError(res.error)) : ok('success');
+	const res = await signing(
+		() => dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review),
+		pubky,
+		secretKey,
+		store,
+	);
+	if (res.isErr()) return err(dispatchError(res.error));
+	setNotice(pubky, undefined);
+	return ok('success');
 };
 
 /** Whether an approval on this device enrolled the app `clientId` for `pubky`. */
@@ -253,6 +463,14 @@ export const isDispatchAppEnrolled = async (clientId: string, pubky: string): Pr
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
 	return track(dispatchAppEnrolled(clientId, toZ32Pubky(pubky), store.value.dir, store.value.key));
+};
+
+/** The client IDs of the apps approvals on this device enrolled for `pubky`, used or not. */
+export const enrolledDispatchApps = async (pubky: string): Promise<Result<string[]>> => {
+	const store = await getStore(false);
+	if (store.isErr()) return err(store.error);
+	if (!store.value) return ok([]);
+	return track(dispatchEnrolledApps(toZ32Pubky(pubky), store.value.dir, store.value.key));
 };
 
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
@@ -266,14 +484,23 @@ export const revokeDispatchApp = async (clientId: string, secretKey: string): Pr
 };
 
 /**
- * Finish approvals an earlier failure interrupted, and run the signer's periodic work. Does
- * nothing on a device that never approved a Dispatch enrollment, nor for an identity another app
- * manages.
+ * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
+ * work. Does nothing on a device that never approved a Dispatch enrollment, nor for an identity
+ * another app manages.
  */
 export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	if (refuseManagedPubky(pubky)) return ok(0);
+	// Waits for a take-over or a restore under way too: the signer isn't settled before.
+	const taken = await finishTakeOver(pubky, secretKey);
+	if (taken.isErr()) return err(taken.error);
+	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
+	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
+		const restored = await restoreDispatch(pubky, secretKey);
+		if (restored.isErr()) return err(restored.error);
+	}
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(0);
-	return track(dispatchResume(secretKey, store.value.dir, store.value.key));
+	const { dir, key } = store.value;
+	return signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, store.value);
 };

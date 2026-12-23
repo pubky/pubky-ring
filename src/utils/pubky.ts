@@ -47,6 +47,8 @@ import {
 	addSession,
 	removeProcessing,
 	removePubky,
+	addSessionToClear,
+	removeSessionToClear,
 	removeSession,
 	setHomeserver,
 	setPubkyData,
@@ -58,7 +60,7 @@ import { defaultProfile, defaultPubkyState } from '../store/shapes/pubky';
 import { checkNetworkConnection } from './helpers.ts';
 import { showToast } from './toast';
 import { getErrorMessage } from './errorHandler.ts';
-import { getAllPubkysFromStore, getPubkyDataFromStore } from './store-helpers.ts';
+import { getAllPubkysFromStore, getPubkyDataFromStore, getSessionsToClearFromStore } from './store-helpers.ts';
 import { EBackupPreference, GrantInfo, IKeychainData, PubkySession, TProfile } from '../types/pubky.ts';
 import type { TPubkys } from '../types/pubky.ts';
 import {
@@ -76,6 +78,7 @@ import {
 	isDispatchEnrollmentUrl,
 	openDispatchStore,
 	refuseManagedPubky,
+	restoreDispatch,
 	resumeDispatch,
 	revokeDispatchApp,
 } from './dispatch.ts';
@@ -168,6 +171,26 @@ const revokeUnsavedHomeserverSession = async (sessionToken: string): Promise<Res
 	return signOutRes;
 };
 
+/**
+ * Clears the session secrets that deleted pubkys left. One that fails stays noted for the next start
+ * or return to Ring. Only what is noted goes: other Ring builds on the phone share the keychain.
+ */
+export const clearDeletedSessions = async (dispatch: Dispatch): Promise<void> => {
+	await Promise.all(
+		getSessionsToClearFromStore().map(async session => {
+			const cleared = await resetSessionSecret(session);
+			if (cleared.isOk() && cleared.value) dispatch(removeSessionToClear(session));
+		}),
+	);
+};
+
+/** Clears every session secret of a pubky that was just deleted, listed or not. */
+const clearSessionsOf = async (pubky: string, dispatch: Dispatch): Promise<Result<boolean>> => {
+	const cleared = await resetPubkySessionSecrets({ pubky });
+	await clearDeletedSessions(dispatch);
+	return cleared;
+};
+
 const saveHomeserverSession = async ({
 	pubky,
 	sessionInfo,
@@ -196,6 +219,15 @@ const saveHomeserverSession = async ({
 	if (secretRes.isErr()) {
 		await revokeUnsavedHomeserverSession(sessionInfo.grant_secret);
 		return err(secretRes.error);
+	}
+	// Deleted meanwhile: nothing would list this session, or sign it out.
+	if (!getPubkyDataFromStore(pubky)) {
+		dispatch(addSessionToClear({ pubky, sessionId: session.id }));
+		await Promise.all([
+			clearDeletedSessions(dispatch),
+			revokeUnsavedHomeserverSession(sessionInfo.grant_secret),
+		]);
+		return err(i18n.t('errors.signInFailed'));
 	}
 
 	dispatch(addSession({ pubky, session }));
@@ -464,6 +496,65 @@ const lookupHomeserver = async (pubky: string): Promise<string> => {
 	return defaultPubkyState.homeserver;
 };
 
+/**
+ * Find the homeserver of a pubky just imported, sign in there and take its profile name, in the
+ * background. A failure leaves the key imported: Setup can retry.
+ */
+const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: Dispatch): Promise<void> => {
+	const importedName = getPubkyDataFromStore(pubky)?.name;
+	dispatch(addProcessing({ pubky }));
+	try {
+		const lookup = await resolveHomeserver(pubky);
+		// Deleted meanwhile, or nothing to sign in to.
+		if (lookup.isErr() || !lookup.value || !getPubkyDataFromStore(pubky)) return;
+		const homeserver = lookup.value;
+		dispatch(setHomeserver({ pubky, homeserver }));
+		await signInToHomeserver({ pubky, homeserver, dispatch, secretKey, allowRepublish: false });
+		// If they're using Synonym's default or staging homeserver, fetch the profile name and set it accordingly.
+		if (homeserver !== PRODUCTION_HOMESERVER && homeserver !== STAGING_HOMESERVER) return;
+		const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;
+		const profileInfo = await getProfileInfo(pubky, app);
+		// Keep the allocated default unless the profile name is usable and does not reuse another key's number.
+		const profileName = profileInfo.isOk()
+			? usableProfileName(getAllPubkysFromStore(), pubky, profileInfo.value.name)
+			: undefined;
+		// A name the user gave it meanwhile stays.
+		if (profileName && getPubkyDataFromStore(pubky)?.name === importedName) {
+			dispatch(setPubkyData({ pubky, data: { name: profileName } }));
+		}
+	} catch (error) {
+		console.error('Error connecting the imported pubky:', error);
+	} finally {
+		dispatch(removeProcessing({ pubky }));
+	}
+};
+
+/** Save a key to the keychain and wait until it reads back. A failure leaves Ring as it was. */
+const saveImportedKey = async (
+	pubky: string,
+	secretKey: string,
+	mnemonic: string,
+	startEpoch: number,
+): Promise<Result<void>> => {
+	const failed = i18n.t('pubkyErrors.failedToSaveToKeychain');
+	// Wiped since the import began.
+	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
+	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic }).catch((error: unknown) =>
+		err<void>(error instanceof Error ? error.message : failed),
+	);
+	// The wipe took the key with it.
+	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
+	if (saved.isErr()) {
+		console.error('Failed to save keychain value', saved.error);
+		return err(failed);
+	}
+	return saved;
+};
+
+/**
+ * Import a key: done once the keychain holds it. Finding and signing in to its homeserver goes on
+ * in the background.
+ */
 export const importPubky = async ({
 	secretKey,
 	dispatch,
@@ -474,6 +565,7 @@ export const importPubky = async ({
 	mnemonic?: string;
 }): Promise<Result<string>> => {
 	try {
+		const startEpoch = getKeychainWipeEpoch();
 		const pubkyRes = await getPublicKeyFromSecretKey(secretKey);
 		if (pubkyRes.isErr()) {
 			console.error('Failed to get public key from secret key');
@@ -481,35 +573,15 @@ export const importPubky = async ({
 		}
 		const pubky = pubkyRes.value.public_key;
 		const backupPreference = mnemonic ? EBackupPreference.recoveryPhrase : EBackupPreference.encryptedFile;
-		const savePubkyRes = await savePubky({
-			secretKey,
-			pubky,
-			dispatch,
-			mnemonic,
-			backupPreference,
-			isBackedUp: true,
-		});
-		if (savePubkyRes.isOk()) {
-			const lookup = await resolveHomeserver(pubky);
-			// A failed lookup leaves the key imported. Setup can retry discovery.
-			if (lookup.isErr() || !lookup.value) return savePubkyRes;
-			const homeserver = lookup.value;
-			dispatch(setHomeserver({ pubky, homeserver }));
-			await signInToHomeserver({ pubky, homeserver, dispatch, secretKey, allowRepublish: false });
-			// If they're using Synonym's default or staging homeserver, fetch the profile name and set it accordingly.
-			if (homeserver === PRODUCTION_HOMESERVER || homeserver === STAGING_HOMESERVER) {
-				const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;
-				const profileInfo = await getProfileInfo(pubky, app);
-				// Keep the allocated default unless the profile name is usable and does not reuse another key's number.
-				const profileName = profileInfo.isOk()
-					? usableProfileName(getAllPubkysFromStore(), pubky, profileInfo.value.name)
-					: undefined;
-				if (profileName) {
-					dispatch(setPubkyData({ pubky, data: { name: profileName } }));
-				}
-			}
-		}
-		return savePubkyRes;
+		const matches = await checkMnemonic(mnemonic, secretKey, pubky);
+		if (matches.isErr()) return err(matches.error);
+		const saved = await saveImportedKey(pubky, secretKey, mnemonic, startEpoch);
+		if (saved.isErr()) return err(saved.error);
+		const name = nextDefaultPubkyName(getAllPubkysFromStore());
+		dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
+		ownPubky(pubky, secretKey, dispatch);
+		connectImportedPubky(pubky, secretKey, dispatch);
+		return ok(pubky);
 	} catch (error) {
 		console.error('Error saving pubky:', error);
 		return err(i18n.t('pubkyErrors.errorSavingPubky'));
@@ -553,6 +625,22 @@ export const adoptExternalPubky = async ({
 	);
 };
 
+/** Whether the recovery phrase, if there is one, makes the key. */
+const checkMnemonic = async (mnemonic: string, secretKey: string, pubky: string): Promise<Result<void>> => {
+	if (!mnemonic) return ok(undefined);
+	const res = await mnemonicPhraseToKeypair(mnemonic);
+	if (res.isErr()) return err(res.error.message);
+	if (res.value.secret_key !== secretKey) return err(i18n.t('pubkyErrors.mnemonicDoesNotMatchSecretKey'));
+	if (res.value.public_key !== pubky) return err(i18n.t('pubkyErrors.mnemonicDoesNotMatchPubky'));
+	return ok(undefined);
+};
+
+/** Ring holds the secret now, so any earlier reference to an owning app is stale. */
+const ownPubky = (pubky: string, secretKey: string, dispatch: Dispatch): void => {
+	dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
+	publishOwnedPubky(pubky, secretKey);
+};
+
 export const savePubky = async ({
 	secretKey,
 	pubky,
@@ -572,18 +660,9 @@ export const savePubky = async ({
 }): Promise<Result<string>> => {
 	try {
 		// Ensure the mnemonic phrase generates the expected secretKey
-		if (mnemonic) {
-			const res = await mnemonicPhraseToKeypair(mnemonic);
-			if (res.isErr()) {
-				return err(res.error.message);
-			}
-			if (res.value.secret_key !== secretKey) {
-				return err(i18n.t('pubkyErrors.mnemonicDoesNotMatchSecretKey'));
-			}
-			if (res.value.public_key !== pubky) {
-				return err(i18n.t('pubkyErrors.mnemonicDoesNotMatchPubky'));
-			}
-		} else {
+		const matches = await checkMnemonic(mnemonic, secretKey, pubky);
+		if (matches.isErr()) return err(matches.error);
+		if (!mnemonic) {
 			// If no mnemonic is provided we have to default to the encrypted file.
 			backupPreference = EBackupPreference.encryptedFile;
 		}
@@ -614,9 +693,7 @@ export const savePubky = async ({
 					deletePubky(pubky, dispatch).then();
 					return;
 				}
-				// Ring holds the secret now, so any earlier reference to an owning app is stale.
-				dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
-				publishOwnedPubky(pubky, secretKey);
+				ownPubky(pubky, secretKey, dispatch);
 			})
 			.catch(error => {
 				if (
@@ -643,7 +720,7 @@ export const savePubky = async ({
 /** The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear. */
 const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	dispatch(removePubky(pubky));
-	await Promise.all([resetPubkySessionSecrets({ pubky }), prunePasskeyIdentity(pubky)]);
+	await Promise.all([clearSessionsOf(pubky, dispatch), prunePasskeyIdentity(pubky)]);
 };
 
 export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Result<string>> => {
@@ -660,7 +737,7 @@ export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Re
 		}
 		dispatch(removePubky(pubky));
 		// Don't await this, we don't want to block the UI for devices with slower Keychains.
-		Promise.all([resetPubkyKeychainData(pubky), resetPubkySessionSecrets({ pubky })])
+		Promise.all([resetPubkyKeychainData(pubky), clearSessionsOf(pubky, dispatch)])
 			.then(([keychainRes, sessionRes]) => {
 				const error = [keychainRes, sessionRes].find(result => result.isErr());
 				if (error?.isErr()) {
@@ -929,6 +1006,7 @@ export const signInToHomeserver = async ({
 		return err(getErrorMessage(saveSessionRes.error, i18n.t('keychain.failedToSetValue')));
 	}
 	dispatch(setSignedUp({ pubky, signedUp: true }));
+	if (!pubkyData?.signedUp) restoreDispatch(pubky, secretKey).catch(() => undefined);
 	return ok(response);
 };
 
@@ -1010,6 +1088,7 @@ export const signInToOtherHomeserver = async ({
 		}
 		dispatch(setHomeserver({ pubky, homeserver: targetHomeserver }));
 		dispatch(setSignedUp({ pubky, signedUp: true }));
+		restoreDispatch(pubky, secretKey).catch(() => undefined);
 		return ok(response);
 	});
 };
@@ -1513,7 +1592,7 @@ export const performAuth = async ({
 			if (!signedUp) {
 				await waitForActiveRequest(signUpToHomeserver({ pubky, secretKey, homeserver, dispatch }), request.signal);
 			}
-			const store = await waitForActiveRequest(openDispatchStore(), request.signal);
+			const store = await waitForActiveRequest(openDispatchStore(pubky, secretKey), request.signal);
 			if (store.isErr()) return err(store.error);
 			const precheck = beforeSign?.();
 			if (precheck?.isErr()) return err(precheck.error);
@@ -1522,7 +1601,13 @@ export const performAuth = async ({
 			// settle this approval: no deadline, dismissal or background cancels it from here.
 			clearTimeout(timer);
 			onParentGrantSubmit?.();
-			const approved = await approveDispatchEnrollment(authUrl, secretKey, store.value, dispatchEnrollment);
+			const approved = await approveDispatchEnrollment(
+				authUrl,
+				pubky,
+				secretKey,
+				store.value,
+				dispatchEnrollment,
+			);
 			// While the key is unlocked: finish approvals an earlier failure interrupted.
 			if (approved.isOk()) resumeDispatch(pubky, secretKey).catch(() => undefined);
 			return approved;

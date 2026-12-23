@@ -13,6 +13,7 @@ NativeModules.AppInfo = NativeModules.AppInfo || {
 NativeModules.SharedPubky = NativeModules.SharedPubky || {
 	listExternal: jest.fn(async () => []),
 	getExternalSecret: jest.fn(async () => ''),
+	getBitkitSignerIds: jest.fn(async () => []),
 	setOwned: jest.fn(async () => undefined),
 	removeOwned: jest.fn(async () => undefined),
 	removeAllOwned: jest.fn(async () => undefined),

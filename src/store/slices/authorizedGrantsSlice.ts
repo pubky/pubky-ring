@@ -59,9 +59,11 @@ const authorizedGrantsSlice = createSlice({
 				requestId: number;
 				grants: GrantInfo[];
 				sessionId: string;
+				/** Why some may be missing from the list. */
+				error?: string;
 			}>,
 		) => {
-			const { pubky, requestId, grants, sessionId } = action.payload;
+			const { pubky, requestId, grants, sessionId, error } = action.payload;
 			if (state.byPubky[pubky]?.requestId !== requestId) {
 				return;
 			}
@@ -71,7 +73,8 @@ const authorizedGrantsSlice = createSlice({
 				count: grants.length,
 				sessionId,
 				status: 'success',
-				hasLoaded: true,
+				error,
+				hasLoaded: !error,
 			};
 		},
 		loadAuthorizedGrantsFailed: (

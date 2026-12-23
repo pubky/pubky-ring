@@ -26,7 +26,7 @@ import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSel
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
-import { sameAppGrants } from '../utils/grantOrder.ts';
+import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
 
 /**
  * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that
@@ -135,7 +135,7 @@ const RevokeGrantSheet = ({
 		? undefined
 		: paykit.enrolled?.length
 			? 'grants.revokePaykit'
-			: paykit.enrolled === undefined || paykit.shared === undefined
+			: !isPaykitOnly(grant) && (paykit.enrolled === undefined || paykit.shared === undefined)
 				? 'grants.revokePaykitUnknown'
 				: undefined;
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
@@ -183,17 +183,22 @@ const RevokeGrantSheet = ({
 				if (server.isErr()) throw server.error;
 				const listed = server.value;
 				const listedIds = listed.grants.map(item => item.grant_id).sort().join('\n');
-				if (listed.sessionId !== sessionId || listedIds !== grantIds(entry)) {
+				const unlisted = entry.grants.filter(isPaykitOnly).map(item => item.grant_id);
+				if (listed.sessionId !== sessionId || listedIds !== grantIds(entry, unlisted)) {
 					refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 					throw new Error(t('grants.listChanged'));
 				}
 			}
+			// Paykit is all this app has: without it nothing would be revoked.
+			if (!enrolled && isPaykitOnly(grant)) throw new Error(t('grants.revokePaykitFailed'));
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
 			for (const grantId of going) {
-				const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent });
-				if (result.isErr()) throw result.error;
+				if (!isPaykitOnly(grant)) {
+					const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent });
+					if (result.isErr()) throw result.error;
+				}
 				revoked.push(grantId);
 			}
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
@@ -213,7 +218,7 @@ const RevokeGrantSheet = ({
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
 		showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
-	}, [canRevoke, clientIds, dispatch, entry, going, grant.grant_id, navigation, paykit, pubky, sessionId, sharedIds, store, t]);
+	}, [canRevoke, clientIds, dispatch, entry, going, grant, navigation, paykit, pubky, sessionId, sharedIds, store, t]);
 
 	return (
 		<Sheet id="revoke-grant" title={t('grants.revoke')} gradientType="brand" showBackButton={false}>

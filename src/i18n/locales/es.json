@@ -126,10 +126,13 @@
 			"any": "Ring no puede aprobar esta solicitud.",
 			"other-pubky": "Esta solicitud es para otro pubky.",
 			"managed-by-app": "Bitkit gestiona este pubky. Aprueba esta solicitud en Bitkit.",
-			"first-account-present": "Este pubky ya usa Pubky Dispatch desde otro dispositivo o una instalación anterior. Ring aún no puede inscribir apps para él desde este dispositivo."
+			"other-signer": "Otra app u otro teléfono gestiona este pubky. Para aprobar aquí, abre el pubky en Ring y toca «Gestionar este pubky en Ring».",
+			"label-taken": "Ya hay otra app conectada con este nombre: {{app}}. Desconéctala en Aplicaciones autorizadas y vuelve a iniciar sesión desde el servicio.",
+			"label-taken-unknown": "Ya hay otra app conectada con este nombre. Desconéctala en Aplicaciones autorizadas y vuelve a iniciar sesión desde el servicio."
 		},
 		"dispatchReturnFailed": "Ring no pudo abrir la app que hizo la solicitud. Ábrela para comprobar tu inicio de sesión.",
 		"dispatchCancelFailed": "Ring no pudo abrir la app que hizo la solicitud. Ábrela para cancelar el inicio de sesión pendiente.",
+		"dispatchNotReady": "No se pudo configurar Paykit ahora. Inténtalo de nuevo.",
 		"dispatchPending": {
 			"retry": "No se pudo configurar Paykit ahora. Ring lo terminará la próxima vez que inicies sesión con este pubky.",
 			"clock": "El reloj de tu dispositivo no está bien. Corrígelo y vuelve a iniciar sesión para terminar de configurar Paykit.",
@@ -178,6 +181,8 @@
 		"keysAfterRevoke": "Revocar el acceso no retira las claves de cifrado ya entregadas.",
 		"title": "Aplicaciones autorizadas",
 		"authorizedApp": "Aplicación autorizada",
+		"paykitOnly": "Aprobada para Paykit, sin sesión iniciada",
+		"paykitUnavailable": "Ring no puede comprobar ahora qué apps están aprobadas para Paykit.",
 		"loading": "Cargando aplicaciones autorizadas...",
 		"expires": "Caduca el {{date}}",
 		"neverExpires": "No caduca",
@@ -524,6 +529,12 @@
 		"useError": "No se pudo usar este pubky en Pubky Ring.",
 		"deleteTitle": "Eliminar pubky",
 		"deleteConfirm": "¿Quieres eliminar este pubky de Pubky Ring? Seguirá en Bitkit."
+	},
+	"manageInRing": {
+		"question": "Bitkit gestiona este pubky. ¿Quieres gestionarlo en Ring en su lugar?",
+		"confirm": "Gestionar en Ring",
+		"later": "Ahora no",
+		"action": "Gestionar este pubky en Ring"
 	},
 	"deviceAuth": {
 		"setting": "Autenticación del dispositivo",

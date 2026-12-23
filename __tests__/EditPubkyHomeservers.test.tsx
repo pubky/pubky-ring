@@ -12,7 +12,14 @@ import EditPubkyScanner from '../src/screens/EditPubkyScanner';
 import EditPubkySelectServer from '../src/screens/EditPubkySelectServer';
 import EditPubkySheet from '../src/sheets/EditPubkySheet';
 import { EditPubkyFlowProvider, useEditPubkyFlow } from '../src/components/EditPubky/EditPubkyFlowContext';
-import reducer, { addHomeserver, addPubky, removePubky, setPubkyData } from '../src/store/slices/pubkysSlice';
+import reducer, {
+	addHomeserver,
+	addProcessing,
+	addPubky,
+	removeProcessing,
+	removePubky,
+	setPubkyData,
+} from '../src/store/slices/pubkysSlice';
 import type { Dispatch } from 'redux';
 import { defaultHomeserver, defaultPubkyState, initialState } from '../src/store/shapes/pubky';
 import {
@@ -287,6 +294,23 @@ beforeEach(() => {
 });
 
 describe('Pubky homeserver UI', () => {
+	it('never signs in beside an import that still connects, but saves a name', async () => {
+		resolveServer.mockResolvedValue(ok(CUSTOM));
+		const store = setup({ name: 'pubky #1' });
+		await act(async () => store.dispatch(addProcessing({ pubky: 'existing-key' })));
+		const save = screen.getByTestId('EditPubkySaveButton');
+		expect(save).toHaveTextContent('homeservers.signIn');
+		expect(save).toBeDisabled();
+
+		fireEvent.changeText(screen.getByTestId('EditPubkyNameInput'), 'Mine');
+		expect(save).toBeEnabled();
+		fireEvent.changeText(screen.getByTestId('EditPubkyNameInput'), '');
+
+		await act(async () => store.dispatch(removeProcessing({ pubky: 'existing-key' })));
+		expect(save).toBeEnabled();
+		await act(async () => fireEvent.press(save));
+		expect(signin).toHaveBeenCalledTimes(1);
+	});
 	it.each([
 		{ name: 'new Synonym signup', homeserver: defaultHomeserver.publicKey, remembered: false },
 		{ name: 'custom signup without an invite', homeserver: CUSTOM, remembered: false },

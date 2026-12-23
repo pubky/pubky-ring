@@ -126,10 +126,13 @@
 			"any": "Ring can’t approve this request.",
 			"other-pubky": "This request is for another pubky.",
 			"managed-by-app": "Bitkit manages this pubky. Approve this request in Bitkit.",
-			"first-account-present": "This pubky already uses Pubky Dispatch from another device or an earlier install. Ring can’t enroll apps for it from this device yet."
+			"other-signer": "Another app or phone manages this pubky. To approve here, open the pubky in Ring and tap “Manage this pubky in Ring”.",
+			"label-taken": "A different app is already connected under this name: {{app}}. Disconnect it in Authorized Apps, then sign in from the service again.",
+			"label-taken-unknown": "A different app is already connected under this name. Disconnect it in Authorized Apps, then sign in from the service again."
 		},
 		"dispatchReturnFailed": "Ring couldn’t open the requesting app. Open it to check your sign-in.",
 		"dispatchCancelFailed": "Ring couldn’t open the requesting app. Open it to cancel the pending sign-in.",
+		"dispatchNotReady": "Paykit couldn’t be set up right now. Try again.",
 		"dispatchPending": {
 			"retry": "Paykit couldn’t be set up right now. Ring will finish it the next time you sign in with this pubky.",
 			"clock": "Your device clock is off. Correct it, then sign in again to finish setting up Paykit.",
@@ -178,6 +181,8 @@
 		"keysAfterRevoke": "Revocation cannot take back encryption keys already delivered.",
 		"title": "Authorized Apps",
 		"authorizedApp": "Authorized App",
+		"paykitOnly": "Approved for Paykit, not signed in",
+		"paykitUnavailable": "Ring can’t check which apps are approved for Paykit right now.",
 		"loading": "Loading authorized apps...",
 		"expires": "Expires {{date}}",
 		"neverExpires": "Never expires",
@@ -523,6 +528,12 @@
 		"useError": "This pubky could not be used in Pubky Ring.",
 		"deleteTitle": "Remove pubky",
 		"deleteConfirm": "Do you want to remove this pubky from Pubky Ring? It will remain in Bitkit."
+	},
+	"manageInRing": {
+		"question": "Bitkit manages this pubky. Do you want to manage it in Ring instead?",
+		"confirm": "Manage in Ring",
+		"later": "Not now",
+		"action": "Manage this pubky in Ring"
 	},
 	"deviceAuth": {
 		"setting": "Device authentication",

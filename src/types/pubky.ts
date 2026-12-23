@@ -16,6 +16,15 @@ export interface GrantInfo extends Omit<NativeGrantInfo, 'kind'> {
 	kind?: NativeGrantInfo['kind'];
 }
 
+/**
+ * What is open with a pubky's Dispatch signer. `other`: another app or phone manages the pubky.
+ * `takeover-failed`: the user wanted this Ring to manage it, and that failed or was interrupted.
+ * Ring tries it once more at its next start, then it is `other` again. `retry`, `clock` and
+ * `failed`: this Ring couldn't set its signer up again, or was closed during that second try. At the
+ * next sign-in it finds out whether it manages the pubky.
+ */
+export type DispatchNotice = 'other' | 'takeover-failed' | 'retry' | 'clock' | 'failed';
+
 export interface Pubky {
 	name: string;
 	homeserver: string;
@@ -29,6 +38,11 @@ export interface Pubky {
 	isBackedUp: boolean;
 	// Set when another app owns the key and Ring only holds a reference to it.
 	sourceApp?: string;
+	dispatchNotice?: DispatchNotice;
+	// Client IDs of the apps that lost their Paykit access when the signer was set up again.
+	dispatchReconnect?: string[];
+	// The user was asked whether Ring should manage the pubky instead of Bitkit. Ring asks once.
+	manageInRingAsked?: boolean;
 }
 
 export interface Homeserver {
@@ -42,8 +56,12 @@ export type THomeservers = {
 
 export type ISetPubkyData = Partial<Pubky>;
 
+/** A session of a deleted pubky whose secret the keychain still holds. */
+export type SessionToClear = { pubky: string; sessionId: string };
+
 export interface PubkyState {
 	pubkys: TPubkys;
+	sessionsToClear: SessionToClear[];
 	homeservers: THomeservers;
 	preferredHomeserver?: string;
 	deepLink: string;

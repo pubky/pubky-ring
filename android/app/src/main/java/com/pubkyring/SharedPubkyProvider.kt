@@ -12,8 +12,11 @@ import android.os.Binder
 
 const val SHARED_PUBKY_AUTHORITY_SUFFIX = ".sharedpubky"
 const val SHARED_PUBKY_IDENTITIES_PATH = "v1/identities"
+/** Served by Bitkit only: its signer ID for each of Ring's pubkys that it signs for. */
+const val SHARED_PUBKY_SIGNERS_PATH = "signers"
 const val SHARED_PUBKY_COLUMN_PUBKY = "pubky"
 const val SHARED_PUBKY_COLUMN_SECRET_KEY = "secret_key"
+const val SHARED_PUBKY_COLUMN_SIGNER_ID = "signer_id"
 
 private const val IDENTITIES = 1
 private const val CREDENTIAL = 2

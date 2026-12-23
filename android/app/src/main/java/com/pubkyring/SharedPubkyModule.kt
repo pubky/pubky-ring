@@ -63,6 +63,30 @@ class SharedPubkyModule(private val reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun getBitkitSignerIds(pubky: String, promise: Promise) {
+    try {
+      val signerIds = Arguments.createArray()
+      BITKIT_PACKAGES.forEach { sourceApp ->
+        val authority = trustedAuthority(sourceApp) ?: return@forEach
+        reactContext.contentResolver
+            .query(Uri.parse("content://$authority/$SHARED_PUBKY_SIGNERS_PATH"), null, null, null, null)
+            ?.use { cursor ->
+              val pubkyColumn = cursor.getColumnIndexOrThrow(SHARED_PUBKY_COLUMN_PUBKY)
+              val signerIdColumn = cursor.getColumnIndexOrThrow(SHARED_PUBKY_COLUMN_SIGNER_ID)
+              while (cursor.moveToNext()) {
+                if (cursor.getString(pubkyColumn) == pubky) {
+                  signerIds.pushString(cursor.getString(signerIdColumn))
+                }
+              }
+            }
+      }
+      promise.resolve(signerIds)
+    } catch (e: Exception) {
+      promise.reject(ERROR_CODE, e)
+    }
+  }
+
+  @ReactMethod
   fun setOwned(pubky: String, secretKey: String, promise: Promise) {
     try {
       store.put(pubky, secretKey)

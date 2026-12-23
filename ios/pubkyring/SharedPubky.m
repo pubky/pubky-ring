@@ -2,6 +2,9 @@
 #import <Security/Security.h>
 
 static NSString *const kSharedService = @"pubky.shared.v1";
+// The signer IDs Bitkit shares for Ring's pubkys. Every Bitkit account under kSharedService is a pubky made in Bitkit.
+static NSString *const kSignerService = @"pubky.signer.v1";
+static NSString *const kSignerAccountPrefix = @"to.bitkit:";
 static NSString *const kSharedAccessGroupSuffix = @"pubky.shared";
 static NSString *const kOwnSourceApp = @"app.pubkyring";
 static NSString *const kErrorDomain = @"shared_pubky";
@@ -127,6 +130,31 @@ RCT_EXPORT_METHOD(getExternalSecret:(NSString *)pubky
 
   NSData *data = (__bridge_transfer NSData *)result;
   resolve([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"");
+}
+
+RCT_EXPORT_METHOD(getBitkitSignerIds:(NSString *)pubky
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSMutableDictionary *query = SharedQuery([kSignerAccountPrefix stringByAppendingString:pubky]);
+  query[(__bridge id)kSecAttrService] = kSignerService;
+  query[(__bridge id)kSecReturnData] = @YES;
+  query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+
+  CFTypeRef result = NULL;
+  OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+  if (status == errSecItemNotFound) {
+    resolve(@[]);
+    return;
+  }
+  if (status != errSecSuccess) {
+    RejectStatus(reject, status);
+    return;
+  }
+
+  NSData *data = (__bridge_transfer NSData *)result;
+  NSString *signerId = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  resolve(signerId ? @[signerId] : @[]);
 }
 
 RCT_EXPORT_METHOD(setOwned:(NSString *)pubky

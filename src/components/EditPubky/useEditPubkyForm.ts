@@ -9,6 +9,7 @@ import {
 	getHomeservers,
 	getPreferredHomeserver,
 	getPubky,
+	isProcessing,
 } from '../../store/selectors/pubkySelectors';
 import { setPubkyData } from '../../store/slices/pubkysSlice';
 import { signOutRingFromHomeserver, truncatePubky } from '../../utils/pubky';
@@ -76,6 +77,8 @@ export const useEditPubkyForm = (
 	const [lookupAttempt, setLookupAttempt] = useState(0);
 	const [loading, setLoading] = useState(false);
 	const [signingOut, setSigningOut] = useState(false);
+	// An import still signs in in the background: never a second time beside it.
+	const connectingImport = useSelector((state: RootState) => isProcessing(state, pubky));
 	// A pubky still on a default name ("pubky #N") opens with an empty field that shows that name as placeholder.
 	// Frozen when the sheet opens, so renaming or deleting another pubky never counts as an edit here.
 	const [fieldName] = useState(isDefaultPubkyName(storedName) ? '' : storedName);
@@ -162,7 +165,11 @@ export const useEditPubkyForm = (
 		homeServer !== baselineHomeserver || Boolean(signupToken) || signsInElsewhere;
 	const saveNameOnly = nameChanged && (!connectionFieldsChanged || (!needsSignup && !needsSignin));
 	const canConnect =
-		!loading && lookupStatus === 'ready' && isSignupTokenValid && (needsSignup || needsSignin);
+		!loading &&
+		!connectingImport &&
+		lookupStatus === 'ready' &&
+		isSignupTokenValid &&
+		(needsSignup || needsSignin);
 	const canSubmit = saveNameOnly ? !loading : canConnect;
 	const submitLabel =
 		saveNameOnly || isExternal || (lookupStatus === 'ready' && !needsSignup && !needsSignin)
@@ -431,7 +438,7 @@ export const useEditPubkyForm = (
 		submitLabel,
 		loading,
 		signingOut,
-		connecting: loading && !signingOut,
+		connecting: (loading && !signingOut) || (connectingImport && !saveNameOnly),
 		error: homeServer === errorHomeserver ? error : '',
 		inviteError: needsSignup && inviteRejected && homeServer === errorHomeserver ? error : '',
 		handleSignupTokenChange,

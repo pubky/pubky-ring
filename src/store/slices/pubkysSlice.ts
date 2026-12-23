@@ -1,6 +1,13 @@
 import { homeserverUseCount, normalizeHomeserver } from '../../utils/homeservers';
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { EBackupPreference, Homeserver, ISetPubkyData, Pubky, PubkySession } from '../../types/pubky';
+import {
+	EBackupPreference,
+	Homeserver,
+	ISetPubkyData,
+	Pubky,
+	PubkySession,
+	SessionToClear,
+} from '../../types/pubky';
 import { initialState, defaultHomeserver, defaultPubkyState } from '../shapes/pubky';
 
 const pubkysSlice = createSlice({
@@ -137,7 +144,21 @@ const pubkysSlice = createSlice({
 			}
 		},
 		removePubky: (state, action: PayloadAction<string>) => {
-			delete state.pubkys[action.payload];
+			const pubky = action.payload;
+			// Noted before the keychain is asked, so what it can't clear now is tried again later.
+			for (const { id } of state.pubkys[pubky]?.sessions ?? []) {
+				state.sessionsToClear.push({ pubky, sessionId: id });
+			}
+			delete state.pubkys[pubky];
+		},
+		addSessionToClear: (state, action: PayloadAction<SessionToClear>) => {
+			state.sessionsToClear.push(action.payload);
+		},
+		removeSessionToClear: (state, action: PayloadAction<SessionToClear>) => {
+			const { pubky, sessionId } = action.payload;
+			state.sessionsToClear = state.sessionsToClear.filter(
+				session => session.pubky !== pubky || session.sessionId !== sessionId,
+			);
 		},
 		reorderPubkys: (state, action: PayloadAction<{ [key: string]: Pubky }>) => {
 			state.pubkys = action.payload;
@@ -163,6 +184,8 @@ export const {
 	addSession,
 	removeSession,
 	removePubky,
+	addSessionToClear,
+	removeSessionToClear,
 	reorderPubkys,
 	resetPubkys,
 	addProcessing,

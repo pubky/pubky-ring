@@ -530,6 +530,7 @@ export const migrateAllPubkyKeychainEntries = async (
 /**
  * Stores a pubky's signing secret and optional mnemonic in separate device-only keychain entries,
  * verifying each write by read-back before cleaning up any legacy entry.
+ * A save that fails keeps what was stored before and takes back what it added.
  */
 export const savePubkySecrets = ({
 	pubky,
@@ -549,6 +550,60 @@ export const savePubkySecrets = ({
 			return err(i18n.t('keychain.failedToSetValue'));
 		}
 
+		const secretEntry = { key: getPubkySecretKeyName(pubky), scope: 'passkey' } as const;
+		const mnemonicEntry = { key: getPubkyMnemonicKeyName(pubky), scope: 'private' } as const;
+		const olderEntry = { key: pubky, scope: 'private' } as const;
+		const stored = await Promise.all([secretEntry, mnemonicEntry, olderEntry].map(readKeychainEntry));
+		const written = await writePubkySecrets({ pubky, secretKey, mnemonic, stored });
+		const saved = written.isOk() ? await removeOlderRecord(pubky, secretKey) : written;
+		if (saved.isOk()) return saved;
+
+		const [, , older] = stored;
+		if (written.isOk() && older.status !== 'not_found') {
+			const left = await readKeychainEntry(olderEntry);
+			const isAsBefore = left.status === 'found' && older.status === 'found' && left.value === older.value;
+			// The new entries can be the only ones now that hold what was in there. They have all of it, so
+			// the pubky is saved, whatever is left of the older record.
+			if (!isAsBefore) return written;
+		}
+		const added = [secretEntry, mnemonicEntry].filter((_, index) => stored[index].status === 'not_found');
+		const cleared = await Promise.all(added.map(resetKeychainValue));
+		if (cleared.some(result => result.isErr())) console.error('Failed to clear a pubky that was not saved');
+		return saved;
+	});
+};
+
+const writePubkySecrets = async ({
+	pubky,
+	secretKey,
+	mnemonic,
+	stored: [storedSecret, storedMnemonic, legacy],
+}: {
+	pubky: string;
+	secretKey: string;
+	mnemonic: string;
+	stored: KeychainReadOutcome[];
+}): Promise<Result<void>> => {
+	// An older record can hold the only recovery phrase, which moves to its own entry before the record
+	// goes. An import without a phrase keeps the stored one: a pubky has one key, so it is still right.
+	const legacyMnemonic = legacy.status === 'found' ? parseLegacyKeychainValue(legacy.value)?.mnemonic : undefined;
+	const phrase = mnemonic || (legacyMnemonic ?? '');
+
+	// On iOS a write deletes the stored entry first, so one that fails would lose it: an entry that
+	// can't be read, or has the same value already, isn't written. Android replaces it in one step, so
+	// there an import repairs an entry that can't be decrypted any more. An older record that can't be
+	// read stays, unless the import brings the phrase that it could hold.
+	const isProtected = (entry: KeychainReadOutcome): boolean =>
+		entry.status === 'error' && (entry.locked || Platform.OS === 'ios');
+	if (
+		isProtected(storedSecret) ||
+		(phrase.length > 0 && isProtected(storedMnemonic)) ||
+		(!mnemonic && legacy.status === 'error')
+	) {
+		return err(i18n.t('keychain.failedToGetValue'));
+	}
+
+	if (storedSecret.status !== 'found' || storedSecret.value !== secretKey) {
 		const secretWrite = await writeAndVerifyKeychainValue({
 			key: getPubkySecretKeyName(pubky),
 			value: secretKey,
@@ -557,60 +612,47 @@ export const savePubkySecrets = ({
 		if (secretWrite.status === 'error') {
 			return err(secretWrite.message);
 		}
+	}
 
-		if (mnemonic.length > 0) {
-			const mnemonicWrite = await writeAndVerifyKeychainValue({
-				key: getPubkyMnemonicKeyName(pubky),
-				value: mnemonic,
+	if (phrase.length > 0 && (storedMnemonic.status !== 'found' || storedMnemonic.value !== phrase)) {
+		const mnemonicWrite = await writeAndVerifyKeychainValue({
+			key: getPubkyMnemonicKeyName(pubky),
+			value: phrase,
+			scope: 'private',
+		});
+		if (mnemonicWrite.status === 'error') {
+			return err(mnemonicWrite.message);
+		}
+	}
+	return ok(undefined);
+};
+
+/** Removes the record an older Ring kept the key and the phrase in, once both have their own entries. */
+const removeOlderRecord = async (pubky: string, secretKey: string): Promise<Result<void>> => {
+	const legacyDeleteRes = await resetKeychainValue({ key: pubky, scope: 'private' });
+	if (legacyDeleteRes.isErr() || !legacyDeleteRes.value) {
+		const remainingLegacy = await readKeychainEntry({ key: pubky, scope: 'private' });
+		if (remainingLegacy.status === 'error') {
+			return err(
+				legacyDeleteRes.isErr()
+					? legacyDeleteRes.error
+					: i18n.t('keychain.failedToResetValue'),
+			);
+		}
+		if (remainingLegacy.status === 'found') {
+			// Overwrite with a secret-only value so a failed delete cannot leave an old
+			// recovery phrase behind or let later migration overwrite the split secret.
+			const overwriteLegacy = await writeAndVerifyKeychainValue({
+				key: pubky,
+				value: secretKey,
 				scope: 'private',
 			});
-			if (mnemonicWrite.status === 'error') {
-				return err(mnemonicWrite.message);
-			}
-		} else {
-			const clearMnemonicRes = await resetKeychainValue({
-				key: getPubkyMnemonicKeyName(pubky),
-				scope: 'private',
-			});
-			if (clearMnemonicRes.isErr()) {
-				return err(clearMnemonicRes.error);
-			}
-			if (!clearMnemonicRes.value) {
-				const remainingMnemonic = await readKeychainEntry({
-					key: getPubkyMnemonicKeyName(pubky),
-					scope: 'private',
-				});
-				if (remainingMnemonic.status !== 'not_found') {
-					return err(i18n.t('keychain.failedToResetValue'));
-				}
+			if (overwriteLegacy.status === 'error') {
+				return err(overwriteLegacy.message);
 			}
 		}
-
-		const legacyDeleteRes = await resetKeychainValue({ key: pubky, scope: 'private' });
-		if (legacyDeleteRes.isErr() || !legacyDeleteRes.value) {
-			const remainingLegacy = await readKeychainEntry({ key: pubky, scope: 'private' });
-			if (remainingLegacy.status === 'error') {
-				return err(
-					legacyDeleteRes.isErr()
-						? legacyDeleteRes.error
-						: i18n.t('keychain.failedToResetValue'),
-				);
-			}
-			if (remainingLegacy.status === 'found') {
-				// Overwrite with a secret-only value so a failed delete cannot leave an old
-				// recovery phrase behind or let later migration overwrite the split secret.
-				const overwriteLegacy = await writeAndVerifyKeychainValue({
-					key: pubky,
-					value: secretKey,
-					scope: 'private',
-				});
-				if (overwriteLegacy.status === 'error') {
-					return err(overwriteLegacy.message);
-				}
-			}
-		}
-		return ok(undefined);
-	});
+	}
+	return ok(undefined);
 };
 
 /**

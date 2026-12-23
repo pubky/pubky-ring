@@ -24,6 +24,7 @@ import {
 	getGrantSubtitle,
 	parseGrantPermission,
 } from '../utils/sessionDisplay';
+import { isPaykitOnly } from '../utils/grantOrder';
 import { showSheet } from '../sheets/sheetNavigation.tsx';
 
 const AuthorizedGrantScreen = (): ReactElement => {
@@ -35,6 +36,7 @@ const AuthorizedGrantScreen = (): ReactElement => {
 	const permissions = capabilities.map(parseGrantPermission);
 	const pubkyUri = pubky.startsWith('pk:') ? pubky.slice(3) : pubky;
 	const expiry = getGrantExpiryLabel(t, grant.expires_at);
+	const paykitOnly = isPaykitOnly(grant);
 
 	const handleRevoke = useCallback(() => {
 		showSheet('revoke-grant', { pubky, sessionId, grant });
@@ -44,9 +46,11 @@ const AuthorizedGrantScreen = (): ReactElement => {
 		<View style={styles.container}>
 			<AppHeader title={t(grant.kind === 'parent' ? 'grants.appSuite' : 'grants.authorizedApp')} />
 			<ScrollView contentContainerStyle={styles.scrollContent}>
-				<TextXsM style={styles.sectionTitle}>
-					{t('activeSession.authorizedOn', { date: formatGrantTimestamp(grant.issued_at) })}
-				</TextXsM>
+				{!paykitOnly && (
+					<TextXsM style={styles.sectionTitle}>
+						{t('activeSession.authorizedOn', { date: formatGrantTimestamp(grant.issued_at) })}
+					</TextXsM>
+				)}
 				<Card style={styles.appCard}>
 					<ThemedView style={styles.iconBox} colorName="muted">
 						<Key />
@@ -65,7 +69,9 @@ const AuthorizedGrantScreen = (): ReactElement => {
 					</TextSmB>
 				</Card>
 
-				<TextXsM style={styles.sectionTitle}>{t('activeSession.grantedPermissions')}</TextXsM>
+				{!paykitOnly && (
+					<TextXsM style={styles.sectionTitle}>{t('activeSession.grantedPermissions')}</TextXsM>
+				)}
 				<View style={styles.permissionList}>
 					{permissions.map(({ path, actions }, index) => {
 						const actionLabels = actions.flatMap(action =>
@@ -94,7 +100,7 @@ const AuthorizedGrantScreen = (): ReactElement => {
 					})}
 				</View>
 
-				<TextXsM style={styles.expiry}>{expiry}</TextXsM>
+				{!paykitOnly && <TextXsM style={styles.expiry}>{expiry}</TextXsM>}
 
 				<View style={styles.buttonContainer}>
 					<Button

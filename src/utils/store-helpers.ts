@@ -1,4 +1,4 @@
-import { store } from '../store';
+import { persistor, store } from '../store';
 import { getAutoAuth } from '../store/selectors/settingsSelectors';
 import { RootState } from '../types';
 import {
@@ -9,10 +9,16 @@ import {
 	getPubkyKeyBySignupToken,
 	canManagePubkyGrants,
 } from '../store/selectors/pubkySelectors.ts';
-import { EBackupPreference, Pubky, TPubkys } from '../types/pubky.ts';
+import { setPubkyData } from '../store/slices/pubkysSlice.ts';
+import { EBackupPreference, ISetPubkyData, Pubky, SessionToClear, TPubkys } from '../types/pubky.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 
 export const getStore = (): RootState => store.getState();
+
+/** Saves now what was changed last. Otherwise that takes a moment, in which the app can be closed. */
+export const flushStore = async (): Promise<void> => {
+	await persistor.flush();
+};
 
 export const getAutoAuthFromStore = (): boolean => {
 	return getAutoAuth(getStore()) ?? false;
@@ -33,6 +39,14 @@ export const getAllPubkysFromStore = (): TPubkys => {
 
 export const getPubkyDataFromStore = (pubky: string): Pubky => {
 	return getPubky(getStore(), pubky);
+};
+
+export const getSessionsToClearFromStore = (): SessionToClear[] => {
+	return getStore().pubky.sessionsToClear;
+};
+
+export const setPubkyDataInStore = (pubky: string, data: ISetPubkyData): void => {
+	store.dispatch(setPubkyData({ pubky, data }));
 };
 
 export const getIsPubkySignedUpFromStore = (pubky: string): boolean => {

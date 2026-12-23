@@ -452,6 +452,7 @@ describe('ConfirmAuth v14 integration', () => {
 			await approve();
 			expect(approveDispatchEnrollment).toHaveBeenCalledWith(
 				dispatchUrl,
+				'test-pubky',
 				'identity-secret',
 				{ dir: '/d', key: 'k' },
 				expect.objectContaining({ renews: false, dispatchOrigin: 'https://dispatch.example' }),
@@ -658,6 +659,27 @@ describe('ConfirmAuth v14 integration', () => {
 				expect(dispatchResume).not.toHaveBeenCalled();
 			});
 		});
+
+		it.each(['the approval', 'an approval that ends after the sheet was closed', 'the review'])(
+			'never names another connected app to the one that asks: refused by %s',
+			async refusedBy => {
+				const code = 'dispatch-refused/label-taken';
+				const refusal = err<never>(new DispatchError(code, 'taken by other.example', 'taken'));
+				const answer = Promise.withResolvers<Awaited<ReturnType<typeof approveDispatchEnrollment>>>();
+				reviewed();
+				if (refusedBy === 'the review') jest.mocked(reviewDispatchEnrollment).mockResolvedValue(refusal);
+				else jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(answer.promise);
+				mountRequest(dispatchUrl, dispatchDetails, callbacks);
+				await act(async () => undefined);
+				if (refusedBy === 'the review') expect(screen.getByText('taken by other.example')).toBeVisible();
+				else await approve();
+				if (refusedBy !== 'the approval') act(() => mockDismissSheet?.());
+				await act(async () => answer.resolve(refusal));
+				expect(jest.mocked(openXError).mock.calls).toEqual([[callbacks, code, 'taken']]);
+				if (refusedBy === 'the approval')
+					expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'taken by other.example' }));
+			},
+		);
 
 		it('leaves an identity Bitkit enrolled to Bitkit when its phrase was imported here', async () => {
 			// Imported, the key is Ring's own: only the Dispatch account shows that Bitkit signs for it.
@@ -1218,6 +1240,22 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
 	});
 
+	it('can approve a plain request again when Ring never learned whether the app got it', async () => {
+		// The approval may have arrived: the answer to it is what got lost.
+		jest.mocked(auth).mockReturnValueOnce(new Promise(() => undefined));
+		const authUrl = renderRequest([{ path: '/pub/app/', permission: 'rw' }]);
+		await approve();
+		await act(async () => jest.advanceTimersByTime(20000));
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'auth.timeoutError' }));
+		expect(hideSheet).not.toHaveBeenCalled();
+
+		jest.mocked(auth).mockResolvedValueOnce(ok(['success']));
+		await approve();
+		expect(auth).toHaveBeenCalledTimes(2);
+		expect(auth).toHaveBeenLastCalledWith(authUrl, 'identity-secret');
+		expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
+	});
+
 	it.each(['/priv/chat/:rw', ''])(
 		'preserves approval through automatic session retry (%j)',
 		async approved => {
@@ -1280,6 +1318,24 @@ describe('ConfirmAuth v14 integration', () => {
 		});
 		expect(openXCancel).toHaveBeenCalledTimes(1);
 		expect(hideSheet).toHaveBeenCalledWith('auth');
+	});
+
+	it('does not end a request while a second newer link opens', () => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		for (let link = 0; link < 2; link += 1) {
+			act(() => {
+				jest.advanceTimersByTime(59999);
+			});
+			beginAuthReview();
+			act(() => {
+				jest.advanceTimersByTime(1);
+			});
+			expect(openXCancel).not.toHaveBeenCalled();
+		}
+		act(() => {
+			jest.advanceTimersByTime(60000);
+		});
+		expect(openXCancel).toHaveBeenCalledTimes(1);
 	});
 
 	it.each([true, false])(

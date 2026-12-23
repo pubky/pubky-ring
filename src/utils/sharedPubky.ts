@@ -47,6 +47,18 @@ export const getExternalSecretKey = async (pubky: string, sourceApp: string): Pr
 	}
 };
 
+/**
+ * The IDs, 16 bytes in hex, that the Bitkit apps on this phone sign with for `pubky`, a pubky of
+ * Ring in z-base-32. Empty when none does, or it can't be read.
+ */
+export const listBitkitSignerIds = async (pubky: string): Promise<string[]> => {
+	try {
+		return (await SharedPubky?.getBitkitSignerIds(pubky)) ?? [];
+	} catch {
+		return [];
+	}
+};
+
 /** Removals report failures: nothing retries them, so a leftover record would stay readable by other apps. */
 const removeOwnedRecords = async (remove: () => Promise<void>): Promise<Result<void>> => {
 	try {

@@ -21,6 +21,7 @@ import { useReplacementRelease } from '../hooks/useReplacementRelease.ts';
 import { showSheet } from '../sheets/sheetNavigation.tsx';
 import ExternalPubkyBox from '../components/ExternalPubkyBox.tsx';
 import { useExternalPubkys } from '../hooks/useExternalPubkys.ts';
+import { useManageInRingQuestion } from '../hooks/useManageInRingQuestion.ts';
 import { getAuthorizedAppCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import { useRefreshOnFocusAndForeground } from '../hooks/useRefreshOnFocusAndForeground.ts';
@@ -88,6 +89,7 @@ const HomeScreen = (): ReactElement => {
 	const pubkysProcessing = useSelector((state: RootState) => state.pubky.processing, shallowEqual);
 	const { replacementRelease } = useReplacementRelease();
 	const externalPubkys = useExternalPubkys();
+	useManageInRingQuestion();
 
 	const refreshGrants = useCallback(() => {
 		pubkyArray.forEach(({ key: pubky, value }) => {

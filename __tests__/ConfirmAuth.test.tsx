@@ -680,6 +680,26 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(approveDispatchEnrollment).toHaveBeenCalledTimes(1);
 		});
 
+		it('shows the request again after a refusal, and approves what it shows then', async () => {
+			reviewed([], true);
+			const shown = await reviewDispatchEnrollment(dispatchUrl, 'test-pubky');
+			if (shown.isErr()) throw shown.error;
+			// The signer renewed the app's certificate while the sheet was open.
+			jest.mocked(reviewDispatchEnrollment).mockResolvedValueOnce(ok({ ...shown.value, renewsCertificate: 'before' }));
+			jest
+				.mocked(approveDispatchEnrollment)
+				.mockResolvedValueOnce(err(new DispatchError('dispatch-refused/request', 'auth.dispatchRefused.any')))
+				.mockResolvedValueOnce(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails);
+			await act(async () => undefined);
+			await approve();
+			await approve();
+			expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4].renewsCertificate)).toEqual([
+				'before',
+				'cd',
+			]);
+		});
+
 		it('leaves an identity Bitkit enrolled to Bitkit when its phrase was imported here', async () => {
 			// Imported, the key is Ring's own: only the Dispatch account shows that Bitkit signs for it.
 			const refused = 'auth.dispatchRefused.first-account-present';

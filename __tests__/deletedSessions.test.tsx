@@ -140,6 +140,16 @@ it('finishes at the next start what a deletion could not clear', async () => {
 	expect(store.getState().pubky.sessionsToClear).toEqual([]);
 });
 
+it('notes a session once that the keychain names twice', async () => {
+	kept.set(secretOf(PUBKY, 'unlisted'), 'grant');
+	keychain.getAllGenericPasswordServices.mockImplementation(async () => [...kept.keys(), ...kept.keys()]);
+	store.dispatch(addPubky({ pubky: PUBKY }));
+	locked = true;
+	await deletePubky(PUBKY, store.dispatch);
+	await settle();
+	expect(store.getState().pubky.sessionsToClear).toEqual([{ pubky: PUBKY, sessionId: 'unlisted' }]);
+});
+
 it('finishes it for a session that the pubky did not list, too', async () => {
 	add('one');
 	kept.set(secretOf(PUBKY, 'unlisted'), 'grant');

@@ -129,6 +129,32 @@ it.each([PHRASE, ''])('takes back the new key when an older record keeps the pub
 	expect([...kept]).toEqual(saved);
 });
 
+it('takes back the new key also when an older record cannot be read any more', async () => {
+	const older = [olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE })] as const;
+	kept.set(...older);
+	keychain.setGenericPassword.mockImplementation(async (service, password) => {
+		if (service === phraseEntry) {
+			unreadable.set(olderEntry, LOCKED.ios);
+			throw new Error('write failed');
+		}
+		kept.set(service, password);
+		return { service, storage: 'keychain' as never };
+	});
+	expect((await importWith(PHRASE)).isErr()).toBe(true);
+	expect([...kept]).toEqual([older]);
+});
+
+it('leaves nothing of a new pubky when it cannot tell whether an older record is gone', async () => {
+	const reset = keychain.resetGenericPassword.getMockImplementation()!;
+	keychain.resetGenericPassword.mockImplementation(async options => {
+		if (options?.service !== olderEntry) return reset(options);
+		unreadable.set(olderEntry, LOCKED.ios);
+		throw new Error('locked');
+	});
+	expect((await importWith(PHRASE)).isErr()).toBe(true);
+	expect([...kept]).toEqual([]);
+});
+
 it('takes nothing back once the older record is damaged', async () => {
 	kept.set(olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE }));
 	const reset = keychain.resetGenericPassword.getMockImplementation()!;

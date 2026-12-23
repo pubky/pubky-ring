@@ -168,10 +168,11 @@ const RevokeGrantSheet = ({
 			// Dispatch certificate stays valid after the Homeserver grant goes.
 			if (!isCurrent() || !paykit) throw new Error(t('grants.listChanged'));
 			// Read once more, and revoked exactly as read. One of the apps going that enrolled since the
-			// sheet checked goes with them. An app that stays, or one Ring can no longer check, is shown
-			// to the user before anything goes.
+			// sheet checked goes with them. The user first sees an app that stays, and whether Ring can
+			// check the ones going, if that changed: when it can't, the sheet says that their Paykit stays.
 			const [enrolled, shared] = await Promise.all([readPaykit(pubky, clientIds), readPaykit(pubky, sharedIds)]);
-			if ((!enrolled && paykit.enrolled) || isNew(shared, paykit.shared)) {
+			const saidOtherwise = enrolled ? enrolled.length > 0 && !paykit.enrolled : !!paykit.enrolled;
+			if (saidOtherwise || isNew(shared, paykit.shared)) {
 				setChecked({ ...paykit, enrolled, shared });
 				throw new Error(t(closed.current ? 'grants.listChanged' : 'grants.revokePaykitChanged'));
 			}

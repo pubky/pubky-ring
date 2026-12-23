@@ -21,6 +21,7 @@ import { syncAuthorizedGrantsAfterAuth } from '../src/utils/authorizedGrants';
 import { openXCancel, openXSuccess, openXError } from '../src/utils/xCallback';
 import { publishPasskeyReadyHint } from '../src/passkey/readyHint';
 import { hideSheet } from '../src/sheets/sheetNavigation';
+import { beginAuthReview } from '../src/utils/authReview';
 import { defaultPubkyState } from '../src/store/shapes/pubky';
 import type { AuthCapability } from '../src/utils/authCapabilities';
 import type { XCallbackParams } from '../src/utils/inputParser';
@@ -39,7 +40,8 @@ const mockGoBack = jest.fn();
 let mockStackIndex = 0;
 let mockAlwaysShowDetails = false;
 let mockRequireDeviceAuth = false;
-let mockDismissSheet: (() => void) | undefined;
+// By default as the user closes it. A newer link's sheet resets the routes instead.
+let mockDismissSheet: ((action?: 'POP' | 'RESET') => void) | undefined;
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 
@@ -245,8 +247,8 @@ const mountRequest = (
 			navigation={
 				{
 					getParent: () => ({
-						addListener: (_event: string, listener: () => void) => {
-							mockDismissSheet = listener;
+						addListener: (_event: string, listener: (event: unknown) => void) => {
+							mockDismissSheet = (type = 'POP') => listener({ data: { action: { type } } });
 							return jest.fn();
 						},
 					}),
@@ -1267,6 +1269,53 @@ describe('ConfirmAuth v14 integration', () => {
 		act(() => mockDismissSheet?.());
 		expect(openXCancel).toHaveBeenCalledTimes(1);
 	});
+
+	it('tells the app nothing when a newer link replaces the sheet', () => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		act(() => mockDismissSheet?.('RESET'));
+		cleanup();
+		act(() => {
+			jest.advanceTimersByTime(60000);
+		});
+		expect(openXCancel).not.toHaveBeenCalled();
+	});
+
+	it('does not end a request at its deadline while a newer link opens', () => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		act(() => {
+			jest.advanceTimersByTime(59999);
+		});
+		beginAuthReview();
+		act(() => {
+			jest.advanceTimersByTime(1);
+		});
+		expect(openXCancel).not.toHaveBeenCalled();
+		expect(hideSheet).not.toHaveBeenCalled();
+		// That link came to nothing, and this sheet is still open.
+		act(() => {
+			jest.advanceTimersByTime(60000);
+		});
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+		expect(hideSheet).toHaveBeenCalledWith('auth');
+	});
+
+	it.each([true, false])(
+		'waits for the link that may have woken Ring past the deadline (link=%s)',
+		linkArrives => {
+			renderRequest([], { xCancel: 'example://cancel' });
+			// Suspended: the timer fires at once when Ring is opened again, before the link arrives.
+			jest.setSystemTime(Date.now() + 5 * 60000);
+			act(() => {
+				jest.advanceTimersByTime(60000);
+			});
+			expect(openXCancel).not.toHaveBeenCalled();
+			if (linkArrives) beginAuthReview();
+			act(() => {
+				jest.advanceTimersByTime(1000);
+			});
+			expect(openXCancel).toHaveBeenCalledTimes(linkArrives ? 0 : 1);
+		},
+	);
 
 	it('returns success to the calling app without also cancelling', async () => {
 		renderRequest([], { xSuccess: 'example://success' });

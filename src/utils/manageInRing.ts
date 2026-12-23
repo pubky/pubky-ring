@@ -57,11 +57,16 @@ export const findPubkyToAskAbout = async (): Promise<string | undefined> => {
 	return undefined;
 };
 
+// The pubkys a tap on "Manage in Ring" is being carried out for.
+const managing = new Set<string>();
+
 /**
  * Have this Ring manage `pubky` instead of the app or phone that does now. Only ever called for the
  * user's own tap. A failure is shown, and the pubky's page keeps the button.
  */
 export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+	if (managing.has(pubky)) return;
+	managing.add(pubky);
 	setPubkyDataInStore(pubky, { manageInRingAsked: true });
 	dispatch(addProcessing({ pubky }));
 	try {
@@ -78,6 +83,7 @@ export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<v
 			description: error instanceof Error ? error.message : i18n.t('auth.dispatchNotReady'),
 		});
 	} finally {
+		managing.delete(pubky);
 		dispatch(removeProcessing({ pubky }));
 	}
 };

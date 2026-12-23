@@ -143,6 +143,14 @@ describe('manageInRing', () => {
 		expect(await findPubkyToAskAbout()).toBeUndefined();
 	});
 
+	it('ignores a second tap while the first one goes on', async () => {
+		await Promise.all([manageInRing('pk:abc', dispatch), manageInRing('pk:abc', dispatch)]);
+		expect(requireDeviceAuthentication).toHaveBeenCalledTimes(1);
+		expect(restore).toHaveBeenCalledTimes(1);
+		await manageInRing('pk:abc', dispatch);
+		expect(restore).toHaveBeenCalledTimes(2);
+	});
+
 	it('shows why it failed', async () => {
 		restore.mockResolvedValue(err(new Error('auth.dispatchNotReady')));
 		await manageInRing('pk:abc', dispatch);

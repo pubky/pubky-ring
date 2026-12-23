@@ -319,15 +319,16 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 		const { store, gateAt } = createPausableKeychain();
 		store.set(LEGACY_STORE_KEY, LEGACY);
 
-		// op#1 save sets secret, op#2 save verifies secret, op#3 save clears mnemonic (pause here).
+		// op#1 save sets secret, op#2 save verifies secret, op#3 save reads the legacy record (pause here).
+		// op#4 to op#7 move the mnemonic, delete the legacy record and clear the mnemonic.
 		const saveGate = gateAt(3);
 		const savePromise = savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: '' });
-		const migrationGate = gateAt(5);
+		const migrationGate = gateAt(8);
 		let migrationPromise: Promise<unknown> | undefined;
 		try {
 			await saveGate.reached;
 
-			// Pause op#5 (before fix: migration reads pubky-secret after reading legacy; after fix: migration reads legacy after save finishes).
+			// Pause op#8: the migration reads the legacy record only after the save finished.
 			migrationPromise = migratePubkyKeychainEntry(PUBKY);
 			await flush();
 

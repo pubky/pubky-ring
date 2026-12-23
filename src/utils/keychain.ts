@@ -558,10 +558,20 @@ export const savePubkySecrets = ({
 			return err(secretWrite.message);
 		}
 
-		if (mnemonic.length > 0) {
+		let phrase = mnemonic;
+		if (!phrase) {
+			// An older record can hold the only recovery phrase. It moves to its own entry first, so
+			// that the record can go and clearing the phrase stays the last step.
+			const legacy = await readKeychainEntry({ key: pubky, scope: 'private' });
+			if (legacy.status === 'error' && legacy.locked) {
+				return err(i18n.t('keychain.failedToGetValue'));
+			}
+			phrase = legacy.status === 'found' ? (parseLegacyKeychainValue(legacy.value)?.mnemonic ?? '') : '';
+		}
+		if (phrase.length > 0) {
 			const mnemonicWrite = await writeAndVerifyKeychainValue({
 				key: getPubkyMnemonicKeyName(pubky),
-				value: mnemonic,
+				value: phrase,
 				scope: 'private',
 			});
 			if (mnemonicWrite.status === 'error') {

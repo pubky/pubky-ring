@@ -1,6 +1,7 @@
 import { createSlice } from '@reduxjs/toolkit';
 import type { PayloadAction } from '@reduxjs/toolkit';
 import type { GrantInfo } from '../../types/pubky.ts';
+import { isPaykitOnly } from '../../utils/grantOrder.ts';
 import { removePubky, resetPubkys } from './pubkysSlice.ts';
 
 export type AuthorizedGrantsStatus = 'idle' | 'loading' | 'success' | 'error';
@@ -8,6 +9,8 @@ export type AuthorizedGrantsStatus = 'idle' | 'loading' | 'success' | 'error';
 export interface AuthorizedGrantsEntry {
 	grants: GrantInfo[];
 	count: number;
+	/** How many of `count` the homeserver doesn't list. */
+	paykitOnly?: number;
 	sessionId?: string;
 	status: AuthorizedGrantsStatus;
 	error?: string;
@@ -47,8 +50,8 @@ const authorizedGrantsSlice = createSlice({
 			const entry = state.byPubky[pubky] ?? emptyEntry();
 			state.byPubky[pubky] = {
 				...entry,
+				// Keeps the error: a revocation can drop this request's answer.
 				status: 'loading',
-				error: undefined,
 				requestId,
 			};
 		},
@@ -71,10 +74,11 @@ const authorizedGrantsSlice = createSlice({
 			state.byPubky[pubky] = {
 				grants,
 				count: grants.length,
+				paykitOnly: grants.filter(isPaykitOnly).length,
 				sessionId,
 				status: 'success',
 				error,
-				hasLoaded: !error,
+				hasLoaded: !error || grants.length > 0,
 			};
 		},
 		loadAuthorizedGrantsFailed: (
@@ -99,15 +103,18 @@ const authorizedGrantsSlice = createSlice({
 			const entry = state.byPubky[pubky];
 			if (entry) {
 				const previousLength = entry.grants.length;
-				entry.grants = entry.grants.filter(
-					grant => grant.grant_id !== grantId && !(grant.kind === 'child' && grant.parent_id === grantId),
-				);
-				const removed = previousLength - entry.grants.length;
-				entry.count = Math.max(0, (entry.count ?? previousLength) - removed);
+				const isRemoved = (grant: GrantInfo): boolean =>
+					grant.grant_id === grantId || (grant.kind === 'child' && grant.parent_id === grantId);
+				const removed = entry.grants.filter(isRemoved);
+				entry.grants = entry.grants.filter(grant => !isRemoved(grant));
+				entry.count = Math.max(0, (entry.count ?? previousLength) - removed.length);
+				entry.paykitOnly = Math.max(0, (entry.paykitOnly ?? 0) - removed.filter(isPaykitOnly).length);
 				// Ignore a list response started before the server confirmed this revocation. What is left
 				// of the list is right without it.
 				entry.requestId = undefined;
 				if (entry.status === 'loading') entry.status = 'success';
+				// An incomplete list without a row has nothing to show while it loads again.
+				if (entry.error && !entry.grants.length) entry.hasLoaded = false;
 			}
 		},
 	},

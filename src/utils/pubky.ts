@@ -37,6 +37,7 @@ import {
 	setSessionSecret,
 	getSessionSecret,
 	resetSessionSecret,
+	listStoredSessionIds,
 	resetPubkySessionSecrets,
 } from './keychain';
 import { prunePasskeyIdentity } from '../passkey/native';
@@ -173,21 +174,38 @@ const revokeUnsavedHomeserverSession = async (sessionToken: string): Promise<Res
 	return signOutRes;
 };
 
+/** Notes the IDs of the sessions that are still stored for a deleted pubky. */
+const lookUpSessionsOf = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+	const ids = await listStoredSessionIds(pubky);
+	// Added again: one of them may be its new session. Its next deletion clears the others.
+	if (!ids || getPubkyDataFromStore(pubky)) return;
+	const noted = getSessionsToClearFromStore().filter(session => session.pubky === pubky);
+	for (const sessionId of ids) {
+		if (!noted.some(session => session.sessionId === sessionId)) dispatch(addSessionToClear({ pubky, sessionId }));
+	}
+	dispatch(removeSessionToClear({ pubky }));
+};
+
 /**
  * Clears the session secrets that deleted pubkys left. One that fails stays noted for the next start
- * or return to Ring. Only what is noted goes: other Ring builds on the phone share the keychain.
+ * or return to Ring. Only pubkys deleted here lose theirs: other Ring builds on the phone share the
+ * keychain, and can list pubkys that this one doesn't.
  */
 export const clearDeletedSessions = async (dispatch: Dispatch): Promise<void> => {
+	const toLookUp = getSessionsToClearFromStore().filter(({ sessionId }) => !sessionId);
+	await Promise.all(toLookUp.map(({ pubky }) => lookUpSessionsOf(pubky, dispatch)));
 	await Promise.all(
-		getSessionsToClearFromStore().map(async session => {
-			const cleared = await resetSessionSecret(session);
-			if (cleared.isOk() && cleared.value) dispatch(removeSessionToClear(session));
+		getSessionsToClearFromStore().map(async ({ pubky, sessionId }) => {
+			if (!sessionId) return;
+			const cleared = await resetSessionSecret({ pubky, sessionId });
+			if (cleared.isOk() && cleared.value) dispatch(removeSessionToClear({ pubky, sessionId }));
 		}),
 	);
 };
 
 /** Clears every session secret of a pubky that was just deleted, listed or not. */
 const clearSessionsOf = async (pubky: string, dispatch: Dispatch): Promise<Result<boolean>> => {
+	// `removePubky` noted them, so what can't be cleared now is tried again later.
 	const cleared = await resetPubkySessionSecrets({ pubky });
 	await clearDeletedSessions(dispatch);
 	return cleared;
@@ -541,7 +559,8 @@ const saveImportedKey = async (
 	const failed = i18n.t('pubkyErrors.failedToSaveToKeychain');
 	// Wiped since the import began.
 	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
-	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic }).catch((error: unknown) =>
+	const isListed = !!getPubkyDataFromStore(pubky);
+	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic, isListed }).catch((error: unknown) =>
 		err<void>(error instanceof Error ? error.message : failed),
 	);
 	// The wipe took the key with it.

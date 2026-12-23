@@ -117,11 +117,13 @@ const pubkysSlice = createSlice({
 		},
 		addProcessing: (state, action: PayloadAction<{ pubky: string }>) => {
 			const { pubky } = action.payload;
-			state.processing[pubky] = true;
+			state.processing[pubky] = (state.processing[pubky] ?? 0) + 1;
 		},
 		removeProcessing: (state, action: PayloadAction<{ pubky: string }>) => {
 			const { pubky } = action.payload;
-			delete state.processing[pubky];
+			const left = (state.processing[pubky] ?? 0) - 1;
+			if (left > 0) state.processing[pubky] = left;
+			else delete state.processing[pubky];
 		},
 		addSession: (state, action: PayloadAction<{ pubky: string; session: PubkySession }>) => {
 			const { pubky, session } = action.payload;
@@ -149,6 +151,8 @@ const pubkysSlice = createSlice({
 			for (const { id } of state.pubkys[pubky]?.sessions ?? []) {
 				state.sessionsToClear.push({ pubky, sessionId: id });
 			}
+			// It can also hold sessions that the pubky didn't list.
+			state.sessionsToClear.push({ pubky });
 			delete state.pubkys[pubky];
 		},
 		addSessionToClear: (state, action: PayloadAction<SessionToClear>) => {

@@ -53,7 +53,8 @@ export const getExternalSecretKey = async (pubky: string, sourceApp: string): Pr
  */
 export const listBitkitSignerIds = async (pubky: string): Promise<string[]> => {
 	try {
-		return (await SharedPubky?.getBitkitSignerIds(pubky)) ?? [];
+		const signerIds: unknown[] = (await SharedPubky?.getBitkitSignerIds(pubky)) ?? [];
+		return signerIds.filter(id => typeof id === 'string');
 	} catch {
 		return [];
 	}

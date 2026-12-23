@@ -4,7 +4,7 @@ import * as NativePubky from '@synonymdev/react-native-pubky';
 import { ok } from '@synonymdev/result';
 import { store } from '../src/store';
 import { addPubky, resetPubkys } from '../src/store/slices/pubkysSlice';
-import { deletePubky, importPubky } from '../src/utils/pubky';
+import { deletePubky, getPubkySecretKey, importPubky } from '../src/utils/pubky';
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('@synonymdev/react-native-pubky', () => ({
@@ -207,6 +207,8 @@ describe.each(['ios', 'android'] as const)('on %s', os => {
 		['listed', true],
 		['not listed', false],
 	])('of a pubky that is %s', (_, listed) => {
+		// On iOS a failed write loses the entry, and only an unlisted pubky can't be deleted first.
+		const repairs = os === 'android' || !listed;
 		beforeEach(() => {
 			if (listed) list();
 		});
@@ -214,23 +216,26 @@ describe.each(['ios', 'android'] as const)('on %s', os => {
 		it.each([
 			['the key', secretEntry],
 			['the phrase', phraseEntry],
-		])('keeps %s that cannot be read when writing it fails', async (__, entry) => {
+		])('keeps or brings back %s that cannot be read when writing it fails', async (__, entry) => {
 			unreadable.set(entry, BROKEN[os]);
 			failingWrites.set(entry, 1);
 			expect((await importWith(PHRASE)).isErr()).toBe(true);
-			expect([...kept]).toEqual(saved);
+			expect(kept.has(entry)).toBe(os === 'android' || listed);
+			// The next import saves both, unless it has to leave the entry.
+			expect((await importWith(PHRASE)).isOk()).toBe(repairs);
+			expect(kept).toEqual(new Map(saved));
 		});
 
 		it.each([
 			['the key', secretEntry],
 			['the phrase', phraseEntry],
-		])(`${os === 'ios' ? 'leaves' : 'writes again'} %s that cannot be read`, async (__, entry) => {
+		])(`${repairs ? 'writes again' : 'leaves'} %s that cannot be read`, async (__, entry) => {
 			unreadable.set(entry, BROKEN[os]);
 			const imported = await importWith(PHRASE);
-			expect(imported.isOk()).toBe(os === 'android');
-			expect([...unreadable.keys()]).toEqual(os === 'android' ? [] : [entry]);
-			expect([...kept]).toEqual(saved);
-			expect(keychain.setGenericPassword).toHaveBeenCalledTimes(os === 'android' ? 1 : 0);
+			expect(imported.isOk()).toBe(repairs);
+			expect([...unreadable.keys()]).toEqual(repairs ? [] : [entry]);
+			expect(kept).toEqual(new Map(saved));
+			expect(keychain.setGenericPassword).toHaveBeenCalledTimes(repairs ? 1 : 0);
 		});
 
 		it('writes and clears nothing without a phrase while an older record cannot be read', async () => {
@@ -245,15 +250,21 @@ describe.each(['ios', 'android'] as const)('on %s', os => {
 			expect((await importWith('')).isOk()).toBe(true);
 			expect(Object.fromEntries(kept)).toEqual(Object.fromEntries(saved));
 			expect([...unreadable.keys()]).toEqual([phraseEntry]);
+
+			const exported = (includeMnemonic: boolean) => getPubkySecretKey(PUBKY, { includeMnemonic });
+			expect(await exported(false)).toEqual(ok({ secretKey: SECRET, mnemonic: '' }));
+			expect((await exported(true)).isErr()).toBe(true);
+			unreadable.set(secretEntry, LOCKED[os]);
+			expect((await exported(false)).isErr()).toBe(true);
 		});
 
 		it('moves the phrase of an older record only where it can replace the one that cannot be read', async () => {
 			unreadable.set(phraseEntry, BROKEN[os]);
 			kept.set(olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE }));
-			expect((await importWith('')).isOk()).toBe(os === 'android');
-			expect(kept.has(olderEntry)).toBe(os === 'ios');
+			expect((await importWith('')).isOk()).toBe(repairs);
+			expect(kept.has(olderEntry)).toBe(!repairs);
 			expect(kept.get(phraseEntry)).toBe(PHRASE);
-			expect(unreadable.has(phraseEntry)).toBe(os === 'ios');
+			expect(unreadable.has(phraseEntry)).toBe(!repairs);
 		});
 
 		it.each([PHRASE, ''])('writes and clears nothing while the keychain is locked, phrase: "%s"', async phrase => {

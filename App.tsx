@@ -14,7 +14,7 @@ import { updateIsOnline } from './src/store/slices/settingsSlice.ts';
 import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
 import { parseInput } from './src/utils/inputParser.ts';
-import { finishManageInRing, resumeAllDispatch } from './src/utils/manageInRing.ts';
+import { finishManageInRing, resumeAllDispatch, resumeSkippedDispatch } from './src/utils/manageInRing.ts';
 import { clearDeletedSessions, publishAllOwnedPubkys } from './src/utils/pubky.ts';
 import {
 	getKeychainWipeEpoch,
@@ -128,6 +128,7 @@ function App(): React.JSX.Element {
 
 		const unsubscribe = NetInfo.addEventListener(state => {
 			const isConnected = state?.isConnected ?? false;
+			if (isConnected) resumeSkippedDispatch();
 			if (isOnlineRef.current !== isConnected) {
 				dispatch(updateIsOnline({ isOnline: isConnected }));
 				if (isConnected) {

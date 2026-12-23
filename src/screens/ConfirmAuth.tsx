@@ -2,6 +2,7 @@ import React, { memo, ReactElement, useCallback, useEffect, useMemo, useRef, use
 import { BackHandler } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
 import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +16,7 @@ import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
 import { watchAuthReview } from '../utils/authReview.ts';
+import type { XCallbackParams } from '../utils/inputParser.ts';
 import { SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
@@ -37,6 +39,8 @@ import {
 
 const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 const LINK_ARRIVAL_MS = 1000;
+// A timer that is later than this was held up while Ring was suspended.
+const LATE_TIMER_MS = 100;
 
 /** The code and the text of a failure for the app that asked. */
 const errorForApp = (error: Error): [code: string, message: string] =>
@@ -49,6 +53,22 @@ const checkReturned = async (
 ): Promise<void> => {
 	if (await opened) return;
 	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t(failed) });
+};
+
+/**
+ * Whether the newest of `routes` is a request of the same app: one with its client ID, or for a
+ * request that has none the same secret, or one that returns to the same app.
+ */
+const isAskedAgain = (
+	routes: unknown[] = [],
+	{ client_id, secret }: PubkyAuthDetails,
+	xCallback?: XCallbackParams,
+): boolean => {
+	const [returnsTo] = (xCallback?.xCancel ?? xCallback?.xError)?.match(/^https?:\/\/[^/?#]+|^[^:]+:\/\//i) ?? [];
+	const opened = JSON.stringify(routes.at(-1) ?? '');
+	return [client_id ?? secret, returnsTo].some(
+		id => !!id && (opened.includes(id) || opened.includes(encodeURIComponent(id))),
+	);
 };
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
@@ -193,32 +213,34 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	useEffect(
 		() =>
 			navigation.getParent()?.addListener('beforeRemove', event => {
-				// A root RESET means that a newer link's sheet replaced this one. It can be the same request
-				// again, opened by the same app: a cancel would end that one.
-				if (event.data.action.type === 'RESET') {
+				// A root RESET means that another sheet replaced this one. If the same app asked again, a
+				// cancel would take the user back to it, and could end the newer request.
+				const { type, payload } = event.data.action;
+				const routes = (payload as { routes?: unknown[] } | undefined)?.routes;
+				if (type === 'RESET' && isAskedAgain(routes, authDetails, xCallback)) {
 					activeAuth.current?.abort();
 					request.current.finished = true;
 					return;
 				}
 				dismissRequest();
 			}),
-		[navigation, dismissRequest],
+		[authDetails, navigation, dismissRequest, xCallback],
 	);
 
 	useEffect(() => {
 		if (isAuthorized || sendingParent) return;
 		let timeout: ReturnType<typeof setTimeout>;
 		const expireAfterDeadline = (isLatest: () => boolean): void => {
-			const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
 			const expire = (): void => {
 				if (request.current.authorizing && request.current.parentSubmitted) return;
 				// A newer link is being opened and takes this sheet's place, unless it comes to nothing.
 				if (isLatest()) handleDeny();
 				else expireAfterDeadline(watchAuthReview());
 			};
+			const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
 			timeout = setTimeout(() => {
-				// Overdue: Ring was suspended, and the link that woke it may arrive just after this.
-				if (Date.now() - deadline > LINK_ARRIVAL_MS) timeout = setTimeout(expire, LINK_ARRIVAL_MS);
+				// The link that woke Ring may arrive just after this. Only one wait, as that can be late, too.
+				if (Date.now() - deadline > LATE_TIMER_MS) timeout = setTimeout(expire, LINK_ARRIVAL_MS);
 				else expire();
 			}, CONFIRM_AUTH_TIMEOUT_MS);
 		};
@@ -252,6 +274,15 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					setProgress('sendingParent');
 				},
 			});
+			// Also when the sheet was closed meanwhile: the app is approved.
+			if (res.isOk()) {
+				syncAuthorizedGrantsAfterAuth({
+					pubky,
+					dispatch,
+					currentCount: authorizedGrantCount,
+					isGrantAuth: authDetails.kind === 'signin_grant' || authDetails.kind === 'signup_grant',
+				}).then();
+			}
 			if (controller.signal.aborted || request.current.finished) {
 				if (!request.current.parentSubmitted) return;
 				// Delivery continues after dismissal. A QR request may have no error callback.
@@ -286,12 +317,6 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			}
 			showSuccess();
 			if (!isParentGrant) publishPasskeyReadyHint({ authUrl, isDeeplink }).catch(() => false);
-			syncAuthorizedGrantsAfterAuth({
-				pubky,
-				dispatch,
-				currentCount: authorizedGrantCount,
-				isGrantAuth: authDetails.kind === 'signin_grant' || authDetails.kind === 'signup_grant',
-			}).then();
 			await leaveAfterSuccess(controller.signal);
 		} catch (e: unknown) {
 			if (controller.signal.aborted || request.current.finished) return;

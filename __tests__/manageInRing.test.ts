@@ -7,6 +7,7 @@ import {
 	finishManageInRing,
 	manageInRing,
 	resumeAllDispatch,
+	resumeSkippedDispatch,
 } from '../src/utils/manageInRing';
 import { checkNetworkConnection } from '../src/utils/helpers';
 import { getPubkySigningKey } from '../src/utils/pubky';
@@ -221,6 +222,19 @@ describe('resumeAllDispatch', () => {
 		]);
 		expect(showToast).not.toHaveBeenCalled();
 		expect(requireDeviceAuthentication).not.toHaveBeenCalled();
+	});
+
+	it('makes up for a run left out while offline, once', async () => {
+		await resumeSkippedDispatch();
+		expect(resumeIfDue).not.toHaveBeenCalled();
+
+		connected.mockResolvedValueOnce(false);
+		await resumeAllDispatch();
+		expect(resumeIfDue).not.toHaveBeenCalled();
+		await resumeSkippedDispatch();
+		expect(resumeIfDue).toHaveBeenCalledTimes(2);
+		await resumeSkippedDispatch();
+		expect(resumeIfDue).toHaveBeenCalledTimes(2);
 	});
 
 	it('takes one pubky after the other, once for calls made together', async () => {

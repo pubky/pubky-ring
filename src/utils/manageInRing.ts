@@ -104,8 +104,13 @@ export const finishManageInRing = async (): Promise<void> => {
 	}
 };
 
+// Whether the last run was left out because the phone was offline.
+let skippedOffline = false;
+
 const resumeAllDue = async (): Promise<void> => {
-	if (!(await checkNetworkConnection({ displayToastIfOnline: false, displayToastIfOffline: false }))) return;
+	const options = { displayToastIfOnline: false, displayToastIfOffline: false };
+	skippedOffline = !(await checkNetworkConnection(options));
+	if (skippedOffline) return;
 	for (const pubky of Object.keys(getAllPubkysFromStore())) {
 		await resumeDispatchIfDue(pubky, getPubkySigningKey).catch(() => undefined);
 	}
@@ -124,4 +129,12 @@ export const resumeAllDispatch = (): Promise<void> => {
 			resumingAll = undefined;
 		});
 	return resumingAll;
+};
+
+/**
+ * When the phone is connected again: make up for the run left out while it was offline. Right after a
+ * return to Ring the connection can still be reported as missing.
+ */
+export const resumeSkippedDispatch = async (): Promise<void> => {
+	if (skippedOffline) await resumeAllDispatch();
 };

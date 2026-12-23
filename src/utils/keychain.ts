@@ -531,15 +531,18 @@ export const migrateAllPubkyKeychainEntries = async (
  * Stores a pubky's signing secret and optional mnemonic in separate device-only keychain entries,
  * verifying each write by read-back before cleaning up any legacy entry.
  * A save that fails keeps what was stored before and takes back what it added.
+ * `isListed`: whether the user could delete the pubky first when its entries can't be read.
  */
 export const savePubkySecrets = ({
 	pubky,
 	secretKey,
 	mnemonic = '',
+	isListed = true,
 }: {
 	pubky: string;
 	secretKey: string;
 	mnemonic?: string;
+	isListed?: boolean;
 }): Promise<Result<void>> => {
 	if (!secretKey) {
 		return Promise.resolve(err(i18n.t('keychain.failedToSetValue')));
@@ -554,7 +557,7 @@ export const savePubkySecrets = ({
 		const mnemonicEntry = { key: getPubkyMnemonicKeyName(pubky), scope: 'private' } as const;
 		const olderEntry = { key: pubky, scope: 'private' } as const;
 		const stored = await Promise.all([secretEntry, mnemonicEntry, olderEntry].map(readKeychainEntry));
-		const written = await writePubkySecrets({ pubky, secretKey, mnemonic, stored });
+		const written = await writePubkySecrets({ pubky, secretKey, mnemonic, isListed, stored });
 		const saved = written.isOk() ? await removeOlderRecord(pubky, secretKey) : written;
 		if (saved.isOk()) return saved;
 
@@ -577,11 +580,13 @@ const writePubkySecrets = async ({
 	pubky,
 	secretKey,
 	mnemonic,
+	isListed,
 	stored: [storedSecret, storedMnemonic, legacy],
 }: {
 	pubky: string;
 	secretKey: string;
 	mnemonic: string;
+	isListed: boolean;
 	stored: KeychainReadOutcome[];
 }): Promise<Result<void>> => {
 	// An older record can hold the only recovery phrase, which moves to its own entry before the record
@@ -591,10 +596,11 @@ const writePubkySecrets = async ({
 
 	// On iOS a write deletes the stored entry first, so one that fails would lose it: an entry that
 	// can't be read, or has the same value already, isn't written. Android replaces it in one step, so
-	// there an import repairs an entry that can't be decrypted any more. An older record that can't be
-	// read stays, unless the import brings the phrase that it could hold.
+	// there an import repairs an entry that can't be decrypted any more. On iOS it does that only for a
+	// pubky Ring doesn't list, which can't be deleted first: whoever imports it has the key. An older
+	// record that can't be read stays, unless the import brings the phrase that it could hold.
 	const isProtected = (entry: KeychainReadOutcome): boolean =>
-		entry.status === 'error' && (entry.locked || Platform.OS === 'ios');
+		entry.status === 'error' && (entry.locked || (Platform.OS === 'ios' && isListed));
 	if (
 		isProtected(storedSecret) ||
 		(phrase.length > 0 && isProtected(storedMnemonic)) ||
@@ -803,6 +809,13 @@ export const resetSessionSecret = async ({
 		key: getSessionSecretKey({ pubky, sessionId }),
 		scope: 'private',
 	});
+};
+
+/** The IDs of every session whose secret is stored for `pubky`, or `undefined` when that can't be read. */
+export const listStoredSessionIds = async (pubky: string): Promise<string[] | undefined> => {
+	const prefix = getSessionSecretKeyPrefix(pubky);
+	const keys = await getAllKeychainKeys().catch(() => undefined);
+	return keys && [...new Set(keys)].filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
 };
 
 export const resetPubkySessionSecrets = async ({

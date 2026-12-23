@@ -541,6 +541,31 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData?.dispatchNotice).toBeUndefined();
 		});
 
+		it('leaves that time unused while it waits for another call that signs', async () => {
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+			resume.mockReturnValueOnce(run.promise).mockResolvedValue(ok(1));
+			const running = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(resume).toHaveBeenCalledTimes(1);
+
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			const resumed = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).not.toHaveBeenCalled();
+			expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+
+			const taking = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(taking.promise);
+			run.resolve(ok(1));
+			await running;
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData?.dispatchNotice).toBe('retry');
+			taking.resolve(ok({ state: 'signing', reconnect: [] }));
+			expect((await resumed).isOk()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+		});
+
 		it('at the next resume when the app was closed during a take-over', async () => {
 			pubkyData = { dispatchNotice: 'takeover-failed' };
 			takeOverSigning.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
@@ -594,6 +619,30 @@ describe('the signer ID of this install', () => {
 			expect(opened.isErr() && opened.error.message).toBe('auth.dispatchNotReady');
 			expect(takeOverSigning).toHaveBeenCalledTimes(2);
 			expect(pubkyData?.dispatchNotice).toBe('other');
+		});
+
+		it('also when an approval that waited for the take-over is refused after it failed', async () => {
+			const taking = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(taking.promise);
+			const taken = restoreDispatch('pk:abc', 'secret', true);
+			await new Promise(resolve => setImmediate(resolve));
+			approve.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: another')));
+			const approved = approveDispatchEnrollment(
+				'pubkyauth://x',
+				'pk:abc',
+				'secret',
+				{ dir: '/d', key: 'k' },
+				{} as DispatchEnrollmentReview,
+			);
+			taking.resolve(err(new Error('dispatch-pending/retry: offline')));
+			expect((await taken).isErr()).toBe(true);
+			expect((await approved).isErr()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+
+			takeOverSigning.mockResolvedValueOnce(ok({ state: 'signing', reconnect: [] }));
+			resume.mockResolvedValue(ok(0));
+			expect((await resumeDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+			expect(takeOverSigning).toHaveBeenCalledTimes(2);
 		});
 
 		it('and leaves a stopped take-over for later when only a sign-in asks', async () => {
@@ -702,6 +751,8 @@ it('counts neither a revocation the Dispatch has yet to take nor a refused one a
 	expect((await revokeDispatchApp('to.bitkit', 'pk', 'secret')).isErr()).toBe(true);
 	revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
 	expect((await revokeDispatchApp('to.bitkit', 'pk', 'secret')).isErr()).toBe(true);
+	// With nothing else under way, another try right after wouldn't help.
+	expect(revoke).toHaveBeenCalledTimes(2);
 });
 
 describe('an app whose revocation the Dispatch has yet to take', () => {
@@ -838,11 +889,13 @@ describe('the periodic run', () => {
 	});
 
 	it.each([
-		['an approval', approve, approveNow],
-		['a revocation', revoke, revokeNow],
-	])('still comes once an hour after %s was refused', async (_, native, ask) => {
+		['an approval was refused', approve, approveNow, 'dispatch-refused/request: no'],
+		['a revocation was refused', revoke, revokeNow, 'dispatch-refused/request: no'],
+		// No run can tell whether the app got it.
+		['an approval stayed unconfirmed', approve, approveNow, 'dispatch-pending/unconfirmed: x'],
+	])('still comes once an hour after %s', async (_, native, ask, answer) => {
 		await runIfDue();
-		native.mockResolvedValueOnce(err(new Error('dispatch-refused/request: no')));
+		native.mockResolvedValueOnce(err(new Error(answer)));
 		await ask();
 		await runIfDue();
 		expect(resume).toHaveBeenCalledTimes(1);
@@ -861,6 +914,18 @@ describe('the periodic run', () => {
 		expect(readKey).not.toHaveBeenCalled();
 		expect(resume).not.toHaveBeenCalled();
 		expect(takeOverSigning).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['its regular work once it finds that this Ring manages the pubky', 'signing', undefined, 1],
+		['nothing more once it finds another signer', 'other', 'other', 0],
+	] as const)('after the app was closed during a take-over does %s', async (_, state, notice, runs) => {
+		pubkyData = { dispatchNotice: 'retry' };
+		restore.mockResolvedValueOnce(ok({ state, reconnect: [] }));
+		await runIfDue();
+		expect(takeOverSigning).not.toHaveBeenCalled();
+		expect(pubkyData?.dispatchNotice).toBe(notice);
+		expect(resume).toHaveBeenCalledTimes(runs);
 	});
 
 	it('counts the hour for each pubky', async () => {
@@ -1283,6 +1348,29 @@ describe('wipe', () => {
 		expect([...paths]).toEqual(['store.wiped']);
 		await isDispatchAppEnrolled('to.bitkit', 'pk:abc');
 		expect(paths.size).toBe(0);
+	});
+
+	it('fails while records without their key stay in place, and can be tried again', async () => {
+		live(true);
+		readEntry.mockResolvedValue({ status: 'not_found' });
+		fs.moveFile.mockRejectedValueOnce(new Error('busy'));
+		fs.unlink.mockRejectedValueOnce(new Error('busy'));
+		const res = await wipeDispatchStore(async () => ok(true));
+		expect(!res.isOk() && wipeStage(res.error)).toBe('cleanup');
+		expect((await wipeDispatchStore(async () => ok(true))).isOk()).toBe(true);
+		expect(paths.size).toBe(0);
+	});
+
+	it('fails when nobody can tell whether such records are still there', async () => {
+		live(true);
+		readEntry.mockResolvedValue({ status: 'not_found' });
+		fs.moveFile.mockRejectedValueOnce(new Error('busy'));
+		fs.unlink.mockImplementationOnce(async () => {
+			fs.exists.mockRejectedValueOnce(new Error('busy'));
+			throw new Error('busy');
+		});
+		const res = await wipeDispatchStore(async () => ok(true));
+		expect(!res.isOk() && wipeStage(res.error)).toBe('cleanup');
 	});
 
 	it('says when the records could not be deleted, and deletes them when it is tried again', async () => {

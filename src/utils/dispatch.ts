@@ -214,6 +214,9 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): v
 	});
 };
 
+const isTakeOverOpen = (pubky: string): boolean =>
+	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
+
 /** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
 const signing = <T>(
 	call: () => Promise<Result<T>>,
@@ -227,8 +230,9 @@ const signing = <T>(
 		const result = await call();
 		const refusal = result.isErr() ? dispatchRefusal(result.error) : undefined;
 		if (refusal && OTHER_SIGNER.includes(refusal)) {
-			// The Dispatch names another signer. The ID made here isn't the one to look for later.
-			setNotice(pubky, 'other');
+			// The Dispatch names another signer. The ID made here isn't the one to look for later. A
+			// take-over that is still to be finished says more.
+			if (!isTakeOverOpen(pubky)) setNotice(pubky, 'other');
 		} else {
 			await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
 		}
@@ -300,9 +304,6 @@ const restore = async (
 		return ok(undefined);
 	});
 };
-
-const isTakeOverOpen = (pubky: string): boolean =>
-	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
 
 const restores: PubkyQueue = new Map();
 const queueRestore = (
@@ -396,7 +397,8 @@ export const wipeDispatchStore = (
 			// Records already without their key stay in place until the keys are gone: set aside,
 			// a later load could only delete them.
 			if (running.size) onWait?.();
-			await Promise.all(running);
+			// One that ends can have started another.
+			while (running.size) await Promise.all(running);
 			if (keyBefore && (await RNFS.exists(dir))) {
 				await RNFS.moveFile(dir, aside);
 				moved = true;
@@ -457,10 +459,10 @@ export const openDispatchStore = async (pubky: string, secretKey: string): Promi
 	return restored.isErr() ? err(restored.error) : store;
 };
 
-const noteKept = (pubky: string, error: Error): boolean => {
-	if (!dispatchPending(error)) return false;
-	setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now() });
-	return true;
+/** Note what a later run can finish. None can tell whether an unconfirmed approval reached its app. */
+const noteKept = (pubky: string, error: Error): void => {
+	const pending = dispatchPending(error);
+	if (pending && pending !== 'unconfirmed') setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now() });
 };
 
 /**

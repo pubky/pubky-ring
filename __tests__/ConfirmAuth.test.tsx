@@ -41,8 +41,8 @@ const mockGoBack = jest.fn();
 let mockStackIndex = 0;
 let mockAlwaysShowDetails = false;
 let mockRequireDeviceAuth = false;
-// By default as the user closes it. A newer link's sheet resets the routes instead.
-let mockDismissSheet: ((action?: 'POP' | 'RESET') => void) | undefined;
+// By default as the user closes it. A newer link's sheet resets the routes to `payload` instead.
+let mockDismissSheet: ((action?: 'POP' | 'RESET', payload?: object) => void) | undefined;
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 
@@ -250,7 +250,7 @@ const mountRequest = (
 				{
 					getParent: () => ({
 						addListener: (_event: string, listener: (event: unknown) => void) => {
-							mockDismissSheet = (type = 'POP') => listener({ data: { action: { type } } });
+							mockDismissSheet = (type = 'POP', payload) => listener({ data: { action: { type, payload } } });
 							return jest.fn();
 						},
 					}),
@@ -914,6 +914,8 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(authWithCapabilities).toHaveBeenCalledTimes(1);
 			expect(openXCancel).not.toHaveBeenCalled();
 			expect(openXSuccess).toHaveBeenCalledTimes(success ? 1 : 0);
+			// The list of authorized apps has the new one, too.
+			expect(syncAuthorizedGrantsAfterAuth).toHaveBeenCalledTimes(success ? 1 : 0);
 			expect(openXError).toHaveBeenCalledTimes(outcome === 'error' ? 1 : 0);
 			if (success) expect(openXSuccess).toHaveBeenCalledWith(callbacks);
 			if (outcome === 'error')
@@ -1377,14 +1379,60 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(openXCancel).toHaveBeenCalledTimes(1);
 	});
 
-	it('tells the app nothing when a newer link replaces the sheet', () => {
-		renderRequest([], { xCancel: 'example://cancel' });
-		act(() => mockDismissSheet?.('RESET'));
+	it.each([
+		['ConfirmAuth', (link: string) => ({ screen: 'ConfirmAuth', params: { authUrl: link } })],
+		['the choice of a pubky', (link: string) => ({ screen: 'SelectPubky', params: { deepLink: link } })],
+		['the passkey prompt', (link: string) => ({ pendingAuth: { parsedInput: { rawInput: link } } })],
+	])('tells the app nothing when it asks again and %s replaces the sheet', (_, params) => {
+		const link = renderRequest([], { xCancel: 'example://cancel' });
+		// The same request, or a new one of the same app.
+		const newer = link.replace('epk=ephemeral-key', 'epk=another-key');
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, { name: 'Sheet', params: params(newer) }] }));
 		cleanup();
 		act(() => {
 			jest.advanceTimersByTime(60000);
 		});
 		expect(openXCancel).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['example://cancel', 'example://refused', 0],
+		['https://shop.example/cancel', 'https://shop.example/other?request=2', 0],
+		['https://shop.example/cancel', 'https://another.example/cancel', 1],
+	])('goes by the app that %s leads to when a request for another one follows from %s', (xCancel, next, cancels) => {
+		renderRequest([], { xCancel });
+		// Bitkit asks for each shop, so its requests name different apps.
+		const newer = `pubkyauth://signin_grant?cid=other.app&x-cancel=${encodeURIComponent(next)}`;
+		const sheet = { name: 'Sheet', params: { screen: 'SelectPubky', params: { deepLink: newer } } };
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, sheet] }));
+		expect(openXCancel).toHaveBeenCalledTimes(cancels);
+	});
+
+	it.each([
+		['another app', { screen: 'ConfirmAuth', params: { authUrl: 'pubkyauth://signin_grant?cid=other.app' } }],
+		['an import', { pubky: 'imported' }],
+	])('cancels once when %s replaces the sheet', (_, params) => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		// The screen below can be this app's own page.
+		const below = { name: 'AuthorizedGrant', params: { grant: { client_id: 'example.app' } } };
+		act(() => mockDismissSheet?.('RESET', { routes: [below, { name: 'Sheet', params }] }));
+		cleanup();
+		act(() => {
+			jest.advanceTimersByTime(60000);
+		});
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+		expect(openXCancel).toHaveBeenCalledWith({ xCancel: 'example://cancel' });
+	});
+
+	it.each([
+		['first', 0],
+		['second', 1],
+	])('goes by the secret for a request that names no app: %s', (secret, cancels) => {
+		const details = { kind: 'signin', relay: 'https://relay.example.com', secret: 'first', capabilities: [] };
+		mountRequest('pubkyauth://signin?secret=first', details as PubkyAuthDetails, { xCancel: 'example://cancel' });
+		const newer = { name: 'AuthSheet', params: { authUrl: `pubkyauth://signin?secret=${secret}` } };
+		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, newer] }));
+		expect(openXCancel).toHaveBeenCalledTimes(cancels);
 	});
 
 	it('does not end a request at its deadline while a newer link opens', () => {
@@ -1424,23 +1472,38 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(openXCancel).toHaveBeenCalledTimes(1);
 	});
 
-	it.each([true, false])(
-		'waits for the link that may have woken Ring past the deadline (link=%s)',
-		linkArrives => {
-			renderRequest([], { xCancel: 'example://cancel' });
-			// Suspended: the timer fires at once when Ring is opened again, before the link arrives.
-			jest.setSystemTime(Date.now() + 5 * 60000);
-			act(() => {
-				jest.advanceTimersByTime(60000);
-			});
+	it.each([
+		['minutes', 5 * 60000, true],
+		['minutes', 5 * 60000, false],
+		['half a second', 500, true],
+		['half a second', 500, false],
+	])('waits for the link that may have woken Ring %s past the deadline (%i ms, link=%s)', (_, late, linkArrives) => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		// Suspended: the timer fires at once when Ring is opened again, before the link arrives.
+		jest.setSystemTime(Date.now() + late);
+		act(() => {
+			jest.advanceTimersByTime(60000);
+		});
+		expect(openXCancel).not.toHaveBeenCalled();
+		if (linkArrives) beginAuthReview();
+		act(() => {
+			jest.advanceTimersByTime(1000);
+		});
+		expect(openXCancel).toHaveBeenCalledTimes(linkArrives ? 0 : 1);
+	});
+
+	it('waits for such a link only once, however late the timers are', () => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		for (const delay of [60000, 1000]) {
 			expect(openXCancel).not.toHaveBeenCalled();
-			if (linkArrives) beginAuthReview();
+			jest.setSystemTime(Date.now() + 500);
 			act(() => {
-				jest.advanceTimersByTime(1000);
+				jest.advanceTimersByTime(delay);
 			});
-			expect(openXCancel).toHaveBeenCalledTimes(linkArrives ? 0 : 1);
-		},
-	);
+		}
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+		expect(hideSheet).toHaveBeenCalledWith('auth');
+	});
 
 	it('returns success to the calling app without also cancelling', async () => {
 		renderRequest([], { xSuccess: 'example://success' });

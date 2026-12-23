@@ -140,6 +140,71 @@ it('finishes at the next start what a deletion could not clear', async () => {
 	expect(store.getState().pubky.sessionsToClear).toEqual([]);
 });
 
+it('notes a session once that the keychain names twice', async () => {
+	kept.set(secretOf(PUBKY, 'unlisted'), 'grant');
+	keychain.getAllGenericPasswordServices.mockImplementation(async () => [...kept.keys(), ...kept.keys()]);
+	store.dispatch(addPubky({ pubky: PUBKY }));
+	locked = true;
+	await deletePubky(PUBKY, store.dispatch);
+	await settle();
+	expect(store.getState().pubky.sessionsToClear).toEqual([{ pubky: PUBKY, sessionId: 'unlisted' }]);
+});
+
+it('finishes it for a session that the pubky did not list, too', async () => {
+	add('one');
+	kept.set(secretOf(PUBKY, 'unlisted'), 'grant');
+	kept.set(secretOf('another', 'one'), 'grant');
+	locked = true;
+	await deletePubky(PUBKY, store.dispatch);
+	await start();
+	expect(keptSessions()).toHaveLength(3);
+
+	locked = false;
+	await start();
+	expect(keptSessions()).toEqual([secretOf('another', 'one')]);
+	expect(store.getState().pubky.sessionsToClear).toEqual([]);
+});
+
+describe('when the keychain could not tell at the deletion which sessions it holds', () => {
+	beforeEach(async () => {
+		kept.set(secretOf(PUBKY, 'unlisted'), 'grant');
+		kept.set(secretOf('another', 'one'), 'grant');
+		store.dispatch(addPubky({ pubky: PUBKY }));
+		const list = keychain.getAllGenericPasswordServices.getMockImplementation()!;
+		keychain.getAllGenericPasswordServices.mockRejectedValue(new Error('locked'));
+		await deletePubky(PUBKY, store.dispatch);
+		await start();
+		expect(keptSessions()).toHaveLength(2);
+		keychain.getAllGenericPasswordServices.mockImplementation(list);
+	});
+
+	it('looks them up at the next start', async () => {
+		await start();
+		expect(keptSessions()).toEqual([secretOf('another', 'one')]);
+		expect(store.getState().pubky.sessionsToClear).toEqual([]);
+	});
+
+	it('leaves a pubky that was added again alone until it is deleted again', async () => {
+		add('new');
+		await start();
+		expect(keptSessions()).toContain(secretOf(PUBKY, 'new'));
+		await deletePubky(PUBKY, store.dispatch);
+		await settle();
+		expect(keptSessions()).toEqual([secretOf('another', 'one')]);
+		expect(store.getState().pubky.sessionsToClear).toEqual([]);
+	});
+
+	it('leaves the session of a pubky that is added again during the look-up', async () => {
+		const answer = Promise.withResolvers<string[]>();
+		keychain.getAllGenericPasswordServices.mockReturnValueOnce(answer.promise);
+		await start();
+		add('new');
+		answer.resolve([...kept.keys()]);
+		await settle();
+		expect(keptSessions()).toContain(secretOf(PUBKY, 'new'));
+	});
+});
+
 it('finishes it on the return to Ring, too', async () => {
 	add('one');
 	locked = true;

@@ -92,6 +92,12 @@ const getSignedUpPubkysFromStoreMock = getSignedUpPubkysFromStore as jest.Mocked
 >;
 const homeserverPubkey = '8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty';
 
+/** Ending it twice would end that of another action on the same pubky. */
+const expectProcessingEndedOnce = (dispatch: jest.Mock): void => {
+	const types = dispatch.mock.calls.map(([action]) => action.type);
+	expect(types.filter(type => type === 'pubky/removeProcessing')).toHaveLength(1);
+};
+
 describe('handleSignupAction', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
@@ -209,6 +215,7 @@ describe('handleSignupAction', () => {
 			},
 			{ dispatch, setAddPubkyScreen, pubky: 'pubky-created', isDeeplink: false },
 		);
+		expectProcessingEndedOnce(dispatch);
 	});
 
 	it('preserves signed approval fields when signup transitions to signin', async () => {
@@ -283,5 +290,6 @@ describe('handleSignupAction', () => {
 		expect(result.isErr()).toBe(true);
 		expect(hideSheetMock).not.toHaveBeenCalled();
 		expect(handleAuthActionMock).not.toHaveBeenCalled();
+		expectProcessingEndedOnce(dispatch);
 	});
 });

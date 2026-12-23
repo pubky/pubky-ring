@@ -622,6 +622,41 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData?.dispatchNotice).toBe('other');
 		});
 
+		describe('and finds that a later run finished a take-over that had failed', () => {
+			const signIn = async (): Promise<void> => {
+				pubkyData = { dispatchNotice: 'other' };
+				resume.mockResolvedValueOnce(ok(0));
+				expect((await resumeDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+			};
+
+			it('so the button goes, and the page can say who has to connect again', async () => {
+				restore.mockResolvedValueOnce(ok({ state: 'signing', reconnect: ['app'] }));
+				await signIn();
+				expect(restore.mock.calls).toEqual([native]);
+				expect(takeOverSigning).not.toHaveBeenCalled();
+				expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+			});
+
+			it.each([
+				// A first approval that never enrolled the pubky leaves a signer here, too.
+				['the signer here never managed it', ok({ state: 'none', reconnect: [] })],
+				['another one manages it', ok({ state: 'other', reconnect: [] })],
+				['Ring cannot tell', err<never>(new Error('dispatch-pending/retry: offline'))],
+			])('but not when %s', async (_, answer) => {
+				restore.mockResolvedValueOnce(answer);
+				await signIn();
+				expect(restore).toHaveBeenCalledTimes(1);
+				expect(pubkyData).toEqual({ dispatchNotice: 'other' });
+			});
+
+			it('nor asks when there is no signer here', async () => {
+				installId.mockResolvedValue(ok(undefined));
+				await signIn();
+				expect(restore).not.toHaveBeenCalled();
+				expect(pubkyData).toEqual({ dispatchNotice: 'other' });
+			});
+		});
+
 		it('also when an approval that waited for the take-over is refused after it failed', async () => {
 			const taking = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
 			takeOverSigning.mockReturnValueOnce(taking.promise);

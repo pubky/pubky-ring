@@ -221,6 +221,12 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): v
 	});
 };
 
+/** This install manages `pubky`, and the user has to connect the apps in `reconnect` again. */
+const noteManaged = (pubky: string, reconnect: string[]): void => {
+	setNotice(pubky, undefined);
+	if (reconnect.length) setPubkyDataInStore(pubky, { dispatchReconnect: reconnect });
+};
+
 const isTakeOverOpen = (pubky: string): boolean =>
 	getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
 
@@ -308,8 +314,7 @@ const restore = async (
 			setNotice(pubky, 'other');
 			return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));
 		}
-		setNotice(pubky, undefined);
-		if (reconnect.length) setPubkyDataInStore(pubky, { dispatchReconnect: reconnect });
+		noteManaged(pubky, reconnect);
 		if (state === 'signing') await rememberInstallId(pubky, secretKey, store.value).catch(() => undefined);
 		return ok(undefined);
 	});
@@ -613,6 +618,19 @@ export const revokeDispatchApp = async (
 };
 
 /**
+ * A run that went through may have finished a take-over that had failed: this install manages `pubky`
+ * then, and its page needs no button for that. The signer's ID alone doesn't say so, as a first
+ * approval that never enrolled the pubky leaves one, too.
+ */
+const noteTakenOver = async (pubky: string, secretKey: string, { dir, key }: Store): Promise<void> => {
+	if (getPubkyDataFromStore(pubky)?.dispatchNotice !== 'other') return;
+	const id = await dispatchInstallId(secretKey, dir, key);
+	if (id.isErr() || !id.value) return;
+	const found = await dispatchRestore(secretKey, dir, key, id.value);
+	if (found.isOk() && found.value.state === 'signing') noteManaged(pubky, found.value.reconnect);
+};
+
+/**
  * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
  * work. Does nothing on a device that never approved a Dispatch enrollment, nor for an identity
  * another app manages.
@@ -633,8 +651,14 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(0);
-	const { dir, key } = store.value;
-	const resumed = await signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, store.value);
+	const { value } = store;
+	const { dir, key } = value;
+	const run = async (): Promise<Result<number>> => {
+		const done = await dispatchResume(secretKey, dir, key);
+		if (done.isOk()) await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
+		return done;
+	};
+	const resumed = await signing(run, pubky, secretKey, value);
 	if (resumed.isOk()) resumedAt.set(pubky, Date.now());
 	return resumed;
 };

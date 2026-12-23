@@ -42,6 +42,9 @@ export interface Pubky {
 	dispatchNotice?: DispatchNotice;
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
+	// Client IDs of the apps whose Paykit revocation may be open: the Dispatch hasn't said yet that it
+	// took it. Authorized Apps lists them until it did.
+	dispatchRevoking?: string[];
 	// Client IDs of the apps that lost their Paykit access when the signer was set up again.
 	dispatchReconnect?: string[];
 	// The user was asked whether Ring should manage the pubky instead of Bitkit. Ring asks once.

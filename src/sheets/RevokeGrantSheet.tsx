@@ -161,6 +161,7 @@ const RevokeGrantSheet = ({
 			grantIds(currentEntry(), revoked) === grantIds(entry, revoked);
 		const removeRevoked = (): void =>
 			revoked.forEach(grantId => dispatch(removeAuthorizedGrant({ pubky, grantId })));
+		let isPaykitDone = false;
 		setIsRevoking(true);
 		setFailure('');
 		try {
@@ -194,6 +195,8 @@ const RevokeGrantSheet = ({
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
+			isPaykitDone = revokedPaykit.value;
+			if (!isPaykitDone && isPaykitOnly(grant)) throw new Error(t('grants.revokePaykitFailed'));
 			for (const grantId of going) {
 				if (!isPaykitOnly(grant)) {
 					const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent });
@@ -217,7 +220,11 @@ const RevokeGrantSheet = ({
 		removeRevoked();
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
-		showToast({ type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') });
+		showToast(
+			isPaykitDone
+				? { type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') }
+				: { type: 'error', title: t('grants.revokeFailed'), description: t('grants.revokePaykitFailed') },
+		);
 	}, [canRevoke, clientIds, dispatch, entry, going, grant, navigation, paykit, pubky, sessionId, sharedIds, store, t]);
 
 	return (

@@ -44,6 +44,8 @@ const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 const LINK_ARRIVAL_MS = 1000;
 // A timer that is later than this was held up while Ring was suspended.
 const LATE_TIMER_MS = 100;
+/** How the signer refuses what is no longer as the review showed it. */
+const OUTDATED_REVIEW = ['dispatch-refused/request', 'dispatch-refused/origin'];
 
 /** The code and the text of a failure for the app that asked. */
 const errorForApp = (error: Error): [code: string, message: string] =>
@@ -366,9 +368,9 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					title: t('common.error'),
 					description: res.error.message,
 				});
-				if (res.error instanceof DispatchError && res.error.code === 'dispatch-refused/request') {
-					// The signer may have renewed the app's certificate since the review: show it as it is now.
-					// The app hears how that ends, not of this refusal.
+				if (res.error instanceof DispatchError && OUTDATED_REVIEW.includes(res.error.code)) {
+					// The signer may have renewed the app's certificate since the review, or the pubky may be at
+					// another Dispatch: show it as it is now. The app hears how that ends, not of this refusal.
 					request.current.parentSubmitted = false;
 					request.current.reviewDue = true;
 					setDispatchReview(undefined);

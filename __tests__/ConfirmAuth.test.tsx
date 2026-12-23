@@ -851,11 +851,13 @@ describe('ConfirmAuth v14 integration', () => {
 		});
 
 		it.each([
-			['approved', undefined],
-			['approved', callbacks],
-			['closed', callbacks],
-			['no longer valid', callbacks],
-		])('shows the request again after a refusal, and answers once it is %s', async (end, xCallback) => {
+			['approved', undefined, 'request'],
+			['approved', callbacks, 'request'],
+			// The pubky's Dispatch is another than the one the review showed.
+			['approved', callbacks, 'origin'],
+			['closed', callbacks, 'request'],
+			['no longer valid', callbacks, 'request'],
+		])('shows the request again after a refusal, and answers once it is %s', async (end, xCallback, refused) => {
 			reviewed([], true);
 			const shown = await reviewDispatchEnrollment(dispatchUrl, 'test-pubky');
 			if (shown.isErr()) throw shown.error;
@@ -866,7 +868,7 @@ describe('ConfirmAuth v14 integration', () => {
 			jest
 				.mocked(approveDispatchEnrollment)
 				.mockResolvedValue(ok('success'))
-				.mockResolvedValueOnce(err(new DispatchError('dispatch-refused/request', 'auth.dispatchRefused.any')));
+				.mockResolvedValueOnce(err(new DispatchError(`dispatch-refused/${refused}`, 'auth.dispatchRefused.any')));
 			mountRequest(dispatchUrl, dispatchDetails, xCallback);
 			await act(async () => undefined);
 			await approve();

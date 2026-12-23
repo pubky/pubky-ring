@@ -577,16 +577,21 @@ const writePubkySecrets = async ({
 	mnemonic: string;
 	stored: KeychainReadOutcome[];
 }): Promise<Result<void>> => {
+	// An older record can hold the only recovery phrase, which moves to its own entry before the record
+	// goes. An import without a phrase keeps the stored one: a pubky has one key, so it is still right.
+	const legacyMnemonic = legacy.status === 'found' ? parseLegacyKeychainValue(legacy.value)?.mnemonic : undefined;
+	const phrase = mnemonic || (legacyMnemonic ?? '');
+
 	// On iOS a write deletes the stored entry first, so one that fails would lose it: an entry that
 	// can't be read, or has the same value already, isn't written. Android replaces it in one step, so
-	// there an import repairs an entry that can't be decrypted any more. Without a phrase in the import
-	// nothing is written while a phrase could be stored, since that would clear it unseen.
+	// there an import repairs an entry that can't be decrypted any more. An older record that can't be
+	// read stays, unless the import brings the phrase that it could hold.
 	const isProtected = (entry: KeychainReadOutcome): boolean =>
 		entry.status === 'error' && (entry.locked || Platform.OS === 'ios');
 	if (
 		isProtected(storedSecret) ||
-		isProtected(storedMnemonic) ||
-		(!mnemonic && [storedMnemonic, legacy].some(entry => entry.status === 'error'))
+		(phrase.length > 0 && isProtected(storedMnemonic)) ||
+		(!mnemonic && legacy.status === 'error')
 	) {
 		return err(i18n.t('keychain.failedToGetValue'));
 	}
@@ -602,10 +607,6 @@ const writePubkySecrets = async ({
 		}
 	}
 
-	// An older record can hold the only recovery phrase. It moves to its own entry first, so that the
-	// record can go and clearing the phrase stays the last step.
-	const legacyMnemonic = legacy.status === 'found' ? parseLegacyKeychainValue(legacy.value)?.mnemonic : undefined;
-	const phrase = mnemonic || (legacyMnemonic ?? '');
 	if (phrase.length > 0 && (storedMnemonic.status !== 'found' || storedMnemonic.value !== phrase)) {
 		const mnemonicWrite = await writeAndVerifyKeychainValue({
 			key: getPubkyMnemonicKeyName(pubky),
@@ -637,26 +638,6 @@ const writePubkySecrets = async ({
 			});
 			if (overwriteLegacy.status === 'error') {
 				return err(overwriteLegacy.message);
-			}
-		}
-	}
-
-	// Last, so a save that fails before keeps the phrase that was there.
-	if (mnemonic.length === 0) {
-		const clearMnemonicRes = await resetKeychainValue({
-			key: getPubkyMnemonicKeyName(pubky),
-			scope: 'private',
-		});
-		if (clearMnemonicRes.isErr()) {
-			return err(clearMnemonicRes.error);
-		}
-		if (!clearMnemonicRes.value) {
-			const remainingMnemonic = await readKeychainEntry({
-				key: getPubkyMnemonicKeyName(pubky),
-				scope: 'private',
-			});
-			if (remainingMnemonic.status !== 'not_found') {
-				return err(i18n.t('keychain.failedToResetValue'));
 			}
 		}
 	}

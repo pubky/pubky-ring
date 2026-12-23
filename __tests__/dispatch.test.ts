@@ -667,6 +667,71 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(1);
 	});
 
+	it('starts afresh after a wipe', async () => {
+		await runIfDue();
+		await wipeDispatchStore(async () => ok(true));
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
+	describe('while another call that opens the signer', () => {
+		let run: PromiseWithResolvers<Awaited<ReturnType<typeof dispatchResume>>>;
+		let periodic: Promise<void>;
+		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+		beforeEach(async () => {
+			run = Promise.withResolvers();
+			resume.mockReturnValueOnce(run.promise);
+			periodic = runIfDue();
+			await settle();
+			expect(resume).toHaveBeenCalledTimes(1);
+		});
+		afterEach(async () => {
+			run.resolve(ok(0));
+			await periodic;
+		});
+
+		it('is an approval, looks for a signer to restore only after it', async () => {
+			installId.mockClear();
+			const opened = openDispatchStore('pk:due', 'secret');
+			await settle();
+			expect(installId).not.toHaveBeenCalled();
+			run.resolve(ok(0));
+			await periodic;
+			expect((await opened).isOk()).toBe(true);
+			expect(restore).toHaveBeenCalledTimes(1);
+		});
+
+		it('is a take-over, leaves it to the next start should Ring be closed', async () => {
+			const taken = restoreDispatch('pk:due', 'secret', true);
+			await settle();
+			let noted: unknown;
+			takeOverSigning.mockImplementation(async () => {
+				noted = pubkyData?.dispatchNotice;
+				return ok({ state: 'signing', reconnect: [] });
+			});
+			run.resolve(err(new Error('dispatch-refused/other-signer: another')));
+			await periodic;
+			expect((await taken).isOk()).toBe(true);
+			expect(noted).toBe('takeover-failed');
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+		});
+
+		it('is for a pubky deleted meanwhile, signs nothing', async () => {
+			const waiting = [
+				approveNow(),
+				restoreDispatch('pk:due', 'secret', true),
+				resumeDispatch('pk:due', 'secret'),
+			];
+			await settle();
+			pubkyData = undefined;
+			run.resolve(ok(0));
+			await Promise.all([periodic, ...waiting]);
+			expect(approve).not.toHaveBeenCalled();
+			expect(takeOverSigning).not.toHaveBeenCalled();
+			expect(resume).toHaveBeenCalledTimes(1);
+		});
+	});
+
 	it.each<[string, ISetPubkyData | undefined]>([
 		['another app shares', { sourceApp: 'to.bitkit' }],
 		['another app or phone manages', { dispatchNotice: 'other' }],

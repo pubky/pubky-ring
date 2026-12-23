@@ -161,6 +161,11 @@ const inTurn = <T>(call: () => Promise<T>): Promise<T> => {
 	return track(next);
 };
 
+// When an approval or a revocation of each pubky was last kept for a later resume.
+const keptAt = new Map<string, number>();
+// When the last run that went through ended, for each pubky.
+const resumedAt = new Map<string, number>();
+
 const requireStore = async (pubky: string): Promise<Result<Store>> => {
 	const store = await getStore(pubky);
 	if (store.isErr()) return err(store.error);
@@ -199,6 +204,8 @@ const signing = <T>(
 	store: Store,
 ): Promise<Result<T>> =>
 	inTurn(async (): Promise<Result<T>> => {
+		// Deleted while this waited.
+		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
 		const refusal = result.isErr() ? dispatchRefusal(result.error) : undefined;
 		if (refusal && OTHER_SIGNER.includes(refusal)) {
@@ -223,6 +230,9 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 	// Noted before: if the app is closed meanwhile, the next start goes on with it.
 	if (takeOver) setNotice(pubky, 'takeover-failed');
 	return inTurn(async (): Promise<Result<void>> => {
+		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
+		// The call before this one may have noted something else.
+		if (takeOver) setNotice(pubky, 'takeover-failed');
 		const remembered = await readKeychainEntry({ key: installIdKey(pubky) });
 		// Without it another install would seem to manage the pubky.
 		if (remembered.status === 'error') return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
@@ -354,6 +364,8 @@ export const wipeDispatchStore = (
 			);
 		}
 		await RNFS.unlink(moved ? aside : dir).catch(() => undefined);
+		keptAt.clear();
+		resumedAt.clear();
 		return ok(undefined);
 	});
 	queue = next.catch(() => undefined);
@@ -370,15 +382,13 @@ export const openDispatchStore = async (pubky: string, secretKey: string): Promi
 	const store = await requireStore(pubky);
 	if (store.isErr()) return store;
 	const { dir, key } = store.value;
-	const id = await track(dispatchInstallId(secretKey, dir, key));
+	const id = await inTurn(() => dispatchInstallId(secretKey, dir, key));
 	// The approval itself says what is wrong with records that can't be read.
 	if (id.isErr() || id.value) return store;
 	const restored = await restoreDispatch(pubky, secretKey);
 	return restored.isErr() ? err(restored.error) : store;
 };
 
-// When an approval or a revocation of each pubky was last kept for a later resume.
-const keptAt = new Map<string, number>();
 const noteKept = (pubky: string, error: Error): boolean => {
 	if (!dispatchPending(error)) return false;
 	keptAt.set(pubky, Date.now());
@@ -443,9 +453,6 @@ export const revokeDispatchApp = async (
 	if (revoked.isErr() && noteKept(pubky, revoked.error)) return ok(true);
 	return revoked;
 };
-
-// When the last run that went through ended, for each pubky.
-const resumedAt = new Map<string, number>();
 
 /**
  * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic

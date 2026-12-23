@@ -746,6 +746,27 @@ describe('ConfirmAuth v14 integration', () => {
 			if (end === 'no longer valid') expect(openXError).toHaveBeenCalledWith(callbacks, expired.code, expired.message);
 		});
 
+		it.each(['the approval', 'an approval that ends after the sheet was closed', 'the review'])(
+			'never names another connected app to the one that asks: refused by %s',
+			async refusedBy => {
+				const code = 'dispatch-refused/label-taken';
+				const refusal = err<never>(new DispatchError(code, 'taken by other.example', 'taken'));
+				const answer = Promise.withResolvers<Awaited<ReturnType<typeof approveDispatchEnrollment>>>();
+				reviewed();
+				if (refusedBy === 'the review') jest.mocked(reviewDispatchEnrollment).mockResolvedValue(refusal);
+				else jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(answer.promise);
+				mountRequest(dispatchUrl, dispatchDetails, callbacks);
+				await act(async () => undefined);
+				if (refusedBy === 'the review') expect(screen.getByText('taken by other.example')).toBeVisible();
+				else await approve();
+				if (refusedBy !== 'the approval') act(() => mockDismissSheet?.());
+				await act(async () => answer.resolve(refusal));
+				expect(jest.mocked(openXError).mock.calls).toEqual([[callbacks, code, 'taken']]);
+				if (refusedBy === 'the approval')
+					expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'taken by other.example' }));
+			},
+		);
+
 		it('leaves an identity Bitkit enrolled to Bitkit when its phrase was imported here', async () => {
 			// Imported, the key is Ring's own: only the Dispatch account shows that Bitkit signs for it.
 			const refused = 'auth.dispatchRefused.first-account-present';

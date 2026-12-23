@@ -237,6 +237,7 @@ it.each([
 	{
 		native: 'dispatch-refused/label-taken: shop\u202e.example',
 		text: `auth.dispatchRefused.label-taken ${JSON.stringify({ app: 'shop\\u{202E}.example' })}`,
+		appText: 'auth.dispatchRefused.label-taken-unknown',
 	},
 	{ native: 'dispatch-refused/label-taken: ', text: 'auth.dispatchRefused.label-taken-unknown' },
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
@@ -245,12 +246,12 @@ it.each([
 	{ native: 'dispatch-refused/first-enrollment-expired: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-pending/clock: x', text: 'auth.dispatchPending.clock' },
 	{ native: 'dispatch-pending/unconfirmed: x', text: 'auth.dispatchPending.unconfirmed' },
-])('keeps the code of $native for the app and the text for the user', async ({ native, text }) => {
+])('keeps the code of $native for the app and the text for the user', async ({ native, text, appText = text }) => {
 	approve.mockResolvedValue(err(new Error(native)));
 
 	const res = await approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 
-	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text });
+	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text, appMessage: appText });
 });
 
 it('lists the enrolled apps with the saved key, and none without one', async () => {
@@ -412,6 +413,47 @@ describe('the signer ID of this install', () => {
 			await resumeDispatch('pk:abc', 'secret');
 			expect(takeOverSigning).toHaveBeenCalledTimes(2);
 			expect(pubkyData?.dispatchNotice).toBe('other');
+		});
+
+		it('counts the one more time as used before it starts, should the app be closed meanwhile', async () => {
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(run.promise);
+			const resumed = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			// What a start after closing the app finds: only the user goes on.
+			expect(pubkyData?.dispatchNotice).toBe('other');
+
+			resume.mockResolvedValue(ok(1));
+			run.resolve(ok({ state: 'signing', reconnect: [] }));
+			expect((await resumed).isOk()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+		});
+
+		it('leaves that time unused while it waits for another call that signs', async () => {
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+			resume.mockReturnValueOnce(run.promise).mockResolvedValue(ok(1));
+			const running = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(resume).toHaveBeenCalledTimes(1);
+
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			const resumed = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).not.toHaveBeenCalled();
+			expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+
+			const taking = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(taking.promise);
+			run.resolve(ok(1));
+			await running;
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData?.dispatchNotice).toBe('other');
+			taking.resolve(ok({ state: 'signing', reconnect: [] }));
+			expect((await resumed).isOk()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
 		});
 
 		it('at the next resume when the app was closed during a take-over', async () => {

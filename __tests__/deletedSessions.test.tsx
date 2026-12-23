@@ -140,6 +140,21 @@ it('finishes at the next start what a deletion could not clear', async () => {
 	expect(store.getState().pubky.sessionsToClear).toEqual([]);
 });
 
+it('finishes it for a session that the pubky did not list, too', async () => {
+	add('one');
+	kept.set(secretOf(PUBKY, 'unlisted'), 'grant');
+	kept.set(secretOf('another', 'one'), 'grant');
+	locked = true;
+	await deletePubky(PUBKY, store.dispatch);
+	await start();
+	expect(keptSessions()).toHaveLength(3);
+
+	locked = false;
+	await start();
+	expect(keptSessions()).toEqual([secretOf('another', 'one')]);
+	expect(store.getState().pubky.sessionsToClear).toEqual([]);
+});
+
 it('finishes it on the return to Ring, too', async () => {
 	add('one');
 	locked = true;

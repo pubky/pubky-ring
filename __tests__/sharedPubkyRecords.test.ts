@@ -44,6 +44,7 @@ jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addProcessing: jest.fn(payload => ({ type: 'pubky/addProcessing', payload })),
 	addPubky: jest.fn(payload => ({ type: 'pubky/addPubky', payload })),
 	addSession: jest.fn(payload => ({ type: 'pubky/addSession', payload })),
+	addSessionToClear: jest.fn(payload => ({ type: 'pubky/addSessionToClear', payload })),
 	removeProcessing: jest.fn(payload => ({ type: 'pubky/removeProcessing', payload })),
 	removePubky: jest.fn(payload => ({ type: 'pubky/removePubky', payload })),
 	removeSession: jest.fn(payload => ({ type: 'pubky/removeSession', payload })),

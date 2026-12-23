@@ -37,6 +37,7 @@ import {
 	setSessionSecret,
 	getSessionSecret,
 	resetSessionSecret,
+	listStoredSessionIds,
 	resetPubkySessionSecrets,
 } from './keychain';
 import { prunePasskeyIdentity } from '../passkey/native';
@@ -187,6 +188,12 @@ export const clearDeletedSessions = async (dispatch: Dispatch): Promise<void> =>
 
 /** Clears every session secret of a pubky that was just deleted, listed or not. */
 const clearSessionsOf = async (pubky: string, dispatch: Dispatch): Promise<Result<boolean>> => {
+	// Noted first, so what can't be cleared now is tried again later. The deletion noted the listed ones.
+	const noted = getSessionsToClearFromStore().filter(session => session.pubky === pubky);
+	for (const sessionId of await listStoredSessionIds(pubky)) {
+		if (noted.some(session => session.sessionId === sessionId)) continue;
+		dispatch(addSessionToClear({ pubky, sessionId }));
+	}
 	const cleared = await resetPubkySessionSecrets({ pubky });
 	await clearDeletedSessions(dispatch);
 	return cleared;

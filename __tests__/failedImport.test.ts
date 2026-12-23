@@ -165,13 +165,27 @@ describe.each(['ios', 'android'] as const)('on %s', os => {
 			expect(keychain.setGenericPassword).toHaveBeenCalledTimes(repairs ? 1 : 0);
 		});
 
-		it.each([
-			['the phrase', phraseEntry],
-			['an older record', olderEntry],
-		])('writes and clears nothing without a phrase while %s cannot be read', async (__, entry) => {
-			unreadable.set(entry, BROKEN[os]);
+		it('writes and clears nothing without a phrase while an older record cannot be read', async () => {
+			unreadable.set(olderEntry, BROKEN[os]);
 			expect((await importWith('')).isErr()).toBe(true);
 			nothingDone();
+		});
+
+		it('imports the key without a phrase while the phrase cannot be read, and leaves that as it is', async () => {
+			unreadable.set(phraseEntry, BROKEN[os]);
+			kept.delete(secretEntry);
+			expect((await importWith('')).isOk()).toBe(true);
+			expect(Object.fromEntries(kept)).toEqual(Object.fromEntries(saved));
+			expect([...unreadable.keys()]).toEqual([phraseEntry]);
+		});
+
+		it('moves the phrase of an older record only where it can replace the one that cannot be read', async () => {
+			unreadable.set(phraseEntry, BROKEN[os]);
+			kept.set(olderEntry, JSON.stringify({ secretKey: SECRET, mnemonic: PHRASE }));
+			expect((await importWith('')).isOk()).toBe(repairs);
+			expect(kept.has(olderEntry)).toBe(!repairs);
+			expect(kept.get(phraseEntry)).toBe(PHRASE);
+			expect(unreadable.has(phraseEntry)).toBe(!repairs);
 		});
 
 		it.each([PHRASE, ''])('writes and clears nothing while the keychain is locked, phrase: "%s"', async phrase => {

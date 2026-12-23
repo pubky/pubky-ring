@@ -1299,6 +1299,24 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(hideSheet).toHaveBeenCalledWith('auth');
 	});
 
+	it('does not end a request while a second newer link opens', () => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		for (let link = 0; link < 2; link += 1) {
+			act(() => {
+				jest.advanceTimersByTime(59999);
+			});
+			beginAuthReview();
+			act(() => {
+				jest.advanceTimersByTime(1);
+			});
+			expect(openXCancel).not.toHaveBeenCalled();
+		}
+		act(() => {
+			jest.advanceTimersByTime(60000);
+		});
+		expect(openXCancel).toHaveBeenCalledTimes(1);
+	});
+
 	it.each([true, false])(
 		'waits for the link that may have woken Ring past the deadline (link=%s)',
 		linkArrives => {

@@ -431,6 +431,31 @@ describe('the signer ID of this install', () => {
 			expect(pubkyData?.dispatchNotice).toBeUndefined();
 		});
 
+		it('leaves that time unused while it waits for another call that signs', async () => {
+			const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+			resume.mockReturnValueOnce(run.promise).mockResolvedValue(ok(1));
+			const running = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(resume).toHaveBeenCalledTimes(1);
+
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			const resumed = resumeDispatch('pk:abc', 'secret');
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).not.toHaveBeenCalled();
+			expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+
+			const taking = Promise.withResolvers<Awaited<ReturnType<typeof dispatchTakeOverSigning>>>();
+			takeOverSigning.mockReturnValueOnce(taking.promise);
+			run.resolve(ok(1));
+			await running;
+			await new Promise(resolve => setImmediate(resolve));
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData?.dispatchNotice).toBe('other');
+			taking.resolve(ok({ state: 'signing', reconnect: [] }));
+			expect((await resumed).isOk()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+		});
+
 		it('at the next resume when the app was closed during a take-over', async () => {
 			pubkyData = { dispatchNotice: 'takeover-failed' };
 			takeOverSigning.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));

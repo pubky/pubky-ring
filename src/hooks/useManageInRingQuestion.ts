@@ -29,16 +29,14 @@ export const useManageInRingQuestion = (): void => {
 			asking.current = false;
 			return;
 		}
-		const answer = (action: () => void) => (): void => {
+		// Asked once it is shown. The pubky's page has the button, whatever becomes of the question.
+		setPubkyDataInStore(pubky, { manageInRingAsked: true });
+		const answer = (action?: () => void) => (): void => {
 			asking.current = false;
-			action();
+			action?.();
 		};
 		Alert.alert(getPubkyDataFromStore(pubky).name, t('manageInRing.question'), [
-			{
-				text: t('manageInRing.later'),
-				style: 'cancel',
-				onPress: answer(() => setPubkyDataInStore(pubky, { manageInRingAsked: true })),
-			},
+			{ text: t('manageInRing.later'), style: 'cancel', onPress: answer() },
 			{ text: t('manageInRing.confirm'), onPress: answer(() => manageInRing(pubky, dispatch)) },
 		]);
 	}, [dispatch, navigation, t]);

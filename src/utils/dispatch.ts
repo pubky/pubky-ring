@@ -555,28 +555,32 @@ const noteRevoking = (pubky: string, clientId: string, isOpen: boolean): void =>
 	});
 };
 
+/** The apps approved on this device, and whether they are all: Ring may fail to read some. */
+export type EnrolledApps = { apps: string[]; isComplete: boolean };
+
 /**
  * The client IDs of the apps approvals on this device enrolled for `pubky`, used or not. With those
  * whose revocation the Dispatch has yet to take, which native leaves out: the user can try again.
  */
-export const enrolledDispatchApps = async (pubky: string): Promise<Result<string[]>> => {
+export const enrolledDispatchApps = async (pubky: string): Promise<EnrolledApps> => {
 	const store = await getStore(false);
-	if (store.isErr()) return err(store.error);
-	if (!store.value) return ok([]);
+	if (store.isErr()) return { apps: [], isComplete: false };
+	if (!store.value) return { apps: [], isComplete: true };
 	const { dir, key } = store.value;
 	return track(
-		(async (): Promise<Result<string[]>> => {
+		(async (): Promise<EnrolledApps> => {
 			const enrolled = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
-			if (enrolled.isErr()) return err(enrolled.error);
-			const apps = new Set(enrolled.value);
+			const apps = new Set(enrolled.isOk() ? enrolled.value : []);
+			let isComplete = enrolled.isOk();
 			for (const clientId of getPubkyDataFromStore(pubky)?.dispatchRevoking ?? []) {
 				const isOpen = await dispatchAppEnrolled(clientId, toZ32Pubky(pubky), dir, key);
-				if (isOpen.isErr()) return err(isOpen.error);
-				if (isOpen.value) apps.add(clientId);
+				if (isOpen.isErr()) isComplete = false;
+				// One that can't be checked may still be open.
+				if (isOpen.isErr() || isOpen.value) apps.add(clientId);
 				// A run sent it.
 				else noteRevoking(pubky, clientId, false);
 			}
-			return ok([...apps]);
+			return { apps: [...apps], isComplete };
 		})(),
 	);
 };

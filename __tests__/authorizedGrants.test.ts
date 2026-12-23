@@ -50,7 +50,7 @@ describe('refreshAuthorizedGrants', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		canManagePubkyGrantsFromStoreMock.mockReturnValue(true);
-		jest.mocked(enrolledDispatchApps).mockResolvedValue(ok([]));
+		jest.mocked(enrolledDispatchApps).mockResolvedValue({ apps: [], isComplete: true });
 	});
 
 	it('stores the filtered grant list for Home and Pubky Detail', async () => {
@@ -75,7 +75,10 @@ describe('refreshAuthorizedGrants', () => {
 
 	it('adds an app that never used its approval, once and only without a grant', async () => {
 		listAuthorizedGrantsMock.mockResolvedValue(ok({ grants: [grant], sessionId: 'ring-session' }));
-		jest.mocked(enrolledDispatchApps).mockResolvedValue(ok(['shop.example', 'example.app']));
+		jest.mocked(enrolledDispatchApps).mockResolvedValue({
+			apps: ['shop.example', 'example.app'],
+			isComplete: true,
+		});
 
 		const result = await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
 
@@ -86,11 +89,25 @@ describe('refreshAuthorizedGrants', () => {
 		expect(result.isOk() && result.value.grants).toEqual([grant]);
 	});
 
+	it('keeps the apps Ring could read, and says that some may be missing', async () => {
+		listAuthorizedGrantsMock.mockResolvedValue(ok({ grants: [grant], sessionId: 'ring-session' }));
+		jest.mocked(enrolledDispatchApps).mockResolvedValue({ apps: ['shop.example'], isComplete: false });
+
+		await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+
+		expect(loadAuthorizedGrantsSucceeded).toHaveBeenCalledWith(
+			expect.objectContaining({
+				grants: [grant, paykitOnlyGrant('shop.example')],
+				error: 'grants.paykitUnavailable',
+			}),
+		);
+	});
+
 	it.each([[[grant]], [[]]])(
 		'lists the grants and says so when the enrolled apps cannot be read: %j',
 		async grants => {
 			listAuthorizedGrantsMock.mockResolvedValue(ok({ grants, sessionId: 'ring-session' }));
-			jest.mocked(enrolledDispatchApps).mockResolvedValue(err('keychain locked'));
+			jest.mocked(enrolledDispatchApps).mockResolvedValue({ apps: [], isComplete: false });
 
 			await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
 
@@ -128,17 +145,14 @@ describe('refreshAuthorizedGrants', () => {
 		expect(dispatch).toHaveBeenCalledTimes(2);
 	});
 
-	it.each([
-		[ok(['shop.example']), ['shop.example']],
-		[err<string[]>('keychain locked'), []],
-	])('names the apps approved on this device also when the Homeserver cannot list any', async (apps, enrolled) => {
+	it('names the apps approved on this device also when the Homeserver cannot list any', async () => {
 		listAuthorizedGrantsMock.mockResolvedValue(err('Offline'));
-		jest.mocked(enrolledDispatchApps).mockResolvedValue(apps);
+		jest.mocked(enrolledDispatchApps).mockResolvedValue({ apps: ['shop.example'], isComplete: true });
 
 		await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
 
 		expect(loadAuthorizedGrantsFailed).toHaveBeenCalledWith(
-			expect.objectContaining({ error: 'Offline', enrolled }),
+			expect.objectContaining({ error: 'Offline', enrolled: ['shop.example'] }),
 		);
 	});
 

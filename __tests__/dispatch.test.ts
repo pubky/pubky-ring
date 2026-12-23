@@ -261,13 +261,11 @@ it.each([
 it('lists the enrolled apps with the saved key, and none without one', async () => {
 	const list = jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(['shop.example']));
 	readEntry.mockResolvedValue({ status: 'not_found' });
-	const none = await enrolledDispatchApps('pk:abc');
-	expect(none.isOk() && none.value).toEqual([]);
+	expect(await enrolledDispatchApps('pk:abc')).toEqual({ apps: [], isComplete: true });
 	expect(list).not.toHaveBeenCalled();
 
 	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
-	const apps = await enrolledDispatchApps('pk:abc');
-	expect(apps.isOk() && apps.value).toEqual(['shop.example']);
+	expect(await enrolledDispatchApps('pk:abc')).toEqual({ apps: ['shop.example'], isComplete: true });
 	expect(list).toHaveBeenCalledWith('abc', expect.any(String), 'a'.repeat(64));
 });
 
@@ -828,10 +826,7 @@ it('counts neither a revocation the Dispatch has yet to take nor a refused one a
 });
 
 describe('an app whose revocation the Dispatch has yet to take', () => {
-	const listed = async (): Promise<string[] | undefined> => {
-		const apps = await enrolledDispatchApps('pk');
-		return apps.isOk() ? apps.value : undefined;
-	};
+	const listed = async (): Promise<string[]> => (await enrolledDispatchApps('pk')).apps;
 	const revokeShop = (): Promise<Result<boolean>> => revokeDispatchApp('shop.example', 'pk', 'secret');
 	const offline = err<boolean>(new Error('dispatch-pending/retry: offline'));
 
@@ -874,10 +869,18 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 		expect(apps).toEqual(['to.bitkit', 'shop.example']);
 	});
 
-	it('is not left out silently when Ring cannot check it', async () => {
+	it('stays listed, as do the others, when Ring cannot check it', async () => {
 		await revokeShop();
 		enrolled.mockResolvedValue(err(new Error('signer store: busy')));
-		expect(await listed()).toBeUndefined();
+		// The list then says that it may not be complete.
+		expect(await enrolledDispatchApps('pk')).toEqual({ apps: ['to.bitkit', 'shop.example'], isComplete: false });
+		expect(pubkyData?.dispatchRevoking).toEqual(['shop.example']);
+	});
+
+	it('is listed also when Ring cannot read which others are approved', async () => {
+		await revokeShop();
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(err(new Error('signer store: busy')));
+		expect(await enrolledDispatchApps('pk')).toEqual({ apps: ['shop.example'], isComplete: false });
 	});
 });
 
@@ -1280,8 +1283,7 @@ describe('a revocation while no run is under way', () => {
 		const result = await revoked;
 		expect(result.isErr() && isSignedElsewhere(result.error)).toBe(true);
 		expect(result.isErr() && isRevocationKept(result.error)).toBe(true);
-		const listed = await enrolledDispatchApps('pk');
-		expect(listed.isOk() && listed.value).toEqual([]);
+		expect((await enrolledDispatchApps('pk')).apps).toEqual([]);
 		// The pubky's page has the button. Once this Ring manages it, a run sends the revocation.
 		expect(pubkyData?.dispatchNotice).toBe('other');
 	});

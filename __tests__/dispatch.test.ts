@@ -423,6 +423,39 @@ describe('the signer ID of this install', () => {
 			expect(restore).not.toHaveBeenCalled();
 		});
 
+		it('once only when a resume waited for the take-over', async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			let finish: () => void = () => undefined;
+			takeOverSigning.mockImplementationOnce(async () => {
+				await new Promise<void>(resolve => {
+					finish = resolve;
+				});
+				return ok({ state: 'signing', reconnect: ['app'] });
+			});
+			resume.mockResolvedValue(ok(1));
+			const taken = restoreDispatch('pk:abc', 'secret', true);
+			await new Promise(resolve => setImmediate(resolve));
+			expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+			// A sign-in meanwhile finds the take-over that is still running.
+			const resumed = resumeDispatch('pk:abc', 'secret');
+			takeOverSigning.mockResolvedValue(err(new Error('dispatch-pending/retry: offline')));
+			await new Promise(resolve => setImmediate(resolve));
+			finish();
+			expect((await taken).isOk()).toBe(true);
+			expect((await resumed).isOk()).toBe(true);
+			expect(takeOverSigning).toHaveBeenCalledTimes(1);
+			expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+		});
+
+		it('never for a pubky deleted or wiped meanwhile, and makes no store key for it', async () => {
+			entries.clear();
+			pubkyData = undefined;
+			expect((await restoreDispatch('pk:abc', 'secret')).isErr()).toBe(true);
+			expect((await openDispatchStore('pk:abc', 'secret')).isErr()).toBe(true);
+			expect(restore).not.toHaveBeenCalled();
+			expect([...entries.keys()]).toEqual([]);
+		});
+
 		it('never without knowing whether an ID was kept', async () => {
 			readEntry.mockImplementation(async ({ key }: { key: string }) =>
 				key === saved.key ? { status: 'error' } : { status: 'found', value: 'k' },

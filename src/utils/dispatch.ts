@@ -107,8 +107,8 @@ const settleWiped = async (keySaved: boolean): Promise<void> => {
 	else await RNFS.unlink(aside);
 };
 
-// `undefined` when no key is saved and `create` is off.
-const loadStore = async (create: boolean): Promise<Result<Store | undefined>> => {
+// `undefined` when no key is saved. Makes one only for `createFor`, a pubky not deleted or wiped by then.
+const loadStore = async (createFor: string | false): Promise<Result<Store | undefined>> => {
 	const dir = storeDir();
 	const saved = await readKeychainEntry({ key: STORE_KEY_NAME });
 	if (saved.status === 'error') return err(i18n.t('keychain.failedToGetValue'));
@@ -126,7 +126,7 @@ const loadStore = async (create: boolean): Promise<Result<Store | undefined>> =>
 	} catch {
 		return err(i18n.t('auth.dispatchRefused.any'));
 	}
-	if (!create) return ok(undefined);
+	if (!createFor || !getPubkyDataFromStore(createFor)) return ok(undefined);
 	const random = await generateSecretKey();
 	if (random.isErr()) return err(random.error);
 	const stored = await setKeychainValue({ key: STORE_KEY_NAME, value: random.value.secret_key });
@@ -136,8 +136,8 @@ const loadStore = async (create: boolean): Promise<Result<Store | undefined>> =>
 
 // One load at a time, so two first calls can't each make a key.
 let queue: Promise<unknown> = Promise.resolve();
-const getStore = (create = true): Promise<Result<Store | undefined>> => {
-	const next = queue.then(() => loadStore(create));
+const getStore = (createFor: string | false): Promise<Result<Store | undefined>> => {
+	const next = queue.then(() => loadStore(createFor));
 	queue = next.catch(() => undefined);
 	return next;
 };
@@ -153,8 +153,8 @@ const track = <T>(call: Promise<T>): Promise<T> => {
 	return call;
 };
 
-const requireStore = async (): Promise<Result<Store>> => {
-	const store = await getStore();
+const requireStore = async (pubky: string): Promise<Result<Store>> => {
+	const store = await getStore(pubky);
 	if (store.isErr()) return err(store.error);
 	return store.value ? ok(store.value) : err(i18n.t('keychain.failedToGetValue'));
 };
@@ -209,7 +209,7 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 		setNotice(pubky, takeOver ? 'takeover-failed' : notice);
 		return err(error);
 	};
-	const store = await requireStore();
+	const store = await requireStore(pubky);
 	// Deleted, or wiped, while this waited.
 	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 	if (store.isErr()) return failed(store.error, 'failed');
@@ -247,17 +247,24 @@ const restore = async (pubky: string, secretKey: string, takeOver: boolean): Pro
 };
 
 let restoring: Promise<unknown> = Promise.resolve();
+const queueRestore = (
+	pubky: string,
+	secretKey: string,
+	takeOver: boolean,
+	isDue: () => boolean = () => true,
+): Promise<Result<void>> => {
+	const next = restoring.then(() => (isDue() ? restore(pubky, secretKey, takeOver) : ok(undefined)));
+	restoring = next.catch(() => undefined);
+	return next;
+};
 
 /**
  * Set this install's signer for `pubky` up again when its records are gone, as after a reinstall.
  * Does nothing for a pubky another app or phone manages, unless `takeOver` says that the user asked
  * for it: that one stops managing it. One at a time, and what it finds is on the pubky's page.
  */
-export const restoreDispatch = (pubky: string, secretKey: string, takeOver = false): Promise<Result<void>> => {
-	const next = restoring.then(() => restore(pubky, secretKey, takeOver));
-	restoring = next.catch(() => undefined);
-	return next;
-};
+export const restoreDispatch = (pubky: string, secretKey: string, takeOver = false): Promise<Result<void>> =>
+	queueRestore(pubky, secretKey, takeOver);
 
 /**
  * What approving a Dispatch enrollment request grants. Needs no secret key, and makes no store
@@ -356,7 +363,7 @@ export const wipeDispatchStore = (
  */
 export const openDispatchStore = async (pubky: string, secretKey: string): Promise<Result<DispatchStore>> => {
 	await restoring;
-	const store = await requireStore();
+	const store = await requireStore(pubky);
 	if (store.isErr()) return store;
 	const { dir, key } = store.value;
 	const id = await track(dispatchInstallId(secretKey, dir, key));
@@ -426,8 +433,10 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	if (refuseManagedPubky(pubky)) return ok(0);
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
 	if (notice === 'takeover-failed') {
-		// The user asked for it, so once more without a question. After that only they start it.
-		const taken = await restoreDispatch(pubky, secretKey, true);
+		// The user asked for it, so once more without a question. After that only they start it. A
+		// take-over still running has this notice too: nothing is left to do once it went through.
+		const isOpen = (): boolean => getPubkyDataFromStore(pubky)?.dispatchNotice === 'takeover-failed';
+		const taken = await queueRestore(pubky, secretKey, true, isOpen);
 		if (taken.isErr()) {
 			setNotice(pubky, 'other');
 			return err(taken.error);

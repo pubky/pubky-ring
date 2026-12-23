@@ -20,8 +20,9 @@ import {
 	getKeychainWipeEpoch,
 	isKeychainWipeActiveOrCompleted,
 	migrateAllPubkyKeychainEntries,
+	resetUnlistedSessionSecrets,
 } from './src/utils/keychain.ts';
-import { getAllPubkysFromStore } from './src/utils/store-helpers.ts';
+import { getAllPubkysFromStore, getPubkyDataFromStore } from './src/utils/store-helpers.ts';
 import { usePasskeySnapshotSync } from './src/passkey/usePasskeySnapshotSync.ts';
 import { showToast } from './src/utils/toast.ts';
 import './src/theme/toast';
@@ -88,6 +89,7 @@ function App(): React.JSX.Element {
 				return;
 			}
 			pendingRetry = summary.deferred > 0;
+			await resetUnlistedSessionSecrets(pubky => !!getPubkyDataFromStore(pubky)).catch(() => undefined);
 			await publishAllOwnedPubkys(getAllPubkysFromStore());
 			await finishManageInRing();
 			await resumeAllDispatch();

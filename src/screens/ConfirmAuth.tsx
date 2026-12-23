@@ -205,21 +205,22 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 
 	useEffect(() => {
 		if (isAuthorized || sendingParent) return;
-		const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
-		const end = (): void => {
-			if (request.current.authorizing && request.current.parentSubmitted) return;
-			handleDeny();
+		let timeout: ReturnType<typeof setTimeout>;
+		const expireAfterDeadline = (isLatest: () => boolean): void => {
+			const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
+			const expire = (): void => {
+				if (request.current.authorizing && request.current.parentSubmitted) return;
+				// A newer link is being opened and takes this sheet's place, unless it comes to nothing.
+				if (isLatest()) handleDeny();
+				else expireAfterDeadline(watchAuthReview());
+			};
+			timeout = setTimeout(() => {
+				// Overdue: Ring was suspended, and the link that woke it may arrive just after this.
+				if (Date.now() - deadline > LINK_ARRIVAL_MS) timeout = setTimeout(expire, LINK_ARRIVAL_MS);
+				else expire();
+			}, CONFIRM_AUTH_TIMEOUT_MS);
 		};
-		const expire = (): void => {
-			// A newer link is being opened and takes this sheet's place, unless it comes to nothing.
-			if (!isLatestReview()) timeout = setTimeout(end, CONFIRM_AUTH_TIMEOUT_MS);
-			else end();
-		};
-		let timeout = setTimeout(() => {
-			// Overdue: Ring was suspended, and the link that woke it may arrive just after this.
-			if (Date.now() - deadline > LINK_ARRIVAL_MS) timeout = setTimeout(expire, LINK_ARRIVAL_MS);
-			else expire();
-		}, CONFIRM_AUTH_TIMEOUT_MS);
+		expireAfterDeadline(isLatestReview);
 		return () => clearTimeout(timeout);
 	}, [handleDeny, isAuthorized, isLatestReview, sendingParent]);
 

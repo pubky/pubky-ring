@@ -558,10 +558,20 @@ export const savePubkySecrets = ({
 			return err(secretWrite.message);
 		}
 
-		if (mnemonic.length > 0) {
+		let phrase = mnemonic;
+		if (!phrase) {
+			// An older record can hold the only recovery phrase. It moves to its own entry first, so
+			// that the record can go and clearing the phrase stays the last step.
+			const legacy = await readKeychainEntry({ key: pubky, scope: 'private' });
+			if (legacy.status === 'error' && legacy.locked) {
+				return err(i18n.t('keychain.failedToGetValue'));
+			}
+			phrase = legacy.status === 'found' ? (parseLegacyKeychainValue(legacy.value)?.mnemonic ?? '') : '';
+		}
+		if (phrase.length > 0) {
 			const mnemonicWrite = await writeAndVerifyKeychainValue({
 				key: getPubkyMnemonicKeyName(pubky),
-				value: mnemonic,
+				value: phrase,
 				scope: 'private',
 			});
 			if (mnemonicWrite.status === 'error') {
@@ -792,6 +802,15 @@ export const resetPubkySessionSecrets = async ({
 	} catch {
 		return err(i18n.t('keychain.failedToResetValue'));
 	}
+};
+
+/** Clears the session secrets of pubkys Ring doesn't list: what a deletion could not clear stays behind. */
+export const resetUnlistedSessionSecrets = async (isListed: (pubky: string) => boolean): Promise<void> => {
+	const unlisted = [...new Set(await getAllKeychainKeys())].filter(key => {
+		const [prefix, pubky] = key.split(':');
+		return prefix === SESSION_SECRET_KEY_PREFIX && !isListed(pubky);
+	});
+	await Promise.all(unlisted.map(key => resetKeychainValue({ key, scope: 'private' })));
 };
 
 /**

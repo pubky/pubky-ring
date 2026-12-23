@@ -362,6 +362,99 @@ describe('the signer ID of this install', () => {
 		expect(setValue.mock.calls).toEqual([[saved]]);
 	});
 
+	describe('names the apps to connect again although Ring was closed', () => {
+		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+		const named = ok({ state: 'signing' as const, reconnect: ['app'] });
+		/** Ring as it was saved last, after a start: other pubky, as nothing of the calls before is left. */
+		let onDisk: ISetPubkyData | undefined;
+		const startAgain = async (): Promise<void> => {
+			pubkyData = onDisk;
+			await resumeDispatchIfDue('pk:started', async () => ok('secret'));
+			await resumeDispatch('pk:started', 'secret');
+		};
+		beforeEach(() => {
+			onDisk = {};
+			jest.mocked(flushStore).mockImplementation(async () => {
+				onDisk = pubkyData;
+			});
+			// Native finished it meanwhile, and says so only when asked.
+			resume.mockResolvedValue(ok(0));
+			restore.mockReset().mockResolvedValue(named);
+			takeOverSigning.mockReset().mockResolvedValue(named);
+		});
+		afterEach(() => {
+			jest.mocked(flushStore).mockImplementation(async () => undefined);
+			restore.mockReset();
+			takeOverSigning.mockReset();
+		});
+
+		it.each([
+			['a sign-in', false, restore],
+			['"Manage this pubky in Ring"', true, takeOverSigning],
+		])('during %s', async (_, takeOver, native) => {
+			const closed = Promise.withResolvers<typeof named>();
+			native.mockReturnValueOnce(closed.promise);
+			const restored = restoreDispatch('pk:closed', 'secret', takeOver);
+			await settle();
+			await startAgain();
+			const found = pubkyData;
+			// Not left open for the tests after this one.
+			closed.resolve(named);
+			await restored;
+			expect(native).toHaveBeenCalledTimes(2);
+			expect(found).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+		});
+
+		it('before what it found was saved', async () => {
+			await restoreDispatch('pk:closed', 'secret');
+			await startAgain();
+			expect(restore).toHaveBeenCalledTimes(2);
+			expect(pubkyData?.dispatchReconnect).toEqual(['app']);
+		});
+
+		it('never with the note gone and the names missing', async () => {
+			const seen: (ISetPubkyData | undefined)[] = [];
+			jest.mocked(setPubkyDataInStore).mockImplementation((_, data) => {
+				pubkyData = { ...pubkyData, ...data };
+				seen.push(pubkyData);
+			});
+			await restoreDispatch('pk:closed', 'secret');
+			expect(seen.map(data => [data?.dispatchNotice, data?.dispatchReconnect])).toEqual([
+				['retry', undefined],
+				[undefined, ['app']],
+			]);
+		});
+
+		it.each(['retry', 'clock', 'failed', 'other', 'takeover-failed'] as const)(
+			'also when an approval finished it: %s',
+			async dispatchNotice => {
+				pubkyData = { dispatchNotice };
+				approve.mockResolvedValueOnce(ok('done'));
+				await approveDispatchEnrollment('pubkyauth://x', 'pk:closed', 'secret', store, {} as DispatchEnrollmentReview);
+				// Closed right after it, or not: the run that follows an approval asks.
+				onDisk = pubkyData;
+				await startAgain();
+				expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+				expect(restore.mock.calls.length + takeOverSigning.mock.calls.length).toBe(1);
+			},
+		);
+
+		it('and asks nothing after an approval when nothing was open', async () => {
+			approve.mockResolvedValueOnce(ok('done'));
+			await approveDispatchEnrollment('pubkyauth://x', 'pk:fine', 'secret', store, {} as DispatchEnrollmentReview);
+			await resumeDispatch('pk:fine', 'secret');
+			expect(restore).not.toHaveBeenCalled();
+			expect(takeOverSigning).not.toHaveBeenCalled();
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+		});
+
+		it('but a sign-in goes on when that cannot be saved', async () => {
+			jest.mocked(flushStore).mockRejectedValueOnce(new Error('disk full'));
+			expect((await restoreDispatch('pk:closed', 'secret')).isOk()).toBe(true);
+			expect(pubkyData?.dispatchReconnect).toEqual(['app']);
+		});
+	});
+
 	describe('sets the signer up again', () => {
 		const native = ['secret', expect.stringMatching(/dispatch-signer$/), 'k', id];
 

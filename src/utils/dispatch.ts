@@ -242,8 +242,11 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): v
 
 /** This install manages `pubky`, and the user has to connect the apps in `reconnect` again. */
 const noteManaged = (pubky: string, reconnect: string[]): void => {
-	setNotice(pubky, undefined);
-	if (reconnect.length) setPubkyDataInStore(pubky, { dispatchReconnect: reconnect });
+	// Both at once: without the notice, no run asks for the names again.
+	setPubkyDataInStore(pubky, {
+		dispatchNotice: undefined,
+		...(reconnect.length ? { dispatchReconnect: reconnect } : {}),
+	});
 	// A run before that couldn't send what was kept while another one managed it.
 	resumedAt.delete(pubky);
 };
@@ -307,11 +310,11 @@ const restore = async (
 	if (takeOver) setNotice(pubky, 'takeover-failed');
 	return inTurn(pubky, async (): Promise<Result<void>> => {
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
-		if (notices) {
-			// Noted and saved before it starts: the app may be closed meanwhile.
-			setNotice(pubky, notices.stopped);
-			await flushStore();
-		}
+		// Noted and saved before it starts: the app may be closed meanwhile. Any later call finishes it then,
+		// but only asking again (`retry`) tells which apps have to connect again.
+		setNotice(pubky, notices?.stopped ?? 'retry');
+		const saved = flushStore();
+		await (takeOver ? saved : saved.catch(() => undefined));
 		const remembered = takeOver ? undefined : await readKeychainEntry({ key: installIdKey(pubky) });
 		// Native knows this install by its records, too. Without those, and with the ID unreadable, a signer
 		// that seems to be another one may have been this one.
@@ -546,7 +549,9 @@ export const approveDispatchEnrollment = async (
 		noteKept(pubky, res.error);
 		return err(dispatchError(res.error));
 	}
-	setNotice(pubky, undefined);
+	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
+	// may have finished a restore, and only asking again tells which apps have to connect again.
+	if (getPubkyDataFromStore(pubky)?.dispatchNotice === 'other') setNotice(pubky, 'retry');
 	return ok('success');
 };
 

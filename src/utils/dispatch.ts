@@ -539,6 +539,7 @@ export const enrolledDispatchApps = async (pubky: string): Promise<Result<string
  */
 export const isRevocationKept = (error: Error): boolean => {
 	const refusal: string | undefined = dispatchRefusal(error);
+	// `restore` is kept, and can come from what the Dispatch answers: it must not hold up a removal.
 	return refusal ? refusal !== 'store' : !!dispatchPending(error);
 };
 

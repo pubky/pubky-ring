@@ -762,6 +762,7 @@ it.each([
 	['dispatch-pending/retry: offline', true],
 	['dispatch-pending/clock: 2020', true],
 	['dispatch-refused/other-signer: x', true],
+	['dispatch-refused/restore: signer: the Dispatch went back to an older version', true],
 	["the client's apps aren't known: offline", false],
 	['dispatch-refused/store: the records cannot be read', false],
 ])('knows whether a revocation is kept for later: %s', (failure, isKept) => {

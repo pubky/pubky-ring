@@ -1,5 +1,5 @@
 import Keychain from 'react-native-keychain';
-import { resetPubkySessionSecrets } from '../src/utils/keychain';
+import { resetPubkySessionSecrets, resetUnlistedSessionSecrets } from '../src/utils/keychain';
 
 jest.mock('react-native-keychain', () => ({
 	getAllGenericPasswordServices: jest.fn(),
@@ -32,3 +32,17 @@ it.each([true, false])(
 		]);
 	},
 );
+
+it('clears the secrets of pubkys Ring no longer lists, and of no other', async () => {
+	(Keychain.getAllGenericPasswordServices as jest.Mock).mockResolvedValue([
+		'pubky-session:deleted:one',
+		'pubky-session:listed:two',
+		'pubky-secret:deleted',
+		'pubky-session:deleted:three',
+	]);
+	await resetUnlistedSessionSecrets(pubky => pubky === 'listed');
+	expect((Keychain.resetGenericPassword as jest.Mock).mock.calls).toEqual([
+		[{ service: 'pubky-session:deleted:one', accessGroup: 'app.pubkyring' }],
+		[{ service: 'pubky-session:deleted:three', accessGroup: 'app.pubkyring' }],
+	]);
+});

@@ -1,5 +1,5 @@
 import { homeserverUseCount, normalizeHomeserver } from '../../utils/homeservers';
-import { createSlice, PayloadAction } from '@reduxjs/toolkit';
+import { createSlice, original, PayloadAction } from '@reduxjs/toolkit';
 import {
 	EBackupPreference,
 	Homeserver,
@@ -159,11 +159,8 @@ const pubkysSlice = createSlice({
 			state.sessionsToClear.push(action.payload);
 		},
 		removeSessionToClear: (state, action: PayloadAction<SessionToClear>) => {
-			const { pubky, sessionId } = action.payload;
-			// Only the oldest: a pubky that was deleted again meanwhile is noted again.
-			const index = state.sessionsToClear.findIndex(
-				session => session.pubky === pubky && session.sessionId === sessionId,
-			);
+			// This very note, not an equal one: a pubky that was deleted again meanwhile is noted again.
+			const index = original(state.sessionsToClear)?.indexOf(action.payload) ?? -1;
 			if (index !== -1) state.sessionsToClear.splice(index, 1);
 		},
 		reorderPubkys: (state, action: PayloadAction<{ [key: string]: Pubky }>) => {

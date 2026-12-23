@@ -185,7 +185,7 @@ const lookUpSessionsOf = async (lookUp: SessionToClear, dispatch: Dispatch): Pro
 		if (!noted.some(session => session.sessionId === sessionId)) dispatch(addSessionToClear({ pubky, sessionId }));
 	}
 	// A later deletion of the pubky has a look-up of its own: this one may not know its sessions.
-	if (getSessionsToClearFromStore().includes(lookUp)) dispatch(removeSessionToClear(lookUp));
+	dispatch(removeSessionToClear(lookUp));
 };
 
 /**
@@ -197,10 +197,11 @@ export const clearDeletedSessions = async (dispatch: Dispatch): Promise<void> =>
 	const toLookUp = getSessionsToClearFromStore().filter(({ sessionId }) => !sessionId);
 	await Promise.all(toLookUp.map(lookUp => lookUpSessionsOf(lookUp, dispatch)));
 	await Promise.all(
-		getSessionsToClearFromStore().map(async ({ pubky, sessionId }) => {
+		getSessionsToClearFromStore().map(async session => {
+			const { pubky, sessionId } = session;
 			if (!sessionId) return;
 			const cleared = await resetSessionSecret({ pubky, sessionId });
-			if (cleared.isOk() && cleared.value) dispatch(removeSessionToClear({ pubky, sessionId }));
+			if (cleared.isOk() && cleared.value) dispatch(removeSessionToClear(session));
 		}),
 	);
 };

@@ -22,7 +22,7 @@ import type { ConfirmAuthPayload } from '../../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../authorizedGrants.ts';
 import { publishPasskeyReadyHint } from '../../passkey/readyHint.ts';
 import { beginAuthReview } from '../authReview';
-import { isDispatchEnrollmentUrl } from '../dispatch.ts';
+import { isDispatchEnrollmentUrl, isReservedClientId } from '../dispatch.ts';
 
 export type AuthActionData = {
 	action: InputAction.Auth;
@@ -85,6 +85,9 @@ export const createConfirmAuthPayload = async ({
 	const authDetails = authResult.value;
 	if (!isAuthDetails(authDetails)) {
 		return err(i18n.t('errors.failedToParseAuth'));
+	}
+	if (authDetails.client_id && isReservedClientId(authDetails.client_id)) {
+		return err(i18n.t('auth.dispatchRefused.any'));
 	}
 	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 	if (authDetails.kind === 'parent_grant') {

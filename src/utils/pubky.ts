@@ -68,6 +68,7 @@ import {
 	DEFAULT_HOMESERVER,
 	PRODUCTION_APP_HOST,
 	PRODUCTION_HOMESERVER,
+	SIGNER_CLIENT_ID,
 	STAGING_APP_HOST,
 	STAGING_HOMESERVER,
 } from './constants.ts';
@@ -127,8 +128,7 @@ const omitLocalGrants = (grants: GrantInfo[], localGrantIds: string[]): GrantInf
 	return grants.filter(grant => !knownGrantIds.has(grant.grant_id));
 };
 
-// How the Dispatch signer signs in, with access to everything, for the time of one call.
-const SIGNER_CLIENT_ID = 'pubky.ring.dispatch-signer';
+// The Dispatch signer signs in with access to everything, for the time of one call.
 const SIGNER_CAPABILITIES = '/:rw';
 // Far longer than one takes. Another phone with this pubky may be in one, too.
 const SIGNER_CALL_SECONDS = 10 * 60;

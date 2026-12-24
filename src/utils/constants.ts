@@ -18,3 +18,6 @@ export const BACKUP_PASSWORD_CHAR_MIN = 6; // Minimum characters for file backup
 export const SHARED_PUBKY_SERVICE = 'pubky.shared.v1';
 export const RING_SOURCE_APP = 'app.pubkyring';
 export const BITKIT_SOURCE_APPS = ['to.bitkit', 'to.bitkit.tnet', 'to.bitkit.dev'];
+
+// The client ID the Dispatch signer signs in with. Authorized Apps leaves its sign-ins out.
+export const SIGNER_CLIENT_ID = 'pubky.ring.dispatch-signer';

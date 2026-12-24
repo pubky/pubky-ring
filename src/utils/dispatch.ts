@@ -19,6 +19,7 @@ import {
 	isDispatchEnrollmentUrl,
 	type DispatchEnrollmentReview,
 } from '@synonymdev/react-native-pubky';
+import { SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { dispatchAppOwner } from './grantOrder.ts';
@@ -55,6 +56,13 @@ const UNNAMED_APP = 'dispatch-app:';
  * after a restore or a take-over it doesn't know the client ID of an app without a Homeserver grant.
  */
 const isUnnamedApp = (clientId: string): boolean => clientId.startsWith(UNNAMED_APP);
+
+/**
+ * Whether an app can't sign in as `clientId`: Authorized Apps would leave it out as one of Ring's own
+ * sign-ins, or show it in place of an app that native names only by its ID.
+ */
+export const isReservedClientId = (clientId: string): boolean =>
+	clientId === SIGNER_CLIENT_ID || isUnnamedApp(clientId);
 
 /**
  * A native error in the user's language, with its code. Only a refusal the user can do something

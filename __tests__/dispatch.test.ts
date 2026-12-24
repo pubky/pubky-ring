@@ -38,6 +38,7 @@ import {
 } from '../src/utils/dispatch';
 import { listBitkitApps } from '../src/utils/sharedPubky';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
+import { showToast } from '../src/utils/toast';
 import type { GrantInfo, ISetPubkyData } from '../src/types/pubky';
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
@@ -75,6 +76,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 	getPubkyDataFromStore: jest.fn(),
 	setPubkyDataInStore: jest.fn(),
 }));
+jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/i18n', () => ({
 	__esModule: true,
 	default: { t: (key: string, options?: object) => (options ? key + ' ' + JSON.stringify(options) : key) },
@@ -1586,6 +1588,31 @@ describe('the periodic run', () => {
 		close();
 		await runIfDue();
 		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
+	it('says once that a kept approval ended because another app has its name', async () => {
+		resume.mockResolvedValueOnce(err(new Error('dispatch-refused/label-taken: shop.example')));
+		await Promise.all([runIfDue(), runForList(), resumeDispatch('pk:due', 'secret')]);
+		expect(jest.mocked(showToast).mock.calls).toEqual([
+			[
+				{
+					type: 'error',
+					title: 'common.error',
+					description: 'auth.dispatchRefused.label-taken {"app":"shop.example"}',
+				},
+			],
+		]);
+	});
+
+	it.each([
+		'dispatch-pending/retry: offline',
+		'dispatch-refused/other-signer: x',
+		// Every run says so until Ring is updated, also when no approval was kept.
+		'dispatch-refused/update-required: x',
+	])('says nothing about %s', async failure => {
+		resume.mockResolvedValueOnce(err(new Error(failure)));
+		await runIfDue();
+		expect(showToast).not.toHaveBeenCalled();
 	});
 
 	it('waits for the run an approval started, which counts', async () => {

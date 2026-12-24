@@ -28,6 +28,7 @@ import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
 import { listBitkitApps } from './sharedPubky.ts';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
+import { showToast } from './toast.ts';
 import type { DispatchNotice, GrantInfo } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
@@ -723,6 +724,11 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
 	const revoking = noted.filter(id => !recording.has(revocationKey(pubky, id)));
 	const done = await dispatchResume(secretKey, dir, key);
+	// An approval that was kept ended with it. Native says so only this once, and no sheet waits for it.
+	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') {
+		const { message } = dispatchError(done.error);
+		showToast({ type: 'error', title: i18n.t('common.error'), description: message });
+	}
 	if (done.isErr() || !revoking.length) return done;
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));

@@ -401,13 +401,35 @@ describe('while every app counts as enrolled, as one has no known client ID', ()
 		expect(screen.getAllByText('grants.revokePaykitUnknown')).toHaveLength(1);
 	});
 
-	it('says that Paykit access stays only for an app that has it', async () => {
+	it('says that it cannot tell for an app that stays, too, beside one it names', async () => {
+		await renderSheet({ ...parent, client_id: 'independent' });
+		expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykit {"apps":"chat"}');
+		expect(screen.getByTestId('RevokeGrantPaykitSharedUnknown')).toHaveTextContent('grants.revokePaykitUnknown');
+	});
+
+	it('cannot tell whether Paykit access stays for an app with another grant either', async () => {
 		await renderSheet({ ...child, client_id: 'independent' });
 		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+		expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 		expect(jest.mocked(revokeDispatchEnrollments).mock.calls[0][0].clientIds).toEqual([]);
 		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
 	});
+});
+
+it.each([
+	['could not name', [], ['independent'], 'grants.revokePaykit {"apps":"independent"}'],
+	['can no longer name', ['independent'], [], 'grants.revokePaykitUnknown'],
+])('asks again at confirmation about an app that it %s', async (_, shown, now, note) => {
+	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+	jest.mocked(knownDispatchApps).mockResolvedValue(shown);
+	await renderSheet(direct);
+	jest.mocked(knownDispatchApps).mockResolvedValue(now);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(note);
+	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 });
 
 it('revokes an app without Paykit without listing the grants again', async () => {

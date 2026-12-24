@@ -1316,11 +1316,12 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(3);
 	});
 
-	it('says whether it went through', async () => {
+	it('says whether there was one, also when it failed', async () => {
 		readKey.mockResolvedValueOnce(err('locked'));
 		expect(await runIfDue()).toBe(false);
+		// Native drops the apps that left before it answers with an approval's failure.
 		resume.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
-		expect(await runIfDue()).toBe(false);
+		expect(await runIfDue()).toBe(true);
 		expect(await runIfDue()).toBe(true);
 		// Not due.
 		expect(await runIfDue()).toBe(false);

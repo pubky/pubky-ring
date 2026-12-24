@@ -876,7 +876,8 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
  * through, unless an approval or a revocation was kept within the hour, and never a take-over.
  * Sooner while the list of the pubky's apps is shown (`isListShown`), as a run finds those that left,
  * and while the pubky's notice is `retry`.
- * `readKey` is called only when there may be something to do. Returns whether a run went through.
+ * `readKey` is called only when there may be something to do. Returns whether there was a run: also one
+ * that failed may have dropped an app that left.
  */
 export const resumeDispatchIfDue = async (
 	pubky: string,
@@ -891,5 +892,7 @@ export const resumeDispatchIfDue = async (
 	// An approval or a take-over the user started meanwhile counts. A run under way is shared below: who
 	// waited for one that fails would start another.
 	if (!runs.has(pubky)) await signerCalls.get(pubky);
-	return isResumeDue(pubky, isListShown) && (await resumeDispatch(pubky, secretKey.value)).isOk();
+	if (!isResumeDue(pubky, isListShown)) return false;
+	await resumeDispatch(pubky, secretKey.value);
+	return true;
 };

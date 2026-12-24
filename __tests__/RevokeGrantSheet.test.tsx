@@ -443,6 +443,28 @@ it.each([
 	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 });
 
+it.each<[string, string[] | undefined, string[] | undefined, string[]]>([
+	['could be checked only now', undefined, ['independent'], ['independent']],
+	['can no longer be checked', ['independent'], undefined, []],
+])('asks again about an app without a name that %s', async (_, shown, now, revoked) => {
+	jest.mocked(knownDispatchApps).mockResolvedValue([]);
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+	const reads = (ids?: string[]): void => {
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(ids ? ok(ids) : err('signer store: busy'));
+	};
+	reads(shown);
+	await renderSheet(direct);
+	reads(now);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+	expect(screen.getByTestId('RevokeGrantPaykitUnknown')).toBeTruthy();
+	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	// Confirmed as it is now.
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: revoked }));
+});
+
 describe('asks again at confirmation although it named the same app as going both times', () => {
 	// `suite` and `chat` go with the parent, and `photos` has another grant.
 	const photos = { ...sibling, client_id: 'photos' };
@@ -621,6 +643,32 @@ describe('an app that never used its approval', () => {
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitFailed');
 		expect(store.getState().authorizedGrants.byPubky.user.grants).toHaveLength(grants.length + 1);
+	});
+
+	it.each<[string, string[] | undefined, string[]]>([
+		['could not check it before', undefined, []],
+		['could name it before', ['shop.example'], ['shop.example']],
+	])('goes without asking again when Ring finds it without its name and %s', async (_, shown, named) => {
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(shown ? ok(shown) : err('keychain locked'));
+		jest.mocked(knownDispatchApps).mockResolvedValue(named);
+		const store = await renderSheet(unused, [...grants, unused]);
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['shop.example']));
+		jest.mocked(knownDispatchApps).mockResolvedValue([]);
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(revokeDispatchEnrollments).toHaveBeenCalledWith(
+			expect.objectContaining({ clientIds: ['shop.example'] }),
+		);
+		expect(store.getState().authorizedGrants.byPubky.user.grants).toEqual(grants);
+	});
+
+	it('stays, still named, when Ring can no longer read its Paykit access', async () => {
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['shop.example']));
+		await renderSheet(unused, [...grants, unused]);
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(err('keychain locked'));
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitFailed');
+		expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/shop\.example/);
+		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
 	});
 
 	it('does not stop another app from being revoked', async () => {

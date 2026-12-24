@@ -1325,6 +1325,33 @@ describe('the periodic run', () => {
 		expect(await runIfDue()).toBe(false);
 	});
 
+	describe('for a list of apps that is shown', () => {
+		const runForList = (): Promise<boolean> => resumeDispatchIfDue('pk:due', readKey, true);
+
+		it('comes after a short pause, whatever was kept', async () => {
+			expect(await runForList()).toBe(true);
+			approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+			await approveNow();
+			now += 14_999;
+			expect(await runForList()).toBe(false);
+			now += 1;
+			expect(await runForList()).toBe(true);
+			expect(resume).toHaveBeenCalledTimes(2);
+		});
+
+		it('counts for the hour, too', async () => {
+			await runForList();
+			now += HOUR - 1;
+			expect(await runIfDue()).toBe(false);
+		});
+
+		it('leaves alone a pubky that another app or phone manages', async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			expect(await runForList()).toBe(false);
+			expect(readKey).not.toHaveBeenCalled();
+		});
+	});
+
 	const approveNow = (): Promise<unknown> =>
 		approveDispatchEnrollment('pubkyauth://x', 'pk:due', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 	const revokeNow = (): Promise<unknown> => revokeDispatchApp('to.bitkit', 'pk:due', 'secret');

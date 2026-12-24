@@ -14,7 +14,7 @@ import { getGrantListSubtitle } from '../../utils/sessionDisplay';
 import { groupGrantsByParent } from '../../utils/grantOrder';
 import { RootState } from '../../store';
 import { getAuthorizedAppCount, getAuthorizedGrantsEntry } from '../../store/selectors/authorizedGrantsSelectors.ts';
-import { refreshAuthorizedGrants } from '../../utils/authorizedGrants.ts';
+import { loadShownApps } from '../../utils/manageInRing.ts';
 import { useRefreshOnFocusAndForeground } from '../../hooks/useRefreshOnFocusAndForeground.ts';
 
 type AuthorizedGrantListProps = {
@@ -78,8 +78,8 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 	const showError = isSignedOut || status === 'error' || retrying;
 	const groups = useMemo(() => groupGrantsByParent(grants), [grants]);
 
-	const loadGrants = useCallback(async (): Promise<void> => {
-		await refreshAuthorizedGrants({ pubky: pubkyData.pubky, dispatch, forceReload: true });
+	const loadGrants = useCallback((): void => {
+		loadShownApps(pubkyData.pubky, dispatch).catch(() => undefined);
 	}, [dispatch, pubkyData.pubky]);
 
 	useRefreshOnFocusAndForeground(loadGrants);

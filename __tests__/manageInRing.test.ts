@@ -2,10 +2,11 @@ import { get } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
 import { DeviceAuthError, requireDeviceAuthentication } from '../src/utils/deviceAuth';
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
-import { restoreDispatch, resumeDispatch, resumeDispatchIfDue } from '../src/utils/dispatch';
+import { enrolledDispatchApps, restoreDispatch, resumeDispatch, resumeDispatchIfDue } from '../src/utils/dispatch';
 import {
 	findPubkyToAskAbout,
 	finishManageInRing,
+	loadShownApps,
 	manageInRing,
 	resumeAllDispatch,
 	resumeSkippedDispatch,
@@ -32,6 +33,7 @@ jest.mock('../src/utils/deviceAuth', () => ({
 	requireDeviceAuthentication: jest.fn(),
 }));
 jest.mock('../src/utils/dispatch', () => ({
+	enrolledDispatchApps: jest.fn(),
 	restoreDispatch: jest.fn(),
 	resumeDispatch: jest.fn(),
 	resumeDispatchIfDue: jest.fn(),
@@ -225,6 +227,41 @@ it('goes on at the start only with what the user asked for', async () => {
 		['next', 'secret'],
 	]);
 	expect(restore).not.toHaveBeenCalled();
+});
+
+describe('loadShownApps', () => {
+	const dispatch = jest.fn();
+	const enrolled = jest.mocked(enrolledDispatchApps);
+	const once = { pubky: 'pk:abc', dispatch, forceReload: true };
+	beforeEach(() => {
+		enrolled.mockResolvedValue({ apps: ['bitkit.to'], isComplete: true });
+	});
+
+	it('loads the list, then has a run drop the apps that left and loads it again', async () => {
+		const run = Promise.withResolvers<boolean>();
+		resumeIfDue.mockReturnValueOnce(run.promise);
+		const shown = loadShownApps('pk:abc', dispatch);
+		await new Promise(resolve => setImmediate(resolve));
+		expect(load.mock.calls).toEqual([[once]]);
+		expect(resumeIfDue.mock.calls).toEqual([['pk:abc', getPubkySigningKey, true]]);
+		run.resolve(true);
+		await shown;
+		expect(load.mock.calls).toEqual([[once], [once]]);
+	});
+
+	it('loads it once when no run is due', async () => {
+		await loadShownApps('pk:abc', dispatch);
+		expect(load).toHaveBeenCalledTimes(1);
+	});
+
+	it.each<[string, () => unknown]>([
+		['this Ring manages no app', () => enrolled.mockResolvedValue({ apps: [], isComplete: true })],
+		['the list does not load', () => load.mockResolvedValue(err('offline'))],
+	])('starts no run when %s', async (_, given) => {
+		given();
+		await loadShownApps('pk:abc', dispatch);
+		expect(resumeIfDue).not.toHaveBeenCalled();
+	});
 });
 
 describe('resumeAllDispatch', () => {

@@ -12,12 +12,14 @@ import reducer, {
 } from '../src/store/slices/authorizedGrantsSlice';
 import { darkTheme } from '../src/theme';
 import type { GrantInfo } from '../src/types/pubky';
-import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
+import { useRefreshOnFocusAndForeground } from '../src/hooks/useRefreshOnFocusAndForeground';
+import { loadShownApps } from '../src/utils/manageInRing';
 
 let mockState: { authorizedGrants: AuthorizedGrantsState };
+const mockDispatch = jest.fn();
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('react-redux', () => ({
-	useDispatch: () => jest.fn(),
+	useDispatch: () => mockDispatch,
 	useSelector: (selector: (state: unknown) => unknown) => selector(mockState),
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -27,7 +29,7 @@ jest.mock('../src/navigation/hooks', () => ({ useTypedNavigation: () => ({ navig
 jest.mock('../src/hooks/useRefreshOnFocusAndForeground.ts', () => ({
 	useRefreshOnFocusAndForeground: jest.fn(),
 }));
-jest.mock('../src/utils/authorizedGrants.ts', () => ({ refreshAuthorizedGrants: jest.fn() }));
+jest.mock('../src/utils/manageInRing.ts', () => ({ loadShownApps: jest.fn(async () => undefined) }));
 
 const grant = {
 	grant_id: 'grant-1',
@@ -58,13 +60,19 @@ const show = (authorizedGrants: AuthorizedGrantsState, signedUp = true): void =>
 	);
 };
 
+beforeEach(() => jest.mocked(loadShownApps).mockClear());
+
 it.each([[[grant]], [[]]])('lists %j, says that approvals are missing from it, and can try again', grants => {
 	show(incomplete(grants));
 
 	expect(screen.queryAllByTestId('AuthorizedGrantRow-grant-1')).toHaveLength(grants.length);
 	expect(screen.getByText('not all')).toBeTruthy();
 	fireEvent.press(screen.getByText('common.retry'));
-	expect(refreshAuthorizedGrants).toHaveBeenCalledWith(expect.objectContaining({ pubky }));
+	expect(loadShownApps).toHaveBeenLastCalledWith(pubky, mockDispatch);
+	expect(loadShownApps).toHaveBeenCalledTimes(1);
+	// So does opening the list, or coming back to it.
+	jest.mocked(useRefreshOnFocusAndForeground).mock.lastCall![0]();
+	expect(loadShownApps).toHaveBeenCalledTimes(2);
 });
 
 it('keeps the rows it knows and says that some are missing while it tries again', () => {

@@ -840,36 +840,42 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 };
 
 const HOUR_MS = 60 * 60 * 1000;
+// Going back and forth between the list and an app in it starts one run, not one each time.
+const LIST_PAUSE_MS = 15 * 1000;
 
 // A time ahead, after the clock was set back, doesn't count.
-const isWithinHour = (time: number | undefined): boolean =>
-	time !== undefined && time <= Date.now() && Date.now() - time < HOUR_MS;
+const isWithin = (pauseMs: number, time: number | undefined): boolean =>
+	time !== undefined && time <= Date.now() && Date.now() - time < pauseMs;
 
-const isResumeDue = (pubky: string): boolean => {
+const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	const data = getPubkyDataFromStore(pubky);
 	if (!data || refuseManagedPubky(pubky)) return false;
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
 	if (isManagedElsewhere(pubky)) return false;
+	const ranAt = resumedAt.get(pubky);
+	if (isListShown) return !isWithin(LIST_PAUSE_MS, ranAt);
 	// What was kept is tried each time, as an approval expires after an hour. A run that went through
 	// may have left it open.
-	return isWithinHour(data.dispatchKeptAt) || !isWithinHour(resumedAt.get(pubky));
+	return isWithin(HOUR_MS, data.dispatchKeptAt) || !isWithin(HOUR_MS, ranAt);
 };
 
 /**
  * `resumeDispatch` without the user asking for anything: at most once an hour after a run that went
  * through, unless an approval or a revocation was kept within the hour, and never a take-over.
+ * Sooner while the list of the pubky's apps is shown (`isListShown`): a run finds those that left.
  * `readKey` is called only when there may be something to do. Returns whether a run went through.
  */
 export const resumeDispatchIfDue = async (
 	pubky: string,
 	readKey: (pubky: string) => Promise<Result<string>>,
+	isListShown = false,
 ): Promise<boolean> => {
-	if (!isResumeDue(pubky)) return false;
+	if (!isResumeDue(pubky, isListShown)) return false;
 	const store = await getStore(false);
 	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);
 	if (secretKey.isErr()) return false;
 	// A run or a take-over the user started meanwhile counts.
 	await signerCalls.get(pubky);
-	return isResumeDue(pubky) && (await resumeDispatch(pubky, secretKey.value)).isOk();
+	return isResumeDue(pubky, isListShown) && (await resumeDispatch(pubky, secretKey.value)).isOk();
 };

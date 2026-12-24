@@ -1283,6 +1283,7 @@ describe('the periodic run', () => {
 	const readKey = jest.fn();
 	let now = Date.now();
 	const runIfDue = (): Promise<boolean> => resumeDispatchIfDue('pk:due', readKey);
+	const runForList = (): Promise<boolean> => resumeDispatchIfDue('pk:due', readKey, true);
 
 	beforeEach(() => {
 		// A day later each time: no run of an earlier test counts.
@@ -1326,8 +1327,6 @@ describe('the periodic run', () => {
 	});
 
 	describe('for a list of apps that is shown', () => {
-		const runForList = (): Promise<boolean> => resumeDispatchIfDue('pk:due', readKey, true);
-
 		it('comes after a short pause, whatever was kept', async () => {
 			expect(await runForList()).toBe(true);
 			approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
@@ -1350,6 +1349,33 @@ describe('the periodic run', () => {
 			expect(await runForList()).toBe(false);
 			expect(readKey).not.toHaveBeenCalled();
 		});
+	});
+
+	it('comes again after a short pause, not after an hour, until the new signer ID is saved', async () => {
+		installId.mockResolvedValue(ok('cd'.repeat(16)));
+		setValue.mockResolvedValue(err('locked'));
+		restore.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
+		// This run finishes a take-over.
+		pubkyData = { dispatchNotice: 'other' };
+		expect((await resumeDispatch('pk:due', 'secret')).isOk()).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBe('retry');
+		for (const run of [runIfDue, runForList, runIfDue]) {
+			now += 14_999;
+			expect(await run()).toBe(false);
+			now += 1;
+			expect(await run()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBe('retry');
+			// Opening Ring with the list shown asks for both.
+			expect([await runIfDue(), await runForList()]).toEqual([false, false]);
+		}
+		expect(resume).toHaveBeenCalledTimes(4);
+
+		setValue.mockResolvedValue(ok('saved'));
+		now += 15_000;
+		expect(await runIfDue()).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBeUndefined();
+		now += HOUR - 1;
+		expect(await runIfDue()).toBe(false);
 	});
 
 	const approveNow = (): Promise<unknown> =>

@@ -840,8 +840,8 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 };
 
 const HOUR_MS = 60 * 60 * 1000;
-// Going back and forth between the list and an app in it starts one run, not one each time.
-const LIST_PAUSE_MS = 15 * 1000;
+// For a run that doesn't wait for the hour: going to an app in the list and back starts none.
+const SHORT_PAUSE_MS = 15 * 1000;
 
 // A time ahead, after the clock was set back, doesn't count.
 const isWithin = (pauseMs: number, time: number | undefined): boolean =>
@@ -853,16 +853,19 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
 	if (isManagedElsewhere(pubky)) return false;
 	const ranAt = resumedAt.get(pubky);
-	if (isListShown) return !isWithin(LIST_PAUSE_MS, ranAt);
+	if (isListShown) return !isWithin(SHORT_PAUSE_MS, ranAt);
+	// `retry`: that run went through, but the signer's new ID, for one, couldn't be saved.
+	const pauseMs = data.dispatchNotice === 'retry' ? SHORT_PAUSE_MS : HOUR_MS;
 	// What was kept is tried each time, as an approval expires after an hour. A run that went through
 	// may have left it open.
-	return isWithin(HOUR_MS, data.dispatchKeptAt) || !isWithin(HOUR_MS, ranAt);
+	return isWithin(HOUR_MS, data.dispatchKeptAt) || !isWithin(pauseMs, ranAt);
 };
 
 /**
  * `resumeDispatch` without the user asking for anything: at most once an hour after a run that went
  * through, unless an approval or a revocation was kept within the hour, and never a take-over.
- * Sooner while the list of the pubky's apps is shown (`isListShown`): a run finds those that left.
+ * Sooner while the list of the pubky's apps is shown (`isListShown`), as a run finds those that left,
+ * and while the pubky's notice is `retry`.
  * `readKey` is called only when there may be something to do. Returns whether a run went through.
  */
 export const resumeDispatchIfDue = async (

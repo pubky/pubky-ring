@@ -250,10 +250,15 @@ describe('refreshAuthorizedGrants', () => {
 describe('showChangedApps', () => {
 	const dispatch = jest.fn();
 	const listed = [grant, paykitOnlyGrant('bitkit.to'), paykitOnlyGrant('shop.example')];
-	const show = (apps: string[], status: AuthorizedGrantsStatus = 'success', isComplete = true): Promise<void> => {
+	const show = (
+		apps: string[],
+		status: AuthorizedGrantsStatus = 'success',
+		isComplete = true,
+		error?: string,
+	): Promise<void> => {
 		jest.mocked(enrolledDispatchApps).mockResolvedValue({ apps, isComplete });
 		jest.mocked(getAuthorizedGrantsEntryFromStore).mockImplementation(() => ({
-			...{ grants: listed, count: listed.length, status, hasLoaded: true },
+			...{ grants: listed, count: listed.length, status, error, hasLoaded: true },
 		}));
 		return showChangedApps('user-pubky', dispatch);
 	};
@@ -280,6 +285,14 @@ describe('showChangedApps', () => {
 
 	it('loads a list again that did not load: it shows the apps read then', async () => {
 		await show(['shop.example'], 'error');
+		expect(listAuthorizedGrantsMock).toHaveBeenCalledTimes(1);
+	});
+
+	it('loads a list again that says apps may be missing, once all can be read', async () => {
+		const apps = ['shop.example', 'bitkit.to'];
+		await show(apps, 'success', false, 'grants.paykitUnavailable');
+		expect(listAuthorizedGrantsMock).not.toHaveBeenCalled();
+		await show(apps, 'success', true, 'grants.paykitUnavailable');
 		expect(listAuthorizedGrantsMock).toHaveBeenCalledTimes(1);
 	});
 

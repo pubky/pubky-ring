@@ -15,6 +15,7 @@ import { knownDispatchApps } from '../src/utils/dispatch';
 import reducer, {
 	loadAuthorizedGrantsStarted,
 	loadAuthorizedGrantsSucceeded,
+	removeAuthorizedGrant,
 	type AuthorizedGrantsEntry,
 } from '../src/store/slices/authorizedGrantsSlice';
 import type { GrantInfo } from '../src/types/pubky';
@@ -772,6 +773,37 @@ describe('closed while a revocation runs', () => {
 		expect(store.getState().authorizedGrants.byPubky.user.grants).not.toContainEqual(direct);
 		expect(showToast).toHaveBeenCalledTimes(1);
 		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+	});
+
+	it.each([
+		['goes on when another app with nothing but Paykit left', direct, 'success'],
+		['revokes nothing when that app left by itself', paykitOnlyGrant('shop.example'), 'error'],
+	])('%s', async (_, grant, type) => {
+		const unused = paykitOnlyGrant('shop.example');
+		const sent = Promise.withResolvers<Awaited<ReturnType<typeof revokeDispatchEnrollments>>>();
+		jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+		jest.mocked(revokeDispatchEnrollments).mockImplementationOnce(async ({ isCurrent }) => {
+			const result = await sent.promise;
+			return isCurrent() ? result : err('grants.listChanged');
+		});
+		if (grant === direct) {
+			jest.mocked(revokeAuthorizedGrant).mockImplementationOnce(async ({ isCurrent }) =>
+				isCurrent() ? ok('revoked') : err('grants.listChanged'),
+			);
+		}
+		const store = await renderSheet(grant, [...grants, unused]);
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton'));
+		});
+		expect(revokeDispatchEnrollments).toHaveBeenCalledTimes(1);
+		screen.unmount();
+		store.dispatch(removeAuthorizedGrant({ pubky: 'user', grantId: unused.grant_id }));
+		await act(async () => sent.resolve(ok('done')));
+		expect(showToast).toHaveBeenCalledTimes(1);
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type }));
+		expect(store.getState().authorizedGrants.byPubky.user.grants).toEqual(
+			grants.filter(({ grant_id }) => grant_id !== grant.grant_id),
+		);
 	});
 
 	it('says when it failed', async () => {

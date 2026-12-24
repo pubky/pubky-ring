@@ -117,15 +117,15 @@ export const refreshAuthorizedGrants = async ({
 /**
  * Show in a list that was loaded what a signer run changed. An app that left goes without a request, so
  * that none can fail and take the list away. A list that loads just now reads the apps itself, and one
- * that failed shows the apps it read then.
+ * that failed shows the apps it read then. One that says that apps may be missing is loaded again, too.
  */
 export const showChangedApps = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	// The user reviews an app in it.
 	await waitForSheetToClose('revoke-grant');
 	const { apps, isComplete } = await enrolledDispatchApps(pubky);
-	const { grants, status } = getAuthorizedGrantsEntryFromStore(pubky);
+	const { grants, status, error } = getAuthorizedGrantsEntryFromStore(pubky);
 	if (!isComplete || status === 'idle' || status === 'loading') return;
-	if (status === 'error' || apps.some(app => !grants.some(grant => grant.client_id === app))) {
+	if (status === 'error' || error || apps.some(app => !grants.some(grant => grant.client_id === app))) {
 		await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		return;
 	}

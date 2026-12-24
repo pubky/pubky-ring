@@ -829,6 +829,8 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 
 // The run under way for each pubky, also while it waits for its turn.
 const runs = new Map<string, Promise<Result<number>>>();
+// How many ended for each pubky.
+const endedRuns = new Map<string, number>();
 
 /**
  * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
@@ -844,7 +846,12 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 		const taken = await finishTakeOver(pubky, secretKey);
 		if (taken.isErr()) return err(taken.error);
 	}
-	const run = runs.get(pubky) ?? runSigner(pubky, secretKey).finally(() => runs.delete(pubky));
+	const run =
+		runs.get(pubky) ??
+		runSigner(pubky, secretKey).finally(() => {
+			runs.delete(pubky);
+			endedRuns.set(pubky, (endedRuns.get(pubky) ?? 0) + 1);
+		});
 	runs.set(pubky, run);
 	return run;
 };
@@ -862,15 +869,17 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	if (!data || refuseManagedPubky(pubky)) return false;
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
 	if (isManagedElsewhere(pubky)) return false;
-	// An open approval would have to wait for it. One that goes through has its own run after it.
-	if ([...turnWatchers.values()].includes(pubky)) return false;
+	const isKept = isWithin(HOUR_MS, data.dispatchKeptAt);
+	// An open approval would have to wait for it. One that goes through has its own run after it, and one
+	// that was kept needs a run, although its request stays open after the failure.
+	if (!isKept && [...turnWatchers.values()].includes(pubky)) return false;
 	const ranAt = resumedAt.get(pubky);
 	if (isListShown) return !isWithin(SHORT_PAUSE_MS, ranAt);
 	// `retry`: that run went through, but the signer's new ID, for one, couldn't be saved.
 	const pauseMs = data.dispatchNotice === 'retry' ? SHORT_PAUSE_MS : HOUR_MS;
 	// What was kept is tried each time, as an approval expires after an hour. A run that went through
 	// may have left it open.
-	return isWithin(HOUR_MS, data.dispatchKeptAt) || !isWithin(pauseMs, ranAt);
+	return isKept || !isWithin(pauseMs, ranAt);
 };
 
 /**
@@ -887,6 +896,7 @@ export const resumeDispatchIfDue = async (
 	isListShown = false,
 ): Promise<boolean> => {
 	if (!isResumeDue(pubky, isListShown)) return false;
+	const ended = endedRuns.get(pubky);
 	const store = await getStore(false);
 	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);
@@ -894,6 +904,9 @@ export const resumeDispatchIfDue = async (
 	// An approval or a take-over the user started meanwhile counts. A run under way is shared below: who
 	// waited for one that fails would start another.
 	if (!runs.has(pubky)) await signerCalls.get(pubky);
+	// One that ended since counts too, also when it failed. Else who read the key more slowly would start
+	// another.
+	if (endedRuns.get(pubky) !== ended) return true;
 	if (!isResumeDue(pubky, isListShown)) return false;
 	await resumeDispatch(pubky, secretKey.value);
 	return true;

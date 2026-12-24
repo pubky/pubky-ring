@@ -1507,6 +1507,33 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		['before it started', true],
+		['while it was under way', false],
+	])('counts for who asked %s, also when it failed before their key was read', async (_, isBefore) => {
+		const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+		const key = Promise.withResolvers<Result<string>>();
+		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+		const askWithSlowKey = async (): Promise<unknown> => {
+			readKey.mockReturnValueOnce(key.promise);
+			all.push(runForList(), runIfDue());
+			return settle();
+		};
+		resume.mockReturnValueOnce(run.promise);
+		const all: Promise<boolean>[] = [];
+		if (isBefore) await askWithSlowKey();
+		else all.push(runIfDue());
+		await settle();
+		if (isBefore) all.push(runIfDue());
+		else await askWithSlowKey();
+		await settle();
+		run.resolve(err(new Error('dispatch-pending/retry: offline')));
+		await settle();
+		key.resolve(ok('secret'));
+		expect(await Promise.all(all)).toEqual([true, true, true]);
+		expect(resume).toHaveBeenCalledTimes(1);
+	});
+
 	it('does not start while an approval is open, which would have to wait for it', async () => {
 		const key = Promise.withResolvers<Result<string>>();
 		readKey.mockReturnValueOnce(key.promise);
@@ -1522,6 +1549,16 @@ describe('the periodic run', () => {
 		close();
 		now += HOUR;
 		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
+	it('tries an approval again that was kept, also while its request is still open', async () => {
+		await runIfDue();
+		const close = watchDispatchTurns('pk:due', jest.fn());
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		await runIfDue();
+		close();
 		expect(resume).toHaveBeenCalledTimes(2);
 	});
 

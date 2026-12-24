@@ -53,6 +53,8 @@ const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-
 
 /** Whether a call failed with `error` because another app or phone signs for the pubky. */
 export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
+/** Whether a newer version wrote the records that signing needs. Only an update of Ring helps then. */
+export const isRingOutdated = (error: Error): boolean => dispatchRefusal(error) === 'update-required';
 
 const UNNAMED_APP = 'dispatch-app:';
 /**
@@ -768,7 +770,8 @@ export const revokeDispatchApp = async (
 				const run = (): Promise<Result<number>> => runKept(pubky, secretKey, value);
 				const sent = await signing(run, pubky, secretKey, value);
 				if (!(await isRevocationOpen(clientId, pubky, value, sent))) revoked = ok(true);
-				else if (sent.isErr() && isSignedElsewhere(sent.error)) revoked = err(sent.error);
+				else if (sent.isErr() && (isSignedElsewhere(sent.error) || isRingOutdated(sent.error)))
+					revoked = err(sent.error);
 			} else {
 				// In its turn: beside a restore it could read the ID from before that.
 				const wentThrough = revoked.isOk() && revoked.value;

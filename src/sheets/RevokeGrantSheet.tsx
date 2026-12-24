@@ -240,12 +240,15 @@ const RevokeGrantSheet = ({
 				}
 			}
 			// Paykit is all this app has: without it nothing would be revoked.
-			if (!enrolled && isPaykitOnly(grant)) throw new Error(t('grants.revokePaykitFailed'));
+			if (!enrolled && isPaykitOnly(grant)) throw new Error(t('grants.revokeTryAgain'));
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
 			paykitState = revokedPaykit.value;
-			if (paykitState === 'later' && isPaykitOnly(grant)) throw new Error(t('grants.revokePaykitFailed'));
+			if (isPaykitOnly(grant)) {
+				if (paykitState === 'later') throw new Error(t('grants.revokeLaterPaykitOnly'));
+				if (paykitState === 'outdated') throw new Error(t('auth.dispatchOutdated'));
+			}
 			for (const grantId of going) {
 				if (!isPaykitOnly(grant)) {
 					const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent });
@@ -258,7 +261,9 @@ const RevokeGrantSheet = ({
 		} catch (error) {
 			const reason = getErrorMessage(error, t('grants.revokeFailed'));
 			if (currentEntry().sessionId === sessionId) removeRevoked();
-			setFailure(reason);
+			// The toast has a title that says what failed, the sheet hasn't.
+			const isBare = reason === t('grants.revokeTryAgain');
+			setFailure(isBare ? `${t('grants.revokeFailed')}. ${reason}` : reason);
 			if (closed.current) showToast({ type: 'error', title: t('grants.revokeFailed'), description: reason });
 			return;
 		} finally {
@@ -271,11 +276,12 @@ const RevokeGrantSheet = ({
 		if (navigation.isFocused()) navigation.pop(2);
 		const told: Record<PaykitRevocation, TwoLineToastOptions> = {
 			done: { type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') },
-			later: { type: 'error', title: t('grants.revokeFailed'), description: t('grants.revokePaykitFailed') },
+			later: { type: 'error', title: t('grants.notFullyRevoked'), description: t('grants.revokeLater') },
+			outdated: { type: 'error', title: t('grants.notFullyRevoked'), description: t('auth.dispatchOutdated') },
 			elsewhere: {
 				type: 'error',
-				title: t('auth.dispatchPaykit'),
-				description: t('auth.dispatchRefused.other-signer'),
+				title: t('grants.notFullyRevoked'),
+				description: t('grants.revokeElsewhere'),
 			},
 		};
 		showToast(told[paykitState]);

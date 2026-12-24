@@ -21,6 +21,7 @@ import {
 	enrolledDispatchApps,
 	isDispatchAppEnrolled,
 	isRevocationKept,
+	isRingOutdated,
 	isSignedElsewhere,
 	isSignerBusy,
 	knownDispatchApps,
@@ -2042,6 +2043,20 @@ describe('a revocation during a run', () => {
 		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
 		run.resolve(ok(0));
 		expect((await revoked).isOk()).toBe(true);
+		await resumed;
+	});
+
+	it('needs an update of Ring when the run that sent it says so', async () => {
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(err(new Error('dispatch-refused/update-required: x')));
+		enrolled.mockResolvedValue(ok(true));
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(ok(0));
+		const result = await revoked;
+		expect(result.isErr() && isRingOutdated(result.error)).toBe(true);
+		expect(pubkyData?.dispatchRevoking).toEqual(['to.bitkit']);
+		// The sheet says it.
+		expect(showToast).not.toHaveBeenCalled();
 		await resumed;
 	});
 

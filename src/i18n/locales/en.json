@@ -135,7 +135,7 @@
 		"dispatchCancelFailed": "Ring couldn’t open the requesting app. Open it to cancel the pending sign-in.",
 		"dispatchNotReady": "Ring couldn’t set up the app’s permissions. Please try again.",
 		"dispatchPending": {
-			"retry": "Ring couldn’t set up the app’s permissions. Please try again.",
+			"retry": "Ring couldn’t set up the app’s permissions yet. It will try again when you open Ring.",
 			"clock": "Your device clock is off. Correct it, then try again.",
 			"unconfirmed": "Ring couldn’t confirm that the app got your approval. Check the app. If it isn’t connected, start again there."
 		},

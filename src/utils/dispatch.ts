@@ -610,6 +610,9 @@ export const approveDispatchEnrollment = async (
 	if (res.isErr()) {
 		noteKept(pubky, res.error);
 		noteOutdatedShown(pubky, res.error);
+		// Kept, but its runs wait until this Ring manages the pubky.
+		if (dispatchPending(res.error) === 'retry' && isManagedElsewhere(pubky))
+			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));
 		return err(dispatchError(res.error));
 	}
 	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval

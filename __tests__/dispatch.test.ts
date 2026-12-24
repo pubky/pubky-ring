@@ -272,6 +272,18 @@ it.each([
 	expect(res.isErr() && res.error).toMatchObject({ code: native.split(':')[0], message: text, appMessage: appText });
 });
 
+it.each([
+	['which Ring tries again', undefined, 'auth.dispatchPending.retry'],
+	// Its runs wait until this Ring manages the pubky.
+	['which Ring leaves alone while another one manages the pubky', 'other', 'auth.dispatchNotReady'],
+] as const)('says of an approval that is kept %s', async (_, dispatchNotice, text) => {
+	pubkyData = { dispatchNotice };
+	approve.mockResolvedValue(err(new Error('dispatch-pending/retry: offline')));
+	const store = { dir: '/d', key: 'k' };
+	const res = await approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', store, {} as DispatchEnrollmentReview);
+	expect(res.isErr() && res.error).toMatchObject({ code: 'dispatch-pending/retry', message: text, appMessage: text });
+});
+
 it('lists the enrolled apps with the saved key, and none without one', async () => {
 	const list = jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(['shop.example']));
 	readEntry.mockResolvedValue({ status: 'not_found' });

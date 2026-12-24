@@ -221,13 +221,23 @@ const installIdKey = (pubky: string): string => `dispatch-install-id:${toZ32Pubk
 /**
  * Keep this install's signer ID for `pubky` apart from the signer's records: when they are lost, an
  * identity whose Dispatch names this ID was managed by this Ring. Tried again at the next resume.
+ *
+ * One kept from before is replaced only once a call `succeeded`. After one that failed, the new signer
+ * may never have signed anything, and only the ID from before finds the identity's account again.
  */
-const rememberInstallId = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
+const rememberInstallId = async (
+	pubky: string,
+	secretKey: string,
+	store: Store,
+	succeeded: boolean,
+): Promise<void> => {
 	const key = installIdKey(pubky);
 	const id = await dispatchInstallId(secretKey, store.dir, store.key);
 	if (id.isErr() || !id.value) return;
 	const saved = await readKeychainEntry({ key });
 	if (saved.status === 'found' && saved.value === id.value) return;
+	// One that can't be read may be there, too.
+	if (!succeeded && saved.status !== 'not_found') return;
 	await setKeychainValue({ key, value: id.value });
 };
 
@@ -263,10 +273,7 @@ const noteElsewhere = (pubky: string): void => {
 	if (!isTakeOverOpen(pubky)) setNotice(pubky, 'other');
 };
 
-/**
- * Run a call that signs for `pubky`, then keep the signer ID it may have made, also when it failed: it
- * can have finished a restore.
- */
+/** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
 const signing = <T>(
 	call: () => Promise<Result<T>>,
 	pubky: string,
@@ -278,7 +285,7 @@ const signing = <T>(
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
 		if (result.isErr() && isSignedElsewhere(result.error)) noteElsewhere(pubky);
-		await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
+		await rememberInstallId(pubky, secretKey, store, result.isOk()).catch(() => undefined);
 		return result;
 	});
 
@@ -323,7 +330,8 @@ const restore = async (
 		const restored = takeOver
 			? await dispatchTakeOverSigning(secretKey, dir, key)
 			: await dispatchRestore(secretKey, dir, key, id);
-		await rememberInstallId(pubky, secretKey, store.value).catch(() => undefined);
+		const isSigning = restored.isOk() && restored.value.state === 'signing';
+		await rememberInstallId(pubky, secretKey, store.value, isSigning).catch(() => undefined);
 		if (restored.isErr()) {
 			const pending = dispatchPending(restored.error);
 			if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
@@ -682,7 +690,9 @@ export const revokeDispatchApp = async (
 			const call = holdTurn(
 				pubky,
 				dispatchRevokeApp(clientId, secretKey, dir, key).then(async result => {
-					await rememberInstallId(pubky, secretKey, value).catch(() => undefined);
+					// Without anything to revoke, it needed no signer.
+					const isRevoked = result.isOk() && result.value;
+					await rememberInstallId(pubky, secretKey, value, isRevoked).catch(() => undefined);
 					return result;
 				}),
 			);

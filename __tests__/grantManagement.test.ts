@@ -151,6 +151,12 @@ describe('grant management', () => {
 			expect(await list()).toEqual(['third-party-grant']);
 		});
 
+		it('is not taken for an app of a parent grant, whose holder can call it so', async () => {
+			mockListGrants.mockResolvedValue(ok([{ ...leftBehind, kind: 'child', parent_id: 'third-party-grant' }]));
+			expect(await list()).toEqual(['left-behind']);
+			expect(mockRevokeGrant).not.toHaveBeenCalled();
+		});
+
 		it('is not taken for an app that only calls itself so', async () => {
 			mockListGrants.mockResolvedValue(ok([{ ...leftBehind, capabilities: '/pub/example.app/:rw' }]));
 			expect(await list()).toEqual(['left-behind']);

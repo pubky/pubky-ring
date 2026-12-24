@@ -88,6 +88,7 @@ import {
 	resumeDispatch,
 	revokeDispatchApp,
 } from './dispatch.ts';
+import { isDirect } from './grantOrder.ts';
 import {
 	getExternalSecretKey,
 	listExternalPubkys,
@@ -138,8 +139,9 @@ const SIGNER_CALL_SECONDS = 10 * 60;
  * Ring went to the background or was closed during it.
  */
 const omitSignerGrants = (grants: GrantInfo[], pubky: string, sessionSecret: string): GrantInfo[] => {
+	// The holder of a parent grant gives its own apps any client ID.
 	const isSigners = (grant: GrantInfo): boolean =>
-		grant.client_id === SIGNER_CLIENT_ID && grant.capabilities === SIGNER_CAPABILITIES;
+		isDirect(grant) && grant.client_id === SIGNER_CLIENT_ID && grant.capabilities === SIGNER_CAPABILITIES;
 	const unusedSince = Date.now() / 1000 - SIGNER_CALL_SECONDS;
 	for (const grant of grants) {
 		if (!isSigners(grant) || grant.issued_at > unusedSince || isSignerBusy(pubky)) continue;

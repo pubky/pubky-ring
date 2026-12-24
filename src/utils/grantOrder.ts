@@ -49,7 +49,7 @@ export const grantedDispatchApps = (grants: GrantInfo[]): string[] =>
 		.flatMap(grant => grant.capabilities.split(','))
 		.flatMap(capability => APP_RECORD.exec(capability)?.[1] ?? []);
 
-const isDirect = (grant: GrantInfo): boolean => (grant.kind ?? 'direct') === 'direct';
+export const isDirect = (grant: GrantInfo): boolean => (grant.kind ?? 'direct') === 'direct';
 
 /**
  * The grants one row of the list stands for: an app that connects again gets a new grant beside its

@@ -33,6 +33,16 @@ export const sortGrantsForDisplay = (grants: GrantInfo[]): GrantInfo[] =>
 
 // The path of an app's own record at its Dispatch, which names the app.
 const APP_RECORD = /(?:^|,)\/pub\/pubky-dispatch\/v1\/apps\/\w+\.json:/;
+
+/**
+ * The client ID of the app with the App ID `appId` at its Dispatch, in z-base-32. Clients choose the paths
+ * they ask for, so it is the first one that was granted to write the app's record.
+ */
+export const dispatchAppOwner = (grants: GrantInfo[], appId: string): string | undefined =>
+	grants
+		.filter(grant => grant.capabilities.split(',').includes(`/pub/pubky-dispatch/v1/apps/${appId}.json:rw`))
+		.sort((a, b) => a.issued_at - b.issued_at)[0]?.client_id;
+
 const isDirect = (grant: GrantInfo): boolean => (grant.kind ?? 'direct') === 'direct';
 
 /**

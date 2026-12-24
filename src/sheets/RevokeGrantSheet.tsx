@@ -23,6 +23,7 @@ import { escapeGrantText, getGrantSubtitle } from '../utils/sessionDisplay.ts';
 import { hideSheet } from './sheetNavigation.tsx';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { RootState } from '../types';
+import type { GrantInfo } from '../types/pubky.ts';
 import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSelectors';
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
@@ -45,10 +46,15 @@ const readEnrolled = async (pubky: string, ids: string[]): Promise<string[] | un
 				.then(res => (res.isOk() ? res.value : undefined))
 				.catch(() => undefined);
 
-const readPaykit = async (pubky: string, going: string[], staying: string[]): Promise<Omit<PaykitCheck, 'key'>> => {
+const readPaykit = async (
+	pubky: string,
+	going: string[],
+	staying: string[],
+	grants: GrantInfo[],
+): Promise<Omit<PaykitCheck, 'key'>> => {
 	const [enrolled, shared] = await Promise.all([readEnrolled(pubky, going), readEnrolled(pubky, staying)]);
 	const known = async (ids: string[] | undefined): Promise<string[] | undefined> =>
-		ids?.length ? knownDispatchApps(ids, pubky).catch(() => ids) : ids;
+		ids?.length ? knownDispatchApps(ids, pubky, grants).catch(() => ids) : ids;
 	return { enrolled, named: await known(enrolled), shared: await known(shared) };
 };
 
@@ -132,13 +138,13 @@ const RevokeGrantSheet = ({
 	const paykit = checked?.key === checkKey ? checked : undefined;
 	useEffect(() => {
 		let active = true;
-		readPaykit(pubky, clientIds, sharedIds).then(found => {
+		readPaykit(pubky, clientIds, sharedIds, entry.grants).then(found => {
 			if (active) setChecked({ key: checkKey, ...found });
 		});
 		return () => {
 			active = false;
 		};
-	}, [checkKey, clientIds, pubky, sharedIds]);
+	}, [checkKey, clientIds, entry.grants, pubky, sharedIds]);
 	// An app that has Paykit is always named as losing it. When Ring can't tell, it says so: revoking then
 	// leaves any Paykit access in place. Nor can it tell while an app found enrolled isn't a known one.
 	const paykitNotice = !paykit
@@ -181,7 +187,7 @@ const RevokeGrantSheet = ({
 			// Read once more, and revoked exactly as read. One of the apps going that enrolled since the
 			// sheet checked goes with them. The user first sees an app that stays, and whether Ring can
 			// check the ones going, if that changed: when it can't, the sheet says that their Paykit stays.
-			const found = await readPaykit(pubky, clientIds, sharedIds);
+			const found = await readPaykit(pubky, clientIds, sharedIds, entry.grants);
 			const { enrolled, shared } = found;
 			const saidOtherwise = enrolled ? enrolled.length > 0 && !paykit.enrolled : !!paykit.enrolled;
 			if (saidOtherwise || isNew(shared, paykit.shared)) {

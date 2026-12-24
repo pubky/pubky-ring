@@ -33,7 +33,7 @@ import {
 	type DispatchEnrollmentReview,
 } from '../src/utils/dispatch';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
-import type { ISetPubkyData } from '../src/types/pubky';
+import type { GrantInfo, ISetPubkyData } from '../src/types/pubky';
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
 	__esModule: true,
@@ -1777,6 +1777,24 @@ it('names only the apps native lists while it says "enrolled" for every one', as
 	expect(list).toHaveBeenLastCalledWith('abc', expect.any(String), 'a'.repeat(64));
 	list.mockResolvedValue(err(new Error('signer store: busy')));
 	expect(await known()).toEqual(['shop.example', 'plain']);
+});
+
+it('knows an app without a name by its grant, as native does when it is revoked', async () => {
+	const record = (appId: string): string => `/pub/pubky-dispatch/v1/apps/${appId}.json:rw`;
+	const appId = 'y'.repeat(26);
+	const grant = (client_id: string, issued_at: number, capabilities: string): GrantInfo => ({
+		...{ grant_id: client_id, client_id, issued_at, expires_at: 9 },
+		capabilities,
+	});
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok([`dispatch-app:${appId}`]));
+	const known = await knownDispatchApps(['late', 'shop.example', 'plain'], 'pk:abc', [
+		// It asked for another app's record: the first grant tells whose it is.
+		grant('late', 2, record(appId)),
+		grant('shop.example', 1, `/pub/shop/:rw,${record(appId)}`),
+		grant('plain', 1, record('b'.repeat(26))),
+	]);
+	expect(known).toEqual(['shop.example']);
 });
 
 it('counts an app whose revocation is still open as one with access, though native lists it no more', async () => {

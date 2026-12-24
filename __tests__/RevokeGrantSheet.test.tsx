@@ -375,6 +375,7 @@ describe('while every app counts as enrolled, as one has no known client ID', ()
 	it('names only the apps that have Paykit access, and revokes that of all', async () => {
 		await renderSheet();
 		expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykit {"apps":"chat"}');
+		expect(knownDispatchApps).toHaveBeenCalledWith(expect.any(Array), 'user', grants);
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 		expect(jest.mocked(revokeDispatchEnrollments).mock.calls[0][0].clientIds).toEqual([
 			'suite',

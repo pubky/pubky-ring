@@ -21,9 +21,10 @@ import {
 } from '@synonymdev/react-native-pubky';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
+import { dispatchAppOwner } from './grantOrder.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
-import type { DispatchNotice } from '../types/pubky.ts';
+import type { DispatchNotice, GrantInfo } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
@@ -48,11 +49,12 @@ const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-
 /** Whether a call failed with `error` because another app or phone signs for the pubky. */
 export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
 
+const UNNAMED_APP = 'dispatch-app:';
 /**
  * Whether native names a connected app only by its ID at the Dispatch, which says nothing to the user:
  * after a restore or a take-over it doesn't know the client ID of an app without a Homeserver grant.
  */
-const isUnnamedApp = (clientId: string): boolean => clientId.startsWith('dispatch-app:');
+const isUnnamedApp = (clientId: string): boolean => clientId.startsWith(UNNAMED_APP);
 
 /**
  * A native error in the user's language, with its code. Only a refusal the user can do something
@@ -573,17 +575,23 @@ export const isDispatchAppEnrolled = async (clientId: string, pubky: string): Pr
 
 /**
  * Those of the `clientIds` found enrolled that Ring can say have Paykit access. As long as native has an
- * app without its client ID, that could be any, and it calls every app enrolled. It lists none whose
- * revocation the Dispatch has yet to take: that one still has access, too.
+ * app without its client ID, that could be any, and it calls every app enrolled. One of the `grants` can
+ * tell whose it is: native goes by them, too, when it revokes an app. It lists none whose revocation the
+ * Dispatch has yet to take: that one still has access.
  */
-export const knownDispatchApps = async (clientIds: string[], pubky: string): Promise<string[]> => {
+export const knownDispatchApps = async (
+	clientIds: string[],
+	pubky: string,
+	grants: GrantInfo[] = [],
+): Promise<string[]> => {
 	const store = await getStore(false);
 	if (store.isErr() || !store.value) return clientIds;
 	const { dir, key } = store.value;
 	const listed = await track(dispatchEnrolledApps(toZ32Pubky(pubky), dir, key));
 	const known = [...(listed.isOk() ? listed.value : []), ...(getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [])];
 	if (listed.isErr() || !known.some(isUnnamedApp)) return clientIds;
-	return clientIds.filter(clientId => known.includes(clientId));
+	const owners = known.filter(isUnnamedApp).map(app => dispatchAppOwner(grants, app.slice(UNNAMED_APP.length)));
+	return clientIds.filter(clientId => known.includes(clientId) || owners.includes(clientId));
 };
 
 // Revocations noted that native may not have recorded yet, so a run can't have sent them.

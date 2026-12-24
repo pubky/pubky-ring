@@ -245,6 +245,8 @@ it('goes on at the start only with what the user asked for', async () => {
 		stopped: { dispatchNotice: 'takeover-failed' },
 		fine: {},
 		next: { dispatchNotice: 'takeover-failed' },
+		// The Dispatch lost its account: only another tap starts it again.
+		lost: { dispatchNotice: 'lost' },
 	};
 	resume.mockRejectedValueOnce(new Error('no store'));
 	await finishManageInRing(dispatch);

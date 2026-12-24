@@ -56,7 +56,7 @@ const renderCard = (data: { dispatchNotice?: DispatchNotice; sourceApp?: string 
 	);
 
 describe('PubkyDetailCard', () => {
-	it.each<DispatchNotice>(['other', 'takeover-failed'])(
+	it.each<DispatchNotice>(['other', 'takeover-failed', 'lost'])(
 		'offers to manage the pubky in Ring after %s',
 		async dispatchNotice => {
 			await renderCard({ dispatchNotice });
@@ -70,6 +70,8 @@ describe('PubkyDetailCard', () => {
 		await renderCard({});
 		expect(screen.queryByTestId(BUTTON)).toBeNull();
 		await renderCard({ dispatchNotice: 'other', sourceApp: 'to.bitkit' });
+		expect(screen.queryByTestId(BUTTON)).toBeNull();
+		await renderCard({ dispatchNotice: 'lost', sourceApp: 'to.bitkit' });
 		expect(screen.queryByTestId(BUTTON)).toBeNull();
 	});
 });

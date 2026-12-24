@@ -643,7 +643,7 @@ describe('the signer ID of this install', () => {
 			]);
 		});
 
-		it.each(['retry', 'clock', 'failed', 'other', 'takeover-failed'] as const)(
+		it.each(['retry', 'clock', 'failed', 'other', 'takeover-failed', 'lost'] as const)(
 			'also when an approval finished it: %s',
 			async dispatchNotice => {
 				pubkyData = { dispatchNotice };
@@ -1008,6 +1008,138 @@ describe('the signer ID of this install', () => {
 				await signIn();
 				expect(restore).not.toHaveBeenCalled();
 				expect(pubkyData).toEqual({ dispatchNotice: 'other' });
+			});
+		});
+
+		describe('of an account that the Dispatch lost', () => {
+			const lost = err<never>(new Error('dispatch-refused/account-lost: x'));
+			const offline = err<never>(new Error('dispatch-pending/retry: offline'));
+			const approveApp = (): Promise<Result<string>> =>
+				approveDispatchEnrollment(
+					'pubkyauth://x',
+					'pk:abc',
+					'secret',
+					{ dir: '/d', key: 'k' },
+					{} as DispatchEnrollmentReview,
+				);
+
+			it.each([
+				['a run', resume, (): Promise<Result<unknown>> => resumeDispatch('pk:abc', 'secret')],
+				['a restore', restore, (): Promise<Result<unknown>> => restoreDispatch('pk:abc', 'secret')],
+				['an approval', approve, approveApp],
+			])('never by itself, but the page can offer it: %s finds that', async (_, call, ask) => {
+				call.mockResolvedValue(lost);
+				expect((await ask()).isErr()).toBe(true);
+				expect(pubkyData?.dispatchNotice).toBe('lost');
+
+				// Runs go on: the user may have started it, or Dispatch may have it again.
+				resume.mockResolvedValue(lost);
+				const runsBefore = resume.mock.calls.length;
+				await resumeDispatch('pk:abc', 'secret');
+				await resumeDispatch('pk:abc', 'secret');
+				expect(resume).toHaveBeenCalledTimes(runsBefore + 2);
+				expect(pubkyData?.dispatchNotice).toBe('lost');
+				expect(takeOverSigning).not.toHaveBeenCalled();
+				expect(showToast).not.toHaveBeenCalled();
+			});
+
+			it.each([
+				['a run', resume, (): Promise<Result<unknown>> => resumeDispatch('pk:abc', 'secret')],
+				['a restore', restore, (): Promise<Result<unknown>> => restoreDispatch('pk:abc', 'secret')],
+				['an approval', approve, approveApp],
+			])('not after an outage: %s that is offline says nothing about it', async (_, call, ask) => {
+				call.mockResolvedValueOnce(offline);
+				await ask();
+				expect(pubkyData?.dispatchNotice).not.toBe('lost');
+			});
+
+			it('refuses an approval with the text for any request', async () => {
+				approve.mockResolvedValueOnce(lost);
+				const res = await approveApp();
+				expect(res.isErr() && res.error).toMatchObject({
+					code: 'dispatch-refused/account-lost',
+					message: 'auth.dispatchRefused.any',
+				});
+			});
+
+			it('when the user asks for it', async () => {
+				pubkyData = { dispatchNotice: 'lost' };
+				takeOverSigning.mockImplementationOnce(async () => {
+					expect(pubkyData?.dispatchNotice).toBe('lost');
+					return ok({ state: 'signing', reconnect: ['app'] });
+				});
+				expect((await restoreDispatch('pk:abc', 'secret', true)).isOk()).toBe(true);
+				expect(takeOverSigning).toHaveBeenCalledTimes(1);
+				expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+			});
+
+			it.each([
+				['dispatch-pending/retry: offline', 'manageInRing.failed'],
+				['dispatch-pending/clock: 2020', 'auth.dispatchPending.clock'],
+				['dispatch-refused/update-required: x', 'auth.dispatchOutdated'],
+				['dispatch-refused/account-lost: x', 'manageInRing.failed'],
+			])('and only then again after it failed: %s', async (failure, message) => {
+				pubkyData = { dispatchNotice: 'lost' };
+				takeOverSigning.mockResolvedValueOnce(err(new Error(failure)));
+				const started = await restoreDispatch('pk:abc', 'secret', true);
+				expect(started.isErr() && started.error.message).toBe(message);
+				expect(pubkyData?.dispatchNotice).toBe('lost');
+
+				resume.mockResolvedValue(lost);
+				await resumeDispatch('pk:abc', 'secret');
+				installId.mockResolvedValueOnce(ok(undefined));
+				restore.mockResolvedValueOnce(lost);
+				await openDispatchStore('pk:abc', 'secret');
+				expect(takeOverSigning).toHaveBeenCalledTimes(1);
+				expect(pubkyData?.dispatchNotice).toBe('lost');
+			});
+
+			it('and a run that finishes an interrupted start has the button go', async () => {
+				pubkyData = { dispatchNotice: 'lost' };
+				resume.mockResolvedValueOnce(ok(0));
+				restore.mockResolvedValueOnce(ok({ state: 'signing', reconnect: ['app'] }));
+				expect((await resumeDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+				expect(takeOverSigning).not.toHaveBeenCalled();
+				expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+			});
+
+			it.each([
+				['there is no signer here', undefined, 0],
+				['Ring cannot tell', id, 1],
+			])('but the button stays after a run while %s', async (_, here, asked) => {
+				pubkyData = { dispatchNotice: 'lost' };
+				installId.mockResolvedValue(ok(here));
+				resume.mockResolvedValueOnce(ok(0));
+				restore.mockResolvedValue(offline);
+				await resumeDispatch('pk:abc', 'secret');
+				expect(restore).toHaveBeenCalledTimes(asked);
+				expect(pubkyData).toEqual({ dispatchNotice: 'lost' });
+			});
+
+			it('and once another one started it, that one manages the pubky', async () => {
+				pubkyData = { dispatchNotice: 'lost' };
+				resume.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: x')));
+				await resumeDispatch('pk:abc', 'secret');
+				expect(pubkyData?.dispatchNotice).toBe('other');
+			});
+
+			it('stays offered when an approval cannot ask the Dispatch', async () => {
+				pubkyData = { dispatchNotice: 'lost' };
+				installId.mockResolvedValue(ok(undefined));
+				restore.mockImplementationOnce(async () => {
+					// Closed now, the page still has the button.
+					expect(pubkyData?.dispatchNotice).toBe('lost');
+					return offline;
+				});
+				expect((await openDispatchStore('pk:abc', 'secret')).isErr()).toBe(true);
+				expect(pubkyData?.dispatchNotice).toBe('lost');
+			});
+
+			it('goes on with a take-over that was stopped, which says more', async () => {
+				pubkyData = { dispatchNotice: 'takeover-failed' };
+				approve.mockResolvedValueOnce(lost);
+				await approveApp();
+				expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
 			});
 		});
 
@@ -1488,6 +1620,15 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(2);
 		await runIfDue();
 		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
+	it('goes on, each time, for a pubky whose account the Dispatch lost', async () => {
+		pubkyData = { dispatchNotice: 'lost' };
+		resume.mockResolvedValue(err(new Error('dispatch-refused/account-lost: x')));
+		await runIfDue();
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(2);
+		expect(takeOverSigning).not.toHaveBeenCalled();
 	});
 
 	it('comes again when the key could not be read', async () => {

@@ -74,8 +74,9 @@ const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): P
 };
 
 /**
- * Have this Ring manage `pubky` instead of the app or phone that does now. Only ever called for the
- * user's own tap. A failure is shown, and the pubky's page keeps the button.
+ * Have this Ring manage `pubky` instead of the app or phone that does now, or start its account again
+ * when the Dispatch lost it: native finds out which. Only ever called for the user's own tap. A
+ * failure is shown, and the pubky's page keeps the button.
  */
 export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	if (managing.has(pubky)) return;

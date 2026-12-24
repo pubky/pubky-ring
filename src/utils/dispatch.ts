@@ -54,6 +54,13 @@ const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-
 
 /** Whether a call failed with `error` because another app or phone signs for the pubky. */
 export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
+
+// The pinned native module doesn't have this code yet.
+const ACCOUNT_LOST: string = 'account-lost';
+
+/** Whether a call failed because the Dispatch lost the pubky's account for good. */
+const isAccountLost = (error: Error): boolean => dispatchRefusal(error) === ACCOUNT_LOST;
+
 /** Whether a newer version wrote the records that signing needs. Only an update of Ring helps then. */
 export const isRingOutdated = (error: Error): boolean =>
 	dispatchRefusal(error) === 'update-required' ||
@@ -298,9 +305,9 @@ const isTakeOverOpen = (pubky: string): boolean =>
 const isManagedElsewhere = (pubky: string): boolean =>
 	getPubkyDataFromStore(pubky)?.dispatchNotice === 'other' || isTakeOverOpen(pubky);
 
-/** Another app or phone manages `pubky`. A take-over that is still to be finished says more. */
-const noteElsewhere = (pubky: string): void => {
-	if (!isTakeOverOpen(pubky)) setNotice(pubky, 'other');
+/** Why no call can sign for `pubky` until the user acts. A take-over that is still to be finished says more. */
+const noteStopped = (pubky: string, notice: 'other' | 'lost'): void => {
+	if (!isTakeOverOpen(pubky)) setNotice(pubky, notice);
 };
 
 /** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
@@ -315,7 +322,8 @@ const signing = <T>(
 		if (!getPubkyDataFromStore(pubky) || store.key === wipedKey)
 			return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
-		if (result.isErr() && isSignedElsewhere(result.error)) noteElsewhere(pubky);
+		if (result.isErr() && isSignedElsewhere(result.error)) noteStopped(pubky, 'other');
+		else if (result.isErr() && isAccountLost(result.error)) noteStopped(pubky, 'lost');
 		await rememberInstallId(pubky, secretKey, store, result.isOk());
 		return result;
 	});
@@ -328,13 +336,17 @@ const TAKE_OVER_NOTICES: Record<TakeOver, { stopped: DispatchNotice; failed: Dis
 	asked: { stopped: 'takeover-failed', failed: 'takeover-failed' },
 	again: { stopped: 'retry', failed: 'other' },
 };
+const LOST_NOTICES = { stopped: 'lost', failed: 'lost' } as const;
 
 const restore = async (
 	pubky: string,
 	secretKey: string,
 	takeOver: TakeOver | undefined,
 ): Promise<Result<void>> => {
-	const notices = takeOver && TAKE_OVER_NOTICES[takeOver];
+	// The pubky's page offers to start a lost account until that worked. Ring never does it by itself.
+	const isLost = getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
+	const unsettled = isLost ? 'lost' : 'retry';
+	const notices = takeOver && (isLost ? LOST_NOTICES : TAKE_OVER_NOTICES[takeOver]);
 	const failed = (error: Error, notice: DispatchNotice): Result<void> => {
 		setNotice(pubky, notices?.failed ?? notice);
 		return err(error);
@@ -347,12 +359,12 @@ const restore = async (
 	if (store.isErr()) return failed(store.error, 'failed');
 	const { dir, key } = store.value;
 	// Open while it waits: if the app is closed meanwhile, the next start goes on with it.
-	if (takeOver) setNotice(pubky, 'takeover-failed');
+	if (takeOver && !isLost) setNotice(pubky, 'takeover-failed');
 	return inTurn(pubky, async (): Promise<Result<void>> => {
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		// Noted and saved before it starts: the app may be closed meanwhile. Any later call finishes it then,
 		// but only asking again (`retry`) tells which apps have to connect again.
-		setNotice(pubky, notices?.stopped ?? 'retry');
+		setNotice(pubky, notices?.stopped ?? unsettled);
 		const saved = flushStore();
 		await (takeOver ? saved : saved.catch(() => undefined));
 		const remembered = takeOver ? undefined : await readKeychainEntry({ key: installIdKey(pubky) });
@@ -373,9 +385,10 @@ const restore = async (
 				return failed(new DispatchError('dispatch-refused/update-required', outdated), 'failed');
 			}
 			// The other texts are about a request to approve, and a take-over has none.
-			if (pending || takeOver) return failed(new Error(notReady), 'retry');
+			if (pending || takeOver) return failed(new Error(notReady), unsettled);
 			const another = isSignedElsewhere(restored.error);
 			if (another && isUnsure) return failed(new Error(notReady), 'retry');
+			if (isAccountLost(restored.error)) return failed(dispatchError(restored.error), 'lost');
 			return failed(dispatchError(restored.error), another ? 'other' : 'failed');
 		}
 		const { state, reconnect } = restored.value;
@@ -408,7 +421,8 @@ const queueRestore = (
 /**
  * Set this install's signer for `pubky` up again when its records are gone, as after a reinstall.
  * Does nothing for a pubky another app or phone manages, unless `takeOver` says that the user asked
- * for it: that one stops managing it. One at a time, and what it finds is on the pubky's page.
+ * for it: that one stops managing it. Then it also starts an account again that the Dispatch lost.
+ * One at a time, and what it finds is on the pubky's page.
  */
 export const restoreDispatch = (pubky: string, secretKey: string, takeOver = false): Promise<Result<void>> =>
 	// A stopped take-over stays noted until `finishTakeOver` goes on with it.
@@ -617,7 +631,8 @@ export const approveDispatchEnrollment = async (
 	}
 	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
 	// may have finished a restore, and only asking again tells which apps have to connect again.
-	if (getPubkyDataFromStore(pubky)?.dispatchNotice === 'other') setNotice(pubky, 'retry');
+	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
+	if (notice === 'other' || notice === 'lost') setNotice(pubky, 'retry');
 	return ok('success');
 };
 
@@ -823,7 +838,7 @@ export const revokeDispatchApp = async (
 			// pubky neither can: the first run after a take-over does. Noted anew: a run that began before it
 			// was kept can have called it done.
 			noteRevoking(pubky, clientId, revoked.isErr());
-			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteElsewhere(pubky);
+			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteStopped(pubky, 'other');
 			// The user hears it now, and no run says it again.
 			else if (revoked.isErr() && isRingOutdated(revoked.error)) forgetKept(pubky);
 			else if (revoked.isErr()) noteKept(pubky, revoked.error);
@@ -833,12 +848,13 @@ export const revokeDispatchApp = async (
 };
 
 /**
- * A run that went through may have finished a take-over that had failed: this install manages `pubky`
- * then, and its page needs no button for that. The signer's ID alone doesn't say so: another one may
- * have taken over since.
+ * A run that went through may have finished a take-over that had failed, or the start of a lost account:
+ * this install manages `pubky` then, and its page needs no button for that. The signer's ID alone
+ * doesn't say so: another one may have taken over since.
  */
 const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
-	if (getPubkyDataFromStore(pubky)?.dispatchNotice !== 'other') return;
+	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
+	if (notice !== 'other' && notice !== 'lost') return;
 	const { dir, key } = store;
 	const id = await dispatchInstallId(secretKey, dir, key);
 	if (id.isErr() || !id.value) return;

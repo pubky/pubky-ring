@@ -65,6 +65,7 @@ const resumeIfDue = jest.mocked(resumeDispatchIfDue);
 const load = jest.mocked(refreshAuthorizedGrants);
 const showChanges = jest.mocked(showChangedApps);
 
+const dispatch = jest.fn();
 const BITKIT = 'ab'.repeat(16);
 const base64Url = (bytes: Buffer): string => bytes.toString('base64url');
 /** The public record of a pubky whose signer has this ID. */
@@ -147,8 +148,6 @@ describe('findPubkyToAskAbout', () => {
 });
 
 describe('manageInRing', () => {
-	const dispatch = jest.fn();
-
 	it('takes the pubky over and never asks about it again', async () => {
 		await manageInRing('pk:abc', dispatch);
 		expect(restore).toHaveBeenCalledWith('pk:abc', 'secret', true);
@@ -210,12 +209,27 @@ it('leaves a stopped take-over for the next start while the phone is offline', a
 	const stopped = { 'pk:abc': { dispatchNotice: 'takeover-failed' as const } };
 	mockPubkys = stopped;
 	connected.mockResolvedValueOnce(false);
-	await finishManageInRing();
+	await finishManageInRing(dispatch);
 	expect(resume).not.toHaveBeenCalled();
 	expect(mockPubkys).toEqual(stopped);
 
-	await finishManageInRing();
+	await finishManageInRing(dispatch);
 	expect(resume.mock.calls).toEqual([['pk:abc', 'secret']]);
+});
+
+it.each([
+	['went through', ok(0)],
+	['failed', err<number>(new Error('dispatch-pending/retry: offline'))],
+])('shows in the list what a take-over changed that %s at the start', async (_, result) => {
+	mockPubkys = { fine: {}, stopped: { dispatchNotice: 'takeover-failed' } };
+	const run = Promise.withResolvers<Result<number>>();
+	resume.mockReturnValueOnce(run.promise);
+	const finished = finishManageInRing(dispatch);
+	await new Promise(resolve => setImmediate(resolve));
+	expect(showChanges).not.toHaveBeenCalled();
+	run.resolve(result);
+	await finished;
+	expect(showChanges.mock.calls).toEqual([['stopped', dispatch]]);
 });
 
 it('goes on at the start only with what the user asked for', async () => {
@@ -226,7 +240,7 @@ it('goes on at the start only with what the user asked for', async () => {
 		next: { dispatchNotice: 'takeover-failed' },
 	};
 	resume.mockRejectedValueOnce(new Error('no store'));
-	await finishManageInRing();
+	await finishManageInRing(dispatch);
 	expect(resume.mock.calls).toEqual([
 		['stopped', 'secret'],
 		['next', 'secret'],
@@ -235,7 +249,6 @@ it('goes on at the start only with what the user asked for', async () => {
 });
 
 describe('loadShownApps', () => {
-	const dispatch = jest.fn();
 	const enrolled = jest.mocked(enrolledDispatchApps);
 	const once = { pubky: 'pk:abc', dispatch, forceReload: true };
 	beforeEach(() => {
@@ -272,8 +285,6 @@ describe('loadShownApps', () => {
 });
 
 describe('resumeAllDispatch', () => {
-	const dispatch = jest.fn();
-
 	beforeEach(() => {
 		mockPubkys = { first: {}, second: {} };
 	});

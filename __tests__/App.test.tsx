@@ -212,7 +212,7 @@ test('goes on at the start with a take-over that was stopped', async () => {
 	jest.mocked(finishManageInRing).mockClear();
 	render(<App />);
 
-	await waitFor(() => expect(finishManageInRing).toHaveBeenCalledTimes(1));
+	await waitFor(() => expect(jest.mocked(finishManageInRing).mock.calls).toEqual([[mockDispatch]]));
 });
 
 test('makes up for a run left out while offline once the connection is back', () => {

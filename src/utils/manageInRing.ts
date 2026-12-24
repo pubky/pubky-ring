@@ -100,7 +100,7 @@ export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<v
  * At the start: go on, once, with what the user asked for and a failure or closing the app stopped.
  * A start without a connection leaves it for a later one.
  */
-export const finishManageInRing = async (): Promise<void> => {
+export const finishManageInRing = async (dispatch: Dispatch): Promise<void> => {
 	const stopped = Object.entries(getAllPubkysFromStore())
 		.filter(([, { dispatchNotice }]) => dispatchNotice === 'takeover-failed')
 		.map(([pubky]) => pubky);
@@ -108,7 +108,9 @@ export const finishManageInRing = async (): Promise<void> => {
 	if (!(await checkNetworkConnection({ displayToastIfOnline: false, displayToastIfOffline: false }))) return;
 	for (const pubky of stopped) {
 		const secretKey = await getPubkySigningKey(pubky);
-		if (secretKey.isOk()) await resumeDispatch(pubky, secretKey.value).catch(() => undefined);
+		if (secretKey.isErr()) continue;
+		await resumeDispatch(pubky, secretKey.value).catch(() => undefined);
+		showChangedApps(pubky, dispatch).catch(() => undefined);
 	}
 };
 

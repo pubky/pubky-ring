@@ -95,7 +95,7 @@ function App(): React.JSX.Element {
 			}
 			pendingRetry = summary.deferred > 0;
 			await publishAllOwnedPubkys(getAllPubkysFromStore());
-			await finishManageInRing();
+			await finishManageInRing(dispatch);
 			await resumeAllDispatch(dispatch);
 		};
 

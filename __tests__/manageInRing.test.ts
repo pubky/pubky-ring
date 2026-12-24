@@ -1,7 +1,7 @@
 import { get } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
 import { DeviceAuthError, requireDeviceAuthentication } from '../src/utils/deviceAuth';
-import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
+import { refreshAuthorizedGrants, showChangedApps } from '../src/utils/authorizedGrants';
 import { enrolledDispatchApps, restoreDispatch, resumeDispatch, resumeDispatchIfDue } from '../src/utils/dispatch';
 import {
 	findPubkyToAskAbout,
@@ -25,7 +25,10 @@ jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addProcessing: (payload: unknown) => ({ type: 'pubky/addProcessing', payload }),
 	removeProcessing: (payload: unknown) => ({ type: 'pubky/removeProcessing', payload }),
 }));
-jest.mock('../src/utils/authorizedGrants', () => ({ refreshAuthorizedGrants: jest.fn() }));
+jest.mock('../src/utils/authorizedGrants', () => ({
+	refreshAuthorizedGrants: jest.fn(),
+	showChangedApps: jest.fn(),
+}));
 jest.mock('../src/utils/deviceAuth', () => ({
 	DeviceAuthError: class extends Error {
 		readonly code = 'cancelled';
@@ -60,6 +63,7 @@ const restore = jest.mocked(restoreDispatch);
 const resume = jest.mocked(resumeDispatch);
 const resumeIfDue = jest.mocked(resumeDispatchIfDue);
 const load = jest.mocked(refreshAuthorizedGrants);
+const showChanges = jest.mocked(showChangedApps);
 
 const BITKIT = 'ab'.repeat(16);
 const base64Url = (bytes: Buffer): string => bytes.toString('base64url');
@@ -85,6 +89,7 @@ beforeEach(() => {
 	resume.mockResolvedValue(ok(0));
 	resumeIfDue.mockResolvedValue(false);
 	load.mockResolvedValue(ok({ grants: [], sessionId: 's' }));
+	showChanges.mockResolvedValue(undefined);
 	connected.mockResolvedValue(true);
 });
 
@@ -237,21 +242,23 @@ describe('loadShownApps', () => {
 		enrolled.mockResolvedValue({ apps: ['bitkit.to'], isComplete: true });
 	});
 
-	it('loads the list, then has a run drop the apps that left and loads it again', async () => {
+	it('loads the list, then has a run drop the apps that left and shows that', async () => {
 		const run = Promise.withResolvers<boolean>();
 		resumeIfDue.mockReturnValueOnce(run.promise);
 		const shown = loadShownApps('pk:abc', dispatch);
 		await new Promise(resolve => setImmediate(resolve));
 		expect(load.mock.calls).toEqual([[once]]);
 		expect(resumeIfDue.mock.calls).toEqual([['pk:abc', getPubkySigningKey, true]]);
+		expect(showChanges).not.toHaveBeenCalled();
 		run.resolve(true);
 		await shown;
-		expect(load.mock.calls).toEqual([[once], [once]]);
+		expect(showChanges.mock.calls).toEqual([['pk:abc', dispatch]]);
+		expect(load).toHaveBeenCalledTimes(1);
 	});
 
-	it('loads it once when no run is due', async () => {
+	it('looks for no change when no run is due', async () => {
 		await loadShownApps('pk:abc', dispatch);
-		expect(load).toHaveBeenCalledTimes(1);
+		expect(showChanges).not.toHaveBeenCalled();
 	});
 
 	it.each<[string, () => unknown]>([
@@ -286,22 +293,22 @@ describe('resumeAllDispatch', () => {
 		expect(requireDeviceAuthentication).not.toHaveBeenCalled();
 	});
 
-	it('loads the apps again after each run that went through, which may have dropped one', async () => {
+	it('shows what each run changed in the list', async () => {
 		resumeIfDue.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('no store'));
 		await resumeAllDispatch(dispatch);
-		const loaded = [[{ pubky: 'first', dispatch, forceReload: true }]];
-		expect(load.mock.calls).toEqual(loaded);
+		expect(showChanges.mock.calls).toEqual([['first', dispatch]]);
 
 		// None was due.
 		await resumeAllDispatch(dispatch);
-		expect(load.mock.calls).toEqual(loaded);
+		expect(showChanges).toHaveBeenCalledTimes(1);
+		expect(load).not.toHaveBeenCalled();
 	});
 
-	it('goes on to the next pubky while the apps load, also when that fails', async () => {
+	it('goes on to the next pubky meanwhile, also when that fails', async () => {
 		resumeIfDue.mockResolvedValue(true);
-		load.mockReturnValueOnce(new Promise(() => undefined)).mockRejectedValueOnce(new Error('offline'));
+		showChanges.mockReturnValueOnce(new Promise(() => undefined)).mockRejectedValueOnce(new Error('no store'));
 		await resumeAllDispatch(dispatch);
-		expect(load.mock.calls.map(([{ pubky }]) => pubky)).toEqual(['first', 'second']);
+		expect(showChanges.mock.calls.map(([pubky]) => pubky)).toEqual(['first', 'second']);
 	});
 
 	it('makes up for a run left out while offline, once', async () => {

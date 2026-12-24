@@ -4,7 +4,7 @@ import type { Dispatch } from 'redux';
 import i18n from '../i18n';
 import { base64UrlDecode } from '../passkey/envelope.ts';
 import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
-import { refreshAuthorizedGrants } from './authorizedGrants.ts';
+import { refreshAuthorizedGrants, showChangedApps } from './authorizedGrants.ts';
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
 import { enrolledDispatchApps, restoreDispatch, resumeDispatch, resumeDispatchIfDue } from './dispatch.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
@@ -61,14 +61,10 @@ export const findPubkyToAskAbout = async (): Promise<string | undefined> => {
 // The pubkys a tap on "Manage in Ring" is being carried out for.
 const managing = new Set<string>();
 
-const loadApps = async (pubky: string, dispatch: Dispatch): Promise<void> => {
-	if (canManagePubkyGrantsFromStore(pubky)) await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
-};
-
 /** Send the revocations kept while another one managed `pubky`, then load its apps without them. */
 const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): Promise<void> => {
 	await resumeDispatch(pubky, secretKey).catch(() => undefined);
-	await loadApps(pubky, dispatch);
+	if (canManagePubkyGrantsFromStore(pubky)) await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 };
 
 /**
@@ -119,19 +115,19 @@ export const finishManageInRing = async (): Promise<void> => {
 /** The periodic work for `pubky`, when it is due. Native lists an app that left by itself until then. */
 const resumeDue = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	if (!(await resumeDispatchIfDue(pubky, getPubkySigningKey))) return;
-	loadApps(pubky, dispatch).catch(() => undefined);
+	showChangedApps(pubky, dispatch).catch(() => undefined);
 };
 
 /**
  * Load the list of `pubky`'s apps that is shown. One that this Ring manages may have left by itself,
- * for example because the user unlinked the pubky in it: a run finds that, and the list loads again.
+ * for example because the user unlinked the pubky in it: a run finds that, and the list shows it.
  */
 export const loadShownApps = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	const listed = await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 	if (listed.isErr()) return;
 	const { apps } = await enrolledDispatchApps(pubky);
 	if (!apps.length || !(await resumeDispatchIfDue(pubky, getPubkySigningKey, true))) return;
-	await loadApps(pubky, dispatch);
+	await showChangedApps(pubky, dispatch);
 };
 
 // Whether the last run was left out because the phone was offline.

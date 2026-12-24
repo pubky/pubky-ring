@@ -870,10 +870,12 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
 	if (isManagedElsewhere(pubky)) return false;
 	const isKept = isWithin(HOUR_MS, data.dispatchKeptAt);
-	// An open approval would have to wait for it. One that goes through has its own run after it, and one
-	// that was kept needs a run, although its request stays open after the failure.
-	if (!isKept && [...turnWatchers.values()].includes(pubky)) return false;
 	const ranAt = resumedAt.get(pubky);
+	// An open approval would have to wait for it. One that goes through has its own run after it, and one
+	// that was kept needs a run, although its request stays open after the failure. Not when a run went
+	// through since: then the open one is most likely another.
+	const isUntried = isKept && (ranAt === undefined || (data.dispatchKeptAt ?? 0) >= ranAt);
+	if (!isUntried && [...turnWatchers.values()].includes(pubky)) return false;
 	if (isListShown) return !isWithin(SHORT_PAUSE_MS, ranAt);
 	// `retry`: that run went through, but the signer's new ID, for one, couldn't be saved.
 	const pauseMs = data.dispatchNotice === 'retry' ? SHORT_PAUSE_MS : HOUR_MS;

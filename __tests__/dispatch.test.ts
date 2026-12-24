@@ -1562,6 +1562,21 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(2);
 	});
 
+	it('does not start again for what a run went through with while another approval is open', async () => {
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		now += 1;
+		await runIfDue();
+		now += HOUR / 2;
+		const close = watchDispatchTurns('pk:due', jest.fn());
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(1);
+		// It may have left something open.
+		close();
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
 	it('waits for the run an approval started, which counts', async () => {
 		const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
 		resume.mockReturnValueOnce(run.promise);

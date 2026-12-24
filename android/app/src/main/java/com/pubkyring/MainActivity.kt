@@ -1,5 +1,6 @@
 package to.pubkyring
 
+import android.content.Intent
 import android.os.Bundle
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -23,6 +24,19 @@ class MainActivity : ReactActivity() {
 
   // Add this override to fix the fragment restoration issue
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Recreated, or opened from the recent apps, the activity gets the intent of its first start
+    // again. The link in it was handled then.
+    val isOldIntent = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (savedInstanceState != null || isOldIntent) {
+      intent = Intent(intent).setData(null)
+    }
     super.onCreate(null)
+  }
+
+  // A link that has Android recreate the activity comes here before JavaScript listens for links.
+  // JavaScript then reads it from the intent.
+  override fun onNewIntent(intent: Intent) {
+    setIntent(intent)
+    super.onNewIntent(intent)
   }
 }

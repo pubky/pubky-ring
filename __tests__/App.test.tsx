@@ -1,7 +1,7 @@
 import 'react-native';
 import React, { ReactNode } from 'react';
-import { AppState, type AppStateStatus } from 'react-native';
-import { render, screen, waitFor } from '@testing-library/react-native';
+import { AppState, Linking, type AppStateStatus } from 'react-native';
+import { act, render, screen, waitFor } from '@testing-library/react-native';
 
 jest.mock('../src/navigation/RootNavigator.tsx', () => {
 	const ReactMock = require('react');
@@ -20,9 +20,11 @@ const mockState = {
 	},
 };
 
+const mockDispatch = jest.fn();
+
 jest.mock('react-redux', () => ({
 	__esModule: true,
-	useDispatch: () => jest.fn(),
+	useDispatch: () => mockDispatch,
 	useSelector: (selector: (state: typeof mockState) => unknown) => selector(mockState),
 	shallowEqual: jest.fn(),
 }));
@@ -125,12 +127,66 @@ jest.mock('react-i18next', () => ({
 
 import App from '../App';
 import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
+import { parseInput } from '../src/utils/inputParser';
 import { finishManageInRing, resumeAllDispatch, resumeSkippedDispatch } from '../src/utils/manageInRing';
 
 test('renders correctly', async () => {
 	render(<App />);
 
 	expect(screen.getByTestId('RootNavigator')).toBeTruthy();
+});
+
+describe('a link that opens the app', () => {
+	const link = 'pubkyauth://signin_grant?cid=example.app';
+	const newer = 'pubkyauth://signin_grant?cid=other.example';
+	const hear = (url: string): void => {
+		jest.mocked(Linking.addEventListener).mock.lastCall![1]({ url });
+	};
+	const handled = (): string[] =>
+		mockDispatch.mock.calls
+			.filter(([action]) => action.type === 'pubky/setDeepLink')
+			.map(([action]) => JSON.parse(action.payload).rawInput);
+	let read = (_url: string | null): void => undefined;
+
+	beforeEach(() => {
+		mockDispatch.mockClear();
+		jest.mocked(Linking.getInitialURL).mockReturnValueOnce(
+			new Promise(resolve => {
+				read = resolve;
+			}),
+		);
+		render(<App />);
+	});
+
+	it('is handled when it is read at the start', async () => {
+		await act(async () => read(link));
+		expect(handled()).toEqual([link]);
+	});
+
+	it('is handled once when it is heard, too', async () => {
+		hear(link);
+		await act(async () => read(link));
+		expect(handled()).toEqual([link]);
+	});
+
+	it('gives way to a newer one heard before it was read', async () => {
+		hear(newer);
+		await act(async () => read(link));
+		expect(handled()).toEqual([newer]);
+	});
+
+	it('gives way to a newer one while it is parsed', async () => {
+		let parsed = (): void => undefined;
+		jest.mocked(parseInput).mockImplementationOnce(input =>
+			new Promise<void>(resolve => {
+				parsed = resolve;
+			}).then(() => parseInput(input, 'deeplink')),
+		);
+		await act(async () => read(link));
+		await act(async () => hear(newer));
+		await act(async () => parsed());
+		expect(handled()).toEqual([newer]);
+	});
 });
 
 test('goes on at the start with a take-over that was stopped', async () => {

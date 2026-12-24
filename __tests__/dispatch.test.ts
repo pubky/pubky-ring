@@ -1884,6 +1884,31 @@ describe('wipe', () => {
 		expect(paths.size).toBe(0);
 	});
 
+	it.each([
+		['the keys are wiped', async () => ok(true)],
+		['the keys could not be wiped', async () => err<boolean>('locked')],
+	])('starts no approval with records opened before it, also after %s', async (_, wipeKeys) => {
+		live(true);
+		installId.mockResolvedValue(ok('0a'));
+		approve.mockResolvedValue(ok('done'));
+		const approveWith = (opened: Awaited<ReturnType<typeof openDispatchStore>>): Promise<Result<string>> =>
+			opened.isErr()
+				? Promise.resolve(err(opened.error))
+				: approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', opened.value, {} as DispatchEnrollmentReview);
+		const opened = await openDispatchStore('pk', 'secret');
+		const wiped = await wipeDispatchStore(async () => {
+			// Native would make new records, which nothing can read once their key is gone.
+			expect((await approveWith(opened)).isErr()).toBe(true);
+			return wipeKeys();
+		});
+		if (wiped.isOk()) readEntry.mockResolvedValue({ status: 'found', value: 'b'.repeat(64) });
+		expect((await approveWith(opened)).isErr()).toBe(true);
+		expect(approve).not.toHaveBeenCalled();
+		// Opened again, they are the ones from before, or new ones.
+		expect((await approveWith(await openDispatchStore('pk', 'secret'))).isOk()).toBe(true);
+		expect(approve).toHaveBeenCalledTimes(1);
+	});
+
 	it('waits for a revocation that waits for a run, too', async () => {
 		live(true);
 		const steps: string[] = [];

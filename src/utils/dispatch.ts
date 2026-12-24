@@ -124,6 +124,10 @@ const settleWiped = async (keySaved: boolean): Promise<void> => {
 	else await RNFS.unlink(aside);
 };
 
+// The key of the records a wipe is taking away or took. A call that opened them before must not start: it
+// would make new ones, which nothing can read once their key is gone.
+let wipedKey: string | undefined;
+
 // `undefined` when no key is saved. Makes one only for `createFor`, a pubky not deleted or wiped by then.
 const loadStore = async (createFor: string | false): Promise<Result<Store | undefined>> => {
 	const dir = storeDir();
@@ -135,7 +139,11 @@ const loadStore = async (createFor: string | false): Promise<Result<Store | unde
 	} catch {
 		return err(i18n.t('auth.dispatchRefused.any'));
 	}
-	if (saved.status === 'found') return ok({ dir, key: saved.value });
+	if (saved.status === 'found') {
+		// Still saved after a wipe, and no load runs during one: that wipe failed.
+		if (saved.value === wipedKey) wipedKey = undefined;
+		return ok({ dir, key: saved.value });
+	}
 	// Records kept without their key (a keychain that lost it) may still hold approvals,
 	// enrollments and revocations: never read them as none, nor start afresh over them.
 	try {
@@ -286,8 +294,9 @@ const signing = <T>(
 	store: Store,
 ): Promise<Result<T>> =>
 	inTurn(pubky, async (): Promise<Result<T>> => {
-		// Deleted while this waited.
-		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
+		// Deleted, or wiped, while this waited.
+		if (!getPubkyDataFromStore(pubky) || store.key === wipedKey)
+			return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
 		if (result.isErr() && isSignedElsewhere(result.error)) noteElsewhere(pubky);
 		await rememberInstallId(pubky, secretKey, store, result.isOk()).catch(() => undefined);
@@ -468,6 +477,7 @@ export const wipeDispatchStore = (
 			if (running.size) onWait?.();
 			// One that ends can have started another.
 			while (running.size) await Promise.all(running);
+			wipedKey = saved.status === 'found' ? saved.value : undefined;
 			if (keyBefore && (await RNFS.exists(dir))) {
 				await RNFS.moveFile(dir, aside);
 				moved = true;

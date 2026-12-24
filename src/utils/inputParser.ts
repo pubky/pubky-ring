@@ -248,7 +248,7 @@ export const hasAuthRelayTransport = (
 };
 
 const parentGrantPrefix = /^(?:(?:pubkyring:\/\/)?pubkyauth|pubkyring):\/\/parent_grant\/?\?/i;
-const signinGrantPrefix = /^(?:pubkyring:\/\/)?pubkyauth:\/\/signin_grant\/?\?/i;
+const signinGrantPrefix = /^(?:(?:pubkyring:\/\/)?pubkyauth|pubkyring):\/\/signin_grant\/?\?/i;
 
 /**
  * Whether `link` is one whose values are left to the SDK as its app encoded them: decoded in place, one

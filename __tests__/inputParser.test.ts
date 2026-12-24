@@ -414,7 +414,7 @@ describe('parseInput', () => {
 
 	describe('leaves the values of a sign-in with a Paykit request as its app encoded them', () => {
 		const link = (callback: string): string =>
-			'pubkyauth://signin_grant?caps=%2Fpub%2Fexample.app%2F%3Arw&secret=s&relay=https%3A%2F%2Frelay.example%2Finbox&cid=example.app&x-success=' +
+			'signin_grant?caps=%2Fpub%2Fexample.app%2F%3Arw&secret=s&relay=https%3A%2F%2Frelay.example%2Finbox&cid=example.app&x-success=' +
 			encodeURIComponent(callback) +
 			'&x-pubky-dispatch-request=e30';
 
@@ -423,7 +423,9 @@ describe('parseInput', () => {
 			['a fragment in its callback', link('https://example.app/done#paid')],
 			// Decoded, it would be a parameter of the link itself.
 			['a Dispatch in its callback', link('https://example.app/?a=1&x-pubky-dispatch-origin=https://other.example')],
-		])('with %s', async (_, url) => {
+		])('with %s', async (_, request) => {
+			const url = `pubkyauth://${request}`;
+			const ringUrl = `pubkyring://${request}`;
 			mockDeepLink({
 				scheme: 'pubkyauth',
 				kind: 'signin_grant',
@@ -433,11 +435,17 @@ describe('parseInput', () => {
 				client_id: 'example.app',
 				capabilities: [{ path: '/pub/example.app/', permission: 'rw' }],
 			});
-			const inputs = [url, `pubkyring://${url}`, `pubkyring://${encodeURIComponent(url)}`];
-			for (const input of inputs) {
+			const inputs = [
+				[url, url],
+				[`pubkyring://${url}`, url],
+				[`pubkyring://${encodeURIComponent(url)}`, url],
+				[ringUrl, ringUrl],
+				[encodeURIComponent(ringUrl), ringUrl],
+			];
+			for (const [input, rawUrl] of inputs) {
 				const parsed = await parseInput(input, 'deeplink');
-				expect(parsed.data).toMatchObject({ rawUrl: url, params: { kind: 'signin_grant' } });
-				expect(parseDeepLinkMock).toHaveBeenLastCalledWith(url);
+				expect(parsed.data).toMatchObject({ rawUrl, params: { kind: 'signin_grant' } });
+				expect(parseDeepLinkMock).toHaveBeenLastCalledWith(rawUrl);
 			}
 		});
 	});

@@ -259,9 +259,9 @@ it.each([
 		native: 'dispatch-refused/label-taken: dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy',
 		text: 'auth.dispatchRefused.label-taken-unknown',
 	},
+	{ native: 'dispatch-refused/update-required: x', text: 'auth.dispatchRefused.update-required' },
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
 	{ native: 'dispatch-refused/signature: x', text: 'auth.dispatchRefused.any' },
-	{ native: 'dispatch-refused/update-required: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-pending/clock: x', text: 'auth.dispatchPending.clock' },
 	{ native: 'dispatch-pending/unconfirmed: x', text: 'auth.dispatchPending.unconfirmed' },
 ])('keeps the code of $native for the app and the text for the user', async ({ native, text, appText = text }) => {
@@ -1648,13 +1648,19 @@ describe('the periodic run', () => {
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
 		});
 
-		it('does not say so when that was only one approval, and Ring still manages the pubky', async () => {
+		it.each<[string, Awaited<ReturnType<typeof dispatchResume>>]>([
+			['nothing else is open', ok(0)],
+			['another approval has to wait', offline],
+		])('says once that it was only one approval, while Ring still manages the pubky and %s', async (_, next) => {
 			approve.mockResolvedValueOnce(offline);
 			await approveNow();
-			resume.mockResolvedValueOnce(outdated);
+			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(next);
 			await runIfDue();
 			await runIfDue();
-			expect(showToast).not.toHaveBeenCalled();
+			expect(resume).toHaveBeenCalledTimes(3);
+			expect(jest.mocked(showToast).mock.calls).toEqual([
+				[{ type: 'error', title: 'common.error', description: 'auth.dispatchRefused.update-required' }],
+			]);
 		});
 	});
 

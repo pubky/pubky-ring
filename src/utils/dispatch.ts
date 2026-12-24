@@ -92,7 +92,7 @@ const dispatchError = (error: Error): Error => {
 	if (refusal) {
 		const known = OTHER_SIGNER.includes(refusal)
 			? 'other-signer'
-			: refusal === 'other-pubky'
+			: refusal === 'other-pubky' || refusal === 'update-required'
 				? refusal
 				: 'any';
 		return new DispatchError(`dispatch-refused/${refusal}`, i18n.t(`auth.dispatchRefused.${known}`));
@@ -722,6 +722,10 @@ const isRevocationOpen = async (
 	return !(sent.isOk() && listed.value.some(isUnnamedApp));
 };
 
+/** Say why an approval that was kept ended. Native says so only this once, and no sheet waits for it. */
+const tellEnded = (error: Error): void =>
+	showToast({ type: 'error', title: i18n.t('common.error'), description: dispatchError(error).message });
+
 /**
  * Finish what is kept for `pubky`. A run that goes through has sent the revocations kept before it.
  * Native says so itself when asked for the app, except while it calls every app enrolled.
@@ -730,11 +734,7 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
 	const revoking = noted.filter(id => !recording.has(revocationKey(pubky, id)));
 	const done = await dispatchResume(secretKey, dir, key);
-	// An approval that was kept ended with it. Native says so only this once, and no sheet waits for it.
-	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') {
-		const { message } = dispatchError(done.error);
-		showToast({ type: 'error', title: i18n.t('common.error'), description: message });
-	}
+	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') tellEnded(done.error);
 	if (done.isErr() || !revoking.length) return done;
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));
@@ -841,6 +841,7 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 			// still manages the pubky. That approval is gone now, and another try doesn't fail with it.
 			const again = await dispatchResume(secretKey, value.dir, value.key);
 			if (again.isErr() && isRingOutdated(again.error)) tellOutdated(pubky);
+			else tellEnded(done.error);
 		}
 		return done;
 	};

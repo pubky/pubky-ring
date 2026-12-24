@@ -125,6 +125,7 @@
 		"dispatchRefused": {
 			"any": "Ring can’t approve this request.",
 			"other-pubky": "This request is for another pubky.",
+			"update-required": "This version of Ring can’t approve this request. Please update Ring and try again.",
 			"managed-by-app": "Bitkit manages this pubky. Approve this request in Bitkit.",
 			"other-signer": "Another app or phone manages this pubky. To approve here, open the pubky in Ring and tap “Manage this pubky in Ring”.",
 			"label-taken": "A different app is already connected under this name: {{app}}. Disconnect it in Authorized Apps, then sign in from the service again.",

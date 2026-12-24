@@ -258,7 +258,7 @@ const RevokeGrantSheet = ({
 							: t(paykitNotice)}
 					</TextSmM>
 				)}
-				{canRevoke && !!paykit?.enrolled?.length && paykit.shared === undefined && (
+				{canRevoke && !!paykit?.named?.length && paykit.shared === undefined && (
 					<TextSmM testID="RevokeGrantPaykitSharedUnknown">{t('grants.revokePaykitUnknown')}</TextSmM>
 				)}
 				{canRevoke && !!paykit?.shared?.length && (

@@ -391,6 +391,15 @@ describe('while every app counts as enrolled, as one has no known client ID', ()
 		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
 	});
 
+	it('says so once when it cannot tell for an app that stays either', async () => {
+		jest.mocked(knownDispatchApps).mockResolvedValue([]);
+		jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) =>
+			ids.includes('suite') ? ok(ids) : err('signer store: busy'),
+		);
+		await renderSheet(parent, [...grants, { ...direct, grant_id: 'chat-direct', client_id: 'chat' }]);
+		expect(screen.getAllByText('grants.revokePaykitUnknown')).toHaveLength(1);
+	});
+
 	it('says that Paykit access stays only for an app that has it', async () => {
 		await renderSheet({ ...child, client_id: 'independent' });
 		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();

@@ -26,9 +26,10 @@ class MainActivity : ReactActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     // Recreated, or opened from the recent apps, the activity gets the intent of its first start
     // again. The link in it was handled then.
-    val isOldIntent = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    val flags = intent?.flags ?: 0
+    val isOldIntent = flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
     if (savedInstanceState != null || isOldIntent) {
-      intent = Intent(intent).setData(null)
+      intent = intent?.let { Intent(it).setData(null) }
     }
     super.onCreate(null)
   }

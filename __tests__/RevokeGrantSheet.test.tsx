@@ -1,7 +1,6 @@
 import React from 'react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
-import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
 import RevokeGrantSheet from '../src/sheets/RevokeGrantSheet';
@@ -328,10 +327,10 @@ describe('an app that connected again', () => {
 });
 
 it.each([
-	['later', 'grants.revokeLater'],
-	['clock', 'auth.dispatchPending.clock'],
-	['outdated', 'auth.dispatchOutdated'],
-] as const)('loses its access to the data although the rest is left, and says so: %s', async (left, description) => {
+	['later', { description: 'grants.revokeLater', durationMs: 8000 }],
+	['clock', { description: 'auth.dispatchPending.clock' }],
+	['outdated', { description: 'auth.dispatchOutdated' }],
+] as const)('loses its access to the data although the rest is left, and says so: %s', async (left, text) => {
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
 	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok(left));
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
@@ -343,7 +342,7 @@ it.each([
 	expect(refreshAuthorizedGrants).toHaveBeenCalledTimes(1);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
 	expect(jest.mocked(showToast).mock.calls).toEqual([
-		[{ type: 'error', title: 'grants.notFullyRevoked', description }],
+		[{ type: 'error', title: 'grants.notFullyRevoked', ...text }],
 	]);
 });
 
@@ -601,7 +600,6 @@ it.each([
 	['an app that is signed in', direct, 1],
 	['an app that never used its approval', paykitOnlyGrant('shop.example'), 0],
 ])('says who has to revoke the Paykit access of %s when another signer manages the pubky', async (_, app, calls) => {
-	const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
 	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok('elsewhere'));
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
@@ -611,11 +609,10 @@ it.each([
 	// Trying again here can't work, so there is no row for it, nor Retry.
 	expect(store.getState().authorizedGrants.byPubky.user.grants).not.toContainEqual(app);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
-	// A toast would cut off the button it names.
-	expect(alert.mock.calls).toEqual([
-		['grants.notFullyRevoked', 'grants.revokeElsewhere', [{ text: 'common.ok' }]],
+	// The text is long: it stays until it is read.
+	expect(jest.mocked(showToast).mock.calls).toEqual([
+		[{ type: 'error', title: 'grants.notFullyRevoked', description: 'grants.revokeElsewhere', durationMs: 8000 }],
 	]);
-	expect(showToast).not.toHaveBeenCalled();
 });
 
 describe('an app that never used its approval', () => {

@@ -1,0 +1,27 @@
+# The toast cuts its description off after 3 lines. Ring's longest ones need 5 on a phone that is 360 wide. Drop this patch once the library lets the app choose (https://github.com/synonymdev/react-native-toast).
+diff --git a/node_modules/@synonymdev/react-native-toast/android/src/main/java/com/synonymdev/reactnativetoast/NativeToastModule.kt b/node_modules/@synonymdev/react-native-toast/android/src/main/java/com/synonymdev/reactnativetoast/NativeToastModule.kt
+index 42349d1..ca88cf9 100644
+--- a/node_modules/@synonymdev/react-native-toast/android/src/main/java/com/synonymdev/reactnativetoast/NativeToastModule.kt
++++ b/node_modules/@synonymdev/react-native-toast/android/src/main/java/com/synonymdev/reactnativetoast/NativeToastModule.kt
+@@ -103,7 +103,7 @@ class NativeToastModule(private val reactContext: ReactApplicationContext) :
+         toast.addView(
+             TextView(activity).apply {
+               text = description
+-              maxLines = 3
++              maxLines = 5
+               setTextColor(color(style, "descriptionColor", Color.rgb(204, 204, 204)))
+               setTextSize(TypedValue.COMPLEX_UNIT_SP, number(style, "descriptionFontSize", 13.0).toFloat())
+               typeface = typeface(style, "descriptionFontFamily", "descriptionFontWeight", Typeface.NORMAL)
+diff --git a/node_modules/@synonymdev/react-native-toast/ios/NativeToast.m b/node_modules/@synonymdev/react-native-toast/ios/NativeToast.m
+index 46da5d1..b10b3a7 100644
+--- a/node_modules/@synonymdev/react-native-toast/ios/NativeToast.m
++++ b/node_modules/@synonymdev/react-native-toast/ios/NativeToast.m
+@@ -136,7 +136,7 @@ RCT_EXPORT_METHOD(show:(NSDictionary *)options)
+     titleLabel.hidden = title.length == 0;
+ 
+     UILabel *descriptionLabel = [[UILabel alloc] init];
+-    descriptionLabel.numberOfLines = 3;
++    descriptionLabel.numberOfLines = 5;
+     descriptionLabel.text = description;
+     descriptionLabel.textColor = [self colorFromStyle:style key:@"descriptionColor" fallback:[UIColor colorWithWhite:1.0 alpha:0.8]];
+     descriptionLabel.font = [self fontFromStyle:style familyKey:@"descriptionFontFamily" sizeKey:@"descriptionFontSize" weightKey:@"descriptionFontWeight" fallbackSize:13.0 fallbackWeight:UIFontWeightRegular];

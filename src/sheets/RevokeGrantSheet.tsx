@@ -1,5 +1,5 @@
 import React, { memo, ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Image, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useTranslation } from 'react-i18next';
 import { showToast, type TwoLineToastOptions } from '../utils/toast';
@@ -30,6 +30,9 @@ import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slic
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import { knownDispatchApps } from '../utils/dispatch.ts';
 import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
+
+/** How long a toast with a text of four lines stays: twice as long as any other. */
+const LONG_TEXT_MS = 8000;
 
 /**
  * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that keep Paykit
@@ -275,14 +278,20 @@ const RevokeGrantSheet = ({
 		removeRevoked();
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
-		if (paykitState === 'elsewhere') {
-			// Too long for a toast, which would cut off the button it names.
-			Alert.alert(t('grants.notFullyRevoked'), t('grants.revokeElsewhere'), [{ text: t('common.ok') }]);
-			return;
-		}
-		const told: Record<Exclude<PaykitRevocation, 'elsewhere'>, TwoLineToastOptions> = {
+		const told: Record<PaykitRevocation, TwoLineToastOptions> = {
 			done: { type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') },
-			later: { type: 'error', title: t('grants.notFullyRevoked'), description: t('grants.revokeLater') },
+			later: {
+				type: 'error',
+				title: t('grants.notFullyRevoked'),
+				description: t('grants.revokeLater'),
+				durationMs: LONG_TEXT_MS,
+			},
+			elsewhere: {
+				type: 'error',
+				title: t('grants.notFullyRevoked'),
+				description: t('grants.revokeElsewhere'),
+				durationMs: LONG_TEXT_MS,
+			},
 			clock: {
 				type: 'error',
 				title: t('grants.notFullyRevoked'),

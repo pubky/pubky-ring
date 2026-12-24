@@ -14,9 +14,13 @@ const val SHARED_PUBKY_AUTHORITY_SUFFIX = ".sharedpubky"
 const val SHARED_PUBKY_IDENTITIES_PATH = "v1/identities"
 /** Served by Bitkit only: its signer ID for each of Ring's pubkys that it signs for. */
 const val SHARED_PUBKY_SIGNERS_PATH = "signers"
+/** Served by Bitkit only: its App ID at the Dispatch and its client ID for each of Ring's pubkys that it uses. */
+const val SHARED_PUBKY_APPS_PATH = "paykit-apps"
 const val SHARED_PUBKY_COLUMN_PUBKY = "pubky"
 const val SHARED_PUBKY_COLUMN_SECRET_KEY = "secret_key"
 const val SHARED_PUBKY_COLUMN_SIGNER_ID = "signer_id"
+const val SHARED_PUBKY_COLUMN_APP_ID = "app_id"
+const val SHARED_PUBKY_COLUMN_CLIENT_ID = "client_id"
 
 private const val IDENTITIES = 1
 private const val CREDENTIAL = 2

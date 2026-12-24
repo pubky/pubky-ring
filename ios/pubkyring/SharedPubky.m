@@ -4,6 +4,8 @@
 static NSString *const kSharedService = @"pubky.shared.v1";
 // The signer IDs each Bitkit shares for Ring's pubkys, as "<source app>:<pubky>". Every Bitkit account under kSharedService is a pubky made in Bitkit.
 static NSString *const kSignerService = @"pubky.signer.v1";
+// The App ID at the Dispatch, in hex, and the client ID of each Bitkit that uses a pubky of Ring's, as "<App ID>:<client ID>". Same accounts.
+static NSString *const kAppService = @"pubky.paykit-app.v1";
 static NSString *const kSharedAccessGroupSuffix = @"pubky.shared";
 static NSString *const kOwnSourceApp = @"app.pubkyring";
 static NSString *const kErrorDomain = @"shared_pubky";
@@ -65,6 +67,30 @@ static NSArray<NSString *> *CopyAccounts(OSStatus *status)
     }
   }
   return accounts;
+}
+
+// What the Bitkit apps on this phone share for the pubky under their service.
+static NSArray<NSString *> *BitkitValues(NSString *service, NSString *pubky)
+{
+  NSMutableArray<NSString *> *values = [NSMutableArray array];
+  for (NSString *sourceApp in ExternalSourceApps()) {
+    NSMutableDictionary *query = SharedQuery([NSString stringWithFormat:@"%@:%@", sourceApp, pubky]);
+    query[(__bridge id)kSecAttrService] = service;
+    query[(__bridge id)kSecReturnData] = @YES;
+    query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+
+    CFTypeRef result = NULL;
+    // One Bitkit that can't be read doesn't hide the others.
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) != errSecSuccess) {
+      continue;
+    }
+    NSData *data = (__bridge_transfer NSData *)result;
+    NSString *value = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (value) {
+      [values addObject:value];
+    }
+  }
+  return values;
 }
 
 static void RejectStatus(RCTPromiseRejectBlock reject, OSStatus status)
@@ -135,25 +161,24 @@ RCT_EXPORT_METHOD(getBitkitSignerIds:(NSString *)pubky
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  NSMutableArray<NSString *> *signerIds = [NSMutableArray array];
-  for (NSString *sourceApp in ExternalSourceApps()) {
-    NSMutableDictionary *query = SharedQuery([NSString stringWithFormat:@"%@:%@", sourceApp, pubky]);
-    query[(__bridge id)kSecAttrService] = kSignerService;
-    query[(__bridge id)kSecReturnData] = @YES;
-    query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+  resolve(BitkitValues(kSignerService, pubky));
+}
 
-    CFTypeRef result = NULL;
-    // One Bitkit that can't be read doesn't hide the others.
-    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) != errSecSuccess) {
-      continue;
-    }
-    NSData *data = (__bridge_transfer NSData *)result;
-    NSString *signerId = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (signerId) {
-      [signerIds addObject:signerId];
+RCT_EXPORT_METHOD(getBitkitApps:(NSString *)pubky
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  NSMutableArray<NSDictionary *> *apps = [NSMutableArray array];
+  for (NSString *value in BitkitValues(kAppService, pubky)) {
+    NSRange separator = [value rangeOfString:@":"];
+    if (separator.location != NSNotFound) {
+      [apps addObject:@{
+        @"appId": [value substringToIndex:separator.location],
+        @"clientId": [value substringFromIndex:NSMaxRange(separator)],
+      }];
     }
   }
-  resolve(signerIds);
+  resolve(apps);
 }
 
 RCT_EXPORT_METHOD(setOwned:(NSString *)pubky

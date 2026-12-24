@@ -147,6 +147,12 @@ describe('a link that opens the app', () => {
 			.filter(([action]) => action.type === 'pubky/setDeepLink')
 			.map(([action]) => JSON.parse(action.payload).rawInput);
 	let read = (_url: string | null): void => undefined;
+	/** Holds the next parse until the returned call. */
+	const holdParse = (): (() => void) => {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		jest.mocked(parseInput).mockImplementationOnce(input => promise.then(() => parseInput(input, 'deeplink')));
+		return resolve;
+	};
 
 	beforeEach(() => {
 		mockDispatch.mockClear();
@@ -176,16 +182,29 @@ describe('a link that opens the app', () => {
 	});
 
 	it('gives way to a newer one while it is parsed', async () => {
-		let parsed = (): void => undefined;
-		jest.mocked(parseInput).mockImplementationOnce(input =>
-			new Promise<void>(resolve => {
-				parsed = resolve;
-			}).then(() => parseInput(input, 'deeplink')),
-		);
+		const parsed = holdParse();
 		await act(async () => read(link));
 		await act(async () => hear(newer));
 		await act(async () => parsed());
 		expect(handled()).toEqual([newer]);
+	});
+
+	it('is handled once when it comes again, after another one, while it is parsed', async () => {
+		const parsed = holdParse();
+		await act(async () => hear(link));
+		await act(async () => hear(newer));
+		await act(async () => hear(link));
+		await act(async () => parsed());
+		expect(handled()).toEqual([newer, link]);
+	});
+
+	it('is dropped when the app goes away while it is read or parsed', async () => {
+		const parsed = holdParse();
+		await act(async () => hear(link));
+		screen.unmount();
+		await act(async () => parsed());
+		await act(async () => read(newer));
+		expect(handled()).toEqual([]);
 	});
 });
 

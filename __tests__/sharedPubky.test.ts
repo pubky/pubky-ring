@@ -4,6 +4,7 @@ import { NativeModules } from 'react-native';
 import {
 	filterUnadoptedExternal,
 	getExternalSecretKey,
+	listBitkitApps,
 	listBitkitSignerIds,
 	unpublishAllOwnedPubkys,
 	unpublishOwnedPubky,
@@ -80,6 +81,21 @@ describe('listBitkitSignerIds', () => {
 
 		signerIdsMock.mockRejectedValueOnce(new Error('Keychain error -25308'));
 		expect(await listBitkitSignerIds(PUBKY)).toEqual([]);
+	});
+});
+
+describe('listBitkitApps', () => {
+	const appsMock = NativeModules.SharedPubky.getBitkitApps as jest.Mock;
+	const app = { appId: 'ab'.repeat(16), clientId: 'bitkit.to' };
+
+	it('lists what Bitkit shares, and nothing when it cannot be read', async () => {
+		// A provider can answer without a value.
+		appsMock.mockResolvedValueOnce([app, { appId: 'cd'.repeat(16), clientId: null }, null]);
+		expect(await listBitkitApps(PUBKY)).toEqual([app]);
+		expect(appsMock).toHaveBeenCalledWith(PUBKY);
+
+		appsMock.mockRejectedValueOnce(new Error('Keychain error -25308'));
+		expect(await listBitkitApps(PUBKY)).toEqual([]);
 	});
 });
 

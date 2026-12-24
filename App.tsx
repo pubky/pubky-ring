@@ -38,14 +38,15 @@ function App(): React.JSX.Element {
 
 	// Handle deep linking
 	useEffect(() => {
-		let latest = '';
+		// How many links came so far: only the newest one counts.
+		let newest = 0;
 
 		// Handle deep link when app is opened from a background state
 		const getInitialURL = async (): Promise<void> => {
 			try {
 				let url = await Linking.getInitialURL();
 				// One that the listener got meanwhile is newer, or on Android the same.
-				if (url && !latest) {
+				if (url && !newest) {
 					handleDeepLink(url);
 				}
 			} catch (err) {
@@ -55,9 +56,9 @@ function App(): React.JSX.Element {
 
 		// Handle the deep link using the unified input parser
 		const handleDeepLink = async (url: string): Promise<void> => {
-			latest = url;
+			const turn = ++newest;
 			const parsedInput = await parseInput(url, 'deeplink');
-			if (latest === url) dispatch(setDeepLink(JSON.stringify(parsedInput)));
+			if (turn === newest) dispatch(setDeepLink(JSON.stringify(parsedInput)));
 		};
 
 		// Set up deep link listeners for when app is already running
@@ -68,8 +69,9 @@ function App(): React.JSX.Element {
 		// Check for initial URL on mount
 		getInitialURL();
 
-		// Cleanup subscription
+		// Cleanup subscription, and drop a link that is still read or parsed
 		return (): void => {
+			newest++;
 			subscription.remove();
 		};
 	}, [dispatch]);

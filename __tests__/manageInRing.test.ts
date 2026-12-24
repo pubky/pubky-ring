@@ -296,6 +296,7 @@ describe('loadShownApps', () => {
 describe('resumeAllDispatch', () => {
 	beforeEach(() => {
 		mockPubkys = { first: {}, second: {} };
+		jest.mocked(endedDispatchRuns).mockReturnValue(0);
 	});
 
 	it('does nothing while the phone is offline, and shows nothing', async () => {
@@ -306,11 +307,30 @@ describe('resumeAllDispatch', () => {
 
 		await resumeAllDispatch(dispatch);
 		expect(resumeIfDue.mock.calls).toEqual([
-			['first', getPubkySigningKey],
-			['second', getPubkySigningKey],
+			['first', getPubkySigningKey, false, 0],
+			['second', getPubkySigningKey, false, 0],
 		]);
 		expect(showToast).not.toHaveBeenCalled();
 		expect(requireDeviceAuthentication).not.toHaveBeenCalled();
+	});
+
+	it('counts a run of any pubky that ends since Ring was opened, before its turn', async () => {
+		const ended: Record<string, number> = { first: 3, second: 5 };
+		jest.mocked(endedDispatchRuns).mockImplementation(pubky => ended[pubky]);
+		// The list that is shown starts runs, too.
+		connected.mockImplementationOnce(async () => {
+			ended.first += 1;
+			return true;
+		});
+		resumeIfDue.mockImplementationOnce(async () => {
+			ended.second += 1;
+			return false;
+		});
+		await resumeAllDispatch(dispatch);
+		expect(resumeIfDue.mock.calls).toEqual([
+			['first', getPubkySigningKey, false, 3],
+			['second', getPubkySigningKey, false, 5],
+		]);
 	});
 
 	it('shows what each run changed in the list', async () => {

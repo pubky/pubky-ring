@@ -121,8 +121,8 @@ export const finishManageInRing = async (dispatch: Dispatch): Promise<void> => {
 };
 
 /** The periodic work for `pubky`, when it is due. Native lists an app that left by itself until then. */
-const resumeDue = async (pubky: string, dispatch: Dispatch): Promise<void> => {
-	if (!(await resumeDispatchIfDue(pubky, getPubkySigningKey))) return;
+const resumeDue = async (pubky: string, dispatch: Dispatch, ended: number): Promise<void> => {
+	if (!(await resumeDispatchIfDue(pubky, getPubkySigningKey, false, ended))) return;
 	showChangedApps(pubky, dispatch).catch(() => undefined);
 };
 
@@ -144,11 +144,13 @@ export const loadShownApps = async (pubky: string, dispatch: Dispatch): Promise<
 let skippedOffline = false;
 
 const resumeAllDue = async (dispatch: Dispatch): Promise<void> => {
+	// The list that is shown starts a run, too: one that fails before the pubky's turn isn't tried again at once.
+	const pubkys = Object.keys(getAllPubkysFromStore()).map(pubky => ({ pubky, ended: endedDispatchRuns(pubky) }));
 	const options = { displayToastIfOnline: false, displayToastIfOffline: false };
 	skippedOffline = !(await checkNetworkConnection(options).catch(() => false));
 	if (skippedOffline) return;
-	for (const pubky of Object.keys(getAllPubkysFromStore())) {
-		await resumeDue(pubky, dispatch).catch(() => undefined);
+	for (const { pubky, ended } of pubkys) {
+		await resumeDue(pubky, dispatch, ended).catch(() => undefined);
 	}
 };
 

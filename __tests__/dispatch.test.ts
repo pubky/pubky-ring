@@ -1507,6 +1507,24 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(1);
 	});
 
+	it('does not start while an approval is open, which would have to wait for it', async () => {
+		const key = Promise.withResolvers<Result<string>>();
+		readKey.mockReturnValueOnce(key.promise);
+		const early = runIfDue();
+		await new Promise(resolve => setImmediate(resolve));
+		const close = watchDispatchTurns('pk:due', jest.fn());
+		key.resolve(ok('secret'));
+		await Promise.all([early, runIfDue(), runForList()]);
+		expect(resume).not.toHaveBeenCalled();
+		// The one after the approval does.
+		await resumeDispatch('pk:due', 'secret');
+		expect(resume).toHaveBeenCalledTimes(1);
+		close();
+		now += HOUR;
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
 	it('waits for the run an approval started, which counts', async () => {
 		const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
 		resume.mockReturnValueOnce(run.promise);

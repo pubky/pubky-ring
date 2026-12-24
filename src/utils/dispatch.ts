@@ -862,6 +862,8 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	if (!data || refuseManagedPubky(pubky)) return false;
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
 	if (isManagedElsewhere(pubky)) return false;
+	// An open approval would have to wait for it. One that goes through has its own run after it.
+	if ([...turnWatchers.values()].includes(pubky)) return false;
 	const ranAt = resumedAt.get(pubky);
 	if (isListShown) return !isWithin(SHORT_PAUSE_MS, ranAt);
 	// `retry`: that run went through, but the signer's new ID, for one, couldn't be saved.

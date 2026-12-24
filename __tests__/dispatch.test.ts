@@ -781,7 +781,7 @@ describe('the signer ID of this install', () => {
 			// No app asked for it.
 			['dispatch-pending/retry: offline', 'manageInRing.failed'],
 			['dispatch-pending/clock: 2020', 'auth.dispatchPending.clock'],
-			['dispatch-refused/update-required: x', 'manageInRing.failed'],
+			['dispatch-refused/update-required: x', 'auth.dispatchOutdated'],
 		])('once more for a take-over stopped by %s, then only for the user', async (failure, message) => {
 			resume.mockResolvedValue(ok(0));
 			takeOverSigning.mockResolvedValue(err(new Error(failure)));
@@ -797,6 +797,14 @@ describe('the signer ID of this install', () => {
 			await resumeDispatch('pk:abc', 'secret');
 			expect(takeOverSigning).toHaveBeenCalledTimes(2);
 			expect(pubkyData?.dispatchNotice).toBe('other');
+		});
+
+		it('says that Ring needs an update also to an approval that goes on with a take-over', async () => {
+			pubkyData = { dispatchNotice: 'takeover-failed' };
+			takeOverSigning.mockResolvedValueOnce(err(new Error('dispatch-refused/update-required: x')));
+			const opened = await openDispatchStore('pk:abc', 'secret');
+			expect(opened.isErr() && opened.error.message).toBe('auth.dispatchOutdated');
+			expect(opened.isErr() && isRingOutdated(opened.error)).toBe(true);
 		});
 
 		it.each([

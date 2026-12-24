@@ -365,6 +365,10 @@ const restore = async (
 		if (restored.isErr()) {
 			const pending = dispatchPending(restored.error);
 			if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
+			if (takeOver && isRingOutdated(restored.error)) {
+				const outdated = i18n.t('auth.dispatchOutdated');
+				return failed(new DispatchError('dispatch-refused/update-required', outdated), 'failed');
+			}
 			// The other texts are about a request to approve, and a take-over has none.
 			if (pending || takeOver) return failed(new Error(notReady), 'retry');
 			const another = isSignedElsewhere(restored.error);

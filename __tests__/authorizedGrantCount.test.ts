@@ -12,6 +12,7 @@ import { listAuthorizedGrants } from '../src/utils/pubky';
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('../src/i18n', () => ({ __esModule: true, default: { t: (key: string) => key } }));
+jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ waitForSheetToClose: jest.fn() }));
 jest.mock('../src/store/slices/pubkysSlice.ts', () => {
 	const { createAction } = require('@reduxjs/toolkit');
 	return { removePubky: createAction('pubky/remove'), resetPubkys: createAction('pubky/reset') };

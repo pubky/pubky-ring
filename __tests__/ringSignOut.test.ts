@@ -48,6 +48,7 @@ jest.mock('uuid', () => ({
 	v5: (secret: string) => (secret === 'temporary-secret' ? 'temporary-session' : `session-${secret}`),
 }));
 jest.mock('../src/i18n', () => ({ __esModule: true, default: { t: (key: string) => key } }));
+jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ waitForSheetToClose: jest.fn() }));
 jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }));
 jest.mock('../src/utils/store-helpers', () => ({
 	getPubkyDataFromStore: jest.fn(),

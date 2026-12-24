@@ -694,15 +694,15 @@ describe('the signer ID of this install', () => {
 
 		describe('not when going on would disconnect apps', () => {
 			const confirm = ok({ state: 'confirm', reconnect: [], lost: ['app'], survey: 's' });
-			const isNotDone = (res: Result<unknown>): void => {
-				expect(res.isErr() && res.error.message).toBe('auth.dispatchNotReady');
+			const isNotDone = (res: Result<unknown>, message = 'auth.dispatchNotReady'): void => {
+				expect(res.isErr() && res.error.message).toBe(message);
 				expect(pubkyData?.dispatchReconnect).toBeUndefined();
 			};
 
 			it('although the user asked for it: the button stays, and only another tap tries again', async () => {
 				pubkyData = { dispatchNotice: 'other' };
 				takeOverSigning.mockResolvedValueOnce(confirm);
-				isNotDone(await restoreDispatch('pk:abc', 'secret', true));
+				isNotDone(await restoreDispatch('pk:abc', 'secret', true), 'manageInRing.failed');
 				expect(pubkyData?.dispatchNotice).toBe('other');
 				await resumeDispatch('pk:abc', 'secret');
 				await openDispatchStore('pk:abc', 'secret');
@@ -777,9 +777,10 @@ describe('the signer ID of this install', () => {
 		});
 
 		it.each([
-			['dispatch-pending/retry: offline', 'auth.dispatchNotReady'],
+			// No app asked for it.
+			['dispatch-pending/retry: offline', 'manageInRing.failed'],
 			['dispatch-pending/clock: 2020', 'auth.dispatchPending.clock'],
-			['dispatch-refused/update-required: x', 'auth.dispatchNotReady'],
+			['dispatch-refused/update-required: x', 'manageInRing.failed'],
 		])('once more for a take-over stopped by %s, then only for the user', async (failure, message) => {
 			resume.mockResolvedValue(ok(0));
 			takeOverSigning.mockResolvedValue(err(new Error(failure)));

@@ -193,12 +193,12 @@ describe('manageInRing', () => {
 	});
 
 	it('shows why it failed', async () => {
-		restore.mockResolvedValue(err(new Error('auth.dispatchNotReady')));
+		restore.mockResolvedValue(err(new Error('manageInRing.failed')));
 		await manageInRing('pk:abc', dispatch);
 		expect(showToast).toHaveBeenCalledWith({
 			type: 'error',
 			title: 'common.error',
-			description: 'auth.dispatchNotReady',
+			description: 'manageInRing.failed',
 		});
 		expect(resume).not.toHaveBeenCalled();
 		expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'pubky/removeProcessing' }));

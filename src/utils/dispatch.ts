@@ -331,6 +331,8 @@ const restore = async (
 		setNotice(pubky, notices?.failed ?? notice);
 		return err(error);
 	};
+	// "Manage in Ring" isn't about an app.
+	const notReady = i18n.t(takeOver === 'asked' ? 'manageInRing.failed' : 'auth.dispatchNotReady');
 	const store = await requireStore(pubky);
 	// Deleted, or wiped, while this waited.
 	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
@@ -359,9 +361,9 @@ const restore = async (
 			const pending = dispatchPending(restored.error);
 			if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
 			// The other texts are about a request to approve, and a take-over has none.
-			if (pending || takeOver) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+			if (pending || takeOver) return failed(new Error(notReady), 'retry');
 			const another = isSignedElsewhere(restored.error);
-			if (another && isUnsure) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+			if (another && isUnsure) return failed(new Error(notReady), 'retry');
 			return failed(dispatchError(restored.error), another ? 'other' : 'failed');
 		}
 		const { state, reconnect } = restored.value;
@@ -369,10 +371,10 @@ const restore = async (
 		// page has the button, and the next start doesn't ask again for a take-over the user started.
 		if (state === 'confirm') {
 			setNotice(pubky, 'other');
-			return err(i18n.t('auth.dispatchNotReady'));
+			return err(notReady);
 		}
 		if (state === 'other') {
-			if (isUnsure) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+			if (isUnsure) return failed(new Error(notReady), 'retry');
 			setNotice(pubky, 'other');
 			return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));
 		}

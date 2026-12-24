@@ -100,7 +100,7 @@ it('names the apps approved for Paykit here when the Homeserver cannot list any'
 	expect(screen.queryByTestId('AuthorizedGrantRow-grant-1')).toBeNull();
 	expect(screen.getByText('shop.example')).toBeTruthy();
 	// Whether it is signed in, too, is what Ring can't tell.
-	expect(screen.getByText('auth.dispatchPaykit')).toBeTruthy();
+	expect(screen.getByText('grants.authorized')).toBeTruthy();
 	expect(screen.queryByText('grants.paykitOnly')).toBeNull();
 	expect(screen.getByText('offline')).toBeTruthy();
 	expect(screen.getByText('common.retry')).toBeTruthy();

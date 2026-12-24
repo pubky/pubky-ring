@@ -1282,7 +1282,7 @@ describe('the periodic run', () => {
 	const HOUR = 60 * 60 * 1000;
 	const readKey = jest.fn();
 	let now = Date.now();
-	const runIfDue = (): Promise<void> => resumeDispatchIfDue('pk:due', readKey);
+	const runIfDue = (): Promise<boolean> => resumeDispatchIfDue('pk:due', readKey);
 
 	beforeEach(() => {
 		// A day later each time: no run of an earlier test counts.
@@ -1313,6 +1313,16 @@ describe('the periodic run', () => {
 		now -= 2 * HOUR;
 		await runIfDue();
 		expect(resume).toHaveBeenCalledTimes(3);
+	});
+
+	it('says whether it went through', async () => {
+		readKey.mockResolvedValueOnce(err('locked'));
+		expect(await runIfDue()).toBe(false);
+		resume.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		expect(await runIfDue()).toBe(false);
+		expect(await runIfDue()).toBe(true);
+		// Not due.
+		expect(await runIfDue()).toBe(false);
 	});
 
 	const approveNow = (): Promise<unknown> =>
@@ -1430,7 +1440,7 @@ describe('the periodic run', () => {
 
 	describe('while another call that opens the signer', () => {
 		let run: PromiseWithResolvers<Awaited<ReturnType<typeof dispatchResume>>>;
-		let periodic: Promise<void>;
+		let periodic: Promise<boolean>;
 		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
 		beforeEach(async () => {
 			run = Promise.withResolvers();

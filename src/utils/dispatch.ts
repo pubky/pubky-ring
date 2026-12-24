@@ -858,18 +858,18 @@ const isResumeDue = (pubky: string): boolean => {
 /**
  * `resumeDispatch` without the user asking for anything: at most once an hour after a run that went
  * through, unless an approval or a revocation was kept within the hour, and never a take-over.
- * `readKey` is called only when there may be something to do.
+ * `readKey` is called only when there may be something to do. Returns whether a run went through.
  */
 export const resumeDispatchIfDue = async (
 	pubky: string,
 	readKey: (pubky: string) => Promise<Result<string>>,
-): Promise<void> => {
-	if (!isResumeDue(pubky)) return;
+): Promise<boolean> => {
+	if (!isResumeDue(pubky)) return false;
 	const store = await getStore(false);
-	if (store.isErr() || !store.value) return;
+	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);
-	if (secretKey.isErr()) return;
+	if (secretKey.isErr()) return false;
 	// A run or a take-over the user started meanwhile counts.
 	await signerCalls.get(pubky);
-	if (isResumeDue(pubky)) await resumeDispatch(pubky, secretKey.value);
+	return isResumeDue(pubky) && (await resumeDispatch(pubky, secretKey.value)).isOk();
 };

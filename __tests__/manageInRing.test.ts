@@ -24,7 +24,7 @@ jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addProcessing: (payload: unknown) => ({ type: 'pubky/addProcessing', payload }),
 	removeProcessing: (payload: unknown) => ({ type: 'pubky/removeProcessing', payload }),
 }));
-jest.mock('../src/utils/authorizedGrants', () => ({ refreshAuthorizedGrants: jest.fn(async () => undefined) }));
+jest.mock('../src/utils/authorizedGrants', () => ({ refreshAuthorizedGrants: jest.fn() }));
 jest.mock('../src/utils/deviceAuth', () => ({
 	DeviceAuthError: class extends Error {
 		readonly code = 'cancelled';
@@ -57,6 +57,7 @@ const shared = jest.mocked(listBitkitSignerIds);
 const restore = jest.mocked(restoreDispatch);
 const resume = jest.mocked(resumeDispatch);
 const resumeIfDue = jest.mocked(resumeDispatchIfDue);
+const load = jest.mocked(refreshAuthorizedGrants);
 
 const BITKIT = 'ab'.repeat(16);
 const base64Url = (bytes: Buffer): string => bytes.toString('base64url');
@@ -80,7 +81,8 @@ beforeEach(() => {
 	jest.mocked(getPubkySigningKey).mockResolvedValue(ok('secret'));
 	restore.mockResolvedValue(ok(undefined));
 	resume.mockResolvedValue(ok(0));
-	resumeIfDue.mockResolvedValue(undefined);
+	resumeIfDue.mockResolvedValue(false);
+	load.mockResolvedValue(ok({ grants: [], sessionId: 's' }));
 	connected.mockResolvedValue(true);
 });
 
@@ -163,7 +165,7 @@ describe('manageInRing', () => {
 		expect(refreshAuthorizedGrants).not.toHaveBeenCalled();
 		run.resolve(sent);
 		await new Promise(resolve => setImmediate(resolve));
-		expect(jest.mocked(refreshAuthorizedGrants).mock.calls).toEqual([
+		expect(load.mock.calls).toEqual([
 			[{ pubky: 'pk:abc', dispatch, forceReload: true }],
 		]);
 		expect(showToast).not.toHaveBeenCalled();
@@ -226,17 +228,19 @@ it('goes on at the start only with what the user asked for', async () => {
 });
 
 describe('resumeAllDispatch', () => {
+	const dispatch = jest.fn();
+
 	beforeEach(() => {
 		mockPubkys = { first: {}, second: {} };
 	});
 
 	it('does nothing while the phone is offline, and shows nothing', async () => {
 		connected.mockResolvedValueOnce(false);
-		await resumeAllDispatch();
+		await resumeAllDispatch(dispatch);
 		expect(connected).toHaveBeenCalledWith({ displayToastIfOnline: false, displayToastIfOffline: false });
 		expect(resumeIfDue).not.toHaveBeenCalled();
 
-		await resumeAllDispatch();
+		await resumeAllDispatch(dispatch);
 		expect(resumeIfDue.mock.calls).toEqual([
 			['first', getPubkySigningKey],
 			['second', getPubkySigningKey],
@@ -245,24 +249,42 @@ describe('resumeAllDispatch', () => {
 		expect(requireDeviceAuthentication).not.toHaveBeenCalled();
 	});
 
+	it('loads the apps again after each run that went through, which may have dropped one', async () => {
+		resumeIfDue.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('no store'));
+		await resumeAllDispatch(dispatch);
+		const loaded = [[{ pubky: 'first', dispatch, forceReload: true }]];
+		expect(load.mock.calls).toEqual(loaded);
+
+		// None was due.
+		await resumeAllDispatch(dispatch);
+		expect(load.mock.calls).toEqual(loaded);
+	});
+
+	it('goes on to the next pubky while the apps load, also when that fails', async () => {
+		resumeIfDue.mockResolvedValue(true);
+		load.mockReturnValueOnce(new Promise(() => undefined)).mockRejectedValueOnce(new Error('offline'));
+		await resumeAllDispatch(dispatch);
+		expect(load.mock.calls.map(([{ pubky }]) => pubky)).toEqual(['first', 'second']);
+	});
+
 	it('makes up for a run left out while offline, once', async () => {
-		await resumeSkippedDispatch();
+		await resumeSkippedDispatch(dispatch);
 		expect(resumeIfDue).not.toHaveBeenCalled();
 
 		connected.mockResolvedValueOnce(false);
-		await resumeAllDispatch();
+		await resumeAllDispatch(dispatch);
 		expect(resumeIfDue).not.toHaveBeenCalled();
-		await resumeSkippedDispatch();
+		await resumeSkippedDispatch(dispatch);
 		expect(resumeIfDue).toHaveBeenCalledTimes(2);
-		await resumeSkippedDispatch();
+		await resumeSkippedDispatch(dispatch);
 		expect(resumeIfDue).toHaveBeenCalledTimes(2);
 	});
 
 	it('makes up for it also when the connection came back while Ring still looked for it', async () => {
 		const looking = Promise.withResolvers<boolean>();
 		connected.mockReturnValueOnce(looking.promise);
-		const started = resumeAllDispatch();
-		const back = resumeSkippedDispatch();
+		const started = resumeAllDispatch(dispatch);
+		const back = resumeSkippedDispatch(dispatch);
 		looking.resolve(false);
 		await Promise.all([started, back]);
 		expect(resumeIfDue).toHaveBeenCalledTimes(2);
@@ -270,19 +292,19 @@ describe('resumeAllDispatch', () => {
 
 	it('counts a connection that could not be looked up as missing', async () => {
 		connected.mockRejectedValueOnce(new Error('no answer'));
-		await resumeAllDispatch();
+		await resumeAllDispatch(dispatch);
 		expect(resumeIfDue).not.toHaveBeenCalled();
-		await resumeSkippedDispatch();
+		await resumeSkippedDispatch(dispatch);
 		expect(resumeIfDue).toHaveBeenCalledTimes(2);
 	});
 
 	it('takes one pubky after the other, and once more for returns meanwhile', async () => {
-		const first = Promise.withResolvers<void>();
+		const first = Promise.withResolvers<boolean>();
 		resumeIfDue.mockReturnValueOnce(first.promise);
-		const all = [resumeAllDispatch(), resumeAllDispatch(), resumeAllDispatch()];
+		const all = [resumeAllDispatch(dispatch), resumeAllDispatch(dispatch), resumeAllDispatch(dispatch)];
 		await new Promise(resolve => setImmediate(resolve));
 		expect(resumeIfDue).toHaveBeenCalledTimes(1);
-		first.resolve();
+		first.resolve(true);
 		await Promise.all(all);
 		// One that failed before the return is tried again. Those that went through aren't due.
 		expect(resumeIfDue.mock.calls.map(([pubky]) => pubky)).toEqual(['first', 'second', 'first', 'second']);
@@ -291,9 +313,9 @@ describe('resumeAllDispatch', () => {
 	it('goes around once more for a return at any moment until it is over', async () => {
 		for (let step = 0; step < 40; step += 1) {
 			connected.mockClear();
-			const all = [resumeAllDispatch()];
+			const all = [resumeAllDispatch(dispatch)];
 			for (let i = 0; i < step; i += 1) await Promise.resolve();
-			all.push(resumeAllDispatch());
+			all.push(resumeAllDispatch(dispatch));
 			await Promise.all(all);
 			await new Promise(resolve => setImmediate(resolve));
 			expect([step, connected.mock.calls.length]).toEqual([step, 2]);
@@ -302,11 +324,11 @@ describe('resumeAllDispatch', () => {
 
 	it('goes on after a failure without showing it', async () => {
 		resumeIfDue.mockRejectedValueOnce(new Error('no store'));
-		await resumeAllDispatch();
+		await resumeAllDispatch(dispatch);
 		expect(resumeIfDue).toHaveBeenCalledTimes(2);
 		connected.mockRejectedValueOnce(new Error('no network state'));
-		await resumeAllDispatch();
-		await resumeAllDispatch();
+		await resumeAllDispatch(dispatch);
+		await resumeAllDispatch(dispatch);
 		expect(resumeIfDue).toHaveBeenCalledTimes(4);
 		expect(showToast).not.toHaveBeenCalled();
 	});

@@ -221,7 +221,7 @@ test('makes up for a run left out while offline once the connection is back', ()
 	report({ isConnected: false } as NetInfoState);
 	expect(resumeSkippedDispatch).not.toHaveBeenCalled();
 	report({ isConnected: true } as NetInfoState);
-	expect(resumeSkippedDispatch).toHaveBeenCalledTimes(1);
+	expect(jest.mocked(resumeSkippedDispatch).mock.calls).toEqual([[mockDispatch]]);
 });
 
 test("runs the signers' periodic work at the start and at each return, a stopped take-over only at the start", async () => {
@@ -243,7 +243,7 @@ test("runs the signers' periodic work at the start and at each return, a stopped
 	change('inactive', 'background', 'active', 'active');
 	expect(resumeAllDispatch).toHaveBeenCalledTimes(2);
 	change('background', 'active');
-	expect(resumeAllDispatch).toHaveBeenCalledTimes(3);
+	expect(jest.mocked(resumeAllDispatch).mock.calls).toEqual([[mockDispatch], [mockDispatch], [mockDispatch]]);
 	expect(finishManageInRing).toHaveBeenCalledTimes(1);
 	addListener.mockRestore();
 });

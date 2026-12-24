@@ -200,6 +200,9 @@ const inTurn = <T>(pubky: string, call: () => Promise<T>): Promise<T> => {
 	return next;
 };
 
+/** Whether a call that signs for `pubky` is under way or waits for its turn. */
+export const isSignerBusy = (pubky: string): boolean => signerCalls.has(pubky);
+
 /**
  * Count `call`, which started without waiting for its turn, so that what comes after waits for it.
  * For a revocation: native records it before it needs the signer.

@@ -2,6 +2,7 @@ import { err, ok } from '@synonymdev/result';
 import * as ReactNativePubky from '@synonymdev/react-native-pubky';
 import { getSessionSecret, resetSessionSecret, setSessionSecret } from '../src/utils/keychain.ts';
 import { getPubkyDataFromStore } from '../src/utils/store-helpers.ts';
+import { isSignerBusy } from '../src/utils/dispatch.ts';
 import { listAuthorizedGrants, revokeAuthorizedGrant } from '../src/utils/pubky.ts';
 import { PRODUCTION_HOMESERVER, STAGING_HOMESERVER } from '../src/utils/constants';
 
@@ -12,6 +13,11 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	revokeGrant: jest.fn(),
 	revalidateSession: jest.fn(),
 	signIn: jest.fn(),
+}));
+
+jest.mock('../src/utils/dispatch.ts', () => ({
+	...jest.requireActual('../src/utils/dispatch.ts'),
+	isSignerBusy: jest.fn(),
 }));
 
 jest.mock('uuid', () => ({
@@ -107,6 +113,68 @@ describe('grant management', () => {
 		setSessionSecretMock.mockResolvedValue(ok('replacement-grant-secret'));
 		mockRevalidateSession.mockResolvedValue(ok({ grant_id: 'current-ring-grant' }));
 		mockRevokeGrant.mockResolvedValue(ok('Grant revoked'));
+		jest.mocked(isSignerBusy).mockReturnValue(false);
+	});
+
+	describe('a sign-in of the Dispatch signer', () => {
+		const minutesAgo = (minutes: number): number => Math.floor(Date.now() / 1000) - minutes * 60;
+		const leftBehind = {
+			...thirdPartyGrant,
+			grant_id: 'left-behind',
+			client_id: 'pubky.ring.dispatch-signer',
+			capabilities: '/:rw',
+			issued_at: minutesAgo(11),
+		};
+		const inUse = { ...leftBehind, grant_id: 'in-use', issued_at: minutesAgo(1) };
+		const list = async (): Promise<string[] | undefined> => {
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+			return result.isOk() ? result.value.grants.map(grant => grant.grant_id) : undefined;
+		};
+
+		it('is never listed, and ended once no call can use it any more', async () => {
+			mockListGrants.mockResolvedValue(ok([leftBehind, thirdPartyGrant, inUse]));
+			expect(await list()).toEqual(['third-party-grant']);
+			expect(mockRevokeGrant.mock.calls).toEqual([['root-grant-secret', 'left-behind']]);
+		});
+
+		it('is not ended while this Ring signs, however long that takes', async () => {
+			jest.mocked(isSignerBusy).mockReturnValue(true);
+			mockListGrants.mockResolvedValue(ok([leftBehind]));
+			expect(await list()).toEqual([]);
+			expect(isSignerBusy).toHaveBeenCalledWith('user-pubky');
+			expect(mockRevokeGrant).not.toHaveBeenCalled();
+		});
+
+		it('is not listed either when it cannot be ended, and that hides no app', async () => {
+			mockRevokeGrant.mockRejectedValue(new Error('offline'));
+			mockListGrants.mockResolvedValue(ok([leftBehind, thirdPartyGrant]));
+			expect(await list()).toEqual(['third-party-grant']);
+		});
+
+		it('is not taken for an app that only calls itself so', async () => {
+			mockListGrants.mockResolvedValue(ok([{ ...leftBehind, capabilities: '/pub/example.app/:rw' }]));
+			expect(await list()).toEqual(['left-behind']);
+			expect(mockRevokeGrant).not.toHaveBeenCalled();
+		});
+
+		it('is handled the same after a new sign-in of Ring', async () => {
+			getPubkyDataFromStoreMock.mockReturnValue({
+				signedUp: true,
+				homeserver: PRODUCTION_HOMESERVER,
+				sessions: [],
+			} as unknown as ReturnType<typeof getPubkyDataFromStore>);
+			mockSignIn.mockResolvedValueOnce(
+				ok({
+					grant_id: 'new-ring-grant',
+					grant_secret: 'new-secret',
+					homeserver: PRODUCTION_HOMESERVER,
+					capabilities: ['/:rw'],
+				}),
+			);
+			mockListGrants.mockResolvedValue(ok([leftBehind, thirdPartyGrant]));
+			expect(await list()).toEqual(['third-party-grant']);
+			expect(mockRevokeGrant.mock.calls).toEqual([['new-secret', 'left-behind']]);
+		});
 	});
 
 	it('excludes every grant backed by a local Ring session', async () => {

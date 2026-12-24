@@ -20,6 +20,7 @@ import {
 	isDispatchAppEnrolled,
 	isRevocationKept,
 	isSignedElsewhere,
+	isSignerBusy,
 	knownDispatchApps,
 	openDispatchStore,
 	restoreDispatch,
@@ -1479,10 +1480,12 @@ it('tells who watches a pubky once the last call that signs for it is done', asy
 	const both = [resumeDispatch('pk', 'secret'), resumeDispatch('pk', 'secret')];
 	await new Promise(setImmediate);
 	expect(onFree).not.toHaveBeenCalled();
+	expect([isSignerBusy('pk'), isSignerBusy('pk:other')]).toEqual([true, false]);
 	run.resolve(ok(0));
 	await Promise.all(both);
 	await new Promise(setImmediate);
 	expect(onFree).toHaveBeenCalledTimes(1);
+	expect(isSignerBusy('pk')).toBe(false);
 
 	stop();
 	await resumeDispatch('pk', 'secret');

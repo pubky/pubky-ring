@@ -43,6 +43,8 @@ export interface Pubky {
 	dispatchNotice?: DispatchNotice;
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
+	// No run of the signer went through since then. One that did may have left it open all the same.
+	dispatchKeptUntried?: boolean;
 	// Client IDs of the apps whose Paykit revocation may be open: the Dispatch hasn't said yet that it
 	// took it. Authorized Apps lists them until it did.
 	dispatchRevoking?: string[];

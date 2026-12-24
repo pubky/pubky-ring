@@ -1577,29 +1577,58 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(2);
 	});
 
+	it('tries it, too, when the clock was set back since the last run', async () => {
+		await runIfDue();
+		now -= HOUR / 2;
+		const close = watchDispatchTurns('pk:due', jest.fn());
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		await runIfDue();
+		close();
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not start for what a run went through with before Ring was closed while another approval is open', async () => {
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		await runIfDue();
+		now += HOUR / 2;
+		// Another pubky with the same saved data: after a restart nothing but that is left.
+		const close = watchDispatchTurns('pk:reopened', jest.fn());
+		await resumeDispatchIfDue('pk:reopened', readKey);
+		close();
+		expect(resume).toHaveBeenCalledTimes(1);
+		await resumeDispatchIfDue('pk:reopened', readKey);
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
 	it('does not start again for what a run went through with while another approval is open', async () => {
 		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
 		await approveNow();
-		now += 1;
+		// At the same moment as far as the clock tells.
 		await runIfDue();
 		now += HOUR / 2;
 		const close = watchDispatchTurns('pk:due', jest.fn());
 		await runIfDue();
+		close();
 		expect(resume).toHaveBeenCalledTimes(1);
 		// It may have left something open.
-		close();
 		await runIfDue();
 		expect(resume).toHaveBeenCalledTimes(2);
 	});
 
-	it('says once that a kept approval ended because another app has its name', async () => {
+	it.each([
+		['under its name', 'Alice', 'Alice'],
+		['under the usual placeholder without a name', '', 'pubky'],
+	])('says once %s that a kept approval ended because another app has its name', async (_, name, title) => {
+		pubkyData = { name };
 		resume.mockResolvedValueOnce(err(new Error('dispatch-refused/label-taken: shop.example')));
 		await Promise.all([runIfDue(), runForList(), resumeDispatch('pk:due', 'secret')]);
 		expect(jest.mocked(showToast).mock.calls).toEqual([
 			[
 				{
 					type: 'error',
-					title: 'common.error',
+					title,
 					description: 'auth.dispatchRefused.label-taken {"app":"shop.example"}',
 				},
 			],
@@ -1620,7 +1649,10 @@ describe('the periodic run', () => {
 	describe('refused because a newer version wrote the records', () => {
 		const offline = err<never>(new Error('dispatch-pending/retry: offline'));
 		const outdated = err<never>(new Error('dispatch-refused/update-required: x'));
-		const told = [{ type: 'error', title: 'common.error', description: 'auth.dispatchOutdated' }];
+		const told = [{ type: 'error', title: 'Alice', description: 'auth.dispatchOutdated' }];
+		beforeEach(() => {
+			pubkyData = { name: 'Alice' };
+		});
 
 		it.each([
 			['an approval', approve, approveNow, 0],
@@ -1659,7 +1691,7 @@ describe('the periodic run', () => {
 			await runIfDue();
 			expect(resume).toHaveBeenCalledTimes(3);
 			expect(jest.mocked(showToast).mock.calls).toEqual([
-				[{ type: 'error', title: 'common.error', description: 'auth.dispatchRefused.update-required' }],
+				[{ type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' }],
 			]);
 		});
 	});

@@ -154,12 +154,14 @@ describe('useManageInRingQuestion', () => {
 		expect(alert).toHaveBeenCalledTimes(1);
 	});
 
-	it('uses the approved text, and names the button as the refusal does', () => {
+	it('uses the approved text, and names the button as the other texts do', () => {
 		expect(en.manageInRing.question).toBe(
 			'Bitkit manages this pubky. Do you want to manage it in Ring instead?',
 		);
 		expect([en.manageInRing.confirm, en.manageInRing.later]).toEqual(['Manage in Ring', 'Not now']);
 		expect(en.auth.dispatchRefused['other-signer']).toContain(`“${en.manageInRing.action}”`);
 		expect(es.auth.dispatchRefused['other-signer']).toContain(`«${es.manageInRing.action}»`);
+		expect(en.grants.revokeElsewhere).toContain(`“${en.manageInRing.action}”`);
+		expect(es.grants.revokeElsewhere).toContain(`«${es.manageInRing.action}»`);
 	});
 });

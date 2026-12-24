@@ -8,6 +8,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	approveDispatchEnrollment: jest.fn(),
 	isDispatchAppEnrolled: jest.fn(),
 	isRevocationKept: (error: Error) => error.message.startsWith('dispatch-'),
+	isRingOutdated: (error: Error) => error.message.startsWith('dispatch-refused/update-required'),
 	isSignedElsewhere: (error: Error) => error.message.startsWith('dispatch-refused/other-signer'),
 	openDispatchStore: jest.fn(),
 	resumeDispatch: jest.fn(),
@@ -86,6 +87,7 @@ it.each([
 	['dispatch-pending/clock: 2020', 'later'],
 	// Tried again here, it is refused again: another app or phone manages the pubky.
 	['dispatch-refused/other-signer: x', 'elsewhere'],
+	['dispatch-refused/update-required: x', 'outdated'],
 ])(
 	'goes on with the other apps when the Dispatch has not taken one: %s',
 	async (failure, state) => {
@@ -100,6 +102,26 @@ it.each([
 	},
 );
 
+it.each([
+	['later', 'outdated'],
+	['outdated', 'later'],
+	['elsewhere', 'outdated'],
+	['outdated', 'elsewhere'],
+])('says what the user has to do when one app is left for %s and one for %s', async (...left) => {
+	const failures: Record<string, string> = {
+		later: 'dispatch-pending/retry: offline',
+		outdated: 'dispatch-refused/update-required: x',
+		elsewhere: 'dispatch-refused/other-signer: x',
+	};
+	for (const state of left) revoke.mockResolvedValueOnce(err(new Error(failures[state])));
+	const res = await revokeDispatchEnrollments({
+		pubky: 'user',
+		clientIds: ['suite', 'chat'],
+		isCurrent: () => true,
+	});
+	expect(res.isOk() && res.value).toBe(left.includes('elsewhere') ? 'elsewhere' : 'outdated');
+});
+
 it('fails after the other apps when one revocation is not kept for later', async () => {
 	revoke.mockResolvedValueOnce(err(new Error("the client's apps aren't known: offline")));
 	const res = await revokeDispatchEnrollments({
@@ -108,7 +130,7 @@ it('fails after the other apps when one revocation is not kept for later', async
 		isCurrent: () => true,
 	});
 	expect(revoke).toHaveBeenCalledTimes(2);
-	expect(!res.isOk() && res.error.message).toBe('grants.revokePaykitFailed');
+	expect(!res.isOk() && res.error.message).toBe('grants.revokeTryAgain');
 });
 
 it('revokes nothing when device authentication is cancelled', async () => {

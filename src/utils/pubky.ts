@@ -80,6 +80,7 @@ import {
 	isDispatchAppEnrolled,
 	isDispatchEnrollmentUrl,
 	isRevocationKept,
+	isRingOutdated,
 	isSignedElsewhere,
 	isSignerBusy,
 	openDispatchStore,
@@ -1341,9 +1342,9 @@ export const paykitEnrolledApps = async (pubky: string, clientIds: string[]): Pr
 
 /**
  * What became of the Paykit access of apps: it is gone, a later run or another try takes it, or that
- * needs whoever manages the pubky.
+ * needs an update of Ring or whoever manages the pubky.
  */
-export type PaykitRevocation = 'done' | 'later' | 'elsewhere';
+export type PaykitRevocation = 'done' | 'later' | 'outdated' | 'elsewhere';
 
 /**
  * Revoke at its Dispatch the Paykit enrollment an approval on this device gave each app in
@@ -1380,11 +1381,13 @@ export const revokeDispatchEnrollments = async ({
 		const revoked = await revokeDispatchApp(clientId, pubky, secretKey.value);
 		if (revoked.isOk()) continue;
 		isKept &&= isRevocationKept(revoked.error);
+		// The user hears what is up to them, rather than that Ring tries again.
 		if (isSignedElsewhere(revoked.error)) state = 'elsewhere';
+		else if (state !== 'elsewhere' && isRingOutdated(revoked.error)) state = 'outdated';
 		else if (state === 'done') state = 'later';
 	}
 	// The enrollment messages describe setting Paykit up: a failed revoke gets its own.
-	return isKept ? ok(state) : err(i18n.t('grants.revokePaykitFailed'));
+	return isKept ? ok(state) : err(i18n.t('grants.revokeTryAgain'));
 };
 
 type HomeserverSignOutArgs = { pubky: string; homeserver: string; dispatch: Dispatch };

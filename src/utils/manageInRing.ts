@@ -94,7 +94,7 @@ export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<v
 		showToast({
 			type: 'error',
 			title: i18n.t('common.error'),
-			description: error instanceof Error ? error.message : i18n.t('auth.dispatchNotReady'),
+			description: error instanceof Error ? error.message : i18n.t('manageInRing.failed'),
 		});
 	} finally {
 		managing.delete(pubky);

@@ -326,9 +326,12 @@ describe('an app that connected again', () => {
 	});
 });
 
-it('loses its access although the Dispatch has yet to take its Paykit revocation, and says that it has', async () => {
+it.each([
+	['later', 'grants.revokeLater'],
+	['outdated', 'auth.dispatchOutdated'],
+] as const)('loses its access to the data although the rest is left, and says so: %s', async (left, description) => {
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
-	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok('later'));
+	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok(left));
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
 	const store = await renderSheet(direct);
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
@@ -338,7 +341,7 @@ it('loses its access although the Dispatch has yet to take its Paykit revocation
 	expect(refreshAuthorizedGrants).toHaveBeenCalledTimes(1);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
 	expect(jest.mocked(showToast).mock.calls).toEqual([
-		[{ type: 'error', title: 'grants.revokeFailed', description: 'grants.revokePaykitFailed' }],
+		[{ type: 'error', title: 'grants.notFullyRevoked', description }],
 	]);
 });
 
@@ -606,7 +609,7 @@ it.each([
 	expect(store.getState().authorizedGrants.byPubky.user.grants).not.toContainEqual(app);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
 	expect(jest.mocked(showToast).mock.calls).toEqual([
-		[{ type: 'error', title: 'auth.dispatchPaykit', description: 'auth.dispatchRefused.other-signer' }],
+		[{ type: 'error', title: 'grants.notFullyRevoked', description: 'grants.revokeElsewhere' }],
 	]);
 });
 
@@ -626,12 +629,17 @@ describe('an app that never used its approval', () => {
 		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
 	});
 
-	it('stays, with Retry, while the Dispatch has yet to take its revocation', async () => {
+	it.each<[string, Awaited<ReturnType<typeof revokeDispatchEnrollments>>, string]>([
+		['later', ok('later'), 'grants.revokeLaterPaykitOnly'],
+		['only after an update of Ring', ok('outdated'), 'auth.dispatchOutdated'],
+		// The sheet has no title that says what failed.
+		['with another try', err('grants.revokeTryAgain'), 'grants.revokeFailed. grants.revokeTryAgain'],
+	])('stays, with Retry, while its revocation can finish %s', async (_, answer, text) => {
 		jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
-		jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok('later'));
+		jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(answer);
 		const store = await renderSheet(unused, [...grants, unused]);
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitFailed');
+		expect(screen.getByRole('alert')).toHaveTextContent(text);
 		expect(screen.getByText('common.retry')).toBeVisible();
 		expect(store.getState().authorizedGrants.byPubky.user.grants).toContainEqual(unused);
 		expect(showToast).not.toHaveBeenCalled();
@@ -642,7 +650,7 @@ describe('an app that never used its approval', () => {
 		const store = await renderSheet(unused, [...grants, unused]);
 		expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitFailed');
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
 		expect(store.getState().authorizedGrants.byPubky.user.grants).toHaveLength(grants.length + 1);
 	});
 
@@ -667,7 +675,7 @@ describe('an app that never used its approval', () => {
 		await renderSheet(unused, [...grants, unused]);
 		jest.mocked(paykitEnrolledApps).mockResolvedValue(err('keychain locked'));
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitFailed');
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
 		expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/shop\.example/);
 		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
 	});

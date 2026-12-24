@@ -53,6 +53,10 @@ const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-
 
 /** Whether a call failed with `error` because another app or phone signs for the pubky. */
 export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
+/** Whether a newer version wrote the records that signing needs. Only an update of Ring helps then. */
+export const isRingOutdated = (error: Error): boolean =>
+	dispatchRefusal(error) === 'update-required' ||
+	(error instanceof DispatchError && error.code === 'dispatch-refused/update-required');
 
 const UNNAMED_APP = 'dispatch-app:';
 /**
@@ -88,7 +92,7 @@ const dispatchError = (error: Error): Error => {
 	if (refusal) {
 		const known = OTHER_SIGNER.includes(refusal)
 			? 'other-signer'
-			: refusal === 'other-pubky'
+			: refusal === 'other-pubky' || refusal === 'update-required'
 				? refusal
 				: 'any';
 		return new DispatchError(`dispatch-refused/${refusal}`, i18n.t(`auth.dispatchRefused.${known}`));
@@ -331,6 +335,8 @@ const restore = async (
 		setNotice(pubky, notices?.failed ?? notice);
 		return err(error);
 	};
+	// "Manage in Ring" isn't about an app.
+	const notReady = i18n.t(takeOver === 'asked' ? 'manageInRing.failed' : 'auth.dispatchNotReady');
 	const store = await requireStore(pubky);
 	// Deleted, or wiped, while this waited.
 	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
@@ -359,9 +365,9 @@ const restore = async (
 			const pending = dispatchPending(restored.error);
 			if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
 			// The other texts are about a request to approve, and a take-over has none.
-			if (pending || takeOver) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+			if (pending || takeOver) return failed(new Error(notReady), 'retry');
 			const another = isSignedElsewhere(restored.error);
-			if (another && isUnsure) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+			if (another && isUnsure) return failed(new Error(notReady), 'retry');
 			return failed(dispatchError(restored.error), another ? 'other' : 'failed');
 		}
 		const { state, reconnect } = restored.value;
@@ -369,10 +375,10 @@ const restore = async (
 		// page has the button, and the next start doesn't ask again for a take-over the user started.
 		if (state === 'confirm') {
 			setNotice(pubky, 'other');
-			return err(i18n.t('auth.dispatchNotReady'));
+			return err(notReady);
 		}
 		if (state === 'other') {
-			if (isUnsure) return failed(new Error(i18n.t('auth.dispatchNotReady')), 'retry');
+			if (isUnsure) return failed(new Error(notReady), 'retry');
 			setNotice(pubky, 'other');
 			return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));
 		}
@@ -716,6 +722,10 @@ const isRevocationOpen = async (
 	return !(sent.isOk() && listed.value.some(isUnnamedApp));
 };
 
+/** Say why an approval that was kept ended. Native says so only this once, and no sheet waits for it. */
+const tellEnded = (error: Error): void =>
+	showToast({ type: 'error', title: i18n.t('common.error'), description: dispatchError(error).message });
+
 /**
  * Finish what is kept for `pubky`. A run that goes through has sent the revocations kept before it.
  * Native says so itself when asked for the app, except while it calls every app enrolled.
@@ -724,11 +734,7 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
 	const revoking = noted.filter(id => !recording.has(revocationKey(pubky, id)));
 	const done = await dispatchResume(secretKey, dir, key);
-	// An approval that was kept ended with it. Native says so only this once, and no sheet waits for it.
-	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') {
-		const { message } = dispatchError(done.error);
-		showToast({ type: 'error', title: i18n.t('common.error'), description: message });
-	}
+	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') tellEnded(done.error);
 	if (done.isErr() || !revoking.length) return done;
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));
@@ -766,7 +772,8 @@ export const revokeDispatchApp = async (
 				const run = (): Promise<Result<number>> => runKept(pubky, secretKey, value);
 				const sent = await signing(run, pubky, secretKey, value);
 				if (!(await isRevocationOpen(clientId, pubky, value, sent))) revoked = ok(true);
-				else if (sent.isErr() && isSignedElsewhere(sent.error)) revoked = err(sent.error);
+				else if (sent.isErr() && (isSignedElsewhere(sent.error) || isRingOutdated(sent.error)))
+					revoked = err(sent.error);
 			} else {
 				// In its turn: beside a restore it could read the ID from before that.
 				const wentThrough = revoked.isOk() && revoked.value;
@@ -800,11 +807,27 @@ const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Pr
 	noteManaged(pubky, found.value.reconnect, isIdKept);
 };
 
+/** Whether an approval or a revocation may still be kept that the user hasn't heard needs an update of Ring. */
+const isAnyUntold = (pubky: string): boolean => {
+	const { dispatchKeptAt, dispatchRevoking } = getPubkyDataFromStore(pubky) ?? {};
+	return dispatchKeptAt !== undefined && (isWithin(HOUR_MS, dispatchKeptAt) || !!dispatchRevoking?.length);
+};
+
+/** Say that what was kept needs an update of Ring: only once, as every run fails until then. */
+const tellOutdated = (pubky: string): void => {
+	if (!isAnyUntold(pubky)) return;
+	setPubkyDataInStore(pubky, { dispatchKeptAt: undefined });
+	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t('auth.dispatchOutdated') });
+};
+
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
 		const restored = await restoreDispatch(pubky, secretKey);
-		if (restored.isErr()) return err(restored.error);
+		if (restored.isErr()) {
+			if (isRingOutdated(restored.error)) tellOutdated(pubky);
+			return err(restored.error);
+		}
 	}
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
@@ -813,6 +836,13 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 	const run = async (): Promise<Result<number>> => {
 		const done = await runKept(pubky, secretKey, value);
 		if (done.isOk()) await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
+		else if (isRingOutdated(done.error) && isAnyUntold(pubky)) {
+			// Native also refuses a single approval so, for an app that a newer version connected, while Ring
+			// still manages the pubky. That approval is gone now, and another try doesn't fail with it.
+			const again = await dispatchResume(secretKey, value.dir, value.key);
+			if (again.isErr() && isRingOutdated(again.error)) tellOutdated(pubky);
+			else tellEnded(done.error);
+		}
 		return done;
 	};
 	const resumed = await signing(run, pubky, secretKey, value);

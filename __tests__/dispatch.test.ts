@@ -21,6 +21,7 @@ import {
 	enrolledDispatchApps,
 	isDispatchAppEnrolled,
 	isRevocationKept,
+	isRingOutdated,
 	isSignedElsewhere,
 	isSignerBusy,
 	knownDispatchApps,
@@ -258,9 +259,9 @@ it.each([
 		native: 'dispatch-refused/label-taken: dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy',
 		text: 'auth.dispatchRefused.label-taken-unknown',
 	},
+	{ native: 'dispatch-refused/update-required: x', text: 'auth.dispatchRefused.update-required' },
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
 	{ native: 'dispatch-refused/signature: x', text: 'auth.dispatchRefused.any' },
-	{ native: 'dispatch-refused/update-required: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-pending/clock: x', text: 'auth.dispatchPending.clock' },
 	{ native: 'dispatch-pending/unconfirmed: x', text: 'auth.dispatchPending.unconfirmed' },
 ])('keeps the code of $native for the app and the text for the user', async ({ native, text, appText = text }) => {
@@ -694,15 +695,15 @@ describe('the signer ID of this install', () => {
 
 		describe('not when going on would disconnect apps', () => {
 			const confirm = ok({ state: 'confirm', reconnect: [], lost: ['app'], survey: 's' });
-			const isNotDone = (res: Result<unknown>): void => {
-				expect(res.isErr() && res.error.message).toBe('auth.dispatchNotReady');
+			const isNotDone = (res: Result<unknown>, message = 'auth.dispatchNotReady'): void => {
+				expect(res.isErr() && res.error.message).toBe(message);
 				expect(pubkyData?.dispatchReconnect).toBeUndefined();
 			};
 
 			it('although the user asked for it: the button stays, and only another tap tries again', async () => {
 				pubkyData = { dispatchNotice: 'other' };
 				takeOverSigning.mockResolvedValueOnce(confirm);
-				isNotDone(await restoreDispatch('pk:abc', 'secret', true));
+				isNotDone(await restoreDispatch('pk:abc', 'secret', true), 'manageInRing.failed');
 				expect(pubkyData?.dispatchNotice).toBe('other');
 				await resumeDispatch('pk:abc', 'secret');
 				await openDispatchStore('pk:abc', 'secret');
@@ -777,9 +778,10 @@ describe('the signer ID of this install', () => {
 		});
 
 		it.each([
-			['dispatch-pending/retry: offline', 'auth.dispatchNotReady'],
+			// No app asked for it.
+			['dispatch-pending/retry: offline', 'manageInRing.failed'],
 			['dispatch-pending/clock: 2020', 'auth.dispatchPending.clock'],
-			['dispatch-refused/update-required: x', 'auth.dispatchNotReady'],
+			['dispatch-refused/update-required: x', 'manageInRing.failed'],
 		])('once more for a take-over stopped by %s, then only for the user', async (failure, message) => {
 			resume.mockResolvedValue(ok(0));
 			takeOverSigning.mockResolvedValue(err(new Error(failure)));
@@ -1607,12 +1609,59 @@ describe('the periodic run', () => {
 	it.each([
 		'dispatch-pending/retry: offline',
 		'dispatch-refused/other-signer: x',
-		// Every run says so until Ring is updated, also when no approval was kept.
+		// Nothing was kept.
 		'dispatch-refused/update-required: x',
 	])('says nothing about %s', async failure => {
 		resume.mockResolvedValueOnce(err(new Error(failure)));
 		await runIfDue();
 		expect(showToast).not.toHaveBeenCalled();
+	});
+
+	describe('refused because a newer version wrote the records', () => {
+		const offline = err<never>(new Error('dispatch-pending/retry: offline'));
+		const outdated = err<never>(new Error('dispatch-refused/update-required: x'));
+		const told = [{ type: 'error', title: 'common.error', description: 'auth.dispatchOutdated' }];
+
+		it.each([
+			['an approval', approve, approveNow, 0],
+			['a revocation', revoke, revokeNow, 2 * HOUR],
+		])('says once for %s that was kept that Ring needs an update', async (_, native, ask, later) => {
+			resume.mockResolvedValue(outdated);
+			for (const toasts of [[told], [told, told]]) {
+				native.mockResolvedValueOnce(offline);
+				await ask();
+				now += later;
+				await runIfDue();
+				await runIfDue();
+				expect(jest.mocked(showToast).mock.calls).toEqual(toasts);
+			}
+		});
+
+		it('says so, too, when already the restore before it is', async () => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			pubkyData = { ...pubkyData, dispatchNotice: 'retry' };
+			restore.mockResolvedValue(outdated);
+			await runIfDue();
+			await runIfDue();
+			expect(restore).toHaveBeenCalledTimes(2);
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it.each<[string, Awaited<ReturnType<typeof dispatchResume>>]>([
+			['nothing else is open', ok(0)],
+			['another approval has to wait', offline],
+		])('says once that it was only one approval, while Ring still manages the pubky and %s', async (_, next) => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(next);
+			await runIfDue();
+			await runIfDue();
+			expect(resume).toHaveBeenCalledTimes(3);
+			expect(jest.mocked(showToast).mock.calls).toEqual([
+				[{ type: 'error', title: 'common.error', description: 'auth.dispatchRefused.update-required' }],
+			]);
+		});
 	});
 
 	it('waits for the run an approval started, which counts', async () => {
@@ -2041,6 +2090,20 @@ describe('a revocation during a run', () => {
 		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
 		run.resolve(ok(0));
 		expect((await revoked).isOk()).toBe(true);
+		await resumed;
+	});
+
+	it('needs an update of Ring when the run that sent it says so', async () => {
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(err(new Error('dispatch-refused/update-required: x')));
+		enrolled.mockResolvedValue(ok(true));
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(ok(0));
+		const result = await revoked;
+		expect(result.isErr() && isRingOutdated(result.error)).toBe(true);
+		expect(pubkyData?.dispatchRevoking).toEqual(['to.bitkit']);
+		// The sheet says it.
+		expect(showToast).not.toHaveBeenCalled();
 		await resumed;
 	});
 

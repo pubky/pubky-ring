@@ -39,8 +39,7 @@ const DispatchEnrollmentCard = ({ review }: { review: DispatchEnrollmentReview }
 	return (
 		<>
 			<PermissionCard testID="DispatchEnrollmentScopes">
-				<TextXsM style={authRequestStyles.sectionTitle}>{t('auth.dispatchPaykit')}</TextXsM>
-				<TextSmM style={authRequestStyles.sectionTitle}>{t('auth.dispatchPaykitDescription')}</TextSmM>
+				<TextSmM style={authRequestStyles.sectionTitle}>{t('auth.dispatchPermissions')}</TextSmM>
 				<View style={styles.list}>
 					{review.scopes.map(scope => (
 						<View key={scope} style={authRequestStyles.permissionRow}>

@@ -127,7 +127,7 @@ const AuthorizedGrantList = ({ pubkyData }: AuthorizedGrantListProps): ReactElem
 					{enrolled.map(clientId => (
 						// Which grants use its ID, only the homeserver can tell: nothing to open or revoke until then.
 						<View key={clientId} style={styles.grantRow}>
-							<AppRow clientId={clientId} subtitle={t('auth.dispatchPaykit')} />
+							<AppRow clientId={clientId} subtitle={t('grants.authorized')} />
 						</View>
 					))}
 				</View>

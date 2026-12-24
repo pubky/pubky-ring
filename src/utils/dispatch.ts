@@ -543,7 +543,8 @@ export const wipeDispatchStore = (
 };
 
 /** Forget when something was last kept: the user knows that it needs an update of Ring. */
-const forgetKept = (pubky: string): void => setPubkyDataInStore(pubky, { dispatchKeptAt: undefined });
+const forgetKept = (pubky: string): void =>
+	setPubkyDataInStore(pubky, { dispatchKeptAt: undefined, dispatchKeptUntried: undefined });
 
 /**
  * An approval's sheet says why it failed with `error`: no run says again that Ring needs an update.
@@ -746,8 +747,12 @@ const isRevocationOpen = async (
 };
 
 /** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */
-const tell = (pubky: string, description: string): void =>
-	showToast({ type: 'error', title: getPubkyDisplayName(getPubkyDataFromStore(pubky)), description });
+const tell = (pubky: string, description: string): void => {
+	const data = getPubkyDataFromStore(pubky);
+	// Deleted meanwhile.
+	if (!data) return;
+	showToast({ type: 'error', title: getPubkyDisplayName(data), description });
+};
 
 /** Say why an approval that was kept ended. Native says so only this once. */
 const tellEnded = (pubky: string, error: Error): void => tell(pubky, dispatchError(error).message);
@@ -978,6 +983,9 @@ export const resumeDispatchIfDue = async (
 	ended = endedDispatchRuns(pubky),
 ): Promise<boolean> => {
 	if (!isResumeDue(pubky, isListShown)) return false;
+	// One that ended since counts, also when it failed: nothing is read or unlocked for another.
+	const isEnded = (): boolean => endedDispatchRuns(pubky) !== ended;
+	if (isEnded()) return true;
 	const store = await getStore(false);
 	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);
@@ -985,9 +993,8 @@ export const resumeDispatchIfDue = async (
 	// An approval or a take-over the user started meanwhile counts. A run under way is shared below: who
 	// waited for one that fails would start another.
 	if (!runs.has(pubky)) await signerCalls.get(pubky);
-	// One that ended since counts too, also when it failed. Else who read the key more slowly would start
-	// another.
-	if (endedDispatchRuns(pubky) !== ended) return true;
+	// Once more: else who read the key more slowly would start another.
+	if (isEnded()) return true;
 	if (!isResumeDue(pubky, isListShown)) return false;
 	await resumeDispatch(pubky, secretKey.value);
 	return true;

@@ -1553,6 +1553,8 @@ describe('the periodic run', () => {
 		await runIfDue();
 		expect(await resumeDispatchIfDue('pk:due', readKey, true, ended)).toBe(true);
 		expect(resume).toHaveBeenCalledTimes(1);
+		// Nothing is unlocked for that.
+		expect(readKey).toHaveBeenCalledTimes(1);
 		await runForList();
 		expect(resume).toHaveBeenCalledTimes(2);
 	});
@@ -1643,6 +1645,15 @@ describe('the periodic run', () => {
 		]);
 	});
 
+	it('says nothing about a pubky deleted meanwhile', async () => {
+		resume.mockImplementationOnce(async () => {
+			pubkyData = undefined;
+			return err(new Error('dispatch-refused/label-taken: shop.example'));
+		});
+		await runIfDue();
+		expect(showToast).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		'dispatch-pending/retry: offline',
 		'dispatch-refused/other-signer: x',
@@ -1674,6 +1685,7 @@ describe('the periodic run', () => {
 				await runIfDue();
 				await runIfDue();
 				expect(jest.mocked(showToast).mock.calls).toEqual(toasts);
+				expect(pubkyData?.dispatchKeptUntried).toBeUndefined();
 			}
 		});
 

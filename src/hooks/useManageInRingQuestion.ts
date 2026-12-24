@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useDispatch } from 'react-redux';
 import { getDeepLink } from '../store/selectors/pubkySelectors.ts';
 import { findPubkyToAskAbout, manageInRing } from '../utils/manageInRing.ts';
+import { getPubkyDisplayName } from '../utils/pubkyNames.ts';
 import { flushStore, getPubkyDataFromStore, getStore, setPubkyDataInStore } from '../utils/store-helpers.ts';
 import { useRefreshOnFocusAndForeground } from './useRefreshOnFocusAndForeground.ts';
 
@@ -46,7 +47,7 @@ export const useManageInRingQuestion = (): void => {
 			action?.();
 		};
 		Alert.alert(
-			data.name,
+			getPubkyDisplayName(data),
 			t('manageInRing.question'),
 			[
 				{ text: t('manageInRing.later'), style: 'cancel', onPress: answer() },

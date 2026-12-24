@@ -115,6 +115,13 @@ describe('useManageInRingQuestion', () => {
 		expect(alert).toHaveBeenCalledTimes(1);
 	});
 
+	it('has the usual placeholder for a pubky without a name', async () => {
+		mockPubky = { name: '' };
+		renderHook(() => useManageInRingQuestion());
+		await open();
+		expect(alert.mock.lastCall?.[0]).toBe('pubky');
+	});
+
 	it('goes on with the next pubky when another alert took its place', async () => {
 		renderHook(() => useManageInRingQuestion());
 		await open();

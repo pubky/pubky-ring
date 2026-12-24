@@ -17,6 +17,7 @@ import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
 import {
 	approveDispatchEnrollment,
 	dispatchTurn,
+	endedDispatchRuns,
 	enrolledDispatchApps,
 	isDispatchAppEnrolled,
 	isRevocationKept,
@@ -1532,6 +1533,16 @@ describe('the periodic run', () => {
 		key.resolve(ok('secret'));
 		expect(await Promise.all(all)).toEqual([true, true, true]);
 		expect(resume).toHaveBeenCalledTimes(1);
+	});
+
+	it('counts for who asked before it ended and had to load a list first', async () => {
+		const ended = endedDispatchRuns('pk:due');
+		resume.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await runIfDue();
+		expect(await resumeDispatchIfDue('pk:due', readKey, true, ended)).toBe(true);
+		expect(resume).toHaveBeenCalledTimes(1);
+		await runForList();
+		expect(resume).toHaveBeenCalledTimes(2);
 	});
 
 	it('does not start while an approval is open, which would have to wait for it', async () => {

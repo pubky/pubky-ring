@@ -818,6 +818,8 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 const runs = new Map<string, Promise<Result<number>>>();
 // How many ended for each pubky.
 const endedRuns = new Map<string, number>();
+/** How many runs ended for `pubky`: those that end after this was asked count for `resumeDispatchIfDue`. */
+export const endedDispatchRuns = (pubky: string): number => endedRuns.get(pubky) ?? 0;
 
 /**
  * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
@@ -837,7 +839,7 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 		runs.get(pubky) ??
 		runSigner(pubky, secretKey).finally(() => {
 			runs.delete(pubky);
-			endedRuns.set(pubky, (endedRuns.get(pubky) ?? 0) + 1);
+			endedRuns.set(pubky, endedDispatchRuns(pubky) + 1);
 		});
 	runs.set(pubky, run);
 	return run;
@@ -876,6 +878,7 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
  * through, unless an approval or a revocation was kept within the hour, and never a take-over.
  * Sooner while the list of the pubky's apps is shown (`isListShown`), as a run finds those that left,
  * and while the pubky's notice is `retry`.
+ * A run that ended since there were `ended` counts, also when it failed.
  * `readKey` is called only when there may be something to do. Returns whether there was a run: also one
  * that failed may have dropped an app that left.
  */
@@ -883,9 +886,9 @@ export const resumeDispatchIfDue = async (
 	pubky: string,
 	readKey: (pubky: string) => Promise<Result<string>>,
 	isListShown = false,
+	ended = endedDispatchRuns(pubky),
 ): Promise<boolean> => {
 	if (!isResumeDue(pubky, isListShown)) return false;
-	const ended = endedRuns.get(pubky);
 	const store = await getStore(false);
 	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);
@@ -895,7 +898,7 @@ export const resumeDispatchIfDue = async (
 	if (!runs.has(pubky)) await signerCalls.get(pubky);
 	// One that ended since counts too, also when it failed. Else who read the key more slowly would start
 	// another.
-	if (endedRuns.get(pubky) !== ended) return true;
+	if (endedDispatchRuns(pubky) !== ended) return true;
 	if (!isResumeDue(pubky, isListShown)) return false;
 	await resumeDispatch(pubky, secretKey.value);
 	return true;

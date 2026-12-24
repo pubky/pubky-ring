@@ -2,7 +2,13 @@ import { get } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
 import { DeviceAuthError, requireDeviceAuthentication } from '../src/utils/deviceAuth';
 import { refreshAuthorizedGrants, showChangedApps } from '../src/utils/authorizedGrants';
-import { enrolledDispatchApps, restoreDispatch, resumeDispatch, resumeDispatchIfDue } from '../src/utils/dispatch';
+import {
+	endedDispatchRuns,
+	enrolledDispatchApps,
+	restoreDispatch,
+	resumeDispatch,
+	resumeDispatchIfDue,
+} from '../src/utils/dispatch';
 import {
 	findPubkyToAskAbout,
 	finishManageInRing,
@@ -36,6 +42,7 @@ jest.mock('../src/utils/deviceAuth', () => ({
 	requireDeviceAuthentication: jest.fn(),
 }));
 jest.mock('../src/utils/dispatch', () => ({
+	endedDispatchRuns: jest.fn(),
 	enrolledDispatchApps: jest.fn(),
 	restoreDispatch: jest.fn(),
 	resumeDispatch: jest.fn(),
@@ -258,10 +265,12 @@ describe('loadShownApps', () => {
 	it('loads the list, then has a run drop the apps that left and shows that', async () => {
 		const run = Promise.withResolvers<boolean>();
 		resumeIfDue.mockReturnValueOnce(run.promise);
+		// One that ends while the list loads counts.
+		jest.mocked(endedDispatchRuns).mockReturnValueOnce(3).mockReturnValueOnce(4);
 		const shown = loadShownApps('pk:abc', dispatch);
 		await new Promise(resolve => setImmediate(resolve));
 		expect(load.mock.calls).toEqual([[once]]);
-		expect(resumeIfDue.mock.calls).toEqual([['pk:abc', getPubkySigningKey, true]]);
+		expect(resumeIfDue.mock.calls).toEqual([['pk:abc', getPubkySigningKey, true, 3]]);
 		expect(showChanges).not.toHaveBeenCalled();
 		run.resolve(true);
 		await shown;

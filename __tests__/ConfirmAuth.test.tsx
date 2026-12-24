@@ -456,6 +456,12 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(reviewDispatchEnrollment).toHaveBeenCalledWith(dispatchUrl, 'test-pubky');
 			const scopes = within(screen.getByTestId('DispatchEnrollmentScopes'));
 			expect(scopes.getByText(/auth\.dispatchScopes\.paykit_pay/)).toBeVisible();
+			// A screen reader reads the texts in this order. "Permissions" is the heading of the folders only.
+			expect(scopes.getAllByText(/./).map(text => text.props.children)).toEqual([
+				'auth.dispatchPermissions',
+				'auth.dispatchScopes.paykit_pay',
+			]);
+			expect(screen.getAllByText('auth.permissions')).toHaveLength(1);
 			const server = within(screen.getByTestId('DispatchEnrollmentServer'));
 			expect(server.getByText('https://dispatch.example')).toBeVisible();
 			expect(server.getByText('auth.dispatchFirstEnrollment')).toBeVisible();

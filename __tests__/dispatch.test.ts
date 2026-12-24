@@ -4,6 +4,7 @@ import {
 	dispatchApproveRequest,
 	dispatchEnrolledApps,
 	dispatchInstallId,
+	dispatchNameApp,
 	dispatchRestore,
 	dispatchResume,
 	dispatchReviewRequest,
@@ -32,7 +33,9 @@ import {
 	wipeDispatchStore,
 	wipeStage,
 	type DispatchEnrollmentReview,
+	type EnrolledApps,
 } from '../src/utils/dispatch';
+import { listBitkitApps } from '../src/utils/sharedPubky';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
 import type { GrantInfo, ISetPubkyData } from '../src/types/pubky';
 
@@ -50,6 +53,7 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	dispatchEnrolledApps: jest.fn(),
 	dispatchInstallId: jest.fn(),
 	dispatchRestore: jest.fn(),
+	dispatchNameApp: jest.fn(),
 	dispatchLabelHolder: (error: Error) => /label-taken: (.+)$/.exec(error.message)?.[1],
 	dispatchPending: (error: Error) => /dispatch-pending\/([a-z-]+):/.exec(error.message)?.[1],
 	dispatchRefusal: (error: Error) => /dispatch-refused\/([a-z-]+):/.exec(error.message)?.[1],
@@ -64,6 +68,7 @@ jest.mock('../src/utils/keychain', () => ({
 	readKeychainEntry: jest.fn(),
 	setKeychainValue: jest.fn(),
 }));
+jest.mock('../src/utils/sharedPubky', () => ({ listBitkitApps: jest.fn(async () => []) }));
 jest.mock('../src/utils/store-helpers', () => ({
 	flushStore: jest.fn(async () => undefined),
 	getPubkyDataFromStore: jest.fn(),
@@ -1800,6 +1805,49 @@ describe('a revocation during a run', () => {
 		// The next times Ring is opened, a run tries it.
 		expect(pubkyData?.dispatchKeptAt).toEqual(expect.any(Number));
 		await resumed;
+	});
+});
+
+describe('an app native lists without its name', () => {
+	const unnamed = 'dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy';
+	const bitkit = { appId: 'ab'.repeat(16), clientId: 'bitkit.to' };
+	const list = jest.mocked(dispatchEnrolledApps);
+	const name = jest.mocked(dispatchNameApp);
+	const shared = jest.mocked(listBitkitApps);
+	const listed = (): Promise<EnrolledApps> => enrolledDispatchApps('pk:abc');
+
+	beforeEach(() => {
+		readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+		list.mockResolvedValue(ok(['shop.example', unnamed]));
+		shared.mockResolvedValue([bitkit]);
+		name.mockResolvedValue(ok(false));
+	});
+
+	it('gets the name that a Bitkit on this phone shares', async () => {
+		const other = { appId: 'cd'.repeat(16), clientId: 'staging.bitkit.to' };
+		shared.mockResolvedValue([other, bitkit]);
+		name.mockImplementation(async appId => {
+			if (appId !== bitkit.appId) return err(new Error('signer store: busy'));
+			list.mockResolvedValue(ok(['bitkit.to', 'shop.example']));
+			return ok(true);
+		});
+		expect(await listed()).toEqual({ apps: ['bitkit.to', 'shop.example'], isComplete: true });
+		expect(shared).toHaveBeenCalledWith('abc');
+		expect(name).toHaveBeenCalledWith(bitkit.appId, 'bitkit.to', 'abc', expect.any(String), 'a'.repeat(64));
+	});
+
+	it('stays listed by its ID when none on this phone shares it', async () => {
+		expect(await listed()).toEqual({ apps: ['shop.example', unnamed], isComplete: true });
+		expect(list).toHaveBeenCalledTimes(1);
+	});
+
+	it('is all that Ring reads the shared apps for', async () => {
+		list.mockResolvedValue(ok(['bitkit.to', 'shop.example']));
+		await listed();
+		list.mockResolvedValue(err(new Error('signer store: busy')));
+		await listed();
+		expect(shared).not.toHaveBeenCalled();
+		expect(name).not.toHaveBeenCalled();
 	});
 });
 

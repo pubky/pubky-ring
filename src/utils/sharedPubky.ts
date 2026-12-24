@@ -7,6 +7,11 @@ export type TExternalPubky = {
 	sourceApp: string;
 };
 
+export type TBitkitApp = {
+	appId: string;
+	clientId: string;
+};
+
 const SECRET_KEY_PATTERN = /^[0-9a-f]{64}$/;
 
 const SharedPubky = NativeModules.SharedPubky;
@@ -55,6 +60,19 @@ export const listBitkitSignerIds = async (pubky: string): Promise<string[]> => {
 	try {
 		const signerIds: unknown[] = (await SharedPubky?.getBitkitSignerIds(pubky)) ?? [];
 		return signerIds.filter(id => typeof id === 'string');
+	} catch {
+		return [];
+	}
+};
+
+/**
+ * The App ID at the Dispatch, 16 bytes in hex, and the client ID of each Bitkit app on this phone that
+ * uses `pubky`, a pubky of Ring in z-base-32. Empty when none does, or it can't be read.
+ */
+export const listBitkitApps = async (pubky: string): Promise<TBitkitApp[]> => {
+	try {
+		const apps: (Partial<TBitkitApp> | null)[] = (await SharedPubky?.getBitkitApps(pubky)) ?? [];
+		return apps.flatMap(app => (app?.appId && app.clientId ? [{ appId: app.appId, clientId: app.clientId }] : []));
 	} catch {
 		return [];
 	}

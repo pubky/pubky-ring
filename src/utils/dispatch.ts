@@ -8,6 +8,7 @@ import {
 	dispatchEnrolledApps,
 	dispatchInstallId,
 	dispatchLabelHolder,
+	dispatchNameApp,
 	dispatchPending,
 	dispatchRefusal,
 	dispatchRestore,
@@ -24,6 +25,7 @@ import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
+import { listBitkitApps } from './sharedPubky.ts';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import type { DispatchNotice, GrantInfo } from '../types/pubky.ts';
 
@@ -640,6 +642,22 @@ const noteRevoking = (pubky: string, clientId: string, isOpen: boolean): void =>
 	});
 };
 
+/**
+ * The apps native lists for `publicKey`. Bitkit enrolls itself in a pubky it manages, so no grant tells
+ * its client ID after a take-over. Native learns it here from the Bitkit on this phone, and keeps it.
+ */
+const listEnrolled = async (publicKey: string, { dir, key }: Store): Promise<Result<string[]>> => {
+	const listed = await dispatchEnrolledApps(publicKey, dir, key);
+	if (listed.isErr() || !listed.value.some(isUnnamedApp)) return listed;
+	let isNamed = false;
+	for (const { appId, clientId } of await listBitkitApps(publicKey)) {
+		// Native names only an app that it lists by this App ID.
+		const named = await dispatchNameApp(appId, clientId, publicKey, dir, key);
+		if (named.isOk() && named.value) isNamed = true;
+	}
+	return isNamed ? dispatchEnrolledApps(publicKey, dir, key) : listed;
+};
+
 /** The apps approved on this device, and whether they are all: Ring may fail to read some. */
 export type EnrolledApps = { apps: string[]; isComplete: boolean };
 
@@ -652,10 +670,11 @@ export const enrolledDispatchApps = async (pubky: string): Promise<EnrolledApps>
 	const store = await getStore(false);
 	if (store.isErr()) return { apps: [], isComplete: false };
 	if (!store.value) return { apps: [], isComplete: true };
-	const { dir, key } = store.value;
+	const { value } = store;
+	const { dir, key } = value;
 	return track(
 		(async (): Promise<EnrolledApps> => {
-			const enrolled = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
+			const enrolled = await listEnrolled(toZ32Pubky(pubky), value);
 			const apps = new Set(enrolled.isOk() ? enrolled.value : []);
 			let isComplete = enrolled.isOk();
 			const revoking = isManagedElsewhere(pubky) ? [] : getPubkyDataFromStore(pubky)?.dispatchRevoking;

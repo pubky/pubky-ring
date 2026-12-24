@@ -11,6 +11,7 @@ export const TERMS_OF_USE = 'https://synonym.to/pubky-ring-privacy-policy';
 
 // Timing constants for consistent animations and delays
 export const NAVIGATION_ANIMATION_DURATION = 200; // Duration for screen transition animations
+export const LONG_TOAST_MS = 8000; // A toast with a text of four or five lines: twice as long as any other
 
 export const BACKUP_PASSWORD_CHAR_MIN = 6; // Minimum characters for file backup password
 

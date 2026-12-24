@@ -108,6 +108,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	watchDispatchTurns: jest.fn(() => jest.fn()),
 	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
 	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
+	toastTime: jest.requireActual('../src/utils/dispatch.ts').toastTime,
 }));
 jest.mock('uuid', () => ({ v5: () => 'replacement-session' }));
 
@@ -1002,6 +1003,43 @@ describe('ConfirmAuth v14 integration', () => {
 			await act(async () => answer.resolve(refusal));
 			expect(openXError).toHaveBeenCalledTimes(1);
 			expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', description: shown }));
+		});
+
+		it.each([
+			['other-signer', { durationMs: 8000 }],
+			['first-account-present', { durationMs: 8000 }],
+			['first-enrollment-changed', { durationMs: 8000 }],
+			['label-taken', { durationMs: 8000 }],
+			['expired', {}],
+		])('has the message stay as long as its text needs: %s', async (code, time) => {
+			reviewed();
+			jest
+				.mocked(approveDispatchEnrollment)
+				.mockResolvedValueOnce(err(new DispatchError(`dispatch-refused/${code}`, 'why')));
+			// The message then says that, too, and takes the place of the first one.
+			jest.mocked(openXError).mockResolvedValueOnce(false);
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			const message = { type: 'error', title: 'common.error', ...time };
+			expect(jest.mocked(showToast).mock.calls).toEqual([
+				[{ ...message, description: 'why' }],
+				[{ ...message, description: 'auth.dispatchReturnFailed why' }],
+			]);
+		});
+
+		it('has a long message stay longer also once the sheet was closed', async () => {
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof approveDispatchEnrollment>>>();
+			reviewed();
+			jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(answer.promise);
+			mountRequest(dispatchUrl, dispatchDetails);
+			await act(async () => undefined);
+			await approve();
+			await act(async () => mockDismissSheet?.());
+			await act(async () => answer.resolve(err(new DispatchError('dispatch-refused/other-signer', 'why'))));
+			expect(jest.mocked(showToast).mock.calls).toEqual([
+				[{ type: 'error', title: 'auth.parentDeliveryFailed', description: 'why', durationMs: 8000 }],
+			]);
 		});
 
 		it('blocks approval while the request does not check out', async () => {

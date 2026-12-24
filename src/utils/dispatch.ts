@@ -20,7 +20,7 @@ import {
 	isDispatchEnrollmentUrl,
 	type DispatchEnrollmentReview,
 } from '@synonymdev/react-native-pubky';
-import { SIGNER_CLIENT_ID } from './constants.ts';
+import { LONG_TOAST_MS, SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
@@ -54,6 +54,11 @@ const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-
 
 /** Whether a call failed with `error` because another app or phone signs for the pubky. */
 export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
+
+const LONG_REFUSALS = [...OTHER_SIGNER, 'label-taken'].map(refusal => `dispatch-refused/${refusal}`);
+/** How long a toast with the message of `error` stays: longer for the refusals with a long text. */
+export const toastTime = (error?: Error): { durationMs?: number } =>
+	error instanceof DispatchError && LONG_REFUSALS.includes(error.code) ? { durationMs: LONG_TOAST_MS } : {};
 
 // The pinned native module doesn't have this code yet.
 const ACCOUNT_LOST: string = 'account-lost';
@@ -765,15 +770,18 @@ const isRevocationOpen = async (
 };
 
 /** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */
-const tell = (pubky: string, description: string): void => {
+const tell = (pubky: string, description: string, time?: { durationMs?: number }): void => {
 	const data = getPubkyDataFromStore(pubky);
 	// Deleted meanwhile.
 	if (!data) return;
-	showToast({ type: 'error', title: getPubkyDisplayName(data), description });
+	showToast({ type: 'error', title: getPubkyDisplayName(data), description, ...time });
 };
 
 /** Say why an approval that was kept ended. Native says so only this once. */
-const tellEnded = (pubky: string, error: Error): void => tell(pubky, dispatchError(error).message);
+const tellEnded = (pubky: string, error: Error): void => {
+	const ended = dispatchError(error);
+	tell(pubky, ended.message, toastTime(ended));
+};
 
 /**
  * Finish what is kept for `pubky`. A run that goes through has sent the revocations kept before it.
@@ -877,9 +885,6 @@ const tellOutdated = (pubky: string): void => {
 	tell(pubky, i18n.t('auth.dispatchOutdated'));
 };
 
-// How long a toast stays. The next one takes its place at once.
-const TOAST_MS = 4500;
-
 /**
  * Say what needs an update of Ring after a run ended with `refused`. Native also refuses a single
  * approval so, for an app that a newer version connected, while Ring still manages the pubky. That
@@ -890,9 +895,9 @@ const tellRefused = (pubky: string, refused: Error, next: Result<number>): void 
 		tellOutdated(pubky);
 		return;
 	}
-	// Another approval ended, which `runKept` just said.
+	// Another approval ended, which `runKept` just said. A toast takes the place of the one before at once.
 	if (next.isErr() && dispatchRefusal(next.error) === 'label-taken') {
-		setTimeout(() => tellEnded(pubky, refused), TOAST_MS);
+		setTimeout(() => tellEnded(pubky, refused), LONG_TOAST_MS + 500);
 		return;
 	}
 	// It failed before it could tell, and what needs the update may be a revocation. A later run finds out.

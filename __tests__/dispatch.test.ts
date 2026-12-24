@@ -1793,6 +1793,7 @@ describe('the periodic run', () => {
 					type: 'error',
 					title,
 					description: 'auth.dispatchRefused.label-taken {"app":"shop.example"}',
+					durationMs: 8000,
 				},
 			],
 		]);
@@ -1912,6 +1913,8 @@ describe('the periodic run', () => {
 			await runIfDue();
 			const texts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
 			const taken = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
+			// All of its time, as the text is long.
+			jest.advanceTimersByTime(8000);
 			const first = texts();
 			jest.runAllTimers();
 			const all = texts();

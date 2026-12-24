@@ -77,6 +77,7 @@ import {
 	approveDispatchEnrollment,
 	type DispatchEnrollmentReview,
 	dispatchTurn,
+	isClockOff,
 	isDispatchAppEnrolled,
 	isDispatchEnrollmentUrl,
 	isRevocationKept,
@@ -1340,11 +1341,19 @@ export const paykitEnrolledApps = async (pubky: string, clientIds: string[]): Pr
 	return ok(enrolled);
 };
 
+// The more is up to the user, the later here.
+const PAYKIT_REVOCATIONS = ['done', 'later', 'clock', 'outdated', 'elsewhere'] as const;
 /**
  * What became of the Paykit access of apps: it is gone, a later run or another try takes it, or that
- * needs an update of Ring or whoever manages the pubky.
+ * needs the right time on this phone, an update of Ring, or whoever manages the pubky.
  */
-export type PaykitRevocation = 'done' | 'later' | 'outdated' | 'elsewhere';
+export type PaykitRevocation = (typeof PAYKIT_REVOCATIONS)[number];
+
+const paykitLeft = (error: Error): PaykitRevocation => {
+	if (isSignedElsewhere(error)) return 'elsewhere';
+	if (isRingOutdated(error)) return 'outdated';
+	return isClockOff(error) ? 'clock' : 'later';
+};
 
 /**
  * Revoke at its Dispatch the Paykit enrollment an approval on this device gave each app in
@@ -1382,9 +1391,8 @@ export const revokeDispatchEnrollments = async ({
 		if (revoked.isOk()) continue;
 		isKept &&= isRevocationKept(revoked.error);
 		// The user hears what is up to them, rather than that Ring tries again.
-		if (isSignedElsewhere(revoked.error)) state = 'elsewhere';
-		else if (state !== 'elsewhere' && isRingOutdated(revoked.error)) state = 'outdated';
-		else if (state === 'done') state = 'later';
+		const left = paykitLeft(revoked.error);
+		if (PAYKIT_REVOCATIONS.indexOf(left) > PAYKIT_REVOCATIONS.indexOf(state)) state = left;
 	}
 	// The enrollment messages describe setting Paykit up: a failed revoke gets its own.
 	return isKept ? ok(state) : err(i18n.t('grants.revokeTryAgain'));

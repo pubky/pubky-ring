@@ -59,6 +59,9 @@ export const isRingOutdated = (error: Error): boolean =>
 	dispatchRefusal(error) === 'update-required' ||
 	(error instanceof DispatchError && error.code === 'dispatch-refused/update-required');
 
+/** Whether a call failed because this phone's clock is wrong, which only the user can correct. */
+export const isClockOff = (error: Error): boolean => dispatchPending(error) === 'clock';
+
 const UNNAMED_APP = 'dispatch-app:';
 /**
  * Whether native names a connected app only by its ID at the Dispatch, which says nothing to the user:
@@ -364,7 +367,7 @@ const restore = async (
 		const isIdKept = await rememberInstallId(pubky, secretKey, store.value, isSigning);
 		if (restored.isErr()) {
 			const pending = dispatchPending(restored.error);
-			if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
+			if (isClockOff(restored.error)) return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
 			if (takeOver && isRingOutdated(restored.error)) {
 				const outdated = i18n.t('auth.dispatchOutdated');
 				return failed(new DispatchError('dispatch-refused/update-required', outdated), 'failed');

@@ -328,6 +328,7 @@ describe('an app that connected again', () => {
 
 it.each([
 	['later', 'grants.revokeLater'],
+	['clock', 'auth.dispatchPending.clock'],
 	['outdated', 'auth.dispatchOutdated'],
 ] as const)('loses its access to the data although the rest is left, and says so: %s', async (left, description) => {
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
@@ -631,6 +632,7 @@ describe('an app that never used its approval', () => {
 
 	it.each<[string, Awaited<ReturnType<typeof revokeDispatchEnrollments>>, string]>([
 		['later', ok('later'), 'grants.revokeLaterPaykitOnly'],
+		['only with the right time', ok('clock'), 'auth.dispatchPending.clock'],
 		['only after an update of Ring', ok('outdated'), 'auth.dispatchOutdated'],
 		// The sheet has no title that says what failed.
 		['with another try', err('grants.revokeTryAgain'), 'grants.revokeFailed. grants.revokeTryAgain'],

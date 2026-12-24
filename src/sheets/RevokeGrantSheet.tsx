@@ -247,6 +247,7 @@ const RevokeGrantSheet = ({
 			paykitState = revokedPaykit.value;
 			if (isPaykitOnly(grant)) {
 				if (paykitState === 'later') throw new Error(t('grants.revokeLaterPaykitOnly'));
+				if (paykitState === 'clock') throw new Error(t('auth.dispatchPending.clock'));
 				if (paykitState === 'outdated') throw new Error(t('auth.dispatchOutdated'));
 			}
 			for (const grantId of going) {
@@ -277,6 +278,11 @@ const RevokeGrantSheet = ({
 		const told: Record<PaykitRevocation, TwoLineToastOptions> = {
 			done: { type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') },
 			later: { type: 'error', title: t('grants.notFullyRevoked'), description: t('grants.revokeLater') },
+			clock: {
+				type: 'error',
+				title: t('grants.notFullyRevoked'),
+				description: t('auth.dispatchPending.clock'),
+			},
 			outdated: { type: 'error', title: t('grants.notFullyRevoked'), description: t('auth.dispatchOutdated') },
 			elsewhere: {
 				type: 'error',

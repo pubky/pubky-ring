@@ -1548,6 +1548,22 @@ describe('a revocation while no run is under way', () => {
 		expect(pubkyData?.dispatchRevoking).toEqual([]);
 	});
 
+	it('keeps its app to try again when a run goes through that began before native recorded it', async () => {
+		const saving = Promise.withResolvers<void>();
+		jest.mocked(flushStore).mockReturnValueOnce(saving.promise);
+		const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+		revoke.mockReturnValueOnce(answer.promise);
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(['dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy']));
+		const revoked = revokeDispatchApp('shop.example', 'pk', 'secret');
+		await settle();
+		await resumeDispatch('pk', 'secret');
+		expect(pubkyData?.dispatchRevoking).toEqual(['shop.example']);
+		saving.resolve();
+		await settle();
+		answer.resolve(busy);
+		await revoked;
+	});
+
 	it.each([
 		['the Dispatch answers so', 'dispatch-refused/other-signer: x'],
 		['the run that sends it finds out', 'dispatch-pending/retry: busy'],

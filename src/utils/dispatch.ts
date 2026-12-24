@@ -586,6 +586,10 @@ export const knownDispatchApps = async (clientIds: string[], pubky: string): Pro
 	return clientIds.filter(clientId => known.includes(clientId));
 };
 
+// Revocations noted that native may not have recorded yet, so a run can't have sent them.
+const recording = new Set<string>();
+const revocationKey = (pubky: string, clientId: string): string => `${pubky}\n${clientId}`;
+
 /** Note that the app `clientId` is being revoked, or that it is done. Saved with the pubky. */
 const noteRevoking = (pubky: string, clientId: string, isOpen: boolean): void => {
 	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
@@ -660,7 +664,8 @@ const isRevocationOpen = async (
  * Native says so itself when asked for the app, except while it calls every app enrolled.
  */
 const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): Promise<Result<number>> => {
-	const revoking = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
+	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
+	const revoking = noted.filter(id => !recording.has(revocationKey(pubky, id)));
 	const done = await dispatchResume(secretKey, dir, key);
 	if (done.isErr() || !revoking.length) return done;
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
@@ -683,6 +688,7 @@ export const revokeDispatchApp = async (
 		(async (): Promise<Result<boolean>> => {
 			// Saved before it starts: closing Ring then doesn't take the app's row away. A revocation that
 			// can't be saved here still counts.
+			recording.add(revocationKey(pubky, clientId));
 			noteRevoking(pubky, clientId, true);
 			await flushStore().catch(() => undefined);
 			// Without waiting for a call under way: native records it first, and that call grants the app
@@ -699,7 +705,7 @@ export const revokeDispatchApp = async (
 				}),
 			);
 			const turns = signerTurns.get(pubky);
-			let revoked = await call;
+			let revoked = await call.finally(() => recording.delete(revocationKey(pubky, clientId)));
 			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;
 			if (isBusy && revoked.isErr() && dispatchPending(revoked.error)) {
 				// Not by its client ID again: the user may have approved the app anew by then.

@@ -13,6 +13,7 @@ import { DirectSignupParams, InputAction, SignupParams } from '../inputParser';
 import { RoutedActionContext } from '../inputRouter';
 import { savePubky, signUpToHomeserver } from '../pubky';
 import { checkNetworkConnection } from '../helpers';
+import { isReservedClientId } from '../dispatch';
 import { getErrorMessage } from '../errorHandler';
 import { openXError } from '../xCallback';
 import { addProcessing, removeProcessing } from '../../store/slices/pubkysSlice';
@@ -243,6 +244,14 @@ export const handleSignupAction = async (
 	data: SignupActionData,
 	context: RoutedActionContext,
 ): Promise<Result<string>> => {
+	const { clientId, xCallback } = data.params;
+	// The sign-in would refuse it only after the sign-up, with the invite code used up.
+	if (clientId && isReservedClientId(clientId)) {
+		const message = i18n.t('auth.dispatchRefused.any');
+		showToast({ type: 'error', title: i18n.t('common.error'), description: message });
+		await openXError(xCallback, 'SIGNUP_FAILED', message);
+		return err(message);
+	}
 	return handleSignup(data, context, createSignupAuthData(data.params));
 };
 

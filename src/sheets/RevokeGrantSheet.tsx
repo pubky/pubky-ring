@@ -350,7 +350,7 @@ const RevokeGrantSheet = ({
 					<View style={styles.appText}>
 						<TextSmM>{t(isParent ? 'auth.holderId' : 'grants.appId')}</TextSmM>
 						<GrantClientId value={grant.client_id} />
-						<TextSmM numberOfLines={1}>{getGrantSubtitle(t, grant)}</TextSmM>
+						<TextSmM>{getGrantSubtitle(t, grant)}</TextSmM>
 					</View>
 				</Card>
 

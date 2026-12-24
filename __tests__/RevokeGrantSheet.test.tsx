@@ -622,6 +622,8 @@ describe('an app that never used its approval', () => {
 		jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
 		const store = await renderSheet(unused, [...grants, unused]);
 		expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
+		// All of it, also at the largest text size.
+		expect(screen.getByText('grants.paykitOnly').props.numberOfLines).toBeUndefined();
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 		expect(revokeDispatchEnrollments).toHaveBeenCalledWith(
 			expect.objectContaining({ clientIds: ['shop.example'] }),

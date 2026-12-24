@@ -23,10 +23,12 @@ import {
 import { SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
+import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
 import { listBitkitApps } from './sharedPubky.ts';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
+import { showToast } from './toast.ts';
 import type { DispatchNotice, GrantInfo } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
@@ -186,20 +188,6 @@ const track = <T>(call: Promise<T>): Promise<T> => {
 	);
 	running.add(settled);
 	return call;
-};
-
-/** The last call queued for each pubky, until it is done. */
-type PubkyQueue = Map<string, Promise<unknown>>;
-/** Run `call` after those queued for `pubky` before it. Other pubkys don't wait. */
-const enqueue = <T>(calls: PubkyQueue, pubky: string, call: () => Promise<T>): Promise<T> => {
-	const next = Promise.resolve(calls.get(pubky)).then(call);
-	const settled: Promise<unknown> = next
-		.catch(() => undefined)
-		.then(() => {
-			if (calls.get(pubky) === settled) calls.delete(pubky);
-		});
-	calls.set(pubky, settled);
-	return next;
 };
 
 // Native calls that sign for a pubky, one at a time: a second one would be refused.
@@ -736,6 +724,11 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
 	const revoking = noted.filter(id => !recording.has(revocationKey(pubky, id)));
 	const done = await dispatchResume(secretKey, dir, key);
+	// An approval that was kept ended with it. Native says so only this once, and no sheet waits for it.
+	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') {
+		const { message } = dispatchError(done.error);
+		showToast({ type: 'error', title: i18n.t('common.error'), description: message });
+	}
 	if (done.isErr() || !revoking.length) return done;
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));
@@ -831,6 +824,8 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 const runs = new Map<string, Promise<Result<number>>>();
 // How many ended for each pubky.
 const endedRuns = new Map<string, number>();
+/** How many runs ended for `pubky`: those that end after this was asked count for `resumeDispatchIfDue`. */
+export const endedDispatchRuns = (pubky: string): number => endedRuns.get(pubky) ?? 0;
 
 /**
  * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
@@ -850,7 +845,7 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 		runs.get(pubky) ??
 		runSigner(pubky, secretKey).finally(() => {
 			runs.delete(pubky);
-			endedRuns.set(pubky, (endedRuns.get(pubky) ?? 0) + 1);
+			endedRuns.set(pubky, endedDispatchRuns(pubky) + 1);
 		});
 	runs.set(pubky, run);
 	return run;
@@ -870,10 +865,12 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
 	if (isManagedElsewhere(pubky)) return false;
 	const isKept = isWithin(HOUR_MS, data.dispatchKeptAt);
-	// An open approval would have to wait for it. One that goes through has its own run after it, and one
-	// that was kept needs a run, although its request stays open after the failure.
-	if (!isKept && [...turnWatchers.values()].includes(pubky)) return false;
 	const ranAt = resumedAt.get(pubky);
+	// An open approval would have to wait for it. One that goes through has its own run after it, and one
+	// that was kept needs a run, although its request stays open after the failure. Not when a run went
+	// through since: then the open one is most likely another.
+	const isUntried = isKept && (ranAt === undefined || (data.dispatchKeptAt ?? 0) >= ranAt);
+	if (!isUntried && [...turnWatchers.values()].includes(pubky)) return false;
 	if (isListShown) return !isWithin(SHORT_PAUSE_MS, ranAt);
 	// `retry`: that run went through, but the signer's new ID, for one, couldn't be saved.
 	const pauseMs = data.dispatchNotice === 'retry' ? SHORT_PAUSE_MS : HOUR_MS;
@@ -887,6 +884,7 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
  * through, unless an approval or a revocation was kept within the hour, and never a take-over.
  * Sooner while the list of the pubky's apps is shown (`isListShown`), as a run finds those that left,
  * and while the pubky's notice is `retry`.
+ * A run that ended since there were `ended` counts, also when it failed.
  * `readKey` is called only when there may be something to do. Returns whether there was a run: also one
  * that failed may have dropped an app that left.
  */
@@ -894,9 +892,9 @@ export const resumeDispatchIfDue = async (
 	pubky: string,
 	readKey: (pubky: string) => Promise<Result<string>>,
 	isListShown = false,
+	ended = endedDispatchRuns(pubky),
 ): Promise<boolean> => {
 	if (!isResumeDue(pubky, isListShown)) return false;
-	const ended = endedRuns.get(pubky);
 	const store = await getStore(false);
 	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);
@@ -906,7 +904,7 @@ export const resumeDispatchIfDue = async (
 	if (!runs.has(pubky)) await signerCalls.get(pubky);
 	// One that ended since counts too, also when it failed. Else who read the key more slowly would start
 	// another.
-	if (endedRuns.get(pubky) !== ended) return true;
+	if (endedDispatchRuns(pubky) !== ended) return true;
 	if (!isResumeDue(pubky, isListShown)) return false;
 	await resumeDispatch(pubky, secretKey.value);
 	return true;

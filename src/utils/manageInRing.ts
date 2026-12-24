@@ -6,7 +6,13 @@ import { base64UrlDecode } from '../passkey/envelope.ts';
 import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
 import { refreshAuthorizedGrants, showChangedApps } from './authorizedGrants.ts';
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
-import { enrolledDispatchApps, restoreDispatch, resumeDispatch, resumeDispatchIfDue } from './dispatch.ts';
+import {
+	endedDispatchRuns,
+	enrolledDispatchApps,
+	restoreDispatch,
+	resumeDispatch,
+	resumeDispatchIfDue,
+} from './dispatch.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { checkNetworkConnection } from './helpers.ts';
 import { getPubkySigningKey, truncatePubky } from './pubky.ts';
@@ -125,10 +131,12 @@ const resumeDue = async (pubky: string, dispatch: Dispatch): Promise<void> => {
  * for example because the user unlinked the pubky in it: a run finds that, and the list shows it.
  */
 export const loadShownApps = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+	// A return to Ring starts a run, too: one that fails before the list is here isn't tried again at once.
+	const ended = endedDispatchRuns(pubky);
 	const listed = await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 	if (listed.isErr()) return;
 	const { apps } = await enrolledDispatchApps(pubky);
-	if (!apps.length || !(await resumeDispatchIfDue(pubky, getPubkySigningKey, true))) return;
+	if (!apps.length || !(await resumeDispatchIfDue(pubky, getPubkySigningKey, true, ended))) return;
 	await showChangedApps(pubky, dispatch);
 };
 

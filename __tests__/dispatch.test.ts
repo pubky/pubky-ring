@@ -17,6 +17,7 @@ import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
 import {
 	approveDispatchEnrollment,
 	dispatchTurn,
+	endedDispatchRuns,
 	enrolledDispatchApps,
 	isDispatchAppEnrolled,
 	isRevocationKept,
@@ -37,6 +38,7 @@ import {
 } from '../src/utils/dispatch';
 import { listBitkitApps } from '../src/utils/sharedPubky';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
+import { showToast } from '../src/utils/toast';
 import type { GrantInfo, ISetPubkyData } from '../src/types/pubky';
 
 jest.mock('@dr.pogodin/react-native-fs', () => ({
@@ -74,6 +76,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 	getPubkyDataFromStore: jest.fn(),
 	setPubkyDataInStore: jest.fn(),
 }));
+jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/i18n', () => ({
 	__esModule: true,
 	default: { t: (key: string, options?: object) => (options ? key + ' ' + JSON.stringify(options) : key) },
@@ -1534,6 +1537,16 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(1);
 	});
 
+	it('counts for who asked before it ended and had to load a list first', async () => {
+		const ended = endedDispatchRuns('pk:due');
+		resume.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await runIfDue();
+		expect(await resumeDispatchIfDue('pk:due', readKey, true, ended)).toBe(true);
+		expect(resume).toHaveBeenCalledTimes(1);
+		await runForList();
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
 	it('does not start while an approval is open, which would have to wait for it', async () => {
 		const key = Promise.withResolvers<Result<string>>();
 		readKey.mockReturnValueOnce(key.promise);
@@ -1560,6 +1573,46 @@ describe('the periodic run', () => {
 		await runIfDue();
 		close();
 		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not start again for what a run went through with while another approval is open', async () => {
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		now += 1;
+		await runIfDue();
+		now += HOUR / 2;
+		const close = watchDispatchTurns('pk:due', jest.fn());
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(1);
+		// It may have left something open.
+		close();
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
+	it('says once that a kept approval ended because another app has its name', async () => {
+		resume.mockResolvedValueOnce(err(new Error('dispatch-refused/label-taken: shop.example')));
+		await Promise.all([runIfDue(), runForList(), resumeDispatch('pk:due', 'secret')]);
+		expect(jest.mocked(showToast).mock.calls).toEqual([
+			[
+				{
+					type: 'error',
+					title: 'common.error',
+					description: 'auth.dispatchRefused.label-taken {"app":"shop.example"}',
+				},
+			],
+		]);
+	});
+
+	it.each([
+		'dispatch-pending/retry: offline',
+		'dispatch-refused/other-signer: x',
+		// Every run says so until Ring is updated, also when no approval was kept.
+		'dispatch-refused/update-required: x',
+	])('says nothing about %s', async failure => {
+		resume.mockResolvedValueOnce(err(new Error(failure)));
+		await runIfDue();
+		expect(showToast).not.toHaveBeenCalled();
 	});
 
 	it('waits for the run an approval started, which counts', async () => {

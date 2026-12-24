@@ -5,10 +5,11 @@ import { getAuthorizedAppCount, getAuthorizedGrantCount } from '../src/store/sel
 import authorizedGrants, { removeAuthorizedGrant } from '../src/store/slices/authorizedGrantsSlice';
 import { persistAuthorizedGrantCounts } from '../src/store/transforms/authorizedGrantsPersistence';
 import type { GrantInfo } from '../src/types/pubky';
-import { refreshAuthorizedGrants, syncAuthorizedGrantsAfterAuth } from '../src/utils/authorizedGrants';
+import { refreshAuthorizedGrants, showChangedApps, syncAuthorizedGrantsAfterAuth } from '../src/utils/authorizedGrants';
 import { enrolledDispatchApps } from '../src/utils/dispatch';
 import { paykitOnlyGrant } from '../src/utils/grantOrder';
 import { listAuthorizedGrants } from '../src/utils/pubky';
+import { getAuthorizedGrantsEntryFromStore } from '../src/utils/store-helpers';
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('../src/i18n', () => ({ __esModule: true, default: { t: (key: string) => key } }));
@@ -19,7 +20,10 @@ jest.mock('../src/store/slices/pubkysSlice.ts', () => {
 });
 jest.mock('../src/utils/dispatch.ts', () => ({ enrolledDispatchApps: jest.fn() }));
 jest.mock('../src/utils/pubky.ts', () => ({ listAuthorizedGrants: jest.fn() }));
-jest.mock('../src/utils/store-helpers.ts', () => ({ canManagePubkyGrantsFromStore: () => true }));
+jest.mock('../src/utils/store-helpers.ts', () => ({
+	canManagePubkyGrantsFromStore: () => true,
+	getAuthorizedGrantsEntryFromStore: jest.fn(),
+}));
 
 const pubky = 'pk';
 const grant = (id: string): GrantInfo => ({
@@ -77,5 +81,41 @@ describe('an app that was only approved for Paykit', () => {
 		});
 		expect(list).toHaveBeenCalledTimes(1);
 		expect(getAuthorizedAppCount(stateOf(store), pubky)).toBe(3);
+	});
+});
+
+describe('a list that is loaded while a run changes it shows the apps read last', () => {
+	type Read = Awaited<ReturnType<typeof enrolledDispatchApps>>;
+	const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+	const complete = (...apps: string[]): Read => ({ apps, isComplete: true });
+	const missing: Read = { apps: [], isComplete: false };
+
+	it.each<[string, 'load' | 'run', Read, Read, Read]>([
+		['once Ring can read them all', 'load', complete('shop.example'), missing, complete('shop.example')],
+		['when one left', 'load', complete('shop.example'), complete('shop.example'), complete()],
+		['when one came', 'run', complete(), complete(), complete('shop.example')],
+	])('%s', async (_, first, before, older, newer) => {
+		const store = configureStore({ reducer: { authorizedGrants } });
+		const entry = (): ReturnType<typeof getAuthorizedGrantsEntryFromStore> =>
+			store.getState().authorizedGrants.byPubky[pubky];
+		jest.mocked(getAuthorizedGrantsEntryFromStore).mockImplementation(entry);
+		const updates = {
+			load: () => refreshAuthorizedGrants({ pubky, dispatch: store.dispatch, forceReload: true }),
+			run: () => showChangedApps(pubky, store.dispatch),
+		};
+		listed('first');
+		jest.mocked(enrolledDispatchApps).mockResolvedValue(before);
+		await updates.load();
+
+		const read = Promise.withResolvers<Read>();
+		jest.mocked(enrolledDispatchApps).mockReturnValueOnce(read.promise).mockResolvedValue(newer);
+		const started: Promise<unknown>[] = [updates[first]()];
+		await settle();
+		started.push(updates[first === 'load' ? 'run' : 'load']());
+		await settle();
+		read.resolve(older);
+		await Promise.all(started);
+		expect(entry()).toMatchObject({ status: 'success', error: undefined });
+		expect(entry().grants.map(({ client_id }) => client_id).sort()).toEqual(['first', ...newer.apps]);
 	});
 });

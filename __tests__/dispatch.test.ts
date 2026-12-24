@@ -347,6 +347,7 @@ describe('the signer ID of this install', () => {
 	])('is kept also once a revocation is %s: it can have finished a restore', async (_, answer) => {
 		revoke.mockResolvedValueOnce(answer);
 		await revokeDispatchApp('shop.example', 'pk:abc', 'secret');
+		await dispatchTurn('pk:abc');
 		expect(setValue.mock.calls).toEqual([[saved]]);
 	});
 
@@ -388,6 +389,7 @@ describe('the signer ID of this install', () => {
 		] as const)('is replaced once a call succeeded: %s', async (name, native, answer) => {
 			native.mockResolvedValueOnce(answer);
 			await calls[name]();
+			await dispatchTurn('pk:abc');
 			expect(entries.get(saved.key)).toBe(id);
 		});
 
@@ -405,6 +407,7 @@ describe('the signer ID of this install', () => {
 		] as const)('is not replaced after a call that settled nothing: %s', async (name, native, answer) => {
 			native.mockResolvedValueOnce(answer);
 			await calls[name]();
+			await dispatchTurn('pk:abc');
 			expect(entries.get(saved.key)).toBe(before);
 		});
 
@@ -1562,6 +1565,33 @@ describe('a revocation while no run is under way', () => {
 		await settle();
 		answer.resolve(busy);
 		await revoked;
+	});
+
+	it('leaves the signer ID that a restore beside it saves', async () => {
+		let saved = '0a';
+		readEntry.mockImplementation(async ({ key }: { key: string }) => ({
+			status: 'found',
+			value: key.startsWith('dispatch-install-id') ? saved : 'a'.repeat(64),
+		}));
+		setValue.mockImplementation(async ({ value }: { value: string }) => {
+			saved = value;
+			return ok(value);
+		});
+		const restoring = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+		restore.mockReturnValueOnce(restoring.promise);
+		const restored = restoreDispatch('pk', 'secret');
+		await settle();
+		// A lookup from before the restore, answered after it.
+		const early = Promise.withResolvers<Awaited<ReturnType<typeof dispatchInstallId>>>();
+		installId.mockReturnValueOnce(early.promise).mockResolvedValue(ok('0b'));
+		revoke.mockResolvedValueOnce(ok(true));
+		const revoked = revokeDispatchApp('shop.example', 'pk', 'secret');
+		await settle();
+		restoring.resolve(ok({ state: 'signing', reconnect: [] }));
+		await settle();
+		early.resolve(ok('0a'));
+		await Promise.all([restored, revoked, dispatchTurn('pk')]);
+		expect(saved).toBe('0b');
 	});
 
 	it.each([

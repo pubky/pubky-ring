@@ -695,15 +695,7 @@ export const revokeDispatchApp = async (
 			// nothing from then on. Only the signer it uses is missing then, so a run sends it once that is
 			// free. Also when another revocation that began meanwhile had the signer.
 			const wasBusy = signerCalls.has(pubky);
-			const call = holdTurn(
-				pubky,
-				dispatchRevokeApp(clientId, secretKey, dir, key).then(async result => {
-					// Without anything to revoke, it needed no signer.
-					const isRevoked = result.isOk() && result.value;
-					await rememberInstallId(pubky, secretKey, value, isRevoked).catch(() => undefined);
-					return result;
-				}),
-			);
+			const call = holdTurn(pubky, dispatchRevokeApp(clientId, secretKey, dir, key));
 			const turns = signerTurns.get(pubky);
 			let revoked = await call.finally(() => recording.delete(revocationKey(pubky, clientId)));
 			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;
@@ -712,6 +704,11 @@ export const revokeDispatchApp = async (
 				const sent = await signing(() => runKept(pubky, secretKey, value), pubky, secretKey, value);
 				if (!(await isRevocationOpen(clientId, pubky, value, sent))) revoked = ok(true);
 				else if (sent.isErr() && isSignedElsewhere(sent.error)) revoked = err(sent.error);
+			} else {
+				// In its turn: beside a restore it could read the ID from before that. Without anything to
+				// revoke, it needed no signer.
+				const isRevoked = revoked.isOk() && revoked.value;
+				inTurn(pubky, () => rememberInstallId(pubky, secretKey, value, isRevoked)).catch(() => undefined);
 			}
 			// One still kept is no success: the Dispatch honors the app's certificate until it takes the
 			// revocation. The next run sends it, or the user's next try. While another one manages the

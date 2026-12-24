@@ -829,6 +829,8 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 
 // The run under way for each pubky, also while it waits for its turn.
 const runs = new Map<string, Promise<Result<number>>>();
+// How many ended for each pubky.
+const endedRuns = new Map<string, number>();
 
 /**
  * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
@@ -844,7 +846,12 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 		const taken = await finishTakeOver(pubky, secretKey);
 		if (taken.isErr()) return err(taken.error);
 	}
-	const run = runs.get(pubky) ?? runSigner(pubky, secretKey).finally(() => runs.delete(pubky));
+	const run =
+		runs.get(pubky) ??
+		runSigner(pubky, secretKey).finally(() => {
+			runs.delete(pubky);
+			endedRuns.set(pubky, (endedRuns.get(pubky) ?? 0) + 1);
+		});
 	runs.set(pubky, run);
 	return run;
 };
@@ -887,6 +894,7 @@ export const resumeDispatchIfDue = async (
 	isListShown = false,
 ): Promise<boolean> => {
 	if (!isResumeDue(pubky, isListShown)) return false;
+	const ended = endedRuns.get(pubky);
 	const store = await getStore(false);
 	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);
@@ -894,6 +902,9 @@ export const resumeDispatchIfDue = async (
 	// An approval or a take-over the user started meanwhile counts. A run under way is shared below: who
 	// waited for one that fails would start another.
 	if (!runs.has(pubky)) await signerCalls.get(pubky);
+	// One that ended since counts too, also when it failed. Else who read the key more slowly would start
+	// another.
+	if (endedRuns.get(pubky) !== ended) return true;
 	if (!isResumeDue(pubky, isListShown)) return false;
 	await resumeDispatch(pubky, secretKey.value);
 	return true;

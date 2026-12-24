@@ -243,14 +243,15 @@ const installIdKey = (pubky: string): string => `dispatch-install-id:${toZ32Pubk
  * Keep this install's signer ID for `pubky` apart from the signer's records: when they are lost, an
  * identity whose Dispatch names this ID was managed by this Ring. Tried again at the next resume.
  *
- * One kept from before is replaced only once a call `succeeded`. After one that failed, the new signer
- * may never have signed anything, and only the ID from before finds the identity's account again.
+ * One kept from before is replaced only once a call shows that this install `hasSigned`. After any other,
+ * the new signer may never have signed anything, and only the ID from before finds the identity's
+ * account again.
  */
 const rememberInstallId = async (
 	pubky: string,
 	secretKey: string,
 	store: Store,
-	succeeded: boolean,
+	hasSigned: boolean,
 ): Promise<void> => {
 	const key = installIdKey(pubky);
 	const id = await dispatchInstallId(secretKey, store.dir, store.key);
@@ -258,7 +259,7 @@ const rememberInstallId = async (
 	const saved = await readKeychainEntry({ key });
 	if (saved.status === 'found' && saved.value === id.value) return;
 	// One that can't be read may be there, too.
-	if (!succeeded && saved.status !== 'not_found') return;
+	if (!hasSigned && saved.status !== 'not_found') return;
 	await setKeychainValue({ key, value: id.value });
 };
 
@@ -294,12 +295,13 @@ const noteElsewhere = (pubky: string): void => {
 	if (!isTakeOverOpen(pubky)) setNotice(pubky, 'other');
 };
 
-/** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
+/** Run a call that signs for `pubky`, then keep the signer ID it may have made: `hasSigned` reads its answer. */
 const signing = <T>(
 	call: () => Promise<Result<T>>,
 	pubky: string,
 	secretKey: string,
 	store: Store,
+	hasSigned: (answer: T) => boolean = () => true,
 ): Promise<Result<T>> =>
 	inTurn(pubky, async (): Promise<Result<T>> => {
 		// Deleted, or wiped, while this waited.
@@ -307,7 +309,8 @@ const signing = <T>(
 			return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
 		if (result.isErr() && isSignedElsewhere(result.error)) noteElsewhere(pubky);
-		await rememberInstallId(pubky, secretKey, store, result.isOk()).catch(() => undefined);
+		const isSigner = result.isOk() && hasSigned(result.value);
+		await rememberInstallId(pubky, secretKey, store, isSigner).catch(() => undefined);
 		return result;
 	});
 
@@ -702,6 +705,9 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	return done;
 };
 
+/** A run that sent no approval can have dropped the only one, before it was signed. */
+const hasSentApproval = (count: number): boolean => count > 0;
+
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
 export const revokeDispatchApp = async (
 	clientId: string,
@@ -730,14 +736,14 @@ export const revokeDispatchApp = async (
 			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;
 			if (isBusy && revoked.isErr() && dispatchPending(revoked.error)) {
 				// Not by its client ID again: the user may have approved the app anew by then.
-				const sent = await signing(() => runKept(pubky, secretKey, value), pubky, secretKey, value);
+				const run = (): Promise<Result<number>> => runKept(pubky, secretKey, value);
+				const sent = await signing(run, pubky, secretKey, value, hasSentApproval);
 				if (!(await isRevocationOpen(clientId, pubky, value, sent))) revoked = ok(true);
 				else if (sent.isErr() && isSignedElsewhere(sent.error)) revoked = err(sent.error);
 			} else {
-				// In its turn: beside a restore it could read the ID from before that. Without anything to
-				// revoke, it needed no signer.
-				const isRevoked = revoked.isOk() && revoked.value;
-				inTurn(pubky, () => rememberInstallId(pubky, secretKey, value, isRevoked)).catch(() => undefined);
+				// In its turn: beside a restore it could read the ID from before that. Never instead of one kept:
+				// it can have dropped the only approval, before it was signed.
+				inTurn(pubky, () => rememberInstallId(pubky, secretKey, value, false)).catch(() => undefined);
 			}
 			// One still kept is no success: the Dispatch honors the app's certificate until it takes the
 			// revocation. The next run sends it, or the user's next try. While another one manages the
@@ -756,12 +762,15 @@ export const revokeDispatchApp = async (
  * then, and its page needs no button for that. The signer's ID alone doesn't say so, as a first
  * approval that never enrolled the pubky leaves one, too.
  */
-const noteTakenOver = async (pubky: string, secretKey: string, { dir, key }: Store): Promise<void> => {
+const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
 	if (getPubkyDataFromStore(pubky)?.dispatchNotice !== 'other') return;
+	const { dir, key } = store;
 	const id = await dispatchInstallId(secretKey, dir, key);
 	if (id.isErr() || !id.value) return;
 	const found = await dispatchRestore(secretKey, dir, key, id.value);
-	if (found.isOk() && found.value.state === 'signing') noteManaged(pubky, found.value.reconnect);
+	if (found.isErr() || found.value.state !== 'signing') return;
+	noteManaged(pubky, found.value.reconnect);
+	await rememberInstallId(pubky, secretKey, store, true);
 };
 
 /**
@@ -791,7 +800,7 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 		if (done.isOk()) await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
 		return done;
 	};
-	const resumed = await signing(run, pubky, secretKey, value);
+	const resumed = await signing(run, pubky, secretKey, value, hasSentApproval);
 	if (resumed.isOk()) resumedAt.set(pubky, Date.now());
 	return resumed;
 };

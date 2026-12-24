@@ -385,9 +385,8 @@ describe('the signer ID of this install', () => {
 			['approval', approve, ok('done')],
 			['restore', restore, signing],
 			['take-over', takeOverSigning, signing],
-			['resume', resume, ok(0)],
-			['revocation', revoke, ok(true)],
-		] as const)('is replaced once a call succeeded: %s', async (name, native, answer) => {
+			['resume', resume, ok(1)],
+		] as const)('is replaced once a call shows that this install signed: %s', async (name, native, answer) => {
 			native.mockResolvedValueOnce(answer);
 			await calls[name]();
 			await dispatchTurn('pk:abc');
@@ -402,14 +401,51 @@ describe('the signer ID of this install', () => {
 			['restore', restore, ok({ state: 'none', reconnect: [] })],
 			['take-over', takeOverSigning, offline],
 			['resume', resume, offline],
+			// It can have dropped the only approval, before it was signed.
+			['resume', resume, ok(0)],
 			['revocation', revoke, offline],
-			// Nothing to revoke, which says nothing about the signer.
+			['revocation', revoke, ok(true)],
 			['revocation', revoke, ok(false)],
-		] as const)('is not replaced after a call that settled nothing: %s', async (name, native, answer) => {
+		] as const)('is not replaced after a call that does not show it: %s', async (name, native, answer) => {
 			native.mockResolvedValueOnce(answer);
 			await calls[name]();
 			await dispatchTurn('pk:abc');
 			expect(entries.get(saved.key)).toBe(before);
+		});
+
+		it.each([
+			[0, before],
+			[1, id],
+		])('is replaced by the run after a busy revocation only if that sent an approval: %s', async (sent, kept) => {
+			let free: (answer: Result<string>) => void = () => undefined;
+			approve.mockReturnValueOnce(new Promise(resolve => (free = resolve)));
+			const approval = approveApp();
+			await new Promise(resolve => setImmediate(resolve));
+			revoke.mockResolvedValueOnce(offline);
+			resume.mockResolvedValueOnce(ok(sent));
+			enrolled.mockResolvedValue(ok(false));
+			const revocation = calls.revocation();
+			free(offline);
+			await Promise.all([approval, revocation]);
+			await dispatchTurn('pk:abc');
+			expect(resume).toHaveBeenCalledTimes(1);
+			expect(entries.get(saved.key)).toBe(kept);
+		});
+
+		it('stays until the new signer signed, when native gives no ID before that', async () => {
+			installId.mockResolvedValue(ok(undefined));
+			approve.mockResolvedValueOnce(offline);
+			await approveApp();
+			resume.mockResolvedValueOnce(ok(0));
+			await calls.resume();
+			revoke.mockResolvedValueOnce(ok(true));
+			await calls.revocation();
+			await dispatchTurn('pk:abc');
+			expect(entries.get(saved.key)).toBe(before);
+			installId.mockResolvedValue(ok(id));
+			approve.mockResolvedValueOnce(ok('done'));
+			await approveApp();
+			expect(entries.get(saved.key)).toBe(id);
 		});
 
 		it('is not replaced either while it cannot be read', async () => {
@@ -444,7 +480,11 @@ describe('the signer ID of this install', () => {
 			await restoreDispatch('pk:abc', 'secret', true);
 			await resumeDispatch('pk:abc', 'secret');
 			expect(entries.get(saved.key)).toBe(before);
-			resume.mockResolvedValueOnce(ok(0));
+			resume.mockResolvedValue(ok(0));
+			restore.mockResolvedValueOnce(ok({ state: 'other', reconnect: [] }));
+			await resumeDispatch('pk:abc', 'secret');
+			expect(entries.get(saved.key)).toBe(before);
+			restore.mockResolvedValueOnce(signing);
 			await resumeDispatch('pk:abc', 'secret');
 			expect(entries.get(saved.key)).toBe(id);
 		});
@@ -1570,12 +1610,12 @@ describe('a revocation while no run is under way', () => {
 		await revoked;
 	});
 
-	it('leaves the signer ID that a restore beside it saves', async () => {
-		let saved = '0a';
-		readEntry.mockImplementation(async ({ key }: { key: string }) => ({
-			status: 'found',
-			value: key.startsWith('dispatch-install-id') ? saved : 'a'.repeat(64),
-		}));
+	it('leaves the signer ID to a restore beside it, which can make another one', async () => {
+		let saved: string | undefined;
+		readEntry.mockImplementation(async ({ key }: { key: string }) => {
+			const value = key.startsWith('dispatch-install-id') ? saved : 'a'.repeat(64);
+			return value ? { status: 'found', value } : { status: 'not_found' };
+		});
 		setValue.mockImplementation(async ({ value }: { value: string }) => {
 			saved = value;
 			return ok(value);
@@ -1584,15 +1624,12 @@ describe('a revocation while no run is under way', () => {
 		restore.mockReturnValueOnce(restoring.promise);
 		const restored = restoreDispatch('pk', 'secret');
 		await settle();
-		// A lookup from before the restore, answered after it.
-		const early = Promise.withResolvers<Awaited<ReturnType<typeof dispatchInstallId>>>();
-		installId.mockReturnValueOnce(early.promise).mockResolvedValue(ok('0b'));
+		installId.mockResolvedValue(ok('0a'));
 		revoke.mockResolvedValueOnce(ok(true));
 		const revoked = revokeDispatchApp('shop.example', 'pk', 'secret');
 		await settle();
-		restoring.resolve(ok({ state: 'signing', reconnect: [] }));
-		await settle();
-		early.resolve(ok('0a'));
+		installId.mockResolvedValue(ok('0b'));
+		restoring.resolve(err(new Error('dispatch-pending/retry: offline')));
 		await Promise.all([restored, revoked, dispatchTurn('pk')]);
 		expect(saved).toBe('0b');
 	});

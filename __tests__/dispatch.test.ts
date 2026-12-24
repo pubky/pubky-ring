@@ -1617,14 +1617,18 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(2);
 	});
 
-	it('says once that a kept approval ended because another app has its name', async () => {
+	it.each([
+		['under its name', 'Alice', 'Alice'],
+		['under the usual placeholder without a name', '', 'pubky'],
+	])('says once %s that a kept approval ended because another app has its name', async (_, name, title) => {
+		pubkyData = { name };
 		resume.mockResolvedValueOnce(err(new Error('dispatch-refused/label-taken: shop.example')));
 		await Promise.all([runIfDue(), runForList(), resumeDispatch('pk:due', 'secret')]);
 		expect(jest.mocked(showToast).mock.calls).toEqual([
 			[
 				{
 					type: 'error',
-					title: 'common.error',
+					title,
 					description: 'auth.dispatchRefused.label-taken {"app":"shop.example"}',
 				},
 			],
@@ -1645,7 +1649,10 @@ describe('the periodic run', () => {
 	describe('refused because a newer version wrote the records', () => {
 		const offline = err<never>(new Error('dispatch-pending/retry: offline'));
 		const outdated = err<never>(new Error('dispatch-refused/update-required: x'));
-		const told = [{ type: 'error', title: 'common.error', description: 'auth.dispatchOutdated' }];
+		const told = [{ type: 'error', title: 'Alice', description: 'auth.dispatchOutdated' }];
+		beforeEach(() => {
+			pubkyData = { name: 'Alice' };
+		});
 
 		it.each([
 			['an approval', approve, approveNow, 0],
@@ -1684,7 +1691,7 @@ describe('the periodic run', () => {
 			await runIfDue();
 			expect(resume).toHaveBeenCalledTimes(3);
 			expect(jest.mocked(showToast).mock.calls).toEqual([
-				[{ type: 'error', title: 'common.error', description: 'auth.dispatchRefused.update-required' }],
+				[{ type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' }],
 			]);
 		});
 	});

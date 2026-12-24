@@ -160,7 +160,8 @@ let isAskedAgain = false;
 
 /**
  * When Ring is opened: run the periodic work of the signers this Ring has, one pubky after the
- * other. Shows nothing. A call during a run has it go around once more, for what failed before.
+ * other. Shows only that an approval that was kept ended, or that Ring needs an update for what was
+ * kept. A call during a run has it go around once more, for what failed before.
  */
 export const resumeAllDispatch = (dispatch: Dispatch): Promise<void> => {
 	isAskedAgain = !!resumingAll;

@@ -26,6 +26,7 @@ import { toZ32Pubky } from './expectedSigner.ts';
 import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
+import { getPubkyDisplayName } from './pubkyNames.ts';
 import { listBitkitApps } from './sharedPubky.ts';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import { showToast } from './toast.ts';
@@ -723,9 +724,12 @@ const isRevocationOpen = async (
 	return !(sent.isOk() && listed.value.some(isUnnamedApp));
 };
 
-/** Say why an approval that was kept ended. Native says so only this once, and no sheet waits for it. */
-const tellEnded = (error: Error): void =>
-	showToast({ type: 'error', title: i18n.t('common.error'), description: dispatchError(error).message });
+/** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */
+const tell = (pubky: string, description: string): void =>
+	showToast({ type: 'error', title: getPubkyDisplayName(getPubkyDataFromStore(pubky)), description });
+
+/** Say why an approval that was kept ended. Native says so only this once. */
+const tellEnded = (pubky: string, error: Error): void => tell(pubky, dispatchError(error).message);
 
 /**
  * Finish what is kept for `pubky`. A run that goes through has sent the revocations kept before it.
@@ -735,7 +739,7 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
 	const revoking = noted.filter(id => !recording.has(revocationKey(pubky, id)));
 	const done = await dispatchResume(secretKey, dir, key);
-	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') tellEnded(done.error);
+	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') tellEnded(pubky, done.error);
 	if (done.isErr() || !revoking.length) return done;
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));
@@ -818,7 +822,7 @@ const isAnyUntold = (pubky: string): boolean => {
 const tellOutdated = (pubky: string): void => {
 	if (!isAnyUntold(pubky)) return;
 	setPubkyDataInStore(pubky, { dispatchKeptAt: undefined });
-	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t('auth.dispatchOutdated') });
+	tell(pubky, i18n.t('auth.dispatchOutdated'));
 };
 
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<number>> => {
@@ -842,7 +846,7 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 			// still manages the pubky. That approval is gone now, and another try doesn't fail with it.
 			const again = await dispatchResume(secretKey, value.dir, value.key);
 			if (again.isErr() && isRingOutdated(again.error)) tellOutdated(pubky);
-			else tellEnded(done.error);
+			else tellEnded(pubky, done.error);
 		}
 		return done;
 	};

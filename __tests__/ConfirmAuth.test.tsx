@@ -1010,6 +1010,7 @@ describe('ConfirmAuth v14 integration', () => {
 			['first-account-present', { durationMs: 8000 }],
 			['first-enrollment-changed', { durationMs: 8000 }],
 			['label-taken', { durationMs: 8000 }],
+			['account-lost', { durationMs: 8000 }],
 			['expired', {}],
 		])('has the message stay as long as its text needs: %s', async (code, time) => {
 			reviewed();

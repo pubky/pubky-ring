@@ -55,16 +55,16 @@ const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-
 /** Whether a call failed with `error` because another app or phone signs for the pubky. */
 export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
 
-const LONG_REFUSALS = [...OTHER_SIGNER, 'label-taken'].map(refusal => `dispatch-refused/${refusal}`);
-/** How long a toast with the message of `error` stays: longer for the refusals with a long text. */
-export const toastTime = (error?: Error): { durationMs?: number } =>
-	error instanceof DispatchError && LONG_REFUSALS.includes(error.code) ? { durationMs: LONG_TOAST_MS } : {};
-
 // The pinned native module doesn't have this code yet.
 const ACCOUNT_LOST: string = 'account-lost';
 
 /** Whether a call failed because the Dispatch lost the pubky's account for good. */
 const isAccountLost = (error: Error): boolean => dispatchRefusal(error) === ACCOUNT_LOST;
+
+const LONG_REFUSALS = [...OTHER_SIGNER, 'label-taken', ACCOUNT_LOST].map(code => `dispatch-refused/${code}`);
+/** How long a toast with the message of `error` stays: longer for the refusals with a long text. */
+export const toastTime = (error?: Error): { durationMs?: number } =>
+	error instanceof DispatchError && LONG_REFUSALS.includes(error.code) ? { durationMs: LONG_TOAST_MS } : {};
 
 /** Whether a newer version wrote the records that signing needs. Only an update of Ring helps then. */
 export const isRingOutdated = (error: Error): boolean =>
@@ -108,9 +108,11 @@ const dispatchError = (error: Error): Error => {
 	if (refusal) {
 		const known = OTHER_SIGNER.includes(refusal)
 			? 'other-signer'
-			: refusal === 'other-pubky' || refusal === 'update-required'
-				? refusal
-				: 'any';
+			: isAccountLost(error)
+				? 'account-lost'
+				: refusal === 'other-pubky' || refusal === 'update-required'
+					? refusal
+					: 'any';
 		return new DispatchError(`dispatch-refused/${refusal}`, i18n.t(`auth.dispatchRefused.${known}`));
 	}
 	const pending = dispatchPending(error);

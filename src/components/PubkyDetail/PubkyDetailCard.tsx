@@ -9,6 +9,7 @@ import { manageInRing } from '../../utils/manageInRing.ts';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
 import PubkyProfile from '../PubkyProfile.tsx';
 import { Scan, Share, Shield, Trash } from '../../icons/index.ts';
+import { TextSmM } from '../../theme/typography.ts';
 import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../../types';
 import { canPubkyAuthorize, isProcessing } from '../../store/selectors/pubkySelectors.ts';
@@ -53,6 +54,8 @@ export const PubkyDetailCard = memo(
 		}, [canAuthorize, onQRPress, pubky]);
 
 		const canManage = !pubkyData.sourceApp && MANAGE_NOTICES.includes(pubkyData.dispatchNotice);
+		// This Ring may manage the pubky already, so the button says something else.
+		const isLost = pubkyData.dispatchNotice === 'lost';
 		const handleManagePress = useCallback(() => {
 			manageInRing(pubky, dispatch).then();
 		}, [dispatch, pubky]);
@@ -104,10 +107,11 @@ export const PubkyDetailCard = memo(
 						onPress={onDelete}
 					/>
 				</View>
+				{canManage && isLost && <TextSmM style={styles.lostText}>{t('manageInRing.lost')}</TextSmM>}
 				{canManage && (
 					<Button
 						style={styles.manageButton}
-						text={t('manageInRing.action')}
+						text={t(isLost ? 'manageInRing.setUpAgain' : 'manageInRing.action')}
 						variant="dark"
 						loading={processing}
 						testID="PubkyDetailManageInRingButton"
@@ -130,6 +134,9 @@ const styles = StyleSheet.create({
 	},
 	actionButton: {
 		flex: 1,
+	},
+	lostText: {
+		marginTop: 24,
 	},
 	manageButton: {
 		marginTop: 12,

@@ -260,6 +260,7 @@ it.each([
 		text: 'auth.dispatchRefused.label-taken-unknown',
 	},
 	{ native: 'dispatch-refused/update-required: x', text: 'auth.dispatchRefused.update-required' },
+	{ native: 'dispatch-refused/account-lost: x', text: 'auth.dispatchRefused.account-lost' },
 	// Nothing the user can do about these: one text. The code still tells the app which it was.
 	{ native: 'dispatch-refused/signature: x', text: 'auth.dispatchRefused.any' },
 	{ native: 'dispatch-pending/clock: x', text: 'auth.dispatchPending.clock' },
@@ -1053,12 +1054,13 @@ describe('the signer ID of this install', () => {
 				expect(pubkyData?.dispatchNotice).not.toBe('lost');
 			});
 
-			it('refuses an approval with the text for any request', async () => {
-				approve.mockResolvedValueOnce(lost);
-				const res = await approveApp();
-				expect(res.isErr() && res.error).toMatchObject({
+			it('refuses an approval that has to set the signer up first, and says what to do', async () => {
+				installId.mockResolvedValue(ok(undefined));
+				restore.mockResolvedValueOnce(lost);
+				const opened = await openDispatchStore('pk:abc', 'secret');
+				expect(opened.isErr() && opened.error).toMatchObject({
 					code: 'dispatch-refused/account-lost',
-					message: 'auth.dispatchRefused.any',
+					message: 'auth.dispatchRefused.account-lost',
 				});
 			});
 

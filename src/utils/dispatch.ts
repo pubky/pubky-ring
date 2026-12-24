@@ -658,13 +658,13 @@ const noteRevoking = (pubky: string, clientId: string, isOpen: boolean): void =>
 const listEnrolled = async (publicKey: string, { dir, key }: Store): Promise<Result<string[]>> => {
 	const listed = await dispatchEnrolledApps(publicKey, dir, key);
 	if (listed.isErr() || !listed.value.some(isUnnamedApp)) return listed;
-	let isNamed = false;
-	for (const { appId, clientId } of await listBitkitApps(publicKey)) {
+	const shared = await listBitkitApps(publicKey);
+	for (const { appId, clientId } of shared) {
 		// Native names only an app that it lists by this App ID.
-		const named = await dispatchNameApp(appId, clientId, publicKey, dir, key);
-		if (named.isOk() && named.value) isNamed = true;
+		await dispatchNameApp(appId, clientId, publicKey, dir, key);
 	}
-	return isNamed ? dispatchEnrolledApps(publicKey, dir, key) : listed;
+	// Whatever native answered: another refresh can have named the app since the list was read.
+	return shared.length ? dispatchEnrolledApps(publicKey, dir, key) : listed;
 };
 
 /** The apps approved on this device, and whether they are all: Ring may fail to read some. */
@@ -807,19 +807,7 @@ const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Pr
 	noteManaged(pubky, found.value.reconnect, isIdKept);
 };
 
-/**
- * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
- * work. Does nothing on a device that never approved a Dispatch enrollment, nor for an identity
- * another app manages.
- */
-export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
-	if (refuseManagedPubky(pubky)) return ok(0);
-	// Waits for a take-over or a restore under way too: the signer isn't settled before. With neither,
-	// the run is queued at once, where `resumeDispatchIfDue` finds it.
-	if (restores.has(pubky) || isTakeOverOpen(pubky)) {
-		const taken = await finishTakeOver(pubky, secretKey);
-		if (taken.isErr()) return err(taken.error);
-	}
+const runSigner = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
 		const restored = await restoreDispatch(pubky, secretKey);
@@ -839,37 +827,74 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	return resumed;
 };
 
+// The run under way for each pubky, also while it waits for its turn.
+const runs = new Map<string, Promise<Result<number>>>();
+
+/**
+ * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
+ * work. Does nothing on a device that never approved a Dispatch enrollment, nor for an identity
+ * another app manages. A call during a run takes its result, also a failure: an approval would have to
+ * wait for a second one, too.
+ */
+export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
+	if (refuseManagedPubky(pubky)) return ok(0);
+	// Waits for a take-over or a restore under way too: the signer isn't settled before. A run under way
+	// is past that, and does its own restore.
+	if (isTakeOverOpen(pubky) || (restores.has(pubky) && !runs.has(pubky))) {
+		const taken = await finishTakeOver(pubky, secretKey);
+		if (taken.isErr()) return err(taken.error);
+	}
+	const run = runs.get(pubky) ?? runSigner(pubky, secretKey).finally(() => runs.delete(pubky));
+	runs.set(pubky, run);
+	return run;
+};
+
 const HOUR_MS = 60 * 60 * 1000;
+// For a run that doesn't wait for the hour: going to an app in the list and back starts none.
+const SHORT_PAUSE_MS = 15 * 1000;
 
 // A time ahead, after the clock was set back, doesn't count.
-const isWithinHour = (time: number | undefined): boolean =>
-	time !== undefined && time <= Date.now() && Date.now() - time < HOUR_MS;
+const isWithin = (pauseMs: number, time: number | undefined): boolean =>
+	time !== undefined && time <= Date.now() && Date.now() - time < pauseMs;
 
-const isResumeDue = (pubky: string): boolean => {
+const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	const data = getPubkyDataFromStore(pubky);
 	if (!data || refuseManagedPubky(pubky)) return false;
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
 	if (isManagedElsewhere(pubky)) return false;
+	// An open approval would have to wait for it. One that goes through has its own run after it.
+	if ([...turnWatchers.values()].includes(pubky)) return false;
+	const ranAt = resumedAt.get(pubky);
+	if (isListShown) return !isWithin(SHORT_PAUSE_MS, ranAt);
+	// `retry`: that run went through, but the signer's new ID, for one, couldn't be saved.
+	const pauseMs = data.dispatchNotice === 'retry' ? SHORT_PAUSE_MS : HOUR_MS;
 	// What was kept is tried each time, as an approval expires after an hour. A run that went through
 	// may have left it open.
-	return isWithinHour(data.dispatchKeptAt) || !isWithinHour(resumedAt.get(pubky));
+	return isWithin(HOUR_MS, data.dispatchKeptAt) || !isWithin(pauseMs, ranAt);
 };
 
 /**
  * `resumeDispatch` without the user asking for anything: at most once an hour after a run that went
  * through, unless an approval or a revocation was kept within the hour, and never a take-over.
- * `readKey` is called only when there may be something to do.
+ * Sooner while the list of the pubky's apps is shown (`isListShown`), as a run finds those that left,
+ * and while the pubky's notice is `retry`.
+ * `readKey` is called only when there may be something to do. Returns whether there was a run: also one
+ * that failed may have dropped an app that left.
  */
 export const resumeDispatchIfDue = async (
 	pubky: string,
 	readKey: (pubky: string) => Promise<Result<string>>,
-): Promise<void> => {
-	if (!isResumeDue(pubky)) return;
+	isListShown = false,
+): Promise<boolean> => {
+	if (!isResumeDue(pubky, isListShown)) return false;
 	const store = await getStore(false);
-	if (store.isErr() || !store.value) return;
+	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);
-	if (secretKey.isErr()) return;
-	// A run or a take-over the user started meanwhile counts.
-	await signerCalls.get(pubky);
-	if (isResumeDue(pubky)) await resumeDispatch(pubky, secretKey.value);
+	if (secretKey.isErr()) return false;
+	// An approval or a take-over the user started meanwhile counts. A run under way is shared below: who
+	// waited for one that fails would start another.
+	if (!runs.has(pubky)) await signerCalls.get(pubky);
+	if (!isResumeDue(pubky, isListShown)) return false;
+	await resumeDispatch(pubky, secretKey.value);
+	return true;
 };

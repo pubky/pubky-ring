@@ -1282,7 +1282,8 @@ describe('the periodic run', () => {
 	const HOUR = 60 * 60 * 1000;
 	const readKey = jest.fn();
 	let now = Date.now();
-	const runIfDue = (): Promise<void> => resumeDispatchIfDue('pk:due', readKey);
+	const runIfDue = (): Promise<boolean> => resumeDispatchIfDue('pk:due', readKey);
+	const runForList = (): Promise<boolean> => resumeDispatchIfDue('pk:due', readKey, true);
 
 	beforeEach(() => {
 		// A day later each time: no run of an earlier test counts.
@@ -1313,6 +1314,69 @@ describe('the periodic run', () => {
 		now -= 2 * HOUR;
 		await runIfDue();
 		expect(resume).toHaveBeenCalledTimes(3);
+	});
+
+	it('says whether there was one, also when it failed', async () => {
+		readKey.mockResolvedValueOnce(err('locked'));
+		expect(await runIfDue()).toBe(false);
+		// Native drops the apps that left before it answers with an approval's failure.
+		resume.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		expect(await runIfDue()).toBe(true);
+		expect(await runIfDue()).toBe(true);
+		// Not due.
+		expect(await runIfDue()).toBe(false);
+	});
+
+	describe('for a list of apps that is shown', () => {
+		it('comes after a short pause, whatever was kept', async () => {
+			expect(await runForList()).toBe(true);
+			approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+			await approveNow();
+			now += 14_999;
+			expect(await runForList()).toBe(false);
+			now += 1;
+			expect(await runForList()).toBe(true);
+			expect(resume).toHaveBeenCalledTimes(2);
+		});
+
+		it('counts for the hour, too', async () => {
+			await runForList();
+			now += HOUR - 1;
+			expect(await runIfDue()).toBe(false);
+		});
+
+		it('leaves alone a pubky that another app or phone manages', async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			expect(await runForList()).toBe(false);
+			expect(readKey).not.toHaveBeenCalled();
+		});
+	});
+
+	it('comes again after a short pause, not after an hour, until the new signer ID is saved', async () => {
+		installId.mockResolvedValue(ok('cd'.repeat(16)));
+		setValue.mockResolvedValue(err('locked'));
+		restore.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
+		// This run finishes a take-over.
+		pubkyData = { dispatchNotice: 'other' };
+		expect((await resumeDispatch('pk:due', 'secret')).isOk()).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBe('retry');
+		for (const run of [runIfDue, runForList, runIfDue]) {
+			now += 14_999;
+			expect(await run()).toBe(false);
+			now += 1;
+			expect(await run()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBe('retry');
+			// Opening Ring with the list shown asks for both.
+			expect([await runIfDue(), await runForList()]).toEqual([false, false]);
+		}
+		expect(resume).toHaveBeenCalledTimes(4);
+
+		setValue.mockResolvedValue(ok('saved'));
+		now += 15_000;
+		expect(await runIfDue()).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBeUndefined();
+		now += HOUR - 1;
+		expect(await runIfDue()).toBe(false);
 	});
 
 	const approveNow = (): Promise<unknown> =>
@@ -1409,6 +1473,58 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		['it', undefined, resume],
+		['the restore before it', 'retry', restore],
+	] as const)('is the only one while it is under way, also when %s fails', async (_, dispatchNotice, native) => {
+		pubkyData = { dispatchNotice };
+		const run = Promise.withResolvers<never>();
+		native.mockReturnValueOnce(run.promise);
+		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+		const all: Promise<unknown>[] = [runIfDue()];
+		await settle();
+		// The list is shown again and again, and the user signs in somewhere.
+		all.push(runForList(), runForList(), runForList(), resumeDispatch('pk:due', 'secret'));
+		await settle();
+		const approvalsTurn = dispatchTurn('pk:due');
+		run.resolve(err(new Error('dispatch-pending/retry: offline')) as never);
+		await approvalsTurn;
+		await Promise.all(all);
+		expect(native).toHaveBeenCalledTimes(1);
+		// Asked for later, there is one more.
+		await runForList();
+		expect(native).toHaveBeenCalledTimes(2);
+	});
+
+	it('is one for all who asked at the same moment', async () => {
+		const key = Promise.withResolvers<Result<string>>();
+		readKey.mockReturnValue(key.promise);
+		resume.mockResolvedValue(err(new Error('dispatch-pending/retry: offline')));
+		const all = [runIfDue(), runForList(), runForList()];
+		await new Promise(resolve => setImmediate(resolve));
+		key.resolve(ok('secret'));
+		await Promise.all(all);
+		expect(resume).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not start while an approval is open, which would have to wait for it', async () => {
+		const key = Promise.withResolvers<Result<string>>();
+		readKey.mockReturnValueOnce(key.promise);
+		const early = runIfDue();
+		await new Promise(resolve => setImmediate(resolve));
+		const close = watchDispatchTurns('pk:due', jest.fn());
+		key.resolve(ok('secret'));
+		await Promise.all([early, runIfDue(), runForList()]);
+		expect(resume).not.toHaveBeenCalled();
+		// The one after the approval does.
+		await resumeDispatch('pk:due', 'secret');
+		expect(resume).toHaveBeenCalledTimes(1);
+		close();
+		now += HOUR;
+		await runIfDue();
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
 	it('waits for the run an approval started, which counts', async () => {
 		const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
 		resume.mockReturnValueOnce(run.promise);
@@ -1430,7 +1546,7 @@ describe('the periodic run', () => {
 
 	describe('while another call that opens the signer', () => {
 		let run: PromiseWithResolvers<Awaited<ReturnType<typeof dispatchResume>>>;
-		let periodic: Promise<void>;
+		let periodic: Promise<boolean>;
 		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
 		beforeEach(async () => {
 			run = Promise.withResolvers();
@@ -1887,8 +2003,28 @@ describe('an app native lists without its name', () => {
 		expect(name).toHaveBeenCalledWith(bitkit.appId, 'bitkit.to', 'abc', expect.any(String), 'a'.repeat(64));
 	});
 
-	it('stays listed by its ID when none on this phone shares it', async () => {
-		expect(await listed()).toEqual({ apps: ['shop.example', unnamed], isComplete: true });
+	it('is listed by its name also when another refresh named it first', async () => {
+		const shares = [Promise.withResolvers<(typeof bitkit)[]>(), Promise.withResolvers<(typeof bitkit)[]>()];
+		shares.forEach(({ promise }) => shared.mockReturnValueOnce(promise));
+		// Native says that it changed something only to the first.
+		name.mockResolvedValueOnce(ok(true)).mockResolvedValueOnce(ok(false));
+		const older = listed();
+		const newer = listed();
+		await new Promise(resolve => setImmediate(resolve));
+		// Both have read the list without the name.
+		expect(list).toHaveBeenCalledTimes(2);
+		list.mockResolvedValue(ok(['bitkit.to', 'shop.example']));
+		shares.forEach(({ resolve }) => resolve([bitkit]));
+		const named = { apps: ['bitkit.to', 'shop.example'], isComplete: true };
+		expect(await Promise.all([older, newer])).toEqual([named, named]);
+	});
+
+	it('stays listed by its ID when no Bitkit on this phone has it', async () => {
+		const byId = { apps: ['shop.example', unnamed], isComplete: true };
+		expect(await listed()).toEqual(byId);
+		shared.mockResolvedValue([]);
+		list.mockClear();
+		expect(await listed()).toEqual(byId);
 		expect(list).toHaveBeenCalledTimes(1);
 	});
 

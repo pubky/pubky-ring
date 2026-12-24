@@ -4,9 +4,9 @@ import type { Dispatch } from 'redux';
 import i18n from '../i18n';
 import { base64UrlDecode } from '../passkey/envelope.ts';
 import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
-import { refreshAuthorizedGrants } from './authorizedGrants.ts';
+import { refreshAuthorizedGrants, showChangedApps } from './authorizedGrants.ts';
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
-import { restoreDispatch, resumeDispatch, resumeDispatchIfDue } from './dispatch.ts';
+import { enrolledDispatchApps, restoreDispatch, resumeDispatch, resumeDispatchIfDue } from './dispatch.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { checkNetworkConnection } from './helpers.ts';
 import { getPubkySigningKey, truncatePubky } from './pubky.ts';
@@ -100,7 +100,7 @@ export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<v
  * At the start: go on, once, with what the user asked for and a failure or closing the app stopped.
  * A start without a connection leaves it for a later one.
  */
-export const finishManageInRing = async (): Promise<void> => {
+export const finishManageInRing = async (dispatch: Dispatch): Promise<void> => {
 	const stopped = Object.entries(getAllPubkysFromStore())
 		.filter(([, { dispatchNotice }]) => dispatchNotice === 'takeover-failed')
 		.map(([pubky]) => pubky);
@@ -108,19 +108,39 @@ export const finishManageInRing = async (): Promise<void> => {
 	if (!(await checkNetworkConnection({ displayToastIfOnline: false, displayToastIfOffline: false }))) return;
 	for (const pubky of stopped) {
 		const secretKey = await getPubkySigningKey(pubky);
-		if (secretKey.isOk()) await resumeDispatch(pubky, secretKey.value).catch(() => undefined);
+		if (secretKey.isErr()) continue;
+		await resumeDispatch(pubky, secretKey.value).catch(() => undefined);
+		showChangedApps(pubky, dispatch).catch(() => undefined);
 	}
+};
+
+/** The periodic work for `pubky`, when it is due. Native lists an app that left by itself until then. */
+const resumeDue = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+	if (!(await resumeDispatchIfDue(pubky, getPubkySigningKey))) return;
+	showChangedApps(pubky, dispatch).catch(() => undefined);
+};
+
+/**
+ * Load the list of `pubky`'s apps that is shown. One that this Ring manages may have left by itself,
+ * for example because the user unlinked the pubky in it: a run finds that, and the list shows it.
+ */
+export const loadShownApps = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+	const listed = await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
+	if (listed.isErr()) return;
+	const { apps } = await enrolledDispatchApps(pubky);
+	if (!apps.length || !(await resumeDispatchIfDue(pubky, getPubkySigningKey, true))) return;
+	await showChangedApps(pubky, dispatch);
 };
 
 // Whether the last run was left out because the phone was offline.
 let skippedOffline = false;
 
-const resumeAllDue = async (): Promise<void> => {
+const resumeAllDue = async (dispatch: Dispatch): Promise<void> => {
 	const options = { displayToastIfOnline: false, displayToastIfOffline: false };
 	skippedOffline = !(await checkNetworkConnection(options).catch(() => false));
 	if (skippedOffline) return;
 	for (const pubky of Object.keys(getAllPubkysFromStore())) {
-		await resumeDispatchIfDue(pubky, getPubkySigningKey).catch(() => undefined);
+		await resumeDue(pubky, dispatch).catch(() => undefined);
 	}
 };
 
@@ -132,13 +152,13 @@ let isAskedAgain = false;
  * When Ring is opened: run the periodic work of the signers this Ring has, one pubky after the
  * other. Shows nothing. A call during a run has it go around once more, for what failed before.
  */
-export const resumeAllDispatch = (): Promise<void> => {
+export const resumeAllDispatch = (dispatch: Dispatch): Promise<void> => {
 	isAskedAgain = !!resumingAll;
 	resumingAll ??= (async (): Promise<void> => {
 		try {
 			do {
 				isAskedAgain = false;
-				await resumeAllDue().catch(() => undefined);
+				await resumeAllDue(dispatch).catch(() => undefined);
 			} while (isAskedAgain);
 		} finally {
 			resumingAll = undefined;
@@ -151,8 +171,8 @@ export const resumeAllDispatch = (): Promise<void> => {
  * When the phone is connected again: make up for the run left out while it was offline. Right after a
  * return to Ring the connection can still be reported as missing.
  */
-export const resumeSkippedDispatch = async (): Promise<void> => {
+export const resumeSkippedDispatch = async (dispatch: Dispatch): Promise<void> => {
 	// A run that still looks for the connection can yet be left out.
 	await resumingAll;
-	if (skippedOffline) await resumeAllDispatch();
+	if (skippedOffline) await resumeAllDispatch(dispatch);
 };

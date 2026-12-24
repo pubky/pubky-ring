@@ -95,8 +95,8 @@ function App(): React.JSX.Element {
 			}
 			pendingRetry = summary.deferred > 0;
 			await publishAllOwnedPubkys(getAllPubkysFromStore());
-			await finishManageInRing();
-			await resumeAllDispatch();
+			await finishManageInRing(dispatch);
+			await resumeAllDispatch(dispatch);
 		};
 
 		clearDeletedSessions(dispatch);
@@ -110,7 +110,7 @@ function App(): React.JSX.Element {
 				runKeychainStartup();
 			} else if (wasInBackground) {
 				// Not after `inactive` alone: on iOS a Face ID prompt causes that too.
-				resumeAllDispatch();
+				resumeAllDispatch(dispatch);
 			}
 			wasInBackground = false;
 		});
@@ -134,7 +134,7 @@ function App(): React.JSX.Element {
 
 		const unsubscribe = NetInfo.addEventListener(state => {
 			const isConnected = state?.isConnected ?? false;
-			if (isConnected) resumeSkippedDispatch();
+			if (isConnected) resumeSkippedDispatch(dispatch);
 			if (isOnlineRef.current !== isConnected) {
 				dispatch(updateIsOnline({ isOnline: isConnected }));
 				if (isConnected) {

@@ -6,12 +6,14 @@ import {
 	loadAuthorizedGrantsFailed,
 	loadAuthorizedGrantsStarted,
 	loadAuthorizedGrantsSucceeded,
+	removeAuthorizedGrant,
 } from '../store/slices/authorizedGrantsSlice.ts';
+import { waitForSheetToClose } from '../sheets/sheetNavigation.tsx';
 import { listAuthorizedGrants } from './pubky.ts';
 import type { AuthorizedGrants } from './pubky.ts';
-import { canManagePubkyGrantsFromStore } from './store-helpers.ts';
+import { canManagePubkyGrantsFromStore, getAuthorizedGrantsEntryFromStore } from './store-helpers.ts';
 import { enrolledDispatchApps } from './dispatch.ts';
-import { paykitOnlyGrant, sortGrantsForDisplay } from './grantOrder.ts';
+import { isPaykitOnly, paykitOnlyGrant, sortGrantsForDisplay } from './grantOrder.ts';
 
 let nextRequestId = 0;
 type InFlightRequest = {
@@ -110,6 +112,27 @@ export const refreshAuthorizedGrants = async ({
 		}),
 	);
 	return result;
+};
+
+/**
+ * Show in a list that was loaded what a signer run changed. An app that left goes without a request, so
+ * that none can fail and take the list away. A list that loads just now reads the apps itself, and one
+ * that failed shows the apps it read then.
+ */
+export const showChangedApps = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+	// The user reviews an app in it.
+	await waitForSheetToClose('revoke-grant');
+	const { apps, isComplete } = await enrolledDispatchApps(pubky);
+	const { grants, status } = getAuthorizedGrantsEntryFromStore(pubky);
+	if (!isComplete || status === 'idle' || status === 'loading') return;
+	if (status === 'error' || apps.some(app => !grants.some(grant => grant.client_id === app))) {
+		await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
+		return;
+	}
+	for (const grant of grants) {
+		if (!isPaykitOnly(grant) || apps.includes(grant.client_id)) continue;
+		dispatch(removeAuthorizedGrant({ pubky, grantId: grant.grant_id }));
+	}
 };
 
 export const refreshAuthorizedGrantsAfterAuthorization = async ({

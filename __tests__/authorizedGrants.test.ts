@@ -2,17 +2,21 @@ import { err, ok } from '@synonymdev/result';
 import {
 	refreshAuthorizedGrants,
 	refreshAuthorizedGrantsAfterAuthorization,
+	showChangedApps,
 	syncAuthorizedGrantsAfterAuth,
 } from '../src/utils/authorizedGrants.ts';
 import { enrolledDispatchApps } from '../src/utils/dispatch.ts';
 import { paykitOnlyGrant } from '../src/utils/grantOrder.ts';
 import { listAuthorizedGrants } from '../src/utils/pubky.ts';
-import { canManagePubkyGrantsFromStore } from '../src/utils/store-helpers.ts';
+import { waitForSheetToClose } from '../src/sheets/sheetNavigation.tsx';
+import { canManagePubkyGrantsFromStore, getAuthorizedGrantsEntryFromStore } from '../src/utils/store-helpers.ts';
 import {
 	incrementAuthorizedGrantCount,
 	loadAuthorizedGrantsFailed,
 	loadAuthorizedGrantsStarted,
 	loadAuthorizedGrantsSucceeded,
+	removeAuthorizedGrant,
+	type AuthorizedGrantsStatus,
 } from '../src/store/slices/authorizedGrantsSlice.ts';
 
 jest.mock('../src/utils/pubky.ts', () => ({
@@ -24,13 +28,17 @@ jest.mock('../src/i18n', () => ({ __esModule: true, default: { t: (key: string) 
 
 jest.mock('../src/utils/store-helpers.ts', () => ({
 	canManagePubkyGrantsFromStore: jest.fn(() => true),
+	getAuthorizedGrantsEntryFromStore: jest.fn(),
 }));
+
+jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ waitForSheetToClose: jest.fn(async () => undefined) }));
 
 jest.mock('../src/store/slices/authorizedGrantsSlice.ts', () => ({
 	incrementAuthorizedGrantCount: jest.fn(payload => ({ type: 'authorizedGrants/increment', payload })),
 	loadAuthorizedGrantsFailed: jest.fn(payload => ({ type: 'authorizedGrants/failed', payload })),
 	loadAuthorizedGrantsStarted: jest.fn(payload => ({ type: 'authorizedGrants/started', payload })),
 	loadAuthorizedGrantsSucceeded: jest.fn(payload => ({ type: 'authorizedGrants/succeeded', payload })),
+	removeAuthorizedGrant: jest.fn(payload => ({ type: 'authorizedGrants/removed', payload })),
 }));
 
 const listAuthorizedGrantsMock = listAuthorizedGrants as jest.MockedFunction<typeof listAuthorizedGrants>;
@@ -236,5 +244,64 @@ describe('refreshAuthorizedGrants', () => {
 		expect(incrementAuthorizedGrantCount).not.toHaveBeenCalled();
 		expect(listAuthorizedGrantsMock).not.toHaveBeenCalled();
 		expect(dispatch).not.toHaveBeenCalled();
+	});
+});
+
+describe('showChangedApps', () => {
+	const dispatch = jest.fn();
+	const listed = [grant, paykitOnlyGrant('bitkit.to'), paykitOnlyGrant('shop.example')];
+	const show = (apps: string[], status: AuthorizedGrantsStatus = 'success', isComplete = true): Promise<void> => {
+		jest.mocked(enrolledDispatchApps).mockResolvedValue({ apps, isComplete });
+		jest.mocked(getAuthorizedGrantsEntryFromStore).mockImplementation(() => ({
+			...{ grants: listed, count: listed.length, status, hasLoaded: true },
+		}));
+		return showChangedApps('user-pubky', dispatch);
+	};
+	beforeEach(() => {
+		jest.clearAllMocks();
+		listAuthorizedGrantsMock.mockResolvedValue(ok({ grants: [grant], sessionId: 'ring-session' }));
+	});
+
+	it('takes an app that left off the list without loading it', async () => {
+		await show(['shop.example', 'example.app']);
+		expect(dispatch.mock.calls).toEqual([
+			[removeAuthorizedGrant({ pubky: 'user-pubky', grantId: paykitOnlyGrant('bitkit.to').grant_id })],
+		]);
+		expect(listAuthorizedGrantsMock).not.toHaveBeenCalled();
+	});
+
+	it('loads the list once when it has a new app', async () => {
+		await show(['shop.example', 'new.example']);
+		expect(listAuthorizedGrantsMock).toHaveBeenCalledTimes(1);
+		expect(loadAuthorizedGrantsSucceeded).toHaveBeenCalledWith(
+			expect.objectContaining({ grants: [grant, paykitOnlyGrant('new.example'), paykitOnlyGrant('shop.example')] }),
+		);
+	});
+
+	it('loads a list again that did not load: it shows the apps read then', async () => {
+		await show(['shop.example'], 'error');
+		expect(listAuthorizedGrantsMock).toHaveBeenCalledTimes(1);
+	});
+
+	it.each<[string, string[], AuthorizedGrantsStatus, boolean]>([
+		['nothing changed', ['shop.example', 'bitkit.to'], 'success', true],
+		// That reads the apps itself.
+		['the list loads', ['new.example'], 'loading', true],
+		['the apps cannot all be read', [], 'success', false],
+	])('leaves the list alone when %s', async (_, apps, status, isComplete) => {
+		await show(apps, status, isComplete);
+		expect(dispatch).not.toHaveBeenCalled();
+	});
+
+	it('leaves it alone while the user is about to revoke an app', async () => {
+		const closed = Promise.withResolvers<void>();
+		jest.mocked(waitForSheetToClose).mockReturnValueOnce(closed.promise);
+		const shown = show([]);
+		await new Promise(resolve => setImmediate(resolve));
+		expect(waitForSheetToClose).toHaveBeenCalledWith('revoke-grant');
+		expect(dispatch).not.toHaveBeenCalled();
+		closed.resolve();
+		await shown;
+		expect(dispatch).toHaveBeenCalledTimes(2);
 	});
 });

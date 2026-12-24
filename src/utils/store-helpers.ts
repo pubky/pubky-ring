@@ -11,7 +11,8 @@ import {
 } from '../store/selectors/pubkySelectors.ts';
 import { setPubkyData } from '../store/slices/pubkysSlice.ts';
 import { EBackupPreference, ISetPubkyData, Pubky, SessionToClear, TPubkys } from '../types/pubky.ts';
-import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
+import { getAuthorizedGrantCount, getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSelectors.ts';
+import type { AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 
 export const getStore = (): RootState => store.getState();
 
@@ -26,6 +27,10 @@ export const getAutoAuthFromStore = (): boolean => {
 
 export const getAuthorizedGrantCountFromStore = (pubky: string): number => {
 	return getAuthorizedGrantCount(getStore(), pubky);
+};
+
+export const getAuthorizedGrantsEntryFromStore = (pubky: string): AuthorizedGrantsEntry => {
+	return getAuthorizedGrantsEntry(getStore(), pubky);
 };
 
 export const canManagePubkyGrantsFromStore = (pubky: string): boolean => {

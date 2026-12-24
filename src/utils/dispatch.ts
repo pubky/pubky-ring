@@ -563,7 +563,8 @@ export const openDispatchStore = async (
 /** Note what a later run can finish. None can tell whether an unconfirmed approval reached its app. */
 const noteKept = (pubky: string, error: Error): void => {
 	const pending = dispatchPending(error);
-	if (pending && pending !== 'unconfirmed') setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now() });
+	if (!pending || pending === 'unconfirmed') return;
+	setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now(), dispatchKeptUntried: true });
 };
 
 /**
@@ -846,7 +847,11 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 		return done;
 	};
 	const resumed = await signing(run, pubky, secretKey, value);
-	if (resumed.isOk()) resumedAt.set(pubky, Date.now());
+	if (resumed.isOk()) {
+		resumedAt.set(pubky, Date.now());
+		if (getPubkyDataFromStore(pubky)?.dispatchKeptUntried)
+			setPubkyDataInStore(pubky, { dispatchKeptUntried: undefined });
+	}
 	return resumed;
 };
 
@@ -899,8 +904,7 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	// An open approval would have to wait for it. One that goes through has its own run after it, and one
 	// that was kept needs a run, although its request stays open after the failure. Not when a run went
 	// through since: then the open one is most likely another.
-	const isUntried = isKept && (ranAt === undefined || (data.dispatchKeptAt ?? 0) >= ranAt);
-	if (!isUntried && [...turnWatchers.values()].includes(pubky)) return false;
+	if (!(isKept && data.dispatchKeptUntried) && [...turnWatchers.values()].includes(pubky)) return false;
 	if (isListShown) return !isWithin(SHORT_PAUSE_MS, ranAt);
 	// `retry`: that run went through, but the signer's new ID, for one, couldn't be saved.
 	const pauseMs = data.dispatchNotice === 'retry' ? SHORT_PAUSE_MS : HOUR_MS;

@@ -1577,17 +1577,42 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(2);
 	});
 
+	it('tries it, too, when the clock was set back since the last run', async () => {
+		await runIfDue();
+		now -= HOUR / 2;
+		const close = watchDispatchTurns('pk:due', jest.fn());
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		await runIfDue();
+		close();
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not start for what a run went through with before Ring was closed while another approval is open', async () => {
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		await runIfDue();
+		now += HOUR / 2;
+		// Another pubky with the same saved data: after a restart nothing but that is left.
+		const close = watchDispatchTurns('pk:reopened', jest.fn());
+		await resumeDispatchIfDue('pk:reopened', readKey);
+		close();
+		expect(resume).toHaveBeenCalledTimes(1);
+		await resumeDispatchIfDue('pk:reopened', readKey);
+		expect(resume).toHaveBeenCalledTimes(2);
+	});
+
 	it('does not start again for what a run went through with while another approval is open', async () => {
 		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
 		await approveNow();
-		now += 1;
+		// At the same moment as far as the clock tells.
 		await runIfDue();
 		now += HOUR / 2;
 		const close = watchDispatchTurns('pk:due', jest.fn());
 		await runIfDue();
+		close();
 		expect(resume).toHaveBeenCalledTimes(1);
 		// It may have left something open.
-		close();
 		await runIfDue();
 		expect(resume).toHaveBeenCalledTimes(2);
 	});

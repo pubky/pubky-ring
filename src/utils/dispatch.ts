@@ -542,6 +542,17 @@ export const wipeDispatchStore = (
 	return next;
 };
 
+/** Forget when something was last kept: the user knows that it needs an update of Ring. */
+const forgetKept = (pubky: string): void => setPubkyDataInStore(pubky, { dispatchKeptAt: undefined });
+
+/**
+ * An approval's sheet says why it failed with `error`: no run says again that Ring needs an update.
+ * Except for a revocation that is kept, as the sheet isn't about that.
+ */
+const noteOutdatedShown = (pubky: string, error: Error): void => {
+	if (isRingOutdated(error) && !getPubkyDataFromStore(pubky)?.dispatchRevoking?.length) forgetKept(pubky);
+};
+
 /**
  * The signer's store, made on the first approval. Open it before the approval starts. Without a
  * signer for `pubky` in it, an earlier one of this install is set up again first: else the approval
@@ -565,7 +576,9 @@ export const openDispatchStore = async (
 	if (id.isErr() || id.value) return store;
 	if (restores.has(pubky) || signerCalls.has(pubky)) await waitForSigner?.();
 	const restored = await restoreDispatch(pubky, secretKey);
-	return restored.isErr() ? err(restored.error) : store;
+	if (restored.isOk()) return store;
+	noteOutdatedShown(pubky, restored.error);
+	return err(restored.error);
 };
 
 /** Note what a later run can finish. None can tell whether an unconfirmed approval reached its app. */
@@ -595,6 +608,7 @@ export const approveDispatchEnrollment = async (
 	);
 	if (res.isErr()) {
 		noteKept(pubky, res.error);
+		noteOutdatedShown(pubky, res.error);
 		return err(dispatchError(res.error));
 	}
 	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
@@ -802,6 +816,8 @@ export const revokeDispatchApp = async (
 			// was kept can have called it done.
 			noteRevoking(pubky, clientId, revoked.isErr());
 			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteElsewhere(pubky);
+			// The user hears it now, and no run says it again.
+			else if (revoked.isErr() && isRingOutdated(revoked.error)) forgetKept(pubky);
 			else if (revoked.isErr()) noteKept(pubky, revoked.error);
 			return revoked;
 		})(),
@@ -833,7 +849,7 @@ const isAnyUntold = (pubky: string): boolean => {
 /** Say that what was kept needs an update of Ring: only once, as every run fails until then. */
 const tellOutdated = (pubky: string): void => {
 	if (!isAnyUntold(pubky)) return;
-	setPubkyDataInStore(pubky, { dispatchKeptAt: undefined });
+	forgetKept(pubky);
 	tell(pubky, i18n.t('auth.dispatchOutdated'));
 };
 

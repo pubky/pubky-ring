@@ -1677,6 +1677,40 @@ describe('the periodic run', () => {
 			}
 		});
 
+		it.each([
+			['an approval', approve, approveNow],
+			['a revocation', revoke, revokeNow],
+		])('says nothing more about %s that was kept once its sheet said so', async (_, native, ask) => {
+			native.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
+			await ask();
+			await ask();
+			resume.mockResolvedValue(outdated);
+			await runIfDue();
+			expect(resume).toHaveBeenCalledTimes(1);
+			expect(showToast).not.toHaveBeenCalled();
+		});
+
+		it('says nothing more, too, once the restore before an approval had its sheet say so', async () => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			restore.mockResolvedValue(outdated);
+			expect((await openDispatchStore('pk:due', 'secret')).isErr()).toBe(true);
+			await runIfDue();
+			expect(restore).toHaveBeenCalledTimes(2);
+			expect(showToast).not.toHaveBeenCalled();
+		});
+
+		it('still says it for a revocation that was kept when the sheet was about an approval', async () => {
+			revoke.mockResolvedValueOnce(offline);
+			await revokeNow();
+			approve.mockResolvedValueOnce(outdated);
+			await approveNow();
+			resume.mockResolvedValue(outdated);
+			await runIfDue();
+			await runIfDue();
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
 		it('says so, too, when already the restore before it is', async () => {
 			approve.mockResolvedValueOnce(offline);
 			await approveNow();

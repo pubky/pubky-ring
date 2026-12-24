@@ -443,6 +443,28 @@ it.each([
 	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 });
 
+it.each<[string, string[] | undefined, string[] | undefined, string[]]>([
+	['could be checked only now', undefined, ['independent'], ['independent']],
+	['can no longer be checked', ['independent'], undefined, []],
+])('asks again about an app without a name that %s', async (_, shown, now, revoked) => {
+	jest.mocked(knownDispatchApps).mockResolvedValue([]);
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+	const reads = (ids?: string[]): void => {
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(ids ? ok(ids) : err('signer store: busy'));
+	};
+	reads(shown);
+	await renderSheet(direct);
+	reads(now);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+	expect(screen.getByTestId('RevokeGrantPaykitUnknown')).toBeTruthy();
+	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	// Confirmed as it is now.
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: revoked }));
+});
+
 describe('asks again at confirmation although it named the same app as going both times', () => {
 	// `suite` and `chat` go with the parent, and `photos` has another grant.
 	const photos = { ...sibling, client_id: 'photos' };

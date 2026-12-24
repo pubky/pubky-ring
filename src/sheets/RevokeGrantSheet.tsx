@@ -69,18 +69,28 @@ const readPaykit = async (
 const isSure = ({ enrolled, named, shared, sharedNamed }: PaykitCheck): boolean =>
 	!!enrolled?.every(id => named?.includes(id)) && !!shared?.every(id => sharedNamed?.includes(id));
 
+/** Whether an app going was found enrolled that Ring can't name. Confirming may take its Paykit access. */
+const mayGoUnnamed = ({ enrolled, named }: PaykitCheck): boolean =>
+	!!enrolled?.some(id => !named?.includes(id));
+
 const hasOther = (ids: string[] = [], than: string[] = []): boolean => ids.some(id => !than.includes(id));
 
 /**
  * Whether what Ring reads now differs from what the sheet said, so that the user confirms again: another
- * app keeps Paykit, Ring can no longer tell for one, or one loses it that it couldn't tell for. An app
- * going that enrolled since then, while Ring could tell, goes with the others.
+ * app keeps Paykit, Ring can no longer tell for one, one loses it that it couldn't tell for, or
+ * confirming may now take the access of one that it still can't name, or no longer does. An app going
+ * that enrolled since then, while Ring could tell, goes with the others.
  */
 const saysOtherwise = (now: PaykitCheck, shown: PaykitCheck): boolean => {
 	if (hasOther(now.sharedNamed, shown.sharedNamed)) return true;
 	if (!isSure(shown) && hasOther(now.named, shown.named)) return true;
 	if (isSure(now)) return false;
-	return isSure(shown) || hasOther(shown.named, now.named) || hasOther(shown.sharedNamed, now.sharedNamed);
+	return (
+		isSure(shown) ||
+		mayGoUnnamed(now) !== mayGoUnnamed(shown) ||
+		hasOther(shown.named, now.named) ||
+		hasOther(shown.sharedNamed, now.sharedNamed)
+	);
 };
 
 // The apps whose revocation is under way. It goes on when its sheet closes, so opening that again starts

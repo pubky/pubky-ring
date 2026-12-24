@@ -36,7 +36,8 @@ const APP_RECORD = /(?:^|,)\/pub\/pubky-dispatch\/v1\/apps\/(\w+)\.json:/;
 
 /**
  * The client ID of the app with the App ID `appId` at its Dispatch, in z-base-32. Clients choose the paths
- * they ask for, so it is the first one that was granted to write the app's record.
+ * they ask for, so it is the first one that was granted to write the app's record. When that grant has
+ * expired it is the next one, as for native, which then takes the app's access when that one is revoked.
  */
 export const dispatchAppOwner = (grants: GrantInfo[], appId: string): string | undefined =>
 	grants

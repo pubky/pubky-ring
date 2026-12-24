@@ -1,6 +1,7 @@
 import React from 'react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
+import { Alert } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
 import RevokeGrantSheet from '../src/sheets/RevokeGrantSheet';
@@ -600,6 +601,7 @@ it.each([
 	['an app that is signed in', direct, 1],
 	['an app that never used its approval', paykitOnlyGrant('shop.example'), 0],
 ])('says who has to revoke the Paykit access of %s when another signer manages the pubky', async (_, app, calls) => {
+	const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
 	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok('elsewhere'));
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
@@ -609,9 +611,11 @@ it.each([
 	// Trying again here can't work, so there is no row for it, nor Retry.
 	expect(store.getState().authorizedGrants.byPubky.user.grants).not.toContainEqual(app);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
-	expect(jest.mocked(showToast).mock.calls).toEqual([
-		[{ type: 'error', title: 'grants.notFullyRevoked', description: 'grants.revokeElsewhere' }],
+	// A toast would cut off the button it names.
+	expect(alert.mock.calls).toEqual([
+		['grants.notFullyRevoked', 'grants.revokeElsewhere', [{ text: 'common.ok' }]],
 	]);
+	expect(showToast).not.toHaveBeenCalled();
 });
 
 describe('an app that never used its approval', () => {

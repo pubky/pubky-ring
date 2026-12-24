@@ -83,7 +83,8 @@ const paykitNote = (
 const isNew = (now: string[] | undefined, shown: string[] | undefined): boolean =>
 	now === undefined ? shown !== undefined : now.some(id => !shown?.includes(id));
 
-// Revocations under way. One goes on when its sheet closes, so opening it again starts no second.
+// The apps whose revocation is under way. It goes on when its sheet closes, so opening that again starts
+// no second. Nor does another grant with the same client ID: each would leave Paykit to the other.
 const revoking = new Set<string>();
 
 const grantIds = (entry: AuthorizedGrantsEntry, without: string[] = []): string =>
@@ -176,12 +177,12 @@ const RevokeGrantSheet = ({
 
 	const revoke = useCallback(async (): Promise<void> => {
 		if (!canRevoke) return;
-		const running = `${pubky}\n${grant.grant_id}`;
-		if (revoking.has(running)) {
+		const running = [...clientIds, ...sharedIds].map(id => `${pubky}\n${id}`);
+		if (running.some(app => revoking.has(app))) {
 			setFailure(t('grants.revokeInProgress'));
 			return;
 		}
-		revoking.add(running);
+		running.forEach(app => revoking.add(app));
 		const currentEntry = (): AuthorizedGrantsEntry => getAuthorizedGrantsEntry(store.getState(), pubky);
 		// Before submission the list must still hold what the user reviewed. The screen behind loads it
 		// again once this sheet closes, which changes nothing by itself, nor does what went meanwhile.
@@ -202,16 +203,17 @@ const RevokeGrantSheet = ({
 			// sheet checked goes with them. The user first sees an app that stays, and whether Ring can
 			// check the ones going, if that changed: when it can't, the sheet says that their Paykit stays.
 			const found = await readPaykit(pubky, clientIds, sharedIds, entry.grants);
-			const { enrolled } = found;
+			const { enrolled, shared } = found;
 			const [now, shown] = [paykitNote(found), paykitNote(paykit)];
 			const saidOtherwise = now !== shown && !!now && [now, shown].includes('grants.revokePaykitUnknown');
 			if (saidOtherwise || isNew(found.sharedNamed, paykit.sharedNamed)) {
 				setChecked({ ...paykit, ...found });
 				throw new Error(t(closed.current ? 'grants.listChanged' : 'grants.revokePaykitChanged'));
 			}
-			if (enrolled?.length) {
+			if (enrolled?.length || shared?.length) {
 				// Which grants share a client ID is read from the Homeserver, not only the list on
-				// screen: one the list missed would lose its Paykit access too.
+				// screen: one the list missed would lose its Paykit access too, and one that is gone
+				// already would leave it to the app.
 				const server = await listAuthorizedGrants({ pubky, dispatch });
 				if (server.isErr()) throw server.error;
 				const listed = server.value;
@@ -245,7 +247,7 @@ const RevokeGrantSheet = ({
 			if (closed.current) showToast({ type: 'error', title: t('grants.revokeFailed'), description: reason });
 			return;
 		} finally {
-			revoking.delete(running);
+			running.forEach(app => revoking.delete(app));
 			setIsRevoking(false);
 		}
 

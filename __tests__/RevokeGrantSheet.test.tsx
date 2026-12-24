@@ -432,6 +432,21 @@ it.each([
 	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 });
 
+it.each([
+	['its name is known', ['independent']],
+	['any app may be the one without a name', []],
+])('revokes nothing when the grant that keeps Paykit is gone at the Homeserver: %s', async (_, named) => {
+	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+	jest.mocked(knownDispatchApps).mockResolvedValue(named);
+	const again = { ...direct, grant_id: 'again' };
+	jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants: [parent, again], sessionId: 'session' }));
+	await renderSheet({ ...child, client_id: 'independent' }, [parent, { ...child, client_id: 'independent' }, direct]);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(await screen.findByRole('alert')).toHaveTextContent('grants.listChanged');
+	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	expect(refreshAuthorizedGrants).toHaveBeenCalledWith(expect.objectContaining({ forceReload: true }));
+});
+
 it('revokes an app without Paykit without listing the grants again', async () => {
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
 	await renderSheet(direct);
@@ -691,6 +706,24 @@ describe('closed while a revocation runs', () => {
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeInProgress');
 		expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
+		await finish(ok('revoked'));
+	});
+
+	it('starts none for another grant with the same app ID: each would leave Paykit to the other', async () => {
+		const { finish } = await start();
+		await renderSheet({ ...child, client_id: 'independent' });
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeInProgress');
+		expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
+		await finish(ok('revoked'));
+	});
+
+	it('starts one for another app', async () => {
+		const { finish } = await start();
+		await renderSheet(sibling);
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+		expect(revokeAuthorizedGrant).toHaveBeenLastCalledWith(expect.objectContaining({ grantId: 'sibling' }));
 		await finish(ok('revoked'));
 	});
 });

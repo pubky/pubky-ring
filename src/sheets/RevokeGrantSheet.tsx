@@ -195,11 +195,15 @@ const RevokeGrantSheet = ({
 		running.forEach(app => revoking.add(app));
 		const currentEntry = (): AuthorizedGrantsEntry => getAuthorizedGrantsEntry(store.getState(), pubky);
 		// Before submission the list must still hold what the user reviewed. The screen behind loads it
-		// again once this sheet closes, which changes nothing by itself, nor does what went meanwhile.
+		// again once this sheet closes, which changes nothing by itself, nor does what went meanwhile. Nor
+		// does another app that had nothing but Paykit, and left by itself.
 		const revoked: string[] = [];
+		const others = entry.grants
+			.filter(item => isPaykitOnly(item) && item.grant_id !== grant.grant_id)
+			.map(item => item.grant_id);
 		const isCurrent = (): boolean =>
 			currentEntry().sessionId === sessionId &&
-			grantIds(currentEntry(), revoked) === grantIds(entry, revoked);
+			grantIds(currentEntry(), [...others, ...revoked]) === grantIds(entry, [...others, ...revoked]);
 		const removeRevoked = (): void =>
 			revoked.forEach(grantId => dispatch(removeAuthorizedGrant({ pubky, grantId })));
 		let paykitState: PaykitRevocation = 'later';

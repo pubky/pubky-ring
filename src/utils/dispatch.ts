@@ -572,16 +572,18 @@ export const isDispatchAppEnrolled = async (clientId: string, pubky: string): Pr
 };
 
 /**
- * Those of the `clientIds` found enrolled that Ring can say have Paykit access. As long as native lists
- * an app without its client ID, that could be any, and it calls every app enrolled.
+ * Those of the `clientIds` found enrolled that Ring can say have Paykit access. As long as native has an
+ * app without its client ID, that could be any, and it calls every app enrolled. It lists none whose
+ * revocation the Dispatch has yet to take: that one still has access, too.
  */
 export const knownDispatchApps = async (clientIds: string[], pubky: string): Promise<string[]> => {
 	const store = await getStore(false);
 	if (store.isErr() || !store.value) return clientIds;
 	const { dir, key } = store.value;
 	const listed = await track(dispatchEnrolledApps(toZ32Pubky(pubky), dir, key));
-	if (listed.isErr() || !listed.value.some(isUnnamedApp)) return clientIds;
-	return clientIds.filter(clientId => listed.value.includes(clientId));
+	const known = [...(listed.isOk() ? listed.value : []), ...(getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [])];
+	if (listed.isErr() || !known.some(isUnnamedApp)) return clientIds;
+	return clientIds.filter(clientId => known.includes(clientId));
 };
 
 /** Note that the app `clientId` is being revoked, or that it is done. Saved with the pubky. */

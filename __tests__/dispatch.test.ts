@@ -1733,6 +1733,20 @@ it('names only the apps native lists while it says "enrolled" for every one', as
 	expect(await known()).toEqual(['shop.example', 'plain']);
 });
 
+it('counts an app whose revocation is still open as one with access, though native lists it no more', async () => {
+	const unnamed = 'dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy';
+	const list = jest.mocked(dispatchEnrolledApps);
+	const known = (): Promise<string[]> => knownDispatchApps(['shop.example', 'plain'], 'pk:abc');
+	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+	pubkyData = { dispatchRevoking: ['shop.example'] };
+	list.mockResolvedValue(ok([unnamed]));
+	expect(await known()).toEqual(['shop.example']);
+	// While it is the one without a name, native still says "enrolled" for every app.
+	pubkyData = { dispatchRevoking: [unnamed] };
+	list.mockResolvedValue(ok(['shop.example']));
+	expect(await known()).toEqual(['shop.example']);
+});
+
 it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {
 	readEntry.mockResolvedValue({ status: 'not_found' });
 	expect((await isDispatchAppEnrolled('to.bitkit', 'pk:abc')).isOk()).toBe(true);

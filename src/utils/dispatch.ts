@@ -658,13 +658,13 @@ const noteRevoking = (pubky: string, clientId: string, isOpen: boolean): void =>
 const listEnrolled = async (publicKey: string, { dir, key }: Store): Promise<Result<string[]>> => {
 	const listed = await dispatchEnrolledApps(publicKey, dir, key);
 	if (listed.isErr() || !listed.value.some(isUnnamedApp)) return listed;
-	let isNamed = false;
-	for (const { appId, clientId } of await listBitkitApps(publicKey)) {
+	const shared = await listBitkitApps(publicKey);
+	for (const { appId, clientId } of shared) {
 		// Native names only an app that it lists by this App ID.
-		const named = await dispatchNameApp(appId, clientId, publicKey, dir, key);
-		if (named.isOk() && named.value) isNamed = true;
+		await dispatchNameApp(appId, clientId, publicKey, dir, key);
 	}
-	return isNamed ? dispatchEnrolledApps(publicKey, dir, key) : listed;
+	// Whatever native answered: another refresh can have named the app since the list was read.
+	return shared.length ? dispatchEnrolledApps(publicKey, dir, key) : listed;
 };
 
 /** The apps approved on this device, and whether they are all: Ring may fail to read some. */

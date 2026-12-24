@@ -1924,8 +1924,28 @@ describe('an app native lists without its name', () => {
 		expect(name).toHaveBeenCalledWith(bitkit.appId, 'bitkit.to', 'abc', expect.any(String), 'a'.repeat(64));
 	});
 
-	it('stays listed by its ID when none on this phone shares it', async () => {
-		expect(await listed()).toEqual({ apps: ['shop.example', unnamed], isComplete: true });
+	it('is listed by its name also when another refresh named it first', async () => {
+		const shares = [Promise.withResolvers<(typeof bitkit)[]>(), Promise.withResolvers<(typeof bitkit)[]>()];
+		shares.forEach(({ promise }) => shared.mockReturnValueOnce(promise));
+		// Native says that it changed something only to the first.
+		name.mockResolvedValueOnce(ok(true)).mockResolvedValueOnce(ok(false));
+		const older = listed();
+		const newer = listed();
+		await new Promise(resolve => setImmediate(resolve));
+		// Both have read the list without the name.
+		expect(list).toHaveBeenCalledTimes(2);
+		list.mockResolvedValue(ok(['bitkit.to', 'shop.example']));
+		shares.forEach(({ resolve }) => resolve([bitkit]));
+		const named = { apps: ['bitkit.to', 'shop.example'], isComplete: true };
+		expect(await Promise.all([older, newer])).toEqual([named, named]);
+	});
+
+	it('stays listed by its ID when no Bitkit on this phone has it', async () => {
+		const byId = { apps: ['shop.example', unnamed], isComplete: true };
+		expect(await listed()).toEqual(byId);
+		shared.mockResolvedValue([]);
+		list.mockClear();
+		expect(await listed()).toEqual(byId);
 		expect(list).toHaveBeenCalledTimes(1);
 	});
 

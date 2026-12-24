@@ -2,9 +2,9 @@ name: Unit Checks
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feat/paykit-v02 ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, feat/paykit-v02 ]
 
 jobs:
   lint:

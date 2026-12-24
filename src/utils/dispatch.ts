@@ -807,19 +807,7 @@ const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Pr
 	noteManaged(pubky, found.value.reconnect, isIdKept);
 };
 
-/**
- * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
- * work. Does nothing on a device that never approved a Dispatch enrollment, nor for an identity
- * another app manages.
- */
-export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
-	if (refuseManagedPubky(pubky)) return ok(0);
-	// Waits for a take-over or a restore under way too: the signer isn't settled before. With neither,
-	// the run is queued at once, where `resumeDispatchIfDue` finds it.
-	if (restores.has(pubky) || isTakeOverOpen(pubky)) {
-		const taken = await finishTakeOver(pubky, secretKey);
-		if (taken.isErr()) return err(taken.error);
-	}
+const runSigner = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
 		const restored = await restoreDispatch(pubky, secretKey);
@@ -837,6 +825,28 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	const resumed = await signing(run, pubky, secretKey, value);
 	if (resumed.isOk()) resumedAt.set(pubky, Date.now());
 	return resumed;
+};
+
+// The run under way for each pubky, also while it waits for its turn.
+const runs = new Map<string, Promise<Result<number>>>();
+
+/**
+ * Finish what an earlier failure interrupted, a restore or approvals, and run the signer's periodic
+ * work. Does nothing on a device that never approved a Dispatch enrollment, nor for an identity
+ * another app manages. A call during a run takes its result, also a failure: an approval would have to
+ * wait for a second one, too.
+ */
+export const resumeDispatch = async (pubky: string, secretKey: string): Promise<Result<number>> => {
+	if (refuseManagedPubky(pubky)) return ok(0);
+	// Waits for a take-over or a restore under way too: the signer isn't settled before. A run under way
+	// is past that, and does its own restore.
+	if (isTakeOverOpen(pubky) || (restores.has(pubky) && !runs.has(pubky))) {
+		const taken = await finishTakeOver(pubky, secretKey);
+		if (taken.isErr()) return err(taken.error);
+	}
+	const run = runs.get(pubky) ?? runSigner(pubky, secretKey).finally(() => runs.delete(pubky));
+	runs.set(pubky, run);
+	return run;
 };
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -878,7 +888,8 @@ export const resumeDispatchIfDue = async (
 	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);
 	if (secretKey.isErr()) return false;
-	// A run or a take-over the user started meanwhile counts.
-	await signerCalls.get(pubky);
+	// An approval or a take-over the user started meanwhile counts. A run under way is shared below: who
+	// waited for one that fails would start another.
+	if (!runs.has(pubky)) await signerCalls.get(pubky);
 	return isResumeDue(pubky, isListShown) && (await resumeDispatch(pubky, secretKey.value)).isOk();
 };

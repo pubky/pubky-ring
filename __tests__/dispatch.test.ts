@@ -1472,6 +1472,40 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		['it', undefined, resume],
+		['the restore before it', 'retry', restore],
+	] as const)('is the only one while it is under way, also when %s fails', async (_, dispatchNotice, native) => {
+		pubkyData = { dispatchNotice };
+		const run = Promise.withResolvers<never>();
+		native.mockReturnValueOnce(run.promise);
+		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+		const all: Promise<unknown>[] = [runIfDue()];
+		await settle();
+		// The list is shown again and again, and the user signs in somewhere.
+		all.push(runForList(), runForList(), runForList(), resumeDispatch('pk:due', 'secret'));
+		await settle();
+		const approvalsTurn = dispatchTurn('pk:due');
+		run.resolve(err(new Error('dispatch-pending/retry: offline')) as never);
+		await approvalsTurn;
+		await Promise.all(all);
+		expect(native).toHaveBeenCalledTimes(1);
+		// Asked for later, there is one more.
+		await runForList();
+		expect(native).toHaveBeenCalledTimes(2);
+	});
+
+	it('is one for all who asked at the same moment', async () => {
+		const key = Promise.withResolvers<Result<string>>();
+		readKey.mockReturnValue(key.promise);
+		resume.mockResolvedValue(err(new Error('dispatch-pending/retry: offline')));
+		const all = [runIfDue(), runForList(), runForList()];
+		await new Promise(resolve => setImmediate(resolve));
+		key.resolve(ok('secret'));
+		await Promise.all(all);
+		expect(resume).toHaveBeenCalledTimes(1);
+	});
+
 	it('waits for the run an approval started, which counts', async () => {
 		const run = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
 		resume.mockReturnValueOnce(run.promise);

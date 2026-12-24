@@ -818,6 +818,26 @@ describe('ConfirmAuth v14 integration', () => {
 				expect(jest.mocked(approveDispatchEnrollment).mock.calls.map(call => call[4])).toEqual([now]);
 			});
 
+			it('checks no further when a review from before a cancelled unlock ends after the next one', async () => {
+				const now = await show();
+				mockRequireDeviceAuth = true;
+				const unlock = Promise.withResolvers<boolean>();
+				NativeModules.DeviceAuthentication.authenticate.mockReturnValueOnce(unlock.promise);
+				const older = Promise.withResolvers<Awaited<ReturnType<typeof reviewDispatchEnrollment>>>();
+				jest.mocked(reviewDispatchEnrollment).mockReturnValueOnce(older.promise);
+				await runEnds();
+				await approve();
+				await runEnds();
+				await act(async () => unlock.reject({ code: 'cancelled' }));
+				await act(async () => older.resolve(ok(now)));
+
+				jest.mocked(reviewDispatchEnrollment).mockClear();
+				NativeModules.DeviceAuthentication.authenticate.mockRejectedValueOnce({ code: 'cancelled' });
+				await approve();
+				expect(NativeModules.DeviceAuthentication.authenticate).toHaveBeenCalledTimes(2);
+				expect(reviewDispatchEnrollment).not.toHaveBeenCalled();
+			});
+
 			it('never shows an earlier refusal again while it checks the request', async () => {
 				await show();
 				jest.mocked(reviewDispatchEnrollment).mockResolvedValueOnce(err(new Error('not readable')));

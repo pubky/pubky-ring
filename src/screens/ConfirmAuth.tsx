@@ -207,7 +207,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				err<DispatchEnrollmentReview>(new Error(refused)),
 			);
 			// A newer one shows what a run changed since.
-			if (current !== newest) return;
+			if (!active || current !== newest) return;
 			if (!isOpen()) {
 				// It counts if the approval under way comes to nothing.
 				request.current.reviewDue = true;

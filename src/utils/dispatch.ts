@@ -49,13 +49,20 @@ const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-
 export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
 
 /**
+ * Whether native names a connected app only by its ID at the Dispatch, which says nothing to the user:
+ * after a restore or a take-over it doesn't know the client ID of an app without a Homeserver grant.
+ */
+const isUnnamedApp = (clientId: string): boolean => clientId.startsWith('dispatch-app:');
+
+/**
  * A native error in the user's language, with its code. Only a refusal the user can do something
  * about has its own text, and native details stay off the screen.
  */
 const dispatchError = (error: Error): Error => {
 	const refusal = dispatchRefusal(error);
 	if (refusal === 'label-taken') {
-		const app = dispatchLabelHolder(error);
+		const holder = dispatchLabelHolder(error);
+		const app = holder && !isUnnamedApp(holder) ? holder : undefined;
 		const unnamed = i18n.t('auth.dispatchRefused.label-taken-unknown');
 		return new DispatchError(
 			`dispatch-refused/${refusal}`,
@@ -214,13 +221,23 @@ const installIdKey = (pubky: string): string => `dispatch-install-id:${toZ32Pubk
 /**
  * Keep this install's signer ID for `pubky` apart from the signer's records: when they are lost, an
  * identity whose Dispatch names this ID was managed by this Ring. Tried again at the next resume.
+ *
+ * One kept from before is replaced only once a call `succeeded`. After one that failed, the new signer
+ * may never have signed anything, and only the ID from before finds the identity's account again.
  */
-const rememberInstallId = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
+const rememberInstallId = async (
+	pubky: string,
+	secretKey: string,
+	store: Store,
+	succeeded: boolean,
+): Promise<void> => {
 	const key = installIdKey(pubky);
 	const id = await dispatchInstallId(secretKey, store.dir, store.key);
 	if (id.isErr() || !id.value) return;
 	const saved = await readKeychainEntry({ key });
 	if (saved.status === 'found' && saved.value === id.value) return;
+	// One that can't be read may be there, too.
+	if (!succeeded && saved.status !== 'not_found') return;
 	await setKeychainValue({ key, value: id.value });
 };
 
@@ -235,8 +252,11 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): v
 
 /** This install manages `pubky`, and the user has to connect the apps in `reconnect` again. */
 const noteManaged = (pubky: string, reconnect: string[]): void => {
-	setNotice(pubky, undefined);
-	if (reconnect.length) setPubkyDataInStore(pubky, { dispatchReconnect: reconnect });
+	// Both at once: without the notice, no run asks for the names again.
+	setPubkyDataInStore(pubky, {
+		dispatchNotice: undefined,
+		...(reconnect.length ? { dispatchReconnect: reconnect } : {}),
+	});
 	// A run before that couldn't send what was kept while another one managed it.
 	resumedAt.delete(pubky);
 };
@@ -264,12 +284,8 @@ const signing = <T>(
 		// Deleted while this waited.
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
-		if (result.isErr() && isSignedElsewhere(result.error)) {
-			// The Dispatch names another signer. The ID made here isn't the one to look for later.
-			noteElsewhere(pubky);
-		} else {
-			await rememberInstallId(pubky, secretKey, store).catch(() => undefined);
-		}
+		if (result.isErr() && isSignedElsewhere(result.error)) noteElsewhere(pubky);
+		await rememberInstallId(pubky, secretKey, store, result.isOk()).catch(() => undefined);
 		return result;
 	});
 
@@ -301,11 +317,11 @@ const restore = async (
 	if (takeOver) setNotice(pubky, 'takeover-failed');
 	return inTurn(pubky, async (): Promise<Result<void>> => {
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
-		if (notices) {
-			// Noted and saved before it starts: the app may be closed meanwhile.
-			setNotice(pubky, notices.stopped);
-			await flushStore();
-		}
+		// Noted and saved before it starts: the app may be closed meanwhile. Any later call finishes it then,
+		// but only asking again (`retry`) tells which apps have to connect again.
+		setNotice(pubky, notices?.stopped ?? 'retry');
+		const saved = flushStore();
+		await (takeOver ? saved : saved.catch(() => undefined));
 		const remembered = takeOver ? undefined : await readKeychainEntry({ key: installIdKey(pubky) });
 		// Native knows this install by its records, too. Without those, and with the ID unreadable, a signer
 		// that seems to be another one may have been this one.
@@ -314,6 +330,8 @@ const restore = async (
 		const restored = takeOver
 			? await dispatchTakeOverSigning(secretKey, dir, key)
 			: await dispatchRestore(secretKey, dir, key, id);
+		const isSigning = restored.isOk() && restored.value.state === 'signing';
+		await rememberInstallId(pubky, secretKey, store.value, isSigning).catch(() => undefined);
 		if (restored.isErr()) {
 			const pending = dispatchPending(restored.error);
 			if (pending === 'clock') return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
@@ -336,7 +354,6 @@ const restore = async (
 			return err(new DispatchError('dispatch-refused/other-signer', i18n.t('auth.dispatchRefused.other-signer')));
 		}
 		noteManaged(pubky, reconnect);
-		if (state === 'signing') await rememberInstallId(pubky, secretKey, store.value).catch(() => undefined);
 		return ok(undefined);
 	});
 };
@@ -540,7 +557,9 @@ export const approveDispatchEnrollment = async (
 		noteKept(pubky, res.error);
 		return err(dispatchError(res.error));
 	}
-	setNotice(pubky, undefined);
+	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
+	// may have finished a restore, and only asking again tells which apps have to connect again.
+	if (getPubkyDataFromStore(pubky)?.dispatchNotice === 'other') setNotice(pubky, 'retry');
 	return ok('success');
 };
 
@@ -550,6 +569,19 @@ export const isDispatchAppEnrolled = async (clientId: string, pubky: string): Pr
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);
 	return track(dispatchAppEnrolled(clientId, toZ32Pubky(pubky), store.value.dir, store.value.key));
+};
+
+/**
+ * Those of the `clientIds` found enrolled that Ring can say have Paykit access. As long as native lists
+ * an app without its client ID, that could be any, and it calls every app enrolled.
+ */
+export const knownDispatchApps = async (clientIds: string[], pubky: string): Promise<string[]> => {
+	const store = await getStore(false);
+	if (store.isErr() || !store.value) return clientIds;
+	const { dir, key } = store.value;
+	const listed = await track(dispatchEnrolledApps(toZ32Pubky(pubky), dir, key));
+	if (listed.isErr() || !listed.value.some(isUnnamedApp)) return clientIds;
+	return clientIds.filter(clientId => listed.value.includes(clientId));
 };
 
 /** Note that the app `clientId` is being revoked, or that it is done. Saved with the pubky. */
@@ -599,19 +631,39 @@ export const enrolledDispatchApps = async (pubky: string): Promise<EnrolledApps>
  * grants may then be all that tells which app it is.
  */
 export const isRevocationKept = (error: Error): boolean => {
-	const refusal: string | undefined = dispatchRefusal(error);
+	const refusal = dispatchRefusal(error);
 	// `restore` is kept, and can come from what the Dispatch answers: it must not hold up a removal.
 	return refusal ? refusal !== 'store' : !!dispatchPending(error);
 };
 
-/** Whether the Dispatch has yet to take the revocation kept for the app `clientId`. */
-const isRevocationOpen = async (clientId: string, pubky: string, { dir, key }: Store): Promise<boolean> => {
+/** Whether the Dispatch has yet to take the revocation kept for the app `clientId`, after the run `sent`. */
+const isRevocationOpen = async (
+	clientId: string,
+	pubky: string,
+	{ dir, key }: Store,
+	sent: Result<number>,
+): Promise<boolean> => {
 	const publicKey = toZ32Pubky(pubky);
 	const enrolled = await dispatchAppEnrolled(clientId, publicKey, dir, key);
 	if (enrolled.isOk() && !enrolled.value) return false;
-	// Native lists no app whose revocation is open: one it lists was approved anew since.
 	const listed = await dispatchEnrolledApps(publicKey, dir, key);
-	return listed.isErr() || !listed.value.includes(clientId);
+	if (listed.isErr()) return true;
+	// Native lists no app whose revocation is open: one it lists was approved anew since.
+	if (listed.value.includes(clientId)) return false;
+	return !(sent.isOk() && listed.value.some(isUnnamedApp));
+};
+
+/**
+ * Finish what is kept for `pubky`. A run that goes through has sent the revocations kept before it.
+ * Native says so itself when asked for the app, except while it calls every app enrolled.
+ */
+const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): Promise<Result<number>> => {
+	const revoking = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
+	const done = await dispatchResume(secretKey, dir, key);
+	if (done.isErr() || !revoking.length) return done;
+	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
+	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));
+	return done;
 };
 
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
@@ -635,22 +687,31 @@ export const revokeDispatchApp = async (
 			// nothing from then on. Only the signer it uses is missing then, so a run sends it once that is
 			// free. Also when another revocation that began meanwhile had the signer.
 			const wasBusy = signerCalls.has(pubky);
-			const call = holdTurn(pubky, dispatchRevokeApp(clientId, secretKey, dir, key));
+			const call = holdTurn(
+				pubky,
+				dispatchRevokeApp(clientId, secretKey, dir, key).then(async result => {
+					// Without anything to revoke, it needed no signer.
+					const isRevoked = result.isOk() && result.value;
+					await rememberInstallId(pubky, secretKey, value, isRevoked).catch(() => undefined);
+					return result;
+				}),
+			);
 			const turns = signerTurns.get(pubky);
 			let revoked = await call;
 			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;
 			if (isBusy && revoked.isErr() && dispatchPending(revoked.error)) {
 				// Not by its client ID again: the user may have approved the app anew by then.
-				const sent = await signing(() => dispatchResume(secretKey, dir, key), pubky, secretKey, value);
-				if (!(await isRevocationOpen(clientId, pubky, value))) revoked = ok(true);
+				const sent = await signing(() => runKept(pubky, secretKey, value), pubky, secretKey, value);
+				if (!(await isRevocationOpen(clientId, pubky, value, sent))) revoked = ok(true);
 				else if (sent.isErr() && isSignedElsewhere(sent.error)) revoked = err(sent.error);
 			}
 			// One still kept is no success: the Dispatch honors the app's certificate until it takes the
 			// revocation. The next run sends it, or the user's next try. While another one manages the
-			// pubky neither can: the first run after a take-over does.
-			if (revoked.isOk()) noteRevoking(pubky, clientId, false);
-			else if (isSignedElsewhere(revoked.error)) noteElsewhere(pubky);
-			else noteKept(pubky, revoked.error);
+			// pubky neither can: the first run after a take-over does. Noted anew: a run that began before it
+			// was kept can have called it done.
+			noteRevoking(pubky, clientId, revoked.isErr());
+			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteElsewhere(pubky);
+			else if (revoked.isErr()) noteKept(pubky, revoked.error);
 			return revoked;
 		})(),
 	);
@@ -691,9 +752,8 @@ export const resumeDispatch = async (pubky: string, secretKey: string): Promise<
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(0);
 	const { value } = store;
-	const { dir, key } = value;
 	const run = async (): Promise<Result<number>> => {
-		const done = await dispatchResume(secretKey, dir, key);
+		const done = await runKept(pubky, secretKey, value);
 		if (done.isOk()) await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
 		return done;
 	};

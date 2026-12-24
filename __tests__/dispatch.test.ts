@@ -1803,52 +1803,76 @@ describe('a revocation during a run', () => {
 	});
 });
 
-it('names only the apps native lists while it says "enrolled" for every one', async () => {
+describe('the apps that surely have Paykit access', () => {
 	const list = jest.mocked(dispatchEnrolledApps);
-	const known = (): Promise<string[]> => knownDispatchApps(['shop.example', 'plain'], 'pk:abc');
-	readEntry.mockResolvedValue({ status: 'not_found' });
-	expect(await known()).toEqual(['shop.example', 'plain']);
-	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
-	// One kept but not signed yet, or being revoked, isn't listed, and native found it all the same.
-	list.mockResolvedValue(ok(['shop.example']));
-	expect(await known()).toEqual(['shop.example', 'plain']);
-	list.mockResolvedValue(ok(['shop.example', 'dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy']));
-	expect(await known()).toEqual(['shop.example']);
-	expect(list).toHaveBeenLastCalledWith('abc', expect.any(String), 'a'.repeat(64));
-	list.mockResolvedValue(err(new Error('signer store: busy')));
-	expect(await known()).toEqual(['shop.example', 'plain']);
-});
-
-it('knows an app without a name by its grant, as native does when it is revoked', async () => {
+	const unnamed = `dispatch-app:${'y'.repeat(26)}`;
 	const record = (appId: string): string => `/pub/pubky-dispatch/v1/apps/${appId}.json:rw`;
-	const appId = 'y'.repeat(26);
 	const grant = (client_id: string, issued_at: number, capabilities: string): GrantInfo => ({
 		...{ grant_id: client_id, client_id, issued_at, expires_at: 9 },
 		capabilities,
 	});
-	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
-	jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok([`dispatch-app:${appId}`]));
-	const known = await knownDispatchApps(['late', 'shop.example', 'plain'], 'pk:abc', [
-		// It asked for another app's record: the first grant tells whose it is.
-		grant('late', 2, record(appId)),
-		grant('shop.example', 1, `/pub/shop/:rw,${record(appId)}`),
-		grant('plain', 1, record('b'.repeat(26))),
-	]);
-	expect(known).toEqual(['shop.example']);
-});
+	const known = (grants?: GrantInfo[]): Promise<string[]> =>
+		knownDispatchApps(['late', 'shop.example', 'plain'], 'pk:abc', grants);
 
-it('counts an app whose revocation is still open as one with access, though native lists it no more', async () => {
-	const unnamed = 'dispatch-app:yyyyyyyyyyyyyyyyyyyyyyyyyy';
-	const list = jest.mocked(dispatchEnrolledApps);
-	const known = (): Promise<string[]> => knownDispatchApps(['shop.example', 'plain'], 'pk:abc');
-	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
-	pubkyData = { dispatchRevoking: ['shop.example'] };
-	list.mockResolvedValue(ok([unnamed]));
-	expect(await known()).toEqual(['shop.example']);
-	// While it is the one without a name, native still says "enrolled" for every app.
-	pubkyData = { dispatchRevoking: [unnamed] };
-	list.mockResolvedValue(ok(['shop.example']));
-	expect(await known()).toEqual(['shop.example']);
+	beforeEach(() => {
+		readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+		// Native says "enrolled" for every app, also for one that nobody has.
+		enrolled.mockResolvedValue(ok(true));
+	});
+
+	it('are all those found enrolled, unless native says that of every app', async () => {
+		enrolled.mockImplementation(async (id: string) => ok(id === 'late'));
+		// One kept but not signed yet, or being revoked, isn't listed.
+		list.mockResolvedValue(ok([]));
+		expect(await known()).toEqual(['late', 'shop.example', 'plain']);
+		readEntry.mockResolvedValue({ status: 'not_found' });
+		expect(await known()).toEqual(['late', 'shop.example', 'plain']);
+	});
+
+	it('are then those it lists', async () => {
+		list.mockResolvedValue(ok(['shop.example', unnamed]));
+		expect(await known()).toEqual(['shop.example']);
+		expect(list).toHaveBeenLastCalledWith('abc', expect.any(String), 'a'.repeat(64));
+	});
+
+	it('are none while Ring cannot read which', async () => {
+		list.mockResolvedValue(err(new Error('signer store: busy')));
+		expect(await known()).toEqual([]);
+		enrolled.mockResolvedValue(err(new Error('signer store: busy')));
+		expect(await known()).toEqual([]);
+	});
+
+	const grants = [
+		// It asked for another app's record: the first grant tells whose it is.
+		grant('late', 2, record('y'.repeat(26))),
+		grant('shop.example', 1, `/pub/shop/:rw,${record('y'.repeat(26))}`),
+		grant('plain', 1, '/pub/plain/:rw'),
+	];
+
+	it('include one without a name that its grant tells, as native does when it is revoked', async () => {
+		list.mockResolvedValue(ok([unnamed]));
+		expect(await known(grants)).toEqual(['shop.example']);
+		// This grant is for the record of an app that native doesn't have.
+		expect(await known([...grants, grant('plain', 1, record('b'.repeat(26)))])).toEqual(['shop.example']);
+	});
+
+	it('are those that the grants tell while a restore is unfinished, with none listed yet', async () => {
+		list.mockResolvedValue(ok([]));
+		expect(await known(grants)).toEqual(['shop.example']);
+		expect(await known()).toEqual([]);
+	});
+
+	it('include one whose revocation is still open, though native lists it no more', async () => {
+		pubkyData = { dispatchRevoking: ['shop.example'] };
+		list.mockResolvedValue(ok([unnamed]));
+		expect(await known()).toEqual(['shop.example']);
+		// It is the last one without a name itself.
+		list.mockResolvedValue(ok([]));
+		expect(await known()).toEqual(['shop.example']);
+		pubkyData = { dispatchRevoking: [unnamed] };
+		list.mockResolvedValue(ok(['shop.example']));
+		expect(await known()).toEqual(['shop.example']);
+	});
 });
 
 it('finds and revokes an enrolled app with the saved key, and nothing without one', async () => {

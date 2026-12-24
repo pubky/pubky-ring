@@ -22,7 +22,7 @@ import {
 import { SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
-import { dispatchAppOwner } from './grantOrder.ts';
+import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import type { DispatchNotice, GrantInfo } from '../types/pubky.ts';
@@ -598,10 +598,11 @@ export const isDispatchAppEnrolled = async (clientId: string, pubky: string): Pr
 };
 
 /**
- * Those of the `clientIds` found enrolled that Ring can say have Paykit access. As long as native has an
- * app without its client ID, that could be any, and it calls every app enrolled. One of the `grants` can
- * tell whose it is: native goes by them, too, when it revokes an app. It lists none whose revocation the
- * Dispatch has yet to take: that one still has access.
+ * Those of the `clientIds` found enrolled that Ring can say have Paykit access. Native calls every app
+ * enrolled as long as it has one without its client ID, also while that is being revoked, and while a
+ * restore is unfinished. Then it is one of those native lists, one whose revocation the Dispatch has yet
+ * to take, which native doesn't list, or one that the `grants` tell: native goes by them, too, when it
+ * revokes an app.
  */
 export const knownDispatchApps = async (
 	clientIds: string[],
@@ -609,12 +610,20 @@ export const knownDispatchApps = async (
 	grants: GrantInfo[] = [],
 ): Promise<string[]> => {
 	const store = await getStore(false);
-	if (store.isErr() || !store.value) return clientIds;
+	if (store.isErr()) return [];
+	if (!store.value) return clientIds;
 	const { dir, key } = store.value;
-	const listed = await track(dispatchEnrolledApps(toZ32Pubky(pubky), dir, key));
-	const known = [...(listed.isOk() ? listed.value : []), ...(getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [])];
-	if (listed.isErr() || !known.some(isUnnamedApp)) return clientIds;
-	const owners = known.filter(isUnnamedApp).map(app => dispatchAppOwner(grants, app.slice(UNNAMED_APP.length)));
+	const publicKey = toZ32Pubky(pubky);
+	// No app has this as its client ID.
+	const anyEnrolled = await track(dispatchAppEnrolled(UNNAMED_APP, publicKey, dir, key));
+	if (anyEnrolled.isErr()) return [];
+	if (!anyEnrolled.value) return clientIds;
+	const listed = await track(dispatchEnrolledApps(publicKey, dir, key));
+	if (listed.isErr()) return [];
+	const known = [...listed.value, ...(getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [])];
+	const unnamed = known.filter(isUnnamedApp).map(app => app.slice(UNNAMED_APP.length));
+	// Without one, a restore is unfinished, or the last one is being revoked by its client ID.
+	const owners = (unnamed.length ? unnamed : grantedDispatchApps(grants)).map(app => dispatchAppOwner(grants, app));
 	return clientIds.filter(clientId => known.includes(clientId) || owners.includes(clientId));
 };
 

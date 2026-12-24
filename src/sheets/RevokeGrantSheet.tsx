@@ -140,12 +140,12 @@ const RevokeGrantSheet = ({
 		};
 	}, [checkKey, clientIds, pubky, sharedIds]);
 	// An app that has Paykit is always named as losing it. When Ring can't tell, it says so: revoking then
-	// leaves any Paykit access in place.
+	// leaves any Paykit access in place. Nor can it tell while an app found enrolled isn't a known one.
 	const paykitNotice = !paykit
 		? undefined
 		: paykit.named?.length
 			? 'grants.revokePaykit'
-			: !isPaykitOnly(grant) && (paykit.enrolled === undefined || paykit.shared === undefined)
+			: !isPaykitOnly(grant) && (paykit.enrolled?.length !== 0 || paykit.shared === undefined)
 				? 'grants.revokePaykitUnknown'
 				: undefined;
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';

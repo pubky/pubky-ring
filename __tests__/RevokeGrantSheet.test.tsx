@@ -383,9 +383,9 @@ describe('while every app counts as enrolled, as one has no known client ID', ()
 		]);
 	});
 
-	it('says nothing about Paykit for an app without it', async () => {
+	it('says that it cannot tell whether an app has Paykit access', async () => {
 		await renderSheet(direct);
-		expect(screen.queryByTestId('RevokeGrantPaykit')).toBeNull();
+		expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent('grants.revokePaykitUnknown');
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 		expect(jest.mocked(revokeDispatchEnrollments).mock.calls[0][0].clientIds).toEqual(['independent']);
 		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));

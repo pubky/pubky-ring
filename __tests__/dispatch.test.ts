@@ -1609,12 +1609,53 @@ describe('the periodic run', () => {
 	it.each([
 		'dispatch-pending/retry: offline',
 		'dispatch-refused/other-signer: x',
-		// Every run says so until Ring is updated, also when no approval was kept.
+		// Nothing was kept.
 		'dispatch-refused/update-required: x',
 	])('says nothing about %s', async failure => {
 		resume.mockResolvedValueOnce(err(new Error(failure)));
 		await runIfDue();
 		expect(showToast).not.toHaveBeenCalled();
+	});
+
+	describe('refused because a newer version wrote the records', () => {
+		const offline = err<never>(new Error('dispatch-pending/retry: offline'));
+		const outdated = err<never>(new Error('dispatch-refused/update-required: x'));
+		const told = [{ type: 'error', title: 'common.error', description: 'auth.dispatchOutdated' }];
+
+		it.each([
+			['an approval', approve, approveNow, 0],
+			['a revocation', revoke, revokeNow, 2 * HOUR],
+		])('says once for %s that was kept that Ring needs an update', async (_, native, ask, later) => {
+			resume.mockResolvedValue(outdated);
+			for (const toasts of [[told], [told, told]]) {
+				native.mockResolvedValueOnce(offline);
+				await ask();
+				now += later;
+				await runIfDue();
+				await runIfDue();
+				expect(jest.mocked(showToast).mock.calls).toEqual(toasts);
+			}
+		});
+
+		it('says so, too, when already the restore before it is', async () => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			pubkyData = { ...pubkyData, dispatchNotice: 'retry' };
+			restore.mockResolvedValue(outdated);
+			await runIfDue();
+			await runIfDue();
+			expect(restore).toHaveBeenCalledTimes(2);
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('does not say so when that was only one approval, and Ring still manages the pubky', async () => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			resume.mockResolvedValueOnce(outdated);
+			await runIfDue();
+			await runIfDue();
+			expect(showToast).not.toHaveBeenCalled();
+		});
 	});
 
 	it('waits for the run an approval started, which counts', async () => {

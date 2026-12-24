@@ -54,7 +54,9 @@ const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-
 /** Whether a call failed with `error` because another app or phone signs for the pubky. */
 export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
 /** Whether a newer version wrote the records that signing needs. Only an update of Ring helps then. */
-export const isRingOutdated = (error: Error): boolean => dispatchRefusal(error) === 'update-required';
+export const isRingOutdated = (error: Error): boolean =>
+	dispatchRefusal(error) === 'update-required' ||
+	(error instanceof DispatchError && error.code === 'dispatch-refused/update-required');
 
 const UNNAMED_APP = 'dispatch-app:';
 /**
@@ -805,11 +807,27 @@ const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Pr
 	noteManaged(pubky, found.value.reconnect, isIdKept);
 };
 
+/** Whether an approval or a revocation may still be kept that the user hasn't heard needs an update of Ring. */
+const isAnyUntold = (pubky: string): boolean => {
+	const { dispatchKeptAt, dispatchRevoking } = getPubkyDataFromStore(pubky) ?? {};
+	return dispatchKeptAt !== undefined && (isWithin(HOUR_MS, dispatchKeptAt) || !!dispatchRevoking?.length);
+};
+
+/** Say that what was kept needs an update of Ring: only once, as every run fails until then. */
+const tellOutdated = (pubky: string): void => {
+	if (!isAnyUntold(pubky)) return;
+	setPubkyDataInStore(pubky, { dispatchKeptAt: undefined });
+	showToast({ type: 'error', title: i18n.t('common.error'), description: i18n.t('auth.dispatchOutdated') });
+};
+
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<number>> => {
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
 		const restored = await restoreDispatch(pubky, secretKey);
-		if (restored.isErr()) return err(restored.error);
+		if (restored.isErr()) {
+			if (isRingOutdated(restored.error)) tellOutdated(pubky);
+			return err(restored.error);
+		}
 	}
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
@@ -818,6 +836,12 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 	const run = async (): Promise<Result<number>> => {
 		const done = await runKept(pubky, secretKey, value);
 		if (done.isOk()) await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
+		else if (isRingOutdated(done.error) && isAnyUntold(pubky)) {
+			// Native also refuses a single approval so, for an app that a newer version connected, while Ring
+			// still manages the pubky. That approval is gone now, and another try doesn't fail with it.
+			const again = await dispatchResume(secretKey, value.dir, value.key);
+			if (again.isErr() && isRingOutdated(again.error)) tellOutdated(pubky);
+		}
 		return done;
 	};
 	const resumed = await signing(run, pubky, secretKey, value);

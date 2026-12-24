@@ -14,8 +14,12 @@ import type { AuthorizedGrants } from './pubky.ts';
 import { canManagePubkyGrantsFromStore, getAuthorizedGrantsEntryFromStore } from './store-helpers.ts';
 import { enrolledDispatchApps } from './dispatch.ts';
 import { isPaykitOnly, paykitOnlyGrant, sortGrantsForDisplay } from './grantOrder.ts';
+import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 
 let nextRequestId = 0;
+// What reads the apps on this device and puts them in the list, one at a time: an older read never ends
+// up there after a newer one.
+const updates: PubkyQueue = new Map();
 type InFlightRequest = {
 	promise: Promise<Result<AuthorizedGrants>>;
 	token: symbol;
@@ -81,36 +85,40 @@ export const refreshAuthorizedGrants = async ({
 
 	const result = await listAuthorizedGrantsOnce({ pubky, dispatch, forceReload });
 	if (result.isErr()) {
-		// Read on this device: they have Paykit access whether or not the Homeserver answers.
-		const { apps } = await enrolledDispatchApps(pubky);
-		dispatch(
-			loadAuthorizedGrantsFailed({
-				pubky,
-				requestId,
-				error: result.error.message,
-				enrolled: apps,
-			}),
-		);
+		await enqueue(updates, pubky, async () => {
+			// Read on this device: they have Paykit access whether or not the Homeserver answers.
+			const { apps } = await enrolledDispatchApps(pubky);
+			dispatch(
+				loadAuthorizedGrantsFailed({
+					pubky,
+					requestId,
+					error: result.error.message,
+					enrolled: apps,
+				}),
+			);
+		});
 		return result;
 	}
 	if (minimumCount !== undefined && result.value.grants.length < minimumCount) {
 		return result;
 	}
 	const listed = result.value.grants;
-	const { apps, isComplete } = await enrolledDispatchApps(pubky);
-	const paykitOnly = apps
-		.filter(clientId => !listed.some(grant => grant.client_id === clientId))
-		.map(paykitOnlyGrant);
+	await enqueue(updates, pubky, async () => {
+		const { apps, isComplete } = await enrolledDispatchApps(pubky);
+		const paykitOnly = apps
+			.filter(clientId => !listed.some(grant => grant.client_id === clientId))
+			.map(paykitOnlyGrant);
 
-	dispatch(
-		loadAuthorizedGrantsSucceeded({
-			pubky,
-			requestId,
-			grants: sortGrantsForDisplay([...listed, ...paykitOnly]),
-			sessionId: result.value.sessionId,
-			...(isComplete ? {} : { error: i18n.t('grants.paykitUnavailable') }),
-		}),
-	);
+		dispatch(
+			loadAuthorizedGrantsSucceeded({
+				pubky,
+				requestId,
+				grants: sortGrantsForDisplay([...listed, ...paykitOnly]),
+				sessionId: result.value.sessionId,
+				...(isComplete ? {} : { error: i18n.t('grants.paykitUnavailable') }),
+			}),
+		);
+	});
 	return result;
 };
 
@@ -122,17 +130,18 @@ export const refreshAuthorizedGrants = async ({
 export const showChangedApps = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	// The user reviews an app in it.
 	await waitForSheetToClose('revoke-grant');
-	const { apps, isComplete } = await enrolledDispatchApps(pubky);
-	const { grants, status, error } = getAuthorizedGrantsEntryFromStore(pubky);
-	if (!isComplete || status === 'idle' || status === 'loading') return;
-	if (status === 'error' || error || apps.some(app => !grants.some(grant => grant.client_id === app))) {
-		await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
-		return;
-	}
-	for (const grant of grants) {
-		if (!isPaykitOnly(grant) || apps.includes(grant.client_id)) continue;
-		dispatch(removeAuthorizedGrant({ pubky, grantId: grant.grant_id }));
-	}
+	const isReloadDue = await enqueue(updates, pubky, async () => {
+		const { apps, isComplete } = await enrolledDispatchApps(pubky);
+		const { grants, status, error } = getAuthorizedGrantsEntryFromStore(pubky);
+		if (!isComplete || status === 'idle' || status === 'loading') return false;
+		if (status === 'error' || error || apps.some(app => !grants.some(grant => grant.client_id === app))) return true;
+		for (const grant of grants) {
+			if (!isPaykitOnly(grant) || apps.includes(grant.client_id)) continue;
+			dispatch(removeAuthorizedGrant({ pubky, grantId: grant.grant_id }));
+		}
+		return false;
+	});
+	if (isReloadDue) await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 };
 
 export const refreshAuthorizedGrantsAfterAuthorization = async ({

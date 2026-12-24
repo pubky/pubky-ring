@@ -23,6 +23,7 @@ import {
 import { SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
+import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
 import { listBitkitApps } from './sharedPubky.ts';
@@ -186,20 +187,6 @@ const track = <T>(call: Promise<T>): Promise<T> => {
 	);
 	running.add(settled);
 	return call;
-};
-
-/** The last call queued for each pubky, until it is done. */
-type PubkyQueue = Map<string, Promise<unknown>>;
-/** Run `call` after those queued for `pubky` before it. Other pubkys don't wait. */
-const enqueue = <T>(calls: PubkyQueue, pubky: string, call: () => Promise<T>): Promise<T> => {
-	const next = Promise.resolve(calls.get(pubky)).then(call);
-	const settled: Promise<unknown> = next
-		.catch(() => undefined)
-		.then(() => {
-			if (calls.get(pubky) === settled) calls.delete(pubky);
-		});
-	calls.set(pubky, settled);
-	return next;
 };
 
 // Native calls that sign for a pubky, one at a time: a second one would be refused.

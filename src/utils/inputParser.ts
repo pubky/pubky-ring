@@ -14,7 +14,7 @@ import { parseDeepLink, PubkyDeepLinkDetails } from '@synonymdev/react-native-pu
 import { mnemonicPhraseToKeypair, getPublicKeyFromSecretKey } from '@synonymdev/react-native-pubky';
 import { EBackupPreference } from '../types/pubky';
 import { parseRequestExpectedSigner } from './expectedSigner';
-import { readQueryValue } from './requestQuery';
+import { encodedQueryValues, readQueryValue } from './requestQuery';
 
 // Input source types
 export type InputSource = 'deeplink' | 'scan' | 'clipboard';
@@ -248,6 +248,18 @@ export const hasAuthRelayTransport = (
 };
 
 const parentGrantPrefix = /^(?:(?:pubkyring:\/\/)?pubkyauth|pubkyring):\/\/parent_grant\/?\?/i;
+const signinGrantPrefix = /^(?:(?:pubkyring:\/\/)?pubkyauth|pubkyring):\/\/signin_grant\/?\?/i;
+
+/**
+ * Whether `link` is one whose values are left to the SDK as its app encoded them: decoded in place, one
+ * could end the link early or add a parameter to it. That goes for a parent's request, and for a sign-in
+ * that asks for Paykit access, too.
+ */
+const isLeftEncoded = (link: string): boolean => {
+	if (parentGrantPrefix.test(link)) return true;
+	if (!signinGrantPrefix.test(link)) return false;
+	return encodedQueryValues(link.replace(signinGrantPrefix, ''), 'x-pubky-dispatch-request').length > 0;
+};
 
 const normalizePubkyDeepLinkInput = (input: string): string => {
 	if (parentGrantPrefix.test(input)) return input.replace(parentGrantPrefix, 'pubkyauth://parent_grant?');
@@ -435,8 +447,7 @@ export const parseInput = async (rawInput: string, source: InputSource): Promise
 	// Try to decode URL encoding - may need multiple passes for double-encoded URLs
 	let decoded = processedInput;
 	for (let i = 0; i < 3; i++) {
-		// Once the envelope is open, leave encoded holder, scope and relay values to the SDK.
-		if (parentGrantPrefix.test(decoded)) break;
+		if (isLeftEncoded(decoded)) break;
 		try {
 			const newDecoded = decodeURIComponent(decoded);
 			if (newDecoded === decoded) break; // No more encoding to decode

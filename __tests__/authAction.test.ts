@@ -209,6 +209,41 @@ describe('createConfirmAuthPayload', () => {
 		}
 	});
 
+	it.each([
+		['pubky.ring.dispatch-signer', ''],
+		['pubky.ring.dispatch-signer', '&x-pubky-dispatch-request=e30'],
+		['dispatch-app:ybndrfg8ejkmcpqxot1uwisza3', ''],
+	])(
+		'refuses an app that Authorized Apps would take for something else (%s%s)',
+		async (clientId, request) => {
+			const relay = 'https://relay.example.com/inbox';
+			const rawUrl = `pubkyauth://signin_grant?cid=${clientId}&caps=/:rw&secret=auth-secret&relay=${relay}${request}`;
+			parseDeepLinkMock.mockResolvedValueOnce(
+				ok({
+					scheme: 'pubkyauth',
+					kind: 'signin_grant',
+					url: rawUrl,
+					relay,
+					secret: 'auth-secret',
+					client_id: clientId,
+					client_public_key: 'client-pubky',
+					capabilities: [{ path: '/', permission: 'rw' }],
+				}),
+			);
+
+			const result = await createConfirmAuthPayload({
+				pubky: 'pubky-selected',
+				data: {
+					action: InputAction.Auth,
+					params: { relay, secret: 'auth-secret', kind: 'signin_grant', caps: ['/:rw'] },
+					rawUrl,
+				},
+			});
+
+			expect(result.isErr() && result.error.message).toBe('auth.dispatchRefused.any');
+		},
+	);
+
 	it('accepts signed grant auth URLs without a legacy relay secret', async () => {
 		const rawUrl =
 			'pubkyauth://signin_grant?caps=%2Fpriv%2Fexample.app%2F%3Arwe&relay=https%3A%2F%2Fhttprelay.pubky.app%2Finbox&cid=example.app&cpk=client-pubky&af=v1&epk=ephemeral-public-key';

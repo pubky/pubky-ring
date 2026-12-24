@@ -68,6 +68,7 @@ import {
 	DEFAULT_HOMESERVER,
 	PRODUCTION_APP_HOST,
 	PRODUCTION_HOMESERVER,
+	SIGNER_CLIENT_ID,
 	STAGING_APP_HOST,
 	STAGING_HOMESERVER,
 } from './constants.ts';
@@ -80,12 +81,14 @@ import {
 	isDispatchEnrollmentUrl,
 	isRevocationKept,
 	isSignedElsewhere,
+	isSignerBusy,
 	openDispatchStore,
 	refuseManagedPubky,
 	restoreDispatch,
 	resumeDispatch,
 	revokeDispatchApp,
 } from './dispatch.ts';
+import { isDirect } from './grantOrder.ts';
 import {
 	getExternalSecretKey,
 	listExternalPubkys,
@@ -124,6 +127,28 @@ const revokeGrant = (sessionSecret: string, grantId: string): Promise<Result<str
 const omitLocalGrants = (grants: GrantInfo[], localGrantIds: string[]): GrantInfo[] => {
 	const knownGrantIds = new Set(localGrantIds);
 	return grants.filter(grant => !knownGrantIds.has(grant.grant_id));
+};
+
+// The Dispatch signer signs in with access to everything, for the time of one call.
+const SIGNER_CAPABILITIES = '/:rw';
+// Far longer than one takes. Another phone with this pubky may be in one, too.
+const SIGNER_CALL_SECONDS = 10 * 60;
+
+/**
+ * Leave out the Dispatch signer's sign-ins, as they are no app, and end what a call left behind because
+ * Ring went to the background or was closed during it.
+ */
+const omitSignerGrants = (grants: GrantInfo[], pubky: string, sessionSecret: string): GrantInfo[] => {
+	// The holder of a parent grant gives its own apps any client ID.
+	const isSigners = (grant: GrantInfo): boolean =>
+		isDirect(grant) && grant.client_id === SIGNER_CLIENT_ID && grant.capabilities === SIGNER_CAPABILITIES;
+	const unusedSince = Date.now() / 1000 - SIGNER_CALL_SECONDS;
+	for (const grant of grants) {
+		if (!isSigners(grant) || grant.issued_at > unusedSince || isSignerBusy(pubky)) continue;
+		// If this fails, the next time the list is loaded does it.
+		revokeGrant(sessionSecret, grant.grant_id).catch(() => undefined);
+	}
+	return grants.filter(grant => !isSigners(grant));
 };
 
 // Stable UUID v5 namespace for deriving local session ids from homeserver session tokens.
@@ -1167,7 +1192,11 @@ const listGrantsWithStoredSession = async (
 		const grantsRes = await listGrants(sessionSecretRes.value);
 		if (grantsRes.isOk()) {
 			return ok({
-				grants: omitLocalGrants(grantsRes.value, storedGrantIds),
+				grants: omitSignerGrants(
+					omitLocalGrants(grantsRes.value, storedGrantIds),
+					pubky,
+					sessionSecretRes.value,
+				),
 				sessionId: session.id,
 			});
 		}
@@ -1241,10 +1270,14 @@ export const listAuthorizedGrants = async ({
 		}
 
 		return ok({
-			grants: omitLocalGrants(grantsRes.value, [
-				...(getPubkyDataFromStore(pubky)?.sessions ?? []).map(session => session.grant_id),
-				signInRes.value.grant_id,
-			]),
+			grants: omitSignerGrants(
+				omitLocalGrants(grantsRes.value, [
+					...(getPubkyDataFromStore(pubky)?.sessions ?? []).map(session => session.grant_id),
+					signInRes.value.grant_id,
+				]),
+				pubky,
+				signInRes.value.grant_secret,
+			),
 			sessionId: uuid(signInRes.value.grant_secret, SESSION_ID_NAMESPACE),
 		});
 	});

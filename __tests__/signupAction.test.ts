@@ -3,6 +3,7 @@ import { handleDirectSignupAction, handleSignupAction } from '../src/utils/actio
 import { handleAuthAction } from '../src/utils/actions/authAction';
 import { hideSheet } from '../src/sheets/sheetNavigation';
 import { savePubky, signUpToHomeserver } from '../src/utils/pubky';
+import { openXError } from '../src/utils/xCallback';
 import { getSignedUpPubkysFromStore } from '../src/utils/store-helpers';
 import { EBackupPreference } from '../src/types/pubky';
 import { generateMnemonicPhraseAndKeypair } from '@synonymdev/react-native-pubky';
@@ -73,6 +74,11 @@ jest.mock('../src/utils/actions/authAction', () => ({
 		const { ok } = require('@synonymdev/result');
 		return ok('authorized');
 	}),
+}));
+
+jest.mock('../src/utils/dispatch', () => ({
+	__esModule: true,
+	isReservedClientId: (clientId: string) => clientId === 'reserved',
 }));
 
 jest.mock('../src/sheets/sheetNavigation', () => ({
@@ -256,6 +262,29 @@ describe('handleSignupAction', () => {
 			},
 			{ dispatch, setAddPubkyScreen, pubky: 'pubky-created', isDeeplink: false },
 		);
+	});
+
+	it('signs up for no app whose sign-in it would refuse for its client ID', async () => {
+		const result = await handleSignupAction(
+			{
+				action: InputAction.Signup,
+				params: {
+					homeserver: homeserverPubkey,
+					inviteCode: 'ABCD-1234-WXYZ',
+					relay: 'https://httprelay.pubky.app/inbox',
+					caps: ['/pub/example.app/:rw'],
+					kind: 'signup_grant',
+					clientId: 'reserved',
+					xCallback: { xError: 'app://error' },
+				},
+			},
+			{ dispatch: jest.fn(), setAddPubkyScreen: jest.fn() },
+		);
+
+		expect(result.isErr() && result.error.message).toBe('auth.dispatchRefused.any');
+		expect(generateMnemonicPhraseAndKeypairMock).not.toHaveBeenCalled();
+		expect(signUpToHomeserverMock).not.toHaveBeenCalled();
+		expect(openXError).toHaveBeenCalledWith({ xError: 'app://error' }, 'SIGNUP_FAILED', 'auth.dispatchRefused.any');
 	});
 
 	it('keeps the signup error visible for direct signup failures even when existing pubkys are present', async () => {

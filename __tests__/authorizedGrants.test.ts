@@ -278,11 +278,15 @@ describe('showChangedApps', () => {
 		);
 	});
 
+	it('loads a list again that did not load: it shows the apps read then', async () => {
+		await show(['shop.example'], 'error');
+		expect(listAuthorizedGrantsMock).toHaveBeenCalledTimes(1);
+	});
+
 	it.each<[string, string[], AuthorizedGrantsStatus, boolean]>([
 		['nothing changed', ['shop.example', 'bitkit.to'], 'success', true],
 		// That reads the apps itself.
 		['the list loads', ['new.example'], 'loading', true],
-		['the list did not load', ['new.example'], 'error', true],
 		['the apps cannot all be read', [], 'success', false],
 	])('leaves the list alone when %s', async (_, apps, status, isComplete) => {
 		await show(apps, status, isComplete);

@@ -2093,6 +2093,19 @@ describe('the periodic run', () => {
 			expect(shownTexts()).toEqual([takenText]);
 		});
 
+		it.each([
+			['went through', ok('')],
+			['was refused', err<string>(new Error('dispatch-refused/request: x'))],
+		])('that is still kept when another one %s', async (_, answer) => {
+			approve.mockResolvedValueOnce(err(new Error(offline))).mockResolvedValueOnce(answer);
+			await approveNow('shop.example', 'first');
+			await approveNow('shop.example', 'second');
+			resume.mockResolvedValueOnce(ran(null, dropped(taken, 'shop.example', 'first')));
+			await runIfDue();
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual([takenText]);
+		});
+
 		it('and goes on with one that has to wait, also while another approval is open', async () => {
 			approve.mockResolvedValueOnce(err(new Error(offline)));
 			await approveNow();
@@ -2265,6 +2278,31 @@ describe('the periodic run', () => {
 			expect(await runIfDue()).toBe(true);
 			expect(resume).toHaveBeenCalledTimes(3);
 			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
+		});
+
+		it.each([
+			['its hour is over', ran(null, dropped(null, 'shop.example')), 'auth.dispatchNotReady'],
+			['Ring needs an update for it, too', ran(UPDATE, dropped(null, 'shop.example')), 'auth.dispatchOutdated'],
+		])('for a revocation says nothing of an approval kept before that is shown, until %s', async (_, end, text) => {
+			revoke.mockResolvedValueOnce(offline);
+			await revokeNow();
+			resume
+				.mockResolvedValueOnce(ran(UPDATE))
+				.mockResolvedValueOnce(ran('dispatch-pending/retry: offline'))
+				.mockResolvedValueOnce(end)
+				.mockResolvedValue(ran());
+			const release = holdMessages();
+			await runIfDue();
+			await runIfDue();
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			release();
+			jest.runAllTimers();
+			// About the revocation, and nothing says that the approval was refused.
+			expect(shownTexts()).toEqual(['auth.dispatchOutdated']);
+			for (let run = 0; run < 2; run += 1) await runIfDue();
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual(['auth.dispatchOutdated', text]);
 		});
 
 		it('counts as said only once it is shown, and says it once', async () => {

@@ -2233,9 +2233,9 @@
   dependencies:
     fetch-cookie "^3.0.1"
 
-"@synonymdev/react-native-pubky@github:pubky/react-native-pubky#dac48a536030c8020e25685c10506f7c01376191":
+"@synonymdev/react-native-pubky@github:pubky/react-native-pubky#44be6dcb4ac12ab0ff6cae792b2c96a1722970e3":
   version "0.17.0-paykit.3"
-  resolved "https://codeload.github.com/pubky/react-native-pubky/tar.gz/dac48a536030c8020e25685c10506f7c01376191"
+  resolved "https://codeload.github.com/pubky/react-native-pubky/tar.gz/44be6dcb4ac12ab0ff6cae792b2c96a1722970e3"
   dependencies:
     "@synonymdev/result" "^0.0.2"
 

@@ -95,7 +95,7 @@ beforeEach(() => {
 	jest.mocked(requireDeviceAuthentication).mockResolvedValue(false);
 	jest.mocked(getPubkySigningKey).mockResolvedValue(ok('secret'));
 	restore.mockResolvedValue(ok(undefined));
-	resume.mockResolvedValue(ok(0));
+	resume.mockResolvedValue(ok(true));
 	resumeIfDue.mockResolvedValue(false);
 	load.mockResolvedValue(ok({ grants: [], sessionId: 's' }));
 	showChanges.mockResolvedValue(undefined);
@@ -169,10 +169,10 @@ describe('manageInRing', () => {
 	});
 
 	it.each([
-		['goes through', ok(0)],
-		['fails', err<number>(new Error('dispatch-pending/retry: offline'))],
+		['goes through', ok(true)],
+		['fails', err<boolean>(new Error('dispatch-pending/retry: offline'))],
 	])('sends what was kept while another one managed it, and loads the apps again when that %s', async (_, sent) => {
-		const run = Promise.withResolvers<Result<number>>();
+		const run = Promise.withResolvers<Result<boolean>>();
 		resume.mockReturnValueOnce(run.promise);
 		await manageInRing('pk:abc', dispatch);
 		expect(resume.mock.calls).toEqual([['pk:abc', 'secret']]);
@@ -226,11 +226,11 @@ it('leaves a stopped take-over for the next start while the phone is offline', a
 });
 
 it.each([
-	['went through', ok(0)],
-	['failed', err<number>(new Error('dispatch-pending/retry: offline'))],
+	['went through', ok(true)],
+	['failed', err<boolean>(new Error('dispatch-pending/retry: offline'))],
 ])('shows in the list what a take-over changed that %s at the start', async (_, result) => {
 	mockPubkys = { fine: {}, stopped: { dispatchNotice: 'takeover-failed' } };
-	const run = Promise.withResolvers<Result<number>>();
+	const run = Promise.withResolvers<Result<boolean>>();
 	resume.mockReturnValueOnce(run.promise);
 	const finished = finishManageInRing(dispatch);
 	await new Promise(resolve => setImmediate(resolve));

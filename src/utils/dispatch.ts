@@ -879,6 +879,9 @@ export const revokeDispatchApp = async (
 			// pubky neither can: the first run after a take-over does. Noted anew: a run that began before it
 			// was kept can have called it done.
 			noteRevoking(pubky, clientId, revoked.isErr());
+			// This Ring revoked the app itself, so it manages the pubky: a take-over that had failed got through. The
+			// next run finds out the rest.
+			if (revoked.isOk() && revoked.value && isManagedElsewhere(pubky)) setNotice(pubky, 'retry');
 			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteElsewhere(pubky);
 			// The user hears it now, and no run says it again.
 			else if (revoked.isErr() && isRingOutdated(revoked.error)) {
@@ -938,7 +941,7 @@ export const isLeftElsewhere = async (
 		!ownIds.includes(appId) && (!record || record.appIds.includes(appId));
 	if (!appIds.some(isLeft)) return false;
 	if (record && kept.status === 'found' && kept.value === record.signerId) return false;
-	// Also after a take-over that failed. It may have got through all the same, but it didn't revoke the app, and
+	// Also after a take-over that failed. It may have got through all the same, but nothing revoked the app, and
 	// the pubky's page has the button that the user hears of until Ring knows.
 	if (isManagedElsewhere(pubky)) return true;
 	if (!record || kept.status === 'error') return false;

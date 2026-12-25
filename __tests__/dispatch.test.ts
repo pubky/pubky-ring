@@ -2766,6 +2766,19 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(pubkyData.dispatchNotice).toBe('takeover-failed');
 	});
 
+	it.each([
+		['is not one that this Ring could revoke itself', true, false, 'retry'],
+		['can still be one that this Ring did not approve', false, true, 'takeover-failed'],
+	])('%s after a take-over that failed', async (_, wasRevoked, left, notice) => {
+		readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+		pubkyData = { dispatchNotice: 'takeover-failed' };
+		revoke.mockResolvedValueOnce(ok(wasRevoked));
+		read.mockResolvedValue(err('offline'));
+		expect((await revokeDispatchApp('shop.example', 'pk:abc', 'secret')).isOk()).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBe(notice);
+		expect(await isLeft('shop.example')).toBe(left);
+	});
+
 	it('is still known to be one after a take-over that failed before it began', async () => {
 		pubkyData = { dispatchNotice: 'other' };
 		read.mockResolvedValue(err('offline'));

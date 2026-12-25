@@ -1826,6 +1826,16 @@ describe('the periodic run', () => {
 			await runIfDue();
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
 		});
+
+		it('says it when an approval was kept, too', async () => {
+			revoke.mockResolvedValueOnce(offline);
+			await revokeNow();
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(offline);
+			for (let run = 0; run < 3; run += 1) await runIfDue();
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
+		});
 	});
 
 	it('waits for the run an approval started, which counts', async () => {

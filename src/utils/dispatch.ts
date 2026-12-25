@@ -942,8 +942,9 @@ const tellRefused = (pubky: string, refused: Error, next: Result<number>): void 
 		setTimeout(() => tellEnded(pubky, refused), TOAST_MS);
 		return;
 	}
-	// It failed before it could tell, and what needs the update may be a revocation. A later run finds out.
-	if (next.isErr() && getPubkyDataFromStore(pubky)?.dispatchRevoking?.length) return;
+	// It failed before it could tell, and only a revocation was kept. A later run finds out.
+	const isRevocation = !!getPubkyDataFromStore(pubky)?.dispatchRevoking?.length && !isApprovalKept(pubky);
+	if (next.isErr() && isRevocation) return;
 	tellEnded(pubky, refused);
 };
 

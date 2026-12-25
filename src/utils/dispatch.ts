@@ -1110,7 +1110,8 @@ export const revokeDispatchApp = async (
 			recording.add(revocationKey(pubky, clientId));
 			noteRevoking(pubky, clientId, true);
 			// Only here: the user can approve the app anew while this goes on, which takes it out again.
-			if (!isManagedElsewhere(pubky)) noteRevokedApp(pubky, { clientId, grantIds: [] });
+			const wasNoted = !!revokedApp(pubky, clientId);
+			if (!wasNoted && !isManagedElsewhere(pubky)) noteRevokedApp(pubky, { clientId, grantIds: [] });
 			await flushStore().catch(() => undefined);
 			// Native also calls an app revoked when it only dropped a request of it that wasn't signed yet, and
 			// another one can have approved that app. One that it lists was signed for.
@@ -1155,9 +1156,10 @@ export const revokeDispatchApp = async (
 				// The sheet says it, unless something else fails after this. A run does then.
 				setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now(), dispatchOutdatedTold: undefined });
 			} else if (revoked.isErr()) noteKept(pubky, revoked.error);
-			// While another one manages the pubky, the app can have been approved there.
-			const isLate = revoked.isErr() && isRevocationKept(revoked.error) && !isManagedElsewhere(pubky);
-			if (!isLate) forgetRevokedApp(pubky, clientId);
+			// An earlier try that was kept stays so when this one fails. While another one manages the pubky, the app
+			// can have been approved there.
+			const isLate = revoked.isErr() && (wasNoted || isRevocationKept(revoked.error));
+			if (!isLate || isManagedElsewhere(pubky)) forgetRevokedApp(pubky, clientId);
 			tellEnded(pubky);
 			return revoked;
 		})(),

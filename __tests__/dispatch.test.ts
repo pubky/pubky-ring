@@ -1634,6 +1634,19 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 			expect(resume).toHaveBeenCalledTimes(1);
 		});
 
+		it.each(['signer store: busy', 'dispatch-refused/store: x'])(
+			'which stays noted when the user tries again, and that is not kept: %s',
+			async failure => {
+				await revokeShop();
+				await run(ran('dispatch-pending/retry: offline'));
+				revoke.mockResolvedValueOnce(err(new Error(failure)));
+				await revokeShop();
+				expect(pubkyData?.dispatchRevokedApps).toEqual(noted('own'));
+				await run();
+				expect(settledRevocations('pk')).toEqual(noted('own'));
+			},
+		);
+
 		it('until the last run before the Dispatch takes it', async () => {
 			await revokeShop();
 			await run(ran('dispatch-pending/retry: offline'));

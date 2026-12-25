@@ -136,6 +136,7 @@ const dropped = (error: string | null = null, clientId = 'to.bitkit', appId?: st
 let pubkyData: ISetPubkyData | undefined;
 
 beforeEach(() => {
+	AppState.currentState = 'active';
 	jest.clearAllMocks();
 	// Only how long a message stays, and how long Ring waits for a record.
 	jest.useFakeTimers({ doNotFake: ['Date', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate'] });
@@ -2536,6 +2537,16 @@ describe('the periodic run', () => {
 			Object.assign(AppState, { currentState, addEventListener });
 			expect(shownTexts()).toEqual([text, text]);
 			expect(listeners.size).toBe(0);
+		});
+
+		it('again when Ring does not know yet whether it is in front, as just after its start', async () => {
+			resume.mockResolvedValueOnce(ran(null, dropped(taken)));
+			AppState.currentState = 'unknown';
+			await resumeDispatch('pk:due', 'secret');
+			jest.advanceTimersByTime(500);
+			AppState.currentState = 'active';
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual([takenText, takenText]);
 		});
 
 		it.each([

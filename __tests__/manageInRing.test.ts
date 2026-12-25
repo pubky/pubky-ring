@@ -132,6 +132,12 @@ describe('findPubkyToAskAbout', () => {
 		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
 	});
 
+	it.each(['retry', 'clock', 'failed', 'lost'] as const)('leaves another notice alone (%s)', async dispatchNotice => {
+		mockPubkys = { 'pk:abc': { dispatchNotice } };
+		expect(await findPubkyToAskAbout()).toBe('pk:abc');
+		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice });
+	});
+
 	it('finds it when Bitkit shares its ID in capitals', async () => {
 		shared.mockResolvedValue([BITKIT.toUpperCase()]);
 		expect(await findPubkyToAskAbout()).toBe('pk:abc');

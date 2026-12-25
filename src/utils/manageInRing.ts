@@ -47,9 +47,9 @@ export const findPubkyToAskAbout = async (): Promise<string | undefined> => {
 		if (!canAskAbout(pubky) || !(await isManagedByBitkit(pubky))) continue;
 		// Deleted, or taken over from its page, meanwhile.
 		if (!canAskAbout(pubky)) continue;
-		// Its page offers the button from now on, whatever the answer. When it does already, a run may still have to
-		// ask who manages the pubky, and this record doesn't settle that.
-		if (getAllPubkysFromStore()[pubky]?.dispatchNotice !== 'other') noteStopped(pubky, 'other');
+		// Its page offers the button from now on, whatever the answer. Not when something is noted already: a run may
+		// still have to ask who manages the pubky, and this record doesn't settle that.
+		if (!getAllPubkysFromStore()[pubky]?.dispatchNotice) noteStopped(pubky, 'other');
 		return pubky;
 	}
 	return undefined;

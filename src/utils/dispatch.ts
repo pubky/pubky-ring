@@ -1008,12 +1008,16 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 
 // How long the result of a revocation waits at most for each answer about who manages the pubky.
 const ANSWER_TIMEOUT_MS = 5000;
+// How long what signs for the pubky waits at most for such a check: native refuses it meanwhile.
+const CHECK_TIMEOUT_MS = 30000;
+// The pubkys with a check that the result of its revocation no longer waits for. The next one doesn't either.
+const slowChecks = new Set<string>();
 
 /** What `answer` gives, or nothing if that takes too long. */
-const inTime = <T>(answer: Promise<T>): Promise<T | undefined> => {
+const inTime = <T>(answer: Promise<T>, timeoutMs = ANSWER_TIMEOUT_MS): Promise<T | undefined> => {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const tooLong = new Promise<undefined>(resolve => {
-		timer = setTimeout(() => resolve(undefined), ANSWER_TIMEOUT_MS);
+		timer = setTimeout(() => resolve(undefined), timeoutMs);
 	});
 	return Promise.race([answer, tooLong]).finally(() => clearTimeout(timer));
 };
@@ -1042,12 +1046,13 @@ export const revokeDispatchApp = async (
 			const wasSigned = listed && listed.isOk() && listed.value.includes(clientId);
 			// Without waiting for a call under way: native records it first, and that call grants the app
 			// nothing from then on. Only the signer it uses is missing then, so a run sends it once that is
-			// free. Also when another revocation that began meanwhile had the signer.
+			// free. Also when another revocation that began meanwhile had the signer. Not after a slow check: the
+			// next run does then.
 			const wasBusy = signerCalls.has(pubky);
 			const call = holdTurn(pubky, dispatchRevokeApp(clientId, secretKey, dir, key));
 			const turns = signerTurns.get(pubky);
 			let revoked = await call.finally(() => recording.delete(revocationKey(pubky, clientId)));
-			const isBusy = wasBusy || signerTurns.get(pubky) !== turns;
+			const isBusy = (wasBusy || signerTurns.get(pubky) !== turns) && !slowChecks.has(pubky);
 			if (isBusy && revoked.isErr() && dispatchPending(revoked.error)) {
 				// Not by its client ID again: the user may have approved the app anew by then.
 				const run = (): Promise<Result<boolean>> => runKept(pubky, secretKey, value);
@@ -1167,27 +1172,30 @@ const noteTakenOver = async (
 };
 
 /**
- * `noteTakenOver` after a revocation, whose result waits for it 5 seconds at most. So does what comes after it:
- * a slow answer must not hold the next revocation. It still counts later, unless another call that signs came.
+ * `noteTakenOver` after a revocation, whose result waits for it 5 seconds at most. So does the next revocation.
+ * Other calls that sign wait longer. The answer still counts later, unless such a call came.
  */
 const noteTakenOverInTime = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
 	// Also when Ring is closed before that has its turn, or it never gets one.
 	askAgain(pubky);
 	let isLate = false;
-	let leaveTurn = (): void => undefined;
-	const late = new Promise<void>(resolve => {
-		leaveTurn = resolve;
-	});
+	let isAsking = false;
 	const isOld = (): boolean => isLate && signerTurns.get(pubky) !== turns;
 	const check = inTurn(pubky, async () => {
+		if (isLate) return;
+		isAsking = true;
 		// Native goes on after that, and a wipe waits for it.
-		if (!isLate) await Promise.race([track(noteTakenOver(pubky, secretKey, store, isOld)), late]);
+		const asked = track(noteTakenOver(pubky, secretKey, store, isOld));
+		await inTime(asked, CHECK_TIMEOUT_MS).finally(() => {
+			isAsking = false;
+			slowChecks.delete(pubky);
+		});
 	});
 	const turns = signerTurns.get(pubky);
 	// The time it waits for its turn counts, too.
 	await inTime(check).catch(() => undefined);
 	isLate = true;
-	leaveTurn();
+	if (isAsking) slowChecks.add(pubky);
 };
 
 /** Whether an approval or a revocation may still be kept that the user hasn't heard needs an update of Ring. */

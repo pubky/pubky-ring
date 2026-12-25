@@ -3835,15 +3835,17 @@ describe('an app that whoever manages the pubky approved', () => {
 			// Native is still at it.
 			const busy = err<never>(new Error('dispatch-pending/retry: busy'));
 			enrolled.mockResolvedValue(ok(true));
-			revoke.mockResolvedValueOnce(busy);
+			revoke.mockResolvedValueOnce(busy).mockResolvedValueOnce(busy);
 			resume.mockReset();
 			resume.mockResolvedValue(busy);
-			let second: Result<boolean> | undefined;
-			revokeDispatchApp('next.example', 'pk:abc', 'secret').then(result => {
-				second = result;
-			});
-			await jest.advanceTimersByTimeAsync(5000);
-			const inTime = second;
+			const kept: boolean[] = [];
+			const revokeNext = async (clientId: string): Promise<void> => {
+				const result = await revokeDispatchApp(clientId, 'pk:abc', 'secret');
+				kept.push(result.isErr() && isRevocationKept(result.error));
+			};
+			revokeNext('next.example').then(() => revokeNext('last.example'));
+			await jest.advanceTimersByTimeAsync(0);
+			const atOnce = [...kept];
 			// Nor may a wipe start before native is done.
 			const wipeKeys = jest.fn(async () => ok(undefined));
 			const wiped = wipeDispatchStore(wipeKeys);
@@ -3851,12 +3853,54 @@ describe('an app that whoever manages the pubky approved', () => {
 			const wipes = wipeKeys.mock.calls.length;
 			answer.resolve(ok({ state: 'signing', reconnect: [] }));
 			await wiped;
-			expect(inTime?.isErr() && isRevocationKept(inTime.error)).toBe(true);
+			expect(atOnce).toEqual([true, true]);
 			expect([wipes, wipeKeys.mock.calls.length]).toEqual([0, 1]);
 			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
 		});
 
-		it('does not count either when another call found out more while Ring kept the ID of its signer', async () => {
+		const busyNative = err<never>(new Error('dispatch-pending/retry: busy'));
+		it.each<[string, jest.Mock, unknown, () => Promise<Result<unknown>>]>([
+			['a take-over', takeOverSigning, ok({ state: 'signing', reconnect: [] }), () =>
+				restoreDispatch('pk:abc', 'secret', 'takeOver')],
+			['an approval', approve, ok(undefined), async () => {
+				await dispatchTurn('pk:abc');
+				const store = { dir: '/docs/dispatch-signer', key: 'a'.repeat(64) };
+				return approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, {} as DispatchEnrollmentReview);
+			}],
+			['a run', resume, ran(), () => resumeDispatch('pk:abc', 'secret')],
+		])('has %s wait for it, which native refuses until then', async (_, native, done, start) => {
+			pubkyData = { dispatchNotice: 'other' };
+			nativeSays('signing');
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+			restore.mockReset();
+			restore.mockReturnValueOnce(answer.promise).mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
+			let isBusy = true;
+			native.mockReset();
+			native.mockImplementation(async () => (isBusy ? busyNative : done));
+			const revoked = revokeShop();
+			await jest.advanceTimersByTimeAsync(5000);
+			expect((await revoked).isOk()).toBe(true);
+			const next = start();
+			await jest.advanceTimersByTimeAsync(24_999);
+			isBusy = false;
+			answer.resolve(ok({ state: 'signing', reconnect: [] }));
+			expect((await next).isOk()).toBe(true);
+			expect(native).toHaveBeenCalledTimes(1);
+			expect(pubkyData?.dispatchNotice).toBeUndefined();
+		});
+
+		it.each<[string, DispatchNotice, () => Promise<unknown>]>([
+			['that another one manages the pubky', 'other', () => {
+				restore.mockResolvedValue(ok({ state: 'other', reconnect: [] }));
+				return restoreDispatch('pk:abc', 'secret');
+			}],
+			['that the account is lost', 'lost', () => {
+				restore.mockResolvedValue(err(new Error('dispatch-refused/account-lost: x')));
+				resume.mockReset();
+				resume.mockResolvedValue(ran('dispatch-refused/account-lost: x'));
+				return resumeDispatch('pk:abc', 'secret');
+			}],
+		])('has the others wait 30 seconds at most, and does not count when one finds %s', async (_, notice, start) => {
 			pubkyData = { dispatchNotice: 'other' };
 			nativeSays('signing');
 			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
@@ -3865,24 +3909,34 @@ describe('an app that whoever manages the pubky approved', () => {
 			const revoked = revokeShop();
 			await jest.advanceTimersByTimeAsync(5000);
 			await revoked;
+			// The ID of the signer here takes too long, too.
 			const id = Promise.withResolvers<Awaited<ReturnType<typeof dispatchInstallId>>>();
 			installId.mockReturnValueOnce(id.promise);
 			answer.resolve(ok({ state: 'signing', reconnect: ['app'] }));
-			await new Promise(resolve => setImmediate(resolve));
-			restore.mockResolvedValue(ok({ state: 'other', reconnect: [] }));
-			await restoreDispatch('pk:abc', 'secret');
+			await jest.advanceTimersByTimeAsync(0);
+			let isThrough = false;
+			const next = start().then(() => {
+				isThrough = true;
+			});
+			await jest.advanceTimersByTimeAsync(24_999);
+			const before = isThrough;
+			await jest.advanceTimersByTimeAsync(1);
+			await next;
 			id.resolve(ok(own));
 			await new Promise(resolve => setImmediate(resolve));
-			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchReconnect: undefined });
+			expect(before).toBe(false);
+			expect(pubkyData?.dispatchNotice).toBe(notice);
+			expect(pubkyData?.dispatchReconnect).toBeUndefined();
 		});
 
-		it('is through with that after 5 seconds, also when it had to wait for its turn', async () => {
+		it('does not hold the next revocation longer than that either when it had to wait for its turn', async () => {
 			pubkyData = { dispatchNotice: 'other' };
 			nativeSays('signing');
 			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
 			restore.mockReset();
 			restore.mockReturnValueOnce(answer.promise);
 			resume.mockReset();
+			resume.mockResolvedValue(busyNative);
 			const before = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
 			resume.mockReturnValueOnce(before.promise);
 			const run = resumeDispatch('pk:abc', 'secret');
@@ -3891,14 +3945,20 @@ describe('an app that whoever manages the pubky approved', () => {
 			await jest.advanceTimersByTimeAsync(4000);
 			before.resolve(err(new Error('dispatch-pending/retry: offline')));
 			await run;
-			await jest.advanceTimersByTimeAsync(999);
-			const asked = restore.mock.calls.length;
-			const wasBusy = isSignerBusy('pk:abc');
-			await jest.advanceTimersByTimeAsync(1);
-			const isBusy = isSignerBusy('pk:abc');
-			answer.resolve(ok({ state: 'signing', reconnect: [] }));
+			await jest.advanceTimersByTimeAsync(1000);
 			expect((await revoked).isOk()).toBe(true);
-			expect([asked, wasBusy, isBusy]).toEqual([1, true, false]);
+			enrolled.mockResolvedValue(ok(true));
+			revoke.mockResolvedValueOnce(busyNative);
+			let isThrough = false;
+			const next = revokeDispatchApp('next.example', 'pk:abc', 'secret').then(() => {
+				isThrough = true;
+			});
+			await jest.advanceTimersByTimeAsync(0);
+			const atOnce = isThrough;
+			answer.resolve(ok({ state: 'signing', reconnect: [] }));
+			await next;
+			expect(restore).toHaveBeenCalledTimes(1);
+			expect(atOnce).toBe(true);
 		});
 
 		it('leaves it to the next run when what is before it takes too long', async () => {

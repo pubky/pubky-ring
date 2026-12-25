@@ -11,7 +11,7 @@ import {
 	revokeDispatchEnrollments,
 } from '../src/utils/pubky';
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
-import { holdMessages, isLeftElsewhere, knownDispatchApps } from '../src/utils/dispatch';
+import { holdMessages, isLeftElsewhere, knownDispatchApps, noteOutdatedTold } from '../src/utils/dispatch';
 import reducer, {
 	loadAuthorizedGrantsStarted,
 	loadAuthorizedGrantsSucceeded,
@@ -62,6 +62,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	holdMessages: jest.fn(() => mockRelease),
 	isLeftElsewhere: jest.fn(),
 	knownDispatchApps: jest.fn(),
+	noteOutdatedTold: jest.fn(),
 }));
 jest.mock('../src/utils/pubky.ts', () => ({
 	listAuthorizedGrants: jest.fn(),
@@ -350,6 +351,18 @@ it.each([
 	expect(jest.mocked(showToast).mock.calls).toEqual([
 		[{ type: 'error', title: 'grants.notFullyRevoked', ...text }],
 	]);
+	// No run says it again.
+	expect(jest.mocked(noteOutdatedTold).mock.calls).toEqual(left === 'outdated' ? [['user']] : []);
+});
+
+it('leaves it to a run to say that Ring needs an update when the user hears of another failure', async () => {
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
+	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok('outdated'));
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(err('offline'));
+	await renderSheet(direct);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(screen.getByRole('alert')).toHaveTextContent('offline');
+	expect(noteOutdatedTold).not.toHaveBeenCalled();
 });
 
 it.each<[string, Awaited<ReturnType<typeof revokeAuthorizedGrant>>, boolean, object | undefined]>([
@@ -713,6 +726,7 @@ describe('an app that never used its approval', () => {
 		expect(screen.getByText('common.retry')).toBeVisible();
 		expect(store.getState().authorizedGrants.byPubky.user.grants).toContainEqual(unused);
 		expect(showToast).not.toHaveBeenCalled();
+		expect(noteOutdatedTold).toHaveBeenCalledTimes(text === 'auth.dispatchOutdated' ? 1 : 0);
 	});
 
 	it('stays when Ring cannot read its Paykit access', async () => {

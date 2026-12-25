@@ -67,10 +67,15 @@ class SharedPubkyModule(private val reactContext: ReactApplicationContext) :
   @ReactMethod
   fun getBitkitSignerIds(pubky: String, promise: Promise) {
     val signerIds = Arguments.createArray()
-    forEachBitkitRow(SHARED_PUBKY_SIGNERS_PATH, pubky) { row ->
-      row.getString(row.getColumnIndexOrThrow(SHARED_PUBKY_COLUMN_SIGNER_ID))?.let { signerIds.pushString(it) }
+    val failure =
+        forEachBitkitRow(SHARED_PUBKY_SIGNERS_PATH, pubky) { row ->
+          row.getString(row.getColumnIndexOrThrow(SHARED_PUBKY_COLUMN_SIGNER_ID))?.let { signerIds.pushString(it) }
+        }
+    if (signerIds.size() == 0 && failure != null) {
+      promise.reject(ERROR_CODE, failure)
+    } else {
+      promise.resolve(signerIds)
     }
-    promise.resolve(signerIds)
   }
 
   @ReactMethod
@@ -115,24 +120,32 @@ class SharedPubkyModule(private val reactContext: ReactApplicationContext) :
     }
   }
 
-  /** Hands [use] each row about [pubky] that the Bitkit apps on this phone serve at [path]. */
-  private fun forEachBitkitRow(path: String, pubky: String, use: (Cursor) -> Unit) {
+  /**
+   * Hands [use] each row about [pubky] that the Bitkit apps on this phone serve at [path]. Returns why one of them can't
+   * be read.
+   */
+  private fun forEachBitkitRow(path: String, pubky: String, use: (Cursor) -> Unit): Exception? {
+    var failure: Exception? = null
     BITKIT_PACKAGES.forEach { sourceApp ->
       try {
         val authority = trustedAuthority(sourceApp) ?: return@forEach
-        reactContext.contentResolver
-            .query(Uri.parse("content://$authority/$path"), null, null, null, null)
-            ?.use { cursor ->
-              val pubkyColumn = cursor.getColumnIndexOrThrow(SHARED_PUBKY_COLUMN_PUBKY)
-              while (cursor.moveToNext()) {
-                if (cursor.getString(pubkyColumn) == pubky) use(cursor)
-              }
-            }
+        // A Bitkit that can't read it answers nothing.
+        val rows =
+            reactContext.contentResolver.query(Uri.parse("content://$authority/$path"), null, null, null, null)
+                ?: error("No answer")
+        rows.use { cursor ->
+          val pubkyColumn = cursor.getColumnIndexOrThrow(SHARED_PUBKY_COLUMN_PUBKY)
+          while (cursor.moveToNext()) {
+            if (cursor.getString(pubkyColumn) == pubky) use(cursor)
+          }
+        }
       } catch (e: Exception) {
         // One Bitkit that can't be read doesn't hide the others.
         Log.w("SharedPubky", "Failed to read $path of $sourceApp", e)
+        failure = e
       }
     }
+    return failure
   }
 
   private fun trustedAuthority(sourceApp: String): String? {

@@ -69,9 +69,10 @@ static NSArray<NSString *> *CopyAccounts(OSStatus *status)
   return accounts;
 }
 
-// What the Bitkit apps on this phone share for the pubky under their service.
-static NSArray<NSString *> *BitkitValues(NSString *service, NSString *pubky)
+// What the Bitkit apps on this phone share for the pubky under their service. `failure` is why one can't be read.
+static NSArray<NSString *> *BitkitValues(NSString *service, NSString *pubky, OSStatus *failure)
 {
+  *failure = errSecSuccess;
   NSMutableArray<NSString *> *values = [NSMutableArray array];
   for (NSString *sourceApp in ExternalSourceApps()) {
     NSMutableDictionary *query = SharedQuery([NSString stringWithFormat:@"%@:%@", sourceApp, pubky]);
@@ -80,8 +81,12 @@ static NSArray<NSString *> *BitkitValues(NSString *service, NSString *pubky)
     query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
 
     CFTypeRef result = NULL;
+    OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
     // One Bitkit that can't be read doesn't hide the others.
-    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) != errSecSuccess) {
+    if (status != errSecSuccess) {
+      if (status != errSecItemNotFound) {
+        *failure = status;
+      }
       continue;
     }
     NSData *data = (__bridge_transfer NSData *)result;
@@ -161,7 +166,13 @@ RCT_EXPORT_METHOD(getBitkitSignerIds:(NSString *)pubky
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
-  resolve(BitkitValues(kSignerService, pubky));
+  OSStatus failure;
+  NSArray<NSString *> *signerIds = BitkitValues(kSignerService, pubky, &failure);
+  if (!signerIds.count && failure != errSecSuccess) {
+    RejectStatus(reject, failure);
+    return;
+  }
+  resolve(signerIds);
 }
 
 RCT_EXPORT_METHOD(getBitkitApps:(NSString *)pubky
@@ -169,7 +180,8 @@ RCT_EXPORT_METHOD(getBitkitApps:(NSString *)pubky
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   NSMutableArray<NSDictionary *> *apps = [NSMutableArray array];
-  for (NSString *value in BitkitValues(kAppService, pubky)) {
+  OSStatus failure;
+  for (NSString *value in BitkitValues(kAppService, pubky, &failure)) {
     NSRange separator = [value rangeOfString:@":"];
     if (separator.location != NSNotFound) {
       [apps addObject:@{

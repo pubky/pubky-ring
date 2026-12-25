@@ -41,10 +41,13 @@ export interface Pubky {
 	// Set when another app owns the key and Ring only holds a reference to it.
 	sourceApp?: string;
 	dispatchNotice?: DispatchNotice;
+	// That notice (`other`) has yet to be checked: it is only what the pubky's record said, whose signature
+	// Ring doesn't check, or Ring asked again and has no answer. The next run asks.
+	dispatchNoticeUnchecked?: boolean;
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
-	// When that last was an approval, which expires after an hour.
-	dispatchApprovalKeptAt?: number;
+	// When the approvals were kept that may still be, by the client ID of their app. Each expires after an hour.
+	dispatchApprovalsKept?: { [clientId: string]: number };
 	// The user was told that what is kept needs an update of Ring. Not of what is kept after that.
 	dispatchOutdatedTold?: boolean;
 	// No run of the signer went through since then. One that did may have left it open all the same.

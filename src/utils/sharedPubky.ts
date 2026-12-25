@@ -54,14 +54,14 @@ export const getExternalSecretKey = async (pubky: string, sourceApp: string): Pr
 
 /**
  * The IDs, 16 bytes in hex, that the Bitkit apps on this phone sign with for `pubky`, a pubky of
- * Ring in z-base-32. Empty when none does, or it can't be read.
+ * Ring in z-base-32. Empty when none does, undefined when that can't be read.
  */
-export const listBitkitSignerIds = async (pubky: string): Promise<string[]> => {
+export const listBitkitSignerIds = async (pubky: string): Promise<string[] | undefined> => {
 	try {
 		const signerIds: unknown[] = (await SharedPubky?.getBitkitSignerIds(pubky)) ?? [];
 		return signerIds.filter(id => typeof id === 'string');
 	} catch {
-		return [];
+		return undefined;
 	}
 };
 

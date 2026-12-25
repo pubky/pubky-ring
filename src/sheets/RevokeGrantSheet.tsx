@@ -28,7 +28,7 @@ import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSel
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
-import { holdMessages, isLeftElsewhere, knownDispatchApps } from '../utils/dispatch.ts';
+import { holdMessages, isLeftElsewhere, knownDispatchApps, noteOutdatedTold } from '../utils/dispatch.ts';
 import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
 
 /** How long a toast with a text of four lines stays: twice as long as any other. */
@@ -253,7 +253,10 @@ const RevokeGrantSheet = ({
 			if (isPaykitOnly(grant)) {
 				if (paykitState === 'later') throw new Error(t('grants.revokeLaterPaykitOnly'));
 				if (paykitState === 'clock') throw new Error(t('auth.dispatchPending.clock'));
-				if (paykitState === 'outdated') throw new Error(t('auth.dispatchOutdated'));
+				if (paykitState === 'outdated') {
+					noteOutdatedTold(pubky);
+					throw new Error(t('auth.dispatchOutdated'));
+				}
 			}
 			for (const grantId of going) {
 				if (!isPaykitOnly(grant)) {
@@ -309,6 +312,7 @@ const RevokeGrantSheet = ({
 			outdated: { type: 'error', title: t('grants.notFullyRevoked'), description: t('auth.dispatchOutdated') },
 		};
 		showToast(told[paykitState]);
+		if (paykitState === 'outdated') noteOutdatedTold(pubky);
 		releaseMessages(told[paykitState]);
 	}, [
 		canRevoke,

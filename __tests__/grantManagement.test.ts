@@ -1,4 +1,4 @@
-import { err, ok } from '@synonymdev/result';
+import { err, ok, type Result } from '@synonymdev/result';
 import * as ReactNativePubky from '@synonymdev/react-native-pubky';
 import { getSessionSecret, resetSessionSecret, setSessionSecret } from '../src/utils/keychain.ts';
 import { getPubkyDataFromStore } from '../src/utils/store-helpers.ts';
@@ -382,6 +382,38 @@ describe('grant management', () => {
 		expect(result.isErr() && result.error.message).toBe('grants.listChanged');
 		if (phase === 'homeserver discovery') expect(getSessionSecretMock).not.toHaveBeenCalled();
 		expect(mockRevokeGrant).not.toHaveBeenCalled();
+	});
+
+	describe('refused by the homeserver', () => {
+		const signedOut = 'Server responded with an error: 401 Unauthorized - ';
+		const clock = `${signedOut}Invalid PoP proof: PoP timestamp out of range`;
+		const list = (): Promise<Result<unknown>> => {
+			getPubkyDataFromStoreMock.mockReturnValue({
+				signedUp: true,
+				homeserver: PRODUCTION_HOMESERVER,
+				sessions: [],
+			} as unknown as ReturnType<typeof getPubkyDataFromStore>);
+			return listAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+		};
+
+		it.each<[string, jest.Mock, () => Promise<Result<unknown>>]>([
+			['Failed to sign in: Request failed: ', mockSignIn, list],
+			['Failed to sign in: Authentication error: Request failed: ', mockSignIn, list],
+			['Failed to import session: Request failed: ', mockRevokeGrant, () => revokeAuthorizedGrant(revocation)],
+		])('says that the clock is off, and nothing else in its place (%s)', async (prefix, native, ask) => {
+			for (const [answer, shown] of [
+				[`${prefix}${clock}`, 'auth.dispatchPending.clock'],
+				...[
+					`${prefix}${signedOut}Invalid PoP proof: PoP grant ID mismatch`,
+					`${prefix}${signedOut}Grant has expired`,
+					`${prefix}Server responded with an error: 502 Bad Gateway - ${clock}`,
+				].map(other => [other, other]),
+			]) {
+				native.mockResolvedValueOnce(err(answer));
+				const result = await ask();
+				expect(result.isErr() && result.error.message).toBe(shown);
+			}
+		});
 	});
 
 	it('does not report success if the account changed during native revocation', async () => {

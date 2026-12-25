@@ -1783,15 +1783,16 @@ describe('the periodic run', () => {
 	});
 
 	it.each([
-		['its regular work once it finds that this Ring manages the pubky', 'signing', undefined, 1],
-		['nothing more once it finds another signer', 'other', 'other', 0],
-	] as const)('after the app was closed during a take-over does %s', async (_, state, notice, runs) => {
+		['its regular work once it finds that this Ring manages the pubky', 'signing', undefined],
+		['no more than to name what ended once it finds another signer', 'other', 'other'],
+	] as const)('after the app was closed during a take-over does %s', async (_, state, notice) => {
 		pubkyData = { dispatchNotice: 'retry' };
 		restore.mockResolvedValueOnce(ok({ state, reconnect: [] }));
 		await runIfDue();
 		expect(takeOverSigning).not.toHaveBeenCalled();
 		expect(pubkyData?.dispatchNotice).toBe(notice);
-		expect(resume).toHaveBeenCalledTimes(runs);
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(resume).toHaveBeenCalledTimes(1);
 	});
 
 	it('counts the hour for each pubky', async () => {
@@ -2071,6 +2072,25 @@ describe('the periodic run', () => {
 			jest.runAllTimers();
 			expect(jest.mocked(showToast).mock.calls).toEqual([[{ type: 'error', title: 'Alice', description, ...time }]]);
 			expect(pubkyData?.dispatchNotice).toBe(notice);
+		});
+
+		it.each<ISetPubkyData>([
+			{ dispatchNotice: 'retry' },
+			{ dispatchNotice: 'clock' },
+			{ dispatchNotice: 'failed' },
+			{ dispatchNotice: 'other', dispatchNoticeUnchecked: true },
+		])('also when the look before the run finds that another one manages the pubky (%j)', async noted => {
+			pubkyData = { name: 'Alice', dispatchKeptAt: Date.now(), ...noted };
+			restore.mockResolvedValue(ok({ state: 'other', reconnect: [] }));
+			resume.mockResolvedValueOnce(ran('dispatch-refused/other-signer: x', dropped()));
+			expect(await runIfDue()).toBe(true);
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual(['auth.dispatchRefused.other-signer']);
+			expect(pubkyData?.dispatchNotice).toBe('other');
+			// No run comes after it.
+			expect(await runIfDue()).toBe(false);
+			expect(resume).toHaveBeenCalledTimes(1);
+			expect(restore).toHaveBeenCalledTimes(1);
 		});
 
 		it('and says nothing of one that has not', async () => {
@@ -3259,8 +3279,8 @@ describe('an app that whoever manages the pubky approved', () => {
 
 	it.each([
 		['finds that this Ring does all the same', 'signing', undefined, 1],
-		['finds that another one does', 'other', 'other', 0],
-	] as const)('has the next run %s, as Ring does not check the record', async (_, state, notice, runs) => {
+		['finds that another one does', 'other', 'other', 2],
+	] as const)('has the next run %s, as Ring does not check the record', async (_, state, notice, days) => {
 		readEntry.mockImplementation(async ({ key }: { key: string }) => ({
 			status: 'found',
 			value: key === 'dispatch-install-id:abc' ? own : 'a'.repeat(64),
@@ -3273,14 +3293,14 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(pubkyData?.dispatchNotice).toBe('other');
 		const readKey = async (): Promise<Result<string>> => ok('secret');
 		// A run of an earlier test is long ago.
-		const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + (1 + runs) * 24 * 60 * 60 * 1000);
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + (1 + days) * 24 * 60 * 60 * 1000);
 		await resumeDispatchIfDue('pk:abc', readKey);
 		expect(pubkyData?.dispatchNotice).toBe(notice);
 		await resumeDispatchIfDue('pk:abc', readKey);
 		clock.mockRestore();
 		// Once is enough.
 		expect(restore).toHaveBeenCalledTimes(1);
-		expect(resume).toHaveBeenCalledTimes(runs);
+		expect(resume).toHaveBeenCalledTimes(1);
 	});
 
 	it('has the next run check who does also in a Ring that never approved an app', async () => {

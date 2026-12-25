@@ -55,7 +55,8 @@ export class DispatchError extends Error {
 const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-enrollment-changed'];
 
 /** Whether a call failed with `error` because another app or phone signs for the pubky. */
-export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(dispatchRefusal(error) ?? '');
+export const isSignedElsewhere = (error: Error): boolean =>
+	OTHER_SIGNER.includes(dispatchRefusal(error instanceof DispatchError ? `${error.code}: ` : error) ?? '');
 
 /** Whether a call failed because the Dispatch lost the pubky's account for good. */
 const isAccountLost = (error: Error): boolean => dispatchRefusal(error) === 'account-lost';
@@ -1123,11 +1124,14 @@ const tellOutdated = (pubky: string): void => {
 
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<boolean>> => {
 	const { dispatchNotice: notice, dispatchNoticeUnchecked } = getPubkyDataFromStore(pubky) ?? {};
+	let stopped: Error | undefined;
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed' || dispatchNoticeUnchecked) {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) {
 			if (isRingOutdated(restored.error)) tellOutdated(pubky);
-			return err(restored.error);
+			// When another one manages the pubky, no run comes after this one: it still names the approvals that end so.
+			if (!isSignedElsewhere(restored.error)) return err(restored.error);
+			stopped = restored.error;
 		}
 	}
 	const store = await getStore(false);
@@ -1139,7 +1143,9 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<boole
 		// First, as it is also why the approvals ended then.
 		if (done.isErr() && isRingOutdated(done.error)) tellOutdated(pubky);
 		tellEnded(pubky);
-		if (done.isOk()) await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
+		if (done.isErr()) return done;
+		if (stopped) return err(stopped);
+		await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
 		return done;
 	};
 	const resumed = await signing(run, pubky, secretKey, value);

@@ -1146,7 +1146,8 @@ const noteTakenOver = async (
 	store: Store,
 	isOld = (): boolean => false,
 ): Promise<void> => {
-	if (!isUnmanaged(pubky)) return;
+	const isSettled = (): boolean => isOld() || !isUnmanaged(pubky);
+	if (isSettled()) return;
 	const { dir, key } = store;
 	const id = await dispatchInstallId(secretKey, dir, key);
 	// No signer is here that could manage it.
@@ -1155,9 +1156,12 @@ const noteTakenOver = async (
 	askAgain(pubky);
 	if (id.isErr()) return;
 	const found = await dispatchRestore(secretKey, dir, key, id.value);
-	if (found.isErr() || isOld() || !isUnmanaged(pubky)) return;
+	if (found.isErr() || isSettled()) return;
 	const { state, reconnect } = found.value;
-	if (state === 'signing') noteManaged(pubky, reconnect, await rememberInstallId(pubky, secretKey, store, true));
+	if (state === 'signing') {
+		const isIdKept = await rememberInstallId(pubky, secretKey, store, true);
+		if (!isSettled()) noteManaged(pubky, reconnect, isIdKept);
+	}
 	// With `none` this install never managed it, which says nothing new.
 	else if (state !== 'none' || isManagedElsewhere(pubky)) noteStopped(pubky, 'other');
 };

@@ -3854,6 +3854,26 @@ describe('an app that whoever manages the pubky approved', () => {
 			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
 		});
 
+		it('does not count either when another call found out more while Ring kept the ID of its signer', async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			nativeSays('signing');
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+			restore.mockReset();
+			restore.mockReturnValueOnce(answer.promise);
+			const revoked = revokeShop();
+			await jest.advanceTimersByTimeAsync(5000);
+			await revoked;
+			const id = Promise.withResolvers<Awaited<ReturnType<typeof dispatchInstallId>>>();
+			installId.mockReturnValueOnce(id.promise);
+			answer.resolve(ok({ state: 'signing', reconnect: ['app'] }));
+			await new Promise(resolve => setImmediate(resolve));
+			restore.mockResolvedValue(ok({ state: 'other', reconnect: [] }));
+			await restoreDispatch('pk:abc', 'secret');
+			id.resolve(ok(own));
+			await new Promise(resolve => setImmediate(resolve));
+			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchReconnect: undefined });
+		});
+
 		it('leaves it to the next run when what is before it takes too long', async () => {
 			pubkyData = { dispatchNotice: 'other' };
 			nativeSays('signing');

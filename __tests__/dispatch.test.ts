@@ -1829,6 +1829,21 @@ describe('the periodic run', () => {
 			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
 		});
 
+		it('counts as said only once it is shown, and says it once', async () => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			resume.mockResolvedValue(outdated);
+			const release = holdMessages();
+			await runIfDue();
+			await runIfDue();
+			// Closed now, Ring says it after the next start.
+			expect(pubkyData?.dispatchOutdatedTold).toBeUndefined();
+			release();
+			expect(pubkyData?.dispatchOutdatedTold).toBe(true);
+			jest.runAllTimers();
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
 		it('says so, too, when already the restore before it is', async () => {
 			approve.mockResolvedValueOnce(offline);
 			await approveNow();

@@ -787,21 +787,24 @@ export const holdMessages = (): ((toast?: { durationMs?: number }) => void) => {
 	};
 };
 
-/** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */
-const tell = (pubky: string, description: string): void => {
-	const show = (): void => {
-		const data = getPubkyDataFromStore(pubky);
-		// Deleted meanwhile.
-		if (!data) return;
-		showToast({ type: 'error', title: getPubkyDisplayName(data), description });
-		holdMessages()({});
-	};
+/** Call `show` once no message is on the screen. */
+const whenFree = (show: () => void): void => {
 	if (holders) held.push(show);
 	else show();
 };
 
+/** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */
+const tell = (pubky: string, description: string): void => {
+	const data = getPubkyDataFromStore(pubky);
+	// Deleted meanwhile.
+	if (!data) return;
+	showToast({ type: 'error', title: getPubkyDisplayName(data), description });
+	holdMessages()({});
+};
+
 /** Say why an approval that was kept ended. Native says so only this once. */
-const tellEnded = (pubky: string, error: Error): void => tell(pubky, dispatchError(error).message);
+const tellEnded = (pubky: string, error: Error): void =>
+	whenFree(() => tell(pubky, dispatchError(error).message));
 
 /**
  * Finish what is kept for `pubky`. A run that goes through has sent the revocations kept before it.
@@ -965,9 +968,12 @@ const isApprovalKept = (pubky: string): boolean =>
 const tellOutdated = (pubky: string): void => {
 	// While Ring isn't updated, no other run has to come before an approval that is open.
 	noteTried(pubky);
-	if (!isAnyUntold(pubky)) return;
-	noteOutdatedTold(pubky);
-	tell(pubky, i18n.t('auth.dispatchOutdated'));
+	// Noted only then: Ring may be closed while this waits.
+	whenFree(() => {
+		if (!isAnyUntold(pubky)) return;
+		noteOutdatedTold(pubky);
+		tell(pubky, i18n.t('auth.dispatchOutdated'));
+	});
 };
 
 /**

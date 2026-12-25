@@ -78,6 +78,7 @@ import {
 	approveDispatchEnrollment,
 	type DispatchEnrollmentReview,
 	dispatchTurn,
+	forgetRevoked,
 	isClockOff,
 	isDispatchAppEnrolled,
 	isDispatchEnrollmentUrl,
@@ -92,6 +93,7 @@ import {
 	revokeDispatchApp,
 } from './dispatch.ts';
 import { isDirect } from './grantOrder.ts';
+import { readQueryValue, requestQueryOf } from './requestQuery.ts';
 import {
 	getExternalSecretKey,
 	listExternalPubkys,
@@ -1675,6 +1677,9 @@ export const performAuth = async ({
 		checkActive();
 		if (secretKeyRes.isErr()) return err(i18n.t('pubkyErrors.failedToGetSecretKey'));
 		const secretKey = secretKeyRes.value;
+		// Before anything is signed: the user gave the app what it gets from now on. An enrollment sees to it itself.
+		const clientId = !dispatchEnrollment && readQueryValue(requestQueryOf(authUrl) ?? '', 'cid');
+		if (clientId) forgetRevoked(pubky, clientId);
 
 		if (isParentGrant && approvedCapabilities) {
 			const precheck = beforeSign?.();

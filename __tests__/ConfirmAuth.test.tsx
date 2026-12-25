@@ -28,6 +28,7 @@ import type { XCallbackParams } from '../src/utils/inputParser';
 import { checkNetworkConnection, sleep } from '../src/utils/helpers';
 import {
 	approveDispatchEnrollment,
+	forgetRevoked,
 	DispatchError,
 	dispatchTurn,
 	holdWhileLeaving,
@@ -105,6 +106,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	isDispatchEnrollmentUrl: (url: string) => url.includes('x-pubky-dispatch-request='),
 	reviewDispatchEnrollment: jest.fn(),
 	approveDispatchEnrollment: jest.fn(),
+	forgetRevoked: jest.fn(),
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
 	noteOutdatedShown: jest.fn(),
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
@@ -1592,6 +1594,14 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(authWithCapabilities).not.toHaveBeenCalled();
 		},
 	);
+
+	it('lets an app that the user revoked in again before anything is signed', async () => {
+		renderRequest([]);
+		await approve();
+		expect(jest.mocked(forgetRevoked).mock.calls).toEqual([[expect.any(String), 'example.app']]);
+		const [[forgotten], [signed]] = [forgetRevoked, auth].map(call => jest.mocked(call).mock.invocationCallOrder);
+		expect(forgotten).toBeLessThan(signed);
+	});
 
 	it('shows the identity-only details for a request without data permissions', () => {
 		mockAlwaysShowDetails = true;

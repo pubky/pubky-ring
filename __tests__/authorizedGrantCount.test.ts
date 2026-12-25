@@ -18,7 +18,7 @@ jest.mock('../src/store/slices/pubkysSlice.ts', () => {
 	const { createAction } = require('@reduxjs/toolkit');
 	return { removePubky: createAction('pubky/remove'), resetPubkys: createAction('pubky/reset') };
 });
-jest.mock('../src/utils/dispatch.ts', () => ({ enrolledDispatchApps: jest.fn() }));
+jest.mock('../src/utils/dispatch.ts', () => ({ enrolledDispatchApps: jest.fn(), settledRevocations: () => [] }));
 jest.mock('../src/utils/pubky.ts', () => ({ listAuthorizedGrants: jest.fn() }));
 jest.mock('../src/utils/store-helpers.ts', () => ({
 	canManagePubkyGrantsFromStore: () => true,

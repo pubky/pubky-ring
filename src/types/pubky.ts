@@ -59,6 +59,9 @@ export interface Pubky {
 	// Client IDs of the apps whose Paykit revocation may be open: the Dispatch hasn't said yet that it
 	// took it. Authorized Apps lists them until it did.
 	dispatchRevoking?: string[];
+	// Client IDs of the apps the user revoked while the Dispatch has yet to take it. Until then an app that has
+	// the pubky's key can sign itself in again. That access goes, too, unless the user approves the app anew.
+	dispatchRevoked?: string[];
 	// Client IDs of the apps that lost their Paykit access when the signer was set up again.
 	dispatchReconnect?: string[];
 	// The user was asked whether Ring should manage the pubky instead of Bitkit. Ring asks once.

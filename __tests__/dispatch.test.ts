@@ -23,6 +23,7 @@ import {
 	dispatchTurn,
 	endedDispatchRuns,
 	enrolledDispatchApps,
+	forgetRevoked,
 	holdMessages,
 	holdWhileLeaving,
 	isClockOff,
@@ -42,6 +43,7 @@ import {
 	resumeDispatchIfDue,
 	reviewDispatchEnrollment,
 	revokeDispatchApp,
+	settledRevocations,
 	showResult,
 	tellEnded,
 	watchDispatchTurns,
@@ -1542,6 +1544,99 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 		// The list then says that it may not be complete.
 		expect(await enrolledDispatchApps('pk')).toEqual({ apps: ['to.bitkit', 'shop.example'], isComplete: false });
 		expect(pubkyData?.dispatchRevoking).toEqual(['shop.example']);
+	});
+
+	describe('can give itself access until then', () => {
+		const store = { dir: '/d', key: 'k' };
+		const approveShop = (): Promise<Result<string>> =>
+			approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', store, {
+				clientId: 'shop.example',
+			} as DispatchEnrollmentReview);
+		const send = async (): Promise<void> => {
+			enrolled.mockResolvedValue(ok(false));
+			await listed();
+		};
+		beforeEach(() => {
+			approve.mockResolvedValue(ok(undefined));
+			resume.mockReset().mockResolvedValue(ran());
+		});
+
+		it('which is noted until it is gone', async () => {
+			await revokeShop();
+			expect(settledRevocations('pk')).toEqual([]);
+			await send();
+			expect(settledRevocations('pk')).toEqual(['shop.example']);
+			forgetRevoked('pk', 'shop.example');
+			expect(settledRevocations('pk')).toEqual([]);
+		});
+
+		it('which is noted from the start, in case Ring is closed', async () => {
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+			revoke.mockReturnValueOnce(answer.promise);
+			const revoked = revokeShop();
+			await new Promise(setImmediate);
+			const noted = pubkyData?.dispatchRevoked;
+			answer.resolve(ok(true));
+			await revoked;
+			expect([noted, pubkyData?.dispatchRevoked]).toEqual([['shop.example'], []]);
+		});
+
+		it('but is not noted when the revocation was not kept, or is up to another signer', async () => {
+			revoke.mockResolvedValue(err(new Error('signer store: busy')));
+			await revokeShop();
+			expect(pubkyData?.dispatchRevoked).toEqual([]);
+			revoke.mockResolvedValue(err(new Error('dispatch-refused/other-signer: x')));
+			await revokeShop();
+			expect(pubkyData?.dispatchNotice).toBe('other');
+			expect(pubkyData?.dispatchRevoked ?? []).toEqual([]);
+			// The app may have been approved there. Not even in case Ring is closed.
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+			revoke.mockReturnValueOnce(answer.promise);
+			const revoked = revokeShop();
+			await new Promise(setImmediate);
+			const noted = pubkyData?.dispatchRevoked ?? [];
+			answer.resolve(offline);
+			await revoked;
+			expect([noted, pubkyData?.dispatchRevoked ?? []]).toEqual([[], []]);
+		});
+
+		it('is no longer noted once a run finds another signer', async () => {
+			await revokeShop();
+			resume.mockResolvedValue(ran('dispatch-refused/other-signer: x'));
+			await resumeDispatch('pk', 'secret');
+			expect(pubkyData?.dispatchNotice).toBe('other');
+			expect(pubkyData?.dispatchRevoked).toBeUndefined();
+		});
+
+		it.each([
+			['approves the app anew', ok(undefined), []],
+			['approves it anew, which Ring keeps for later', err(new Error('dispatch-pending/retry: offline')), []],
+			['approves it anew, which fails in a way that can leave it something', err(new Error('closed')), []],
+			// Native does that while the revocation is open.
+			['could not approve it anew', err(new Error('dispatch-refused/request: revoking')), ['shop.example']],
+		])('unless the user %s', async (_, answer, settled) => {
+			await revokeShop();
+			approve.mockImplementationOnce(async () => {
+				// Nothing that this approval gives the app may go.
+				expect(pubkyData?.dispatchRevoked).toEqual([]);
+				return answer;
+			});
+			await approveShop();
+			await send();
+			expect(settledRevocations('pk')).toEqual(settled);
+		});
+
+		it('is not noted again when the user approves the app anew while the revocation still runs', async () => {
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
+			revoke.mockReturnValueOnce(answer.promise);
+			const revoked = revokeShop();
+			await new Promise(setImmediate);
+			const approved = approveShop();
+			answer.resolve(offline);
+			await Promise.all([revoked, approved]);
+			await send();
+			expect(settledRevocations('pk')).toEqual([]);
+		});
 	});
 
 	describe('while native cannot tell, as an app without a known client ID is listed', () => {

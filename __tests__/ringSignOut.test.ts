@@ -58,6 +58,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 jest.mock('../src/utils/sharedPubky', () => ({ publishOwnedPubky: jest.fn() }));
 jest.mock('../src/utils/dispatch', () => ({
 	enrolledDispatchApps: jest.fn(async () => ({ apps: [], isComplete: true })),
+	settledRevocations: () => [],
 	restoreDispatch: jest.fn(async () => undefined),
 }));
 jest.mock('../src/utils/keychain', () => ({

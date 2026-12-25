@@ -8,6 +8,7 @@ import {
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
+	settledRevocations,
 	showResult,
 	tellEnded,
 } from '../src/utils/dispatch';
@@ -53,6 +54,7 @@ jest.mock('../src/utils/dispatch', () => ({
 	restoreDispatch: jest.fn(),
 	resumeDispatch: jest.fn(),
 	resumeDispatchIfDue: jest.fn(),
+	settledRevocations: jest.fn(() => []),
 	showResult: jest.fn(),
 	tellEnded: jest.fn(),
 	toastTime: () => ({ durationMs: 8000 }),
@@ -399,6 +401,17 @@ describe('resumeAllDispatch', () => {
 		await resumeAllDispatch(dispatch);
 		expect(showChanges).toHaveBeenCalledTimes(1);
 		expect(load).not.toHaveBeenCalled();
+	});
+
+	it('tries again to take what a revoked app gave itself, also when no run is due', async () => {
+		resumeIfDue.mockResolvedValue(false);
+		await resumeAllDispatch(dispatch);
+		expect(showChanges).not.toHaveBeenCalled();
+		const [pubky] = Object.keys(mockPubkys);
+		jest.mocked(settledRevocations).mockImplementation(of => (of === pubky ? ['shop.example'] : []));
+		await resumeAllDispatch(dispatch);
+		expect(showChanges.mock.calls).toEqual([[pubky, dispatch]]);
+		jest.mocked(settledRevocations).mockImplementation(() => []);
 	});
 
 	it('goes on to the next pubky meanwhile, also when that fails', async () => {

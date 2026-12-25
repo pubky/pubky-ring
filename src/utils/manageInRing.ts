@@ -10,6 +10,7 @@ import {
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
+	settledRevocations,
 	showResult,
 	tellEnded,
 	toastTime,
@@ -120,8 +121,9 @@ export const finishManageInRing = async (dispatch: Dispatch): Promise<void> => {
 
 /** The periodic work for `pubky`, when it is due. Native lists an app that left by itself until then. */
 const resumeDue = async (pubky: string, dispatch: Dispatch, ended: number): Promise<void> => {
-	if (!(await resumeDispatchIfDue(pubky, getPubkySigningKey, false, ended))) return;
-	showChangedApps(pubky, dispatch).catch(() => undefined);
+	const isRun = await resumeDispatchIfDue(pubky, getPubkySigningKey, false, ended);
+	// What a revoked app gave itself may still have to go, when that failed after an earlier run.
+	if (isRun || settledRevocations(pubky).length) showChangedApps(pubky, dispatch).catch(() => undefined);
 };
 
 /**

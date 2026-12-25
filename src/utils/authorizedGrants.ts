@@ -9,11 +9,11 @@ import {
 	removeAuthorizedGrant,
 } from '../store/slices/authorizedGrantsSlice.ts';
 import { waitForSheetToClose } from '../sheets/sheetNavigation.tsx';
-import { listAuthorizedGrants } from './pubky.ts';
+import { listAuthorizedGrants, revokeAuthorizedGrant } from './pubky.ts';
 import type { AuthorizedGrants } from './pubky.ts';
 import { canManagePubkyGrantsFromStore, getAuthorizedGrantsEntryFromStore } from './store-helpers.ts';
-import { enrolledDispatchApps } from './dispatch.ts';
-import { isPaykitOnly, paykitOnlyGrant, sortGrantsForDisplay } from './grantOrder.ts';
+import { enrolledDispatchApps, forgetRevoked, settledRevocations } from './dispatch.ts';
+import { isDirect, isPaykitOnly, paykitOnlyGrant, sortGrantsForDisplay } from './grantOrder.ts';
 import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 
 let nextRequestId = 0;
@@ -68,6 +68,28 @@ const listAuthorizedGrantsOnce = ({
 	return request;
 };
 
+/**
+ * Revoke what apps gave themselves after the user revoked them, and return the `grants` without that. Only
+ * direct ones: a suite needs an approval. An app stays noted until a list has none of it.
+ */
+const endRevokedApps = async (
+	pubky: string,
+	{ grants, sessionId }: AuthorizedGrants,
+): Promise<AuthorizedGrants['grants']> => {
+	const ended: string[] = [];
+	for (const clientId of settledRevocations(pubky)) {
+		const own = grants.filter(grant => isDirect(grant) && grant.client_id === clientId);
+		if (!own.length) forgetRevoked(pubky, clientId);
+		// The user can approve the app anew meanwhile.
+		const isCurrent = (): boolean => settledRevocations(pubky).includes(clientId);
+		for (const { grant_id: grantId } of own) {
+			const revoked = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent }).catch(() => undefined);
+			if (revoked?.isOk()) ended.push(grantId);
+		}
+	}
+	return grants.filter(grant => !ended.includes(grant.grant_id));
+};
+
 export const refreshAuthorizedGrants = async ({
 	pubky,
 	dispatch,
@@ -102,9 +124,9 @@ export const refreshAuthorizedGrants = async ({
 	if (minimumCount !== undefined && result.value.grants.length < minimumCount) {
 		return result;
 	}
-	const listed = result.value.grants;
 	await enqueue(updates, pubky, async () => {
 		const { apps, isComplete } = await enrolledDispatchApps(pubky);
+		const listed = await endRevokedApps(pubky, result.value);
 		const paykitOnly = apps
 			.filter(clientId => !listed.some(grant => grant.client_id === clientId))
 			.map(paykitOnlyGrant);
@@ -133,7 +155,10 @@ export const showChangedApps = async (pubky: string, dispatch: Dispatch): Promis
 	const isReloadDue = await enqueue(updates, pubky, async () => {
 		const { apps, isComplete } = await enrolledDispatchApps(pubky);
 		const { grants, status, error } = getAuthorizedGrantsEntryFromStore(pubky);
-		if (!isComplete || status === 'idle' || status === 'loading') return false;
+		if (status === 'loading') return false;
+		// Also in a list that nobody opened yet.
+		if (settledRevocations(pubky).length && canManagePubkyGrantsFromStore(pubky)) return true;
+		if (!isComplete || status === 'idle') return false;
 		if (status === 'error' || error || apps.some(app => !grants.some(grant => grant.client_id === app))) return true;
 		for (const grant of grants) {
 			if (!isPaykitOnly(grant) || apps.includes(grant.client_id)) continue;

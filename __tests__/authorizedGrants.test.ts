@@ -5,9 +5,9 @@ import {
 	showChangedApps,
 	syncAuthorizedGrantsAfterAuth,
 } from '../src/utils/authorizedGrants.ts';
-import { enrolledDispatchApps } from '../src/utils/dispatch.ts';
+import { enrolledDispatchApps, forgetRevoked, settledRevocations } from '../src/utils/dispatch.ts';
 import { paykitOnlyGrant } from '../src/utils/grantOrder.ts';
-import { listAuthorizedGrants } from '../src/utils/pubky.ts';
+import { listAuthorizedGrants, revokeAuthorizedGrant } from '../src/utils/pubky.ts';
 import { waitForSheetToClose } from '../src/sheets/sheetNavigation.tsx';
 import { canManagePubkyGrantsFromStore, getAuthorizedGrantsEntryFromStore } from '../src/utils/store-helpers.ts';
 import {
@@ -21,9 +21,14 @@ import {
 
 jest.mock('../src/utils/pubky.ts', () => ({
 	listAuthorizedGrants: jest.fn(),
+	revokeAuthorizedGrant: jest.fn(),
 }));
 
-jest.mock('../src/utils/dispatch.ts', () => ({ enrolledDispatchApps: jest.fn() }));
+jest.mock('../src/utils/dispatch.ts', () => ({
+	enrolledDispatchApps: jest.fn(),
+	forgetRevoked: jest.fn(),
+	settledRevocations: jest.fn(() => []),
+}));
 jest.mock('../src/i18n', () => ({ __esModule: true, default: { t: (key: string) => key } }));
 
 jest.mock('../src/utils/store-helpers.ts', () => ({
@@ -244,6 +249,83 @@ describe('refreshAuthorizedGrants', () => {
 		expect(incrementAuthorizedGrantCount).not.toHaveBeenCalled();
 		expect(listAuthorizedGrantsMock).not.toHaveBeenCalled();
 		expect(dispatch).not.toHaveBeenCalled();
+	});
+});
+
+describe('what an app gave itself after the user revoked it', () => {
+	const access = (grant_id: string, data: object = {}): typeof grant => ({ ...grant, grant_id, ...data });
+	const [first, second] = [access('first'), access('second', { capabilities: '/pub/:rw' })];
+	const others = [
+		access('longer', { client_id: 'example.app.org' }),
+		access('suite', { client_id: 'suite', kind: 'parent' }),
+		access('child', { kind: 'child', parent_id: 'suite' }),
+	];
+	const revoke = jest.mocked(revokeAuthorizedGrant);
+	const load = async (...grants: (typeof grant)[]): Promise<string[]> => {
+		listAuthorizedGrantsMock.mockResolvedValue(ok({ grants, sessionId: 'ring-session' }));
+		await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+		const [{ grants: shown }] = jest.mocked(loadAuthorizedGrantsSucceeded).mock.lastCall!;
+		return shown.map(({ grant_id }) => grant_id).sort();
+	};
+	beforeEach(() => {
+		jest.clearAllMocks();
+		jest.mocked(enrolledDispatchApps).mockResolvedValue({ apps: [], isComplete: true });
+		jest.mocked(settledRevocations).mockReturnValue(['example.app']);
+		revoke.mockImplementation(async ({ isCurrent }) => (isCurrent() ? ok('revoked') : err('changed')));
+	});
+	afterEach(() => {
+		jest.mocked(settledRevocations).mockReturnValue([]);
+	});
+
+	it('goes once the Dispatch took the revocation, and nothing else does', async () => {
+		expect(await load(first, second, ...others)).toEqual(['child', 'longer', 'suite']);
+		expect(revoke.mock.calls.map(([{ pubky, sessionId, grantId }]) => [pubky, sessionId, grantId])).toEqual([
+			['user-pubky', 'ring-session', 'first'],
+			['user-pubky', 'ring-session', 'second'],
+		]);
+		// A list that was asked for before that can still have them.
+		expect(forgetRevoked).not.toHaveBeenCalled();
+		expect(await load(...others)).toEqual(['child', 'longer', 'suite']);
+		expect(jest.mocked(forgetRevoked).mock.calls).toEqual([['user-pubky', 'example.app']]);
+		expect(revoke).toHaveBeenCalledTimes(2);
+	});
+
+	it('stays while the Dispatch has yet to take it', async () => {
+		jest.mocked(settledRevocations).mockReturnValue([]);
+		expect(await load(first, ...others)).toEqual(['child', 'first', 'longer', 'suite']);
+		expect(revoke).not.toHaveBeenCalled();
+		expect(forgetRevoked).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['is refused', () => Promise.resolve(err<string>('offline'))],
+		['fails', () => Promise.reject(new Error('offline'))],
+	])('is still listed, and goes at the next try, when that %s', async (_, fail) => {
+		revoke.mockImplementationOnce(fail);
+		expect(await load(first, second)).toEqual(['first']);
+		expect(await load(first)).toEqual([]);
+	});
+
+	it('stays from the moment on that the user approves the app anew', async () => {
+		revoke.mockImplementationOnce(async () => {
+			jest.mocked(settledRevocations).mockReturnValue([]);
+			return ok('revoked');
+		});
+		expect(await load(first, second)).toEqual(['second']);
+	});
+
+	it.each<[string, AuthorizedGrantsStatus, boolean, number]>([
+		['looks for it also in a list that nobody opened', 'idle', true, 1],
+		['leaves it to a list that loads', 'loading', true, 0],
+		['leaves it while the grants cannot be managed', 'idle', false, 0],
+	])('%s', async (_, status, canManage, loads) => {
+		canManagePubkyGrantsFromStoreMock.mockReturnValue(canManage);
+		listAuthorizedGrantsMock.mockResolvedValue(ok({ grants: [first], sessionId: 'ring-session' }));
+		jest.mocked(getAuthorizedGrantsEntryFromStore).mockReturnValue({ grants: [], count: 0, status, hasLoaded: false });
+		await showChangedApps('user-pubky', jest.fn());
+		expect(listAuthorizedGrantsMock).toHaveBeenCalledTimes(loads);
+		expect(revoke).toHaveBeenCalledTimes(loads);
+		canManagePubkyGrantsFromStoreMock.mockReturnValue(true);
 	});
 });
 

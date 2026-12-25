@@ -1627,6 +1627,24 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 			expect(settledRevocations('pk')).toEqual(settled);
 		});
 
+		it.each([
+			['that the user never revoked', async () => {}],
+			['whose revocation was taken at once', async () => {
+				revoke.mockResolvedValueOnce(ok(true));
+				await revokeShop();
+			}],
+			['whose kept revocation went through', async () => {
+				await revokeShop();
+				await send();
+			}],
+		])('which a refused request of an app does not bring back: one %s', async (_, before) => {
+			await before();
+			approve.mockResolvedValueOnce(err(new Error('dispatch-refused/request: changed')));
+			await approveShop();
+			await send();
+			expect(settledRevocations('pk')).toEqual([]);
+		});
+
 		it('is not noted again when the user approves the app anew while the revocation still runs', async () => {
 			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRevokeApp>>>();
 			revoke.mockReturnValueOnce(answer.promise);

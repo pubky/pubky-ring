@@ -420,6 +420,9 @@ describe('an app with several rows', () => {
 		expect(revokedIds()).toEqual(['approved', 'newer', 'signed-in']);
 		expect(left(store)).toEqual(otherIds);
 		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+		// What Ring can tell of its permissions goes by the same grants.
+		const withNewer = expect.arrayContaining([expect.objectContaining({ grant_id: 'newer' })]);
+		expect(knownDispatchApps).toHaveBeenCalledWith(expect.any(Array), 'user', withNewer);
 	});
 
 	it('loses the rest with a second tap when a failure stopped the first', async () => {

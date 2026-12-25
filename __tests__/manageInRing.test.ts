@@ -414,7 +414,7 @@ describe('resumeAllDispatch', () => {
 		await resumeAllDispatch(dispatch);
 		expect(showChanges).not.toHaveBeenCalled();
 		const [pubky] = Object.keys(mockPubkys);
-		jest.mocked(settledRevocations).mockImplementation(of => (of === pubky ? ['shop.example'] : []));
+		jest.mocked(settledRevocations).mockImplementation(of => (of === pubky ? [{ clientId: 'shop.example', grantIds: [] }] : []));
 		await resumeAllDispatch(dispatch);
 		expect(showChanges.mock.calls).toEqual([[pubky, dispatch]]);
 		jest.mocked(settledRevocations).mockImplementation(() => []);

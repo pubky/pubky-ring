@@ -27,8 +27,8 @@ import type { AuthCapability } from '../src/utils/authCapabilities';
 import type { XCallbackParams } from '../src/utils/inputParser';
 import { checkNetworkConnection, sleep } from '../src/utils/helpers';
 import {
+	allowRevokedApp,
 	approveDispatchEnrollment,
-	forgetRevoked,
 	DispatchError,
 	dispatchTurn,
 	holdWhileLeaving,
@@ -106,7 +106,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	isDispatchEnrollmentUrl: (url: string) => url.includes('x-pubky-dispatch-request='),
 	reviewDispatchEnrollment: jest.fn(),
 	approveDispatchEnrollment: jest.fn(),
-	forgetRevoked: jest.fn(),
+	allowRevokedApp: jest.fn(),
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
 	noteOutdatedShown: jest.fn(),
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
@@ -1597,10 +1597,13 @@ describe('ConfirmAuth v14 integration', () => {
 
 	it('lets an app that the user revoked in again before anything is signed', async () => {
 		renderRequest([]);
+		const saved = Promise.withResolvers<undefined>();
+		jest.mocked(allowRevokedApp).mockReturnValueOnce(saved.promise);
 		await approve();
-		expect(jest.mocked(forgetRevoked).mock.calls).toEqual([[expect.any(String), 'example.app']]);
-		const [[forgotten], [signed]] = [forgetRevoked, auth].map(call => jest.mocked(call).mock.invocationCallOrder);
-		expect(forgotten).toBeLessThan(signed);
+		expect(jest.mocked(allowRevokedApp).mock.calls).toEqual([[expect.any(String), 'example.app']]);
+		expect(auth).not.toHaveBeenCalled();
+		await act(async () => saved.resolve(undefined));
+		expect(auth).toHaveBeenCalledTimes(1);
 	});
 
 	it('shows the identity-only details for a request without data permissions', () => {

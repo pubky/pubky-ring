@@ -1,3 +1,4 @@
+import type { Dispatch } from 'redux';
 import { persistor, store } from '../store';
 import { getAutoAuth } from '../store/selectors/settingsSelectors';
 import { RootState } from '../types';
@@ -15,6 +16,9 @@ import { getAuthorizedGrantCount, getAuthorizedGrantsEntry } from '../store/sele
 import type { AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 
 export const getStore = (): RootState => store.getState();
+
+/** For a call that needs it where there is no component. */
+export const getDispatch = (): Dispatch => store.dispatch;
 
 /** Saves now what was changed last. Otherwise that takes a moment, in which the app can be closed. */
 export const flushStore = async (): Promise<void> => {

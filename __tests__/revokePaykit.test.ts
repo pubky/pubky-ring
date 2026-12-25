@@ -8,6 +8,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	approveDispatchEnrollment: jest.fn(),
 	isDispatchAppEnrolled: jest.fn(),
 	isRevocationKept: (error: Error) => error.message.startsWith('dispatch-'),
+	isClockOff: (error: Error) => error.message.startsWith('dispatch-pending/clock'),
 	isRingOutdated: (error: Error) => error.message.startsWith('dispatch-refused/update-required'),
 	isSignedElsewhere: (error: Error) => error.message.startsWith('dispatch-refused/other-signer'),
 	openDispatchStore: jest.fn(),
@@ -84,7 +85,8 @@ it('stops when the grant list changes', async () => {
 
 it.each([
 	['dispatch-pending/retry: offline', 'later'],
-	['dispatch-pending/clock: 2020', 'later'],
+	// Until the user corrects it, no try goes through.
+	['dispatch-pending/clock: 2020', 'clock'],
 	// Tried again here, it is refused again: another app or phone manages the pubky.
 	['dispatch-refused/other-signer: x', 'elsewhere'],
 	['dispatch-refused/update-required: x', 'outdated'],
@@ -103,23 +105,27 @@ it.each([
 );
 
 it.each([
-	['later', 'outdated'],
-	['outdated', 'later'],
-	['elsewhere', 'outdated'],
-	['outdated', 'elsewhere'],
-])('says what the user has to do when one app is left for %s and one for %s', async (...left) => {
+	['clock', 'later', 'clock'],
+	['later', 'clock', 'clock'],
+	['clock', 'outdated', 'outdated'],
+	['later', 'outdated', 'outdated'],
+	['outdated', 'later', 'outdated'],
+	['elsewhere', 'outdated', 'elsewhere'],
+	['outdated', 'elsewhere', 'elsewhere'],
+])('says what the user has to do when one app is left for %s and one for %s: %s', async (first, second, state) => {
 	const failures: Record<string, string> = {
 		later: 'dispatch-pending/retry: offline',
+		clock: 'dispatch-pending/clock: 2020',
 		outdated: 'dispatch-refused/update-required: x',
 		elsewhere: 'dispatch-refused/other-signer: x',
 	};
-	for (const state of left) revoke.mockResolvedValueOnce(err(new Error(failures[state])));
+	for (const left of [first, second]) revoke.mockResolvedValueOnce(err(new Error(failures[left])));
 	const res = await revokeDispatchEnrollments({
 		pubky: 'user',
 		clientIds: ['suite', 'chat'],
 		isCurrent: () => true,
 	});
-	expect(res.isOk() && res.value).toBe(left.includes('elsewhere') ? 'elsewhere' : 'outdated');
+	expect(res.isOk() && res.value).toBe(state);
 });
 
 it('fails after the other apps when one revocation is not kept for later', async () => {

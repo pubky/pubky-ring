@@ -124,7 +124,8 @@ describe('AuthorizedGrantScreen', () => {
 		mockRouteParams.grant = paykitOnlyGrant('shop.example');
 		render(<AuthorizedGrantScreen />);
 
-		expect(screen.getByText('grants.paykitOnly')).toBeTruthy();
+		// All of it, also at the largest text size.
+		expect(screen.getByText('grants.paykitOnly').props.numberOfLines).toBeUndefined();
 		expect(screen.queryByText('activeSession.authorizedOn')).toBeNull();
 		expect(screen.queryByText('activeSession.grantedPermissions')).toBeNull();
 		expect(screen.queryByText('grants.neverExpires')).toBeNull();

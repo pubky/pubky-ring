@@ -57,7 +57,7 @@ const AuthorizedGrantScreen = (): ReactElement => {
 					</ThemedView>
 					<View style={styles.cardText}>
 						<GrantClientId value={grant.client_id} />
-						<TextSmM numberOfLines={1}>{getGrantSubtitle(t, grant)}</TextSmM>
+						<TextSmM>{getGrantSubtitle(t, grant)}</TextSmM>
 					</View>
 				</Card>
 

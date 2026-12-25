@@ -327,9 +327,10 @@ describe('an app that connected again', () => {
 });
 
 it.each([
-	['later', 'grants.revokeLater'],
-	['outdated', 'auth.dispatchOutdated'],
-] as const)('loses its access to the data although the rest is left, and says so: %s', async (left, description) => {
+	['later', { description: 'grants.revokeLater', durationMs: 8000 }],
+	['clock', { description: 'auth.dispatchPending.clock' }],
+	['outdated', { description: 'auth.dispatchOutdated' }],
+] as const)('loses its access to the data although the rest is left, and says so: %s', async (left, text) => {
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
 	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(ok(left));
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
@@ -341,7 +342,7 @@ it.each([
 	expect(refreshAuthorizedGrants).toHaveBeenCalledTimes(1);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
 	expect(jest.mocked(showToast).mock.calls).toEqual([
-		[{ type: 'error', title: 'grants.notFullyRevoked', description }],
+		[{ type: 'error', title: 'grants.notFullyRevoked', ...text }],
 	]);
 });
 
@@ -608,8 +609,9 @@ it.each([
 	// Trying again here can't work, so there is no row for it, nor Retry.
 	expect(store.getState().authorizedGrants.byPubky.user.grants).not.toContainEqual(app);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
+	// The text is long: it stays until it is read.
 	expect(jest.mocked(showToast).mock.calls).toEqual([
-		[{ type: 'error', title: 'grants.notFullyRevoked', description: 'grants.revokeElsewhere' }],
+		[{ type: 'error', title: 'grants.notFullyRevoked', description: 'grants.revokeElsewhere', durationMs: 8000 }],
 	]);
 });
 
@@ -620,6 +622,8 @@ describe('an app that never used its approval', () => {
 		jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
 		const store = await renderSheet(unused, [...grants, unused]);
 		expect(screen.getByTestId('RevokeGrantPaykit')).toHaveTextContent(/^grants\.revokePaykit \{/);
+		// All of it, also at the largest text size.
+		expect(screen.getByText('grants.paykitOnly').props.numberOfLines).toBeUndefined();
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 		expect(revokeDispatchEnrollments).toHaveBeenCalledWith(
 			expect.objectContaining({ clientIds: ['shop.example'] }),
@@ -631,6 +635,7 @@ describe('an app that never used its approval', () => {
 
 	it.each<[string, Awaited<ReturnType<typeof revokeDispatchEnrollments>>, string]>([
 		['later', ok('later'), 'grants.revokeLaterPaykitOnly'],
+		['only with the right time', ok('clock'), 'auth.dispatchPending.clock'],
 		['only after an update of Ring', ok('outdated'), 'auth.dispatchOutdated'],
 		// The sheet has no title that says what failed.
 		['with another try', err('grants.revokeTryAgain'), 'grants.revokeFailed. grants.revokeTryAgain'],

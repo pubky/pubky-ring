@@ -135,7 +135,7 @@
 		"dispatchCancelFailed": "Ring no pudo abrir la app que hizo la solicitud. Ábrela para cancelar el inicio de sesión pendiente.",
 		"dispatchNotReady": "Ring no pudo configurar los permisos de la app. Inténtalo de nuevo.",
 		"dispatchPending": {
-			"retry": "Ring no pudo configurar los permisos de la app. Inténtalo de nuevo.",
+			"retry": "Ring aún no pudo configurar los permisos de la app. Lo intentará de nuevo cuando abras Ring.",
 			"clock": "El reloj de tu dispositivo no está bien. Corrígelo e inténtalo de nuevo.",
 			"unconfirmed": "Ring no pudo confirmar que la app recibió tu aprobación. Comprueba la app. Si no está conectada, empieza de nuevo allí."
 		},

@@ -13,6 +13,7 @@ import reducer, {
 import { darkTheme } from '../src/theme';
 import type { GrantInfo } from '../src/types/pubky';
 import { useRefreshOnFocusAndForeground } from '../src/hooks/useRefreshOnFocusAndForeground';
+import { paykitOnlyGrant } from '../src/utils/grantOrder';
 import { loadShownApps } from '../src/utils/manageInRing';
 
 let mockState: { authorizedGrants: AuthorizedGrantsState };
@@ -85,6 +86,15 @@ it('keeps the rows it knows and says that some are missing while it tries again'
 	show(reducer(incomplete([]), again));
 	expect(screen.getByText('grants.loading')).toBeTruthy();
 	expect(screen.queryByText('not all')).toBeNull();
+});
+
+it('cuts off what an app wrote, but none of the texts of Ring', () => {
+	const child = { ...grant, grant_id: 'grant-2', kind: 'child', parent_id: 'grant-1' } as unknown as GrantInfo;
+	show(loaded([{ ...grant, kind: 'parent' } as GrantInfo, child, paykitOnlyGrant('shop.example')]));
+	const lines = (text: string): number | undefined => screen.getByText(text).props.numberOfLines;
+	expect(lines('grants.appSuite')).toBeUndefined();
+	expect(lines('grants.paykitOnly')).toBeUndefined();
+	expect(lines(grant.capabilities)).toBe(2);
 });
 
 it('says no longer that the list failed while it loads again', () => {

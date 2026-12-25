@@ -27,14 +27,20 @@ type AuthorizedGrantRowProps = {
 	sessionId: string;
 };
 
-const AppRow = ({ clientId, subtitle }: { clientId: string; subtitle: string }): ReactElement => (
+type AppRowProps = {
+	clientId: string;
+	subtitle: string;
+	subtitleLines?: number;
+};
+
+const AppRow = ({ clientId, subtitle, subtitleLines }: AppRowProps): ReactElement => (
 	<>
 		<ThemedView style={styles.iconBox} colorName="muted">
 			<Key />
 		</ThemedView>
 		<View style={styles.grantText}>
 			<GrantClientId value={clientId} compact />
-			<TextSmM numberOfLines={2}>{subtitle}</TextSmM>
+			<TextSmM numberOfLines={subtitleLines}>{subtitle}</TextSmM>
 		</View>
 	</>
 );
@@ -54,7 +60,12 @@ const AuthorizedGrantRow = memo(({ grant, pubky, sessionId }: AuthorizedGrantRow
 			testID={`AuthorizedGrantRow-${grant.grant_id}`}
 			onPress={handlePress}
 		>
-			<AppRow clientId={grant.client_id} subtitle={getGrantListSubtitle(t, grant)} />
+			<AppRow
+				clientId={grant.client_id}
+				subtitle={getGrantListSubtitle(t, grant)}
+				// The app wrote what a child is allowed, at any length. Everything else is a text of Ring.
+				subtitleLines={grant.kind === 'child' ? 2 : undefined}
+			/>
 			<ChevronRight colorName="foreground" />
 		</TouchableOpacity>
 	);

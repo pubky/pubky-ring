@@ -198,6 +198,29 @@ describe('a link that opens the app', () => {
 		expect(handled()).toEqual([newer, link]);
 	});
 
+	it.each(['pubkyring://', 'pubkyring:', 'pubkyring:/', 'pubkyring:///', 'PubkyRing://'])(
+		'only opens the app when it is %s, also while another one is parsed',
+		async bare => {
+			await act(async () => hear(bare));
+			await act(async () => read(bare));
+			expect(handled()).toEqual([]);
+
+			const parsed = holdParse();
+			await act(async () => hear(link));
+			await act(async () => hear(bare));
+			await act(async () => parsed());
+			expect(handled()).toEqual([link]);
+		},
+	);
+
+	it.each(['pubkyring://unknown', 'pubkyring://?a=b', 'pubkyring:////', 'pubkyauth://'])(
+		'is handled when it is %s',
+		async other => {
+			await act(async () => hear(other));
+			expect(handled()).toEqual([other]);
+		},
+	);
+
 	it('is dropped when the app goes away while it is read or parsed', async () => {
 		const parsed = holdParse();
 		await act(async () => hear(link));

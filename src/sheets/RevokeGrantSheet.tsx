@@ -31,6 +31,9 @@ import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import { knownDispatchApps } from '../utils/dispatch.ts';
 import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
 
+/** How long a toast with a text of four lines stays: twice as long as any other. */
+const LONG_TEXT_MS = 8000;
+
 /**
  * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that keep Paykit
  * because another grant uses their ID, each with those of them it names. Undefined when Ring can't tell.
@@ -247,6 +250,7 @@ const RevokeGrantSheet = ({
 			paykitState = revokedPaykit.value;
 			if (isPaykitOnly(grant)) {
 				if (paykitState === 'later') throw new Error(t('grants.revokeLaterPaykitOnly'));
+				if (paykitState === 'clock') throw new Error(t('auth.dispatchPending.clock'));
 				if (paykitState === 'outdated') throw new Error(t('auth.dispatchOutdated'));
 			}
 			for (const grantId of going) {
@@ -276,13 +280,24 @@ const RevokeGrantSheet = ({
 		if (navigation.isFocused()) navigation.pop(2);
 		const told: Record<PaykitRevocation, TwoLineToastOptions> = {
 			done: { type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') },
-			later: { type: 'error', title: t('grants.notFullyRevoked'), description: t('grants.revokeLater') },
-			outdated: { type: 'error', title: t('grants.notFullyRevoked'), description: t('auth.dispatchOutdated') },
+			later: {
+				type: 'error',
+				title: t('grants.notFullyRevoked'),
+				description: t('grants.revokeLater'),
+				durationMs: LONG_TEXT_MS,
+			},
 			elsewhere: {
 				type: 'error',
 				title: t('grants.notFullyRevoked'),
 				description: t('grants.revokeElsewhere'),
+				durationMs: LONG_TEXT_MS,
 			},
+			clock: {
+				type: 'error',
+				title: t('grants.notFullyRevoked'),
+				description: t('auth.dispatchPending.clock'),
+			},
+			outdated: { type: 'error', title: t('grants.notFullyRevoked'), description: t('auth.dispatchOutdated') },
 		};
 		showToast(told[paykitState]);
 	}, [
@@ -335,7 +350,7 @@ const RevokeGrantSheet = ({
 					<View style={styles.appText}>
 						<TextSmM>{t(isParent ? 'auth.holderId' : 'grants.appId')}</TextSmM>
 						<GrantClientId value={grant.client_id} />
-						<TextSmM numberOfLines={1}>{getGrantSubtitle(t, grant)}</TextSmM>
+						<TextSmM>{getGrantSubtitle(t, grant)}</TextSmM>
 					</View>
 				</Card>
 

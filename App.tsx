@@ -26,6 +26,9 @@ import { usePasskeySnapshotSync } from './src/passkey/usePasskeySnapshotSync.ts'
 import { showToast } from './src/utils/toast.ts';
 import './src/theme/toast';
 
+/** A link that only opens Ring: `pubkyring://` with nothing behind it. */
+const BARE_LINK = /^pubkyring:\/{0,3}$/i;
+
 function App(): React.JSX.Element {
 	const colorScheme = useColorScheme();
 	const currentTheme = useSelector(getTheme);
@@ -56,6 +59,7 @@ function App(): React.JSX.Element {
 
 		// Handle the deep link using the unified input parser
 		const handleDeepLink = async (url: string): Promise<void> => {
+			if (BARE_LINK.test(url)) return;
 			const turn = ++newest;
 			const parsedInput = await parseInput(url, 'deeplink');
 			if (turn === newest) dispatch(setDeepLink(JSON.stringify(parsedInput)));

@@ -2200,6 +2200,35 @@ describe('the periodic run', () => {
 			expect(shown).toEqual([...states.map(() => []), [takenText]]);
 		});
 
+		it.each<[string, AppStateStatus[]]>([
+			['the user opens Ring again', ['background', 'active']],
+			['the user answered what iOS asks', ['active']],
+		])('not while iOS has Ring inactive, but once %s', async (_, states) => {
+			resume.mockResolvedValueOnce(ran(null, dropped(taken)));
+			const { currentState } = AppState;
+			let listen: (state: AppStateStatus) => void = () => undefined;
+			jest.mocked(AppState.addEventListener).mockImplementationOnce((_type, listener) => {
+				listen = listener as typeof listen;
+				return { remove: jest.fn() } as never;
+			});
+			AppState.currentState = 'inactive';
+			// A message before it is over just then.
+			const release = holdMessages();
+			await resumeDispatch('pk:due', 'secret');
+			release();
+			jest.advanceTimersByTime(5000);
+			const shown = [shownTexts()];
+			for (const state of states) {
+				AppState.currentState = state;
+				listen(state);
+				listen = () => undefined;
+				if (state === 'active' && states.includes('background')) tellEnded('pk:due');
+				shown.push(shownTexts());
+			}
+			AppState.currentState = currentState;
+			expect(shown).toEqual([...states.map(() => []), [takenText]]);
+		});
+
 		it('goes on when that could not be saved', async () => {
 			jest.mocked(flushStore).mockRejectedValueOnce(new Error('disk full'));
 			resume.mockResolvedValueOnce(ran(null, dropped(taken)));

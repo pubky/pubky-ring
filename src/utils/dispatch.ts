@@ -896,11 +896,10 @@ export const holdWhileLeaving = (): void => {
  * when it opens the app: nobody would see it, and what wasn't shown is said again when Ring is opened.
  */
 const whenFree = (show: () => void): void => {
-	const showIfSeen = (): void => {
-		if (AppState.currentState !== 'background') show();
-	};
-	if (holders) held.push(showIfSeen);
-	else showIfSeen();
+	// The user may be leaving Ring, or iOS asks something in front of it.
+	if (AppState.currentState === 'inactive') holdWhileLeaving();
+	if (holders) held.push(() => whenFree(show));
+	else if (AppState.currentState !== 'background') show();
 };
 
 /** Show the result of what the user did, at once. What the runs say comes after it. */

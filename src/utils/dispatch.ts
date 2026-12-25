@@ -28,7 +28,7 @@ import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
 import { getPubkyDisplayName } from './pubkyNames.ts';
-import { listBitkitApps } from './sharedPubky.ts';
+import { listBitkitApps, listBitkitSignerIds } from './sharedPubky.ts';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import { showToast } from './toast.ts';
 import type { DispatchNotice, GrantInfo } from '../types/pubky.ts';
@@ -866,13 +866,16 @@ export const isLeftElsewhere = async (
 	const publicKey = toZ32Pubky(pubky);
 	const wasBusy = signerCalls.has(pubky);
 	const turns = signerTurns.get(pubky);
-	const [record, kept, bitkits] = await Promise.all([
+	const [record, kept, bitkits, bitkitSigners] = await Promise.all([
 		readRecordInTime(publicKey),
 		readKeychainEntry({ key: installIdKey(pubky) }),
 		listBitkitApps(publicKey),
+		listBitkitSignerIds(publicKey),
 	]);
-	// What the user hears doesn't fit the Bitkit on this phone: it can be the one that manages the pubky.
-	const ownIds = bitkits.map(({ appId }) => toZ32AppId(appId));
+	// What the user hears doesn't fit the Bitkit on this phone when that is the one that manages the pubky, as
+	// it can be while the record can't be read.
+	const isBitkit = !record || bitkitSigners.some(id => id.toLowerCase() === record.signerId);
+	const ownIds = isBitkit ? bitkits.map(({ appId }) => toZ32AppId(appId)) : [];
 	// The one that manages the pubky may have revoked the app already.
 	const isLeft = (appId: string): boolean =>
 		!ownIds.includes(appId) && (!record || record.appIds.includes(appId));

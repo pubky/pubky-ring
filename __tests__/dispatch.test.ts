@@ -39,7 +39,7 @@ import {
 	type DispatchEnrollmentReview,
 	type EnrolledApps,
 } from '../src/utils/dispatch';
-import { listBitkitApps } from '../src/utils/sharedPubky';
+import { listBitkitApps, listBitkitSignerIds } from '../src/utils/sharedPubky';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
 import { showToast } from '../src/utils/toast';
 import type { GrantInfo, ISetPubkyData } from '../src/types/pubky';
@@ -74,7 +74,10 @@ jest.mock('../src/utils/keychain', () => ({
 	readKeychainEntry: jest.fn(),
 	setKeychainValue: jest.fn(),
 }));
-jest.mock('../src/utils/sharedPubky', () => ({ listBitkitApps: jest.fn(async () => []) }));
+jest.mock('../src/utils/sharedPubky', () => ({
+	listBitkitApps: jest.fn(async () => []),
+	listBitkitSignerIds: jest.fn(async () => []),
+}));
 jest.mock('../src/utils/store-helpers', () => ({
 	flushStore: jest.fn(async () => undefined),
 	getPubkyDataFromStore: jest.fn(),
@@ -2481,6 +2484,7 @@ describe('an app that whoever manages the pubky approved', () => {
 		keep({ status: 'not_found' });
 		read.mockResolvedValue(identity(another));
 		jest.mocked(listBitkitApps).mockResolvedValue([bitkit]);
+		jest.mocked(listBitkitSignerIds).mockResolvedValue([]);
 	});
 
 	it('keeps its access there, and the page of the pubky gets the button', async () => {
@@ -2591,10 +2595,21 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(await isLeftElsewhere(['shop.example0', 'shop.example1'], 'pk:abc', [other, ...grants])).toBe(true);
 	});
 
-	it('is not the Bitkit on this phone itself', async () => {
+	it('is not the Bitkit on this phone when that manages the pubky itself', async () => {
+		jest.mocked(listBitkitSignerIds).mockResolvedValue([another.toUpperCase()]);
 		expect(await isLeft('bitkit.to')).toBe(false);
 		expect(await isLeft('bitkit.to', 'shop.example')).toBe(true);
 		expect(listBitkitApps).toHaveBeenCalledWith('abc');
+		expect(listBitkitSignerIds).toHaveBeenCalledWith('abc');
+	});
+
+	it('can be the Bitkit on this phone when another phone manages the pubky', async () => {
+		jest.mocked(listBitkitSignerIds).mockResolvedValue([own]);
+		expect(await isLeft('bitkit.to')).toBe(true);
+		// It may be the one that does while Ring can't read who that is.
+		read.mockResolvedValue(err('offline'));
+		expect(pubkyData?.dispatchNotice).toBe('other');
+		expect(await isLeft('bitkit.to')).toBe(false);
 	});
 });
 

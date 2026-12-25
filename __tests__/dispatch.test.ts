@@ -156,6 +156,24 @@ afterEach(() => {
 	jest.useRealTimers();
 });
 
+/** Tell those that listen what `enter` makes the state of the app. */
+const trackAppState = () => {
+	const { currentState, addEventListener } = AppState;
+	const listeners = new Set<(state: AppStateStatus) => void>();
+	AppState.addEventListener = (_type, listener) => {
+		listeners.add(listener as (state: AppStateStatus) => void);
+		return { remove: () => listeners.delete(listener as (state: AppStateStatus) => void) } as never;
+	};
+	const enter = (state: AppStateStatus): void => {
+		AppState.currentState = state;
+		[...listeners].forEach(listener => listener(state));
+	};
+	const restoreAppState = (): void => {
+		Object.assign(AppState, { currentState, addEventListener });
+	};
+	return { enter, listeners, restoreAppState };
+};
+
 const shownTexts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
 
 it('opens the store with the saved key', async () => {
@@ -2396,16 +2414,7 @@ describe('the periodic run', () => {
 			['iOS showed something over it', ['inactive', 'active'], ran(null, dropped(taken)), takenText],
 		])('again when Ring was not in front for all of its time: %s (%j)', async (_, states, answer, text) => {
 			resume.mockResolvedValueOnce(answer).mockResolvedValue(ran(answer.isOk() ? answer.value.due : null));
-			const { currentState, addEventListener } = AppState;
-			const listeners = new Set<(state: AppStateStatus) => void>();
-			AppState.addEventListener = (_type, listener) => {
-				listeners.add(listener as (state: AppStateStatus) => void);
-				return { remove: () => listeners.delete(listener as (state: AppStateStatus) => void) } as never;
-			};
-			const enter = (state: AppStateStatus): void => {
-				AppState.currentState = state;
-				[...listeners].forEach(listener => listener(state));
-			};
+			const { enter, listeners, restoreAppState } = trackAppState();
 			await resumeDispatch('pk:due', 'secret');
 			jest.advanceTimersByTime(500);
 			for (const state of states) {
@@ -2420,19 +2429,39 @@ describe('the periodic run', () => {
 			jest.runAllTimers();
 			await resumeDispatch('pk:due', 'secret');
 			jest.runAllTimers();
-			Object.assign(AppState, { currentState, addEventListener });
+			restoreAppState();
 			expect(shownTexts()).toEqual([text, text]);
 			expect(listeners.size).toBe(0);
 		});
 
-		it('again when Ring does not know yet whether it is in front, as just after its start', async () => {
+		it.each<[string, number, AppStateStatus, string[], string[]]>([
+			['and once when it is', 500, 'active', [], [takenText]],
+			['and then at once when that took long', 61000, 'active', [takenText], [takenText]],
+			['and not when it is not', 500, 'background', [], []],
+		])('only once Ring knows whether it is in front, as just after its start, %s', async (...row) => {
+			const [, ms, state, soon, texts] = row;
 			resume.mockResolvedValueOnce(ran(null, dropped(taken)));
-			AppState.currentState = 'unknown';
+			const { enter, listeners, restoreAppState } = trackAppState();
+			enter('unknown');
 			await resumeDispatch('pk:due', 'secret');
-			jest.advanceTimersByTime(500);
+			jest.advanceTimersByTime(ms);
+			const early = shownTexts();
+			enter(state);
+			const then = shownTexts();
+			jest.runAllTimers();
+			restoreAppState();
+			expect([early, then, shownTexts()]).toEqual([[], soon, texts]);
+			expect(listeners.size).toBe(0);
+		});
+
+		it('which counts as unseen when it came before Ring knew that, as the result of a tap can', () => {
+			AppState.currentState = 'unknown';
+			const seen = jest.fn();
+			showResult({ type: 'error', title: 'x', description: 'result' }, seen);
 			AppState.currentState = 'active';
 			jest.runAllTimers();
-			expect(shownTexts()).toEqual([takenText, takenText]);
+			expect(shownTexts()).toEqual(['result']);
+			expect(seen).not.toHaveBeenCalled();
 		});
 
 		it.each([

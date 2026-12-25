@@ -2726,6 +2726,32 @@ describe('an app that whoever manages the pubky approved', () => {
 	});
 
 	it.each([
+		['finds that this Ring does all the same', 'signing', undefined, 1],
+		['finds that another one does', 'other', 'other', 0],
+	] as const)('has the next run %s, as Ring does not check the record', async (_, state, notice, runs) => {
+		readEntry.mockImplementation(async ({ key }: { key: string }) => ({
+			status: 'found',
+			value: key === 'dispatch-install-id:abc' ? own : 'a'.repeat(64),
+		}));
+		installId.mockResolvedValue(ok(own));
+		resume.mockReset();
+		resume.mockResolvedValue(ok(0));
+		restore.mockResolvedValue(ok({ state, reconnect: [] }));
+		expect(await isLeft('shop.example')).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBe('other');
+		const readKey = async (): Promise<Result<string>> => ok('secret');
+		// A run of an earlier test is long ago.
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + (1 + runs) * 24 * 60 * 60 * 1000);
+		await resumeDispatchIfDue('pk:abc', readKey);
+		expect(pubkyData?.dispatchNotice).toBe(notice);
+		await resumeDispatchIfDue('pk:abc', readKey);
+		clock.mockRestore();
+		// Once is enough.
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(resume).toHaveBeenCalledTimes(runs);
+	});
+
+	it.each([
 		['the record', () => read.mockResolvedValue(err('offline'))],
 		['its own ID', () => keep({ status: 'error' })],
 	])('is known to only from what Ring noted before while it cannot read %s', async (_, fail) => {

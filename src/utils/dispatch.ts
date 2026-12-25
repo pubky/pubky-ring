@@ -277,6 +277,7 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): v
 	if (getPubkyDataFromStore(pubky)?.dispatchNotice === dispatchNotice) return;
 	setPubkyDataInStore(pubky, {
 		dispatchNotice,
+		dispatchNoticeUnchecked: undefined,
 		// Who has to connect again is up to the one that manages the pubky now.
 		...(dispatchNotice === 'other' ? { dispatchReconnect: undefined } : {}),
 	});
@@ -947,6 +948,7 @@ export const isLeftElsewhere = async (
 	if (isRunDue || wasBusy || signerTurns.get(pubky) !== turns) return false;
 	// The user can manage the pubky here instead, with the button on its page.
 	noteElsewhere(pubky);
+	setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
 	return true;
 };
 
@@ -1007,8 +1009,8 @@ const tellRefused = (pubky: string, refused: Error, next: Result<number>): void 
 };
 
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<number>> => {
-	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
-	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
+	const { dispatchNotice: notice, dispatchNoticeUnchecked } = getPubkyDataFromStore(pubky) ?? {};
+	if (notice === 'retry' || notice === 'clock' || notice === 'failed' || dispatchNoticeUnchecked) {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) {
 			if (isRingOutdated(restored.error)) tellOutdated(pubky);
@@ -1077,7 +1079,7 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	const data = getPubkyDataFromStore(pubky);
 	if (!data || refuseManagedPubky(pubky)) return false;
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
-	if (isManagedElsewhere(pubky)) return false;
+	if (isManagedElsewhere(pubky) && !data.dispatchNoticeUnchecked) return false;
 	const isKept = isWithin(HOUR_MS, data.dispatchKeptAt);
 	const ranAt = resumedAt.get(pubky);
 	// An open approval would have to wait for it. One that goes through has its own run after it, and one

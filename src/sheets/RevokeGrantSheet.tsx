@@ -29,7 +29,7 @@ import { LONG_TOAST_MS } from '../utils/constants.ts';
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
-import { knownDispatchApps } from '../utils/dispatch.ts';
+import { holdMessages, isLeftElsewhere, knownDispatchApps } from '../utils/dispatch.ts';
 import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
 
 /**
@@ -194,6 +194,8 @@ const RevokeGrantSheet = ({
 			return;
 		}
 		running.forEach(app => revoking.add(app));
+		// A run can find out meanwhile why an approval ended, and says so only once.
+		const releaseMessages = holdMessages();
 		const currentEntry = (): AuthorizedGrantsEntry => getAuthorizedGrantsEntry(store.getState(), pubky);
 		// Before submission the list must still hold what the user reviewed. The screen behind loads it
 		// again once this sheet closes, which changes nothing by itself, nor does what went meanwhile. Nor
@@ -258,6 +260,8 @@ const RevokeGrantSheet = ({
 				}
 				revoked.push(grantId);
 			}
+			if (paykitState === 'done' && (await isLeftElsewhere(clientIds, pubky, entry.grants)))
+				paykitState = 'elsewhere';
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
 			if (currentEntry().sessionId !== sessionId) throw new Error(t('grants.listChanged'));
 		} catch (error) {
@@ -266,7 +270,11 @@ const RevokeGrantSheet = ({
 			// The toast has a title that says what failed, the sheet hasn't.
 			const isBare = reason === t('grants.revokeTryAgain');
 			setFailure(isBare ? `${t('grants.revokeFailed')}. ${reason}` : reason);
-			if (closed.current) showToast({ type: 'error', title: t('grants.revokeFailed'), description: reason });
+			const toast: TwoLineToastOptions | undefined = closed.current
+				? { type: 'error', title: t('grants.revokeFailed'), description: reason }
+				: undefined;
+			if (toast) showToast(toast);
+			releaseMessages(toast);
 			return;
 		} finally {
 			running.forEach(app => revoking.delete(app));
@@ -298,6 +306,7 @@ const RevokeGrantSheet = ({
 			outdated: { type: 'error', title: t('grants.notFullyRevoked'), description: t('auth.dispatchOutdated') },
 		};
 		showToast(told[paykitState]);
+		releaseMessages(told[paykitState]);
 	}, [
 		canRevoke,
 		clientIds,

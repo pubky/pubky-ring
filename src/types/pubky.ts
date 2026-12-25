@@ -42,9 +42,12 @@ export interface Pubky {
 	// Set when another app owns the key and Ring only holds a reference to it.
 	sourceApp?: string;
 	dispatchNotice?: DispatchNotice;
-	// When an approval or a revocation was last kept for a later run of the signer. Gone once the user
-	// was told that it needs an update of Ring, although a revocation is still kept then.
+	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
+	// When that last was an approval, which expires after an hour.
+	dispatchApprovalKeptAt?: number;
+	// The user was told that what is kept needs an update of Ring. Not of what is kept after that.
+	dispatchOutdatedTold?: boolean;
 	// No run of the signer went through since then. One that did may have left it open all the same.
 	dispatchKeptUntried?: boolean;
 	// Client IDs of the apps whose Paykit revocation may be open: the Dispatch hasn't said yet that it

@@ -11,6 +11,7 @@ import {
 	dispatchRevokeApp,
 	dispatchTakeOverSigning,
 	generateSecretKey,
+	get,
 } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
 import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
@@ -19,12 +20,16 @@ import {
 	dispatchTurn,
 	endedDispatchRuns,
 	enrolledDispatchApps,
+	holdMessages,
+	isClockOff,
 	isDispatchAppEnrolled,
+	isLeftElsewhere,
 	isRevocationKept,
 	isRingOutdated,
 	isSignedElsewhere,
 	isSignerBusy,
 	knownDispatchApps,
+	noteOutdatedShown,
 	openDispatchStore,
 	restoreDispatch,
 	resumeDispatch,
@@ -65,6 +70,7 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	dispatchRevokeApp: jest.fn(),
 	dispatchTakeOverSigning: jest.fn(),
 	generateSecretKey: jest.fn(),
+	get: jest.fn(),
 	isDispatchEnrollmentUrl: jest.fn(),
 }));
 jest.mock('../src/utils/keychain', () => ({
@@ -1498,6 +1504,14 @@ describe('the periodic run', () => {
 			expect(resume).toHaveBeenCalledTimes(2);
 		});
 
+		it('says so of one that went through since the list was asked for, and starts none', async () => {
+			const ended = endedDispatchRuns('pk:due');
+			await resumeDispatch('pk:due', 'secret');
+			expect(await resumeDispatchIfDue('pk:due', readKey, true, ended)).toBe(true);
+			expect(readKey).not.toHaveBeenCalled();
+			expect(resume).toHaveBeenCalledTimes(1);
+		});
+
 		it('counts for the hour, too', async () => {
 			await runForList();
 			now += HOUR - 1;
@@ -1538,7 +1552,7 @@ describe('the periodic run', () => {
 		expect(await runIfDue()).toBe(false);
 	});
 
-	const approveNow = (): Promise<unknown> =>
+	const approveNow = (): Promise<Result<string>> =>
 		approveDispatchEnrollment('pubkyauth://x', 'pk:due', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 	const revokeNow = (): Promise<unknown> => revokeDispatchApp('to.bitkit', 'pk:due', 'secret');
 
@@ -1825,6 +1839,12 @@ describe('the periodic run', () => {
 		const offline = err<never>(new Error('dispatch-pending/retry: offline'));
 		const outdated = err<never>(new Error('dispatch-refused/update-required: x'));
 		const told = [{ type: 'error', title: 'Alice', description: 'auth.dispatchOutdated' }];
+		const ended = { type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' };
+		// As the sheet does, which shows it.
+		const approveShown = async (): Promise<void> => {
+			const res = await approveNow();
+			if (res.isErr()) noteOutdatedShown('pk:due', res.error);
+		};
 		beforeEach(() => {
 			pubkyData = { name: 'Alice' };
 		});
@@ -1846,7 +1866,7 @@ describe('the periodic run', () => {
 		});
 
 		it.each([
-			['an approval', approve, approveNow],
+			['an approval', approve, approveShown],
 			['a revocation', revoke, revokeNow],
 		])('says nothing more about %s that was kept once its sheet said so', async (_, native, ask) => {
 			native.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
@@ -1854,7 +1874,7 @@ describe('the periodic run', () => {
 			await ask();
 			resume.mockResolvedValue(outdated);
 			await runIfDue();
-			expect(resume).toHaveBeenCalledTimes(1);
+			await runIfDue();
 			expect(showToast).not.toHaveBeenCalled();
 		});
 
@@ -1862,7 +1882,8 @@ describe('the periodic run', () => {
 			approve.mockResolvedValueOnce(offline);
 			await approveNow();
 			restore.mockResolvedValue(outdated);
-			expect((await openDispatchStore('pk:due', 'secret')).isErr()).toBe(true);
+			const opened = await openDispatchStore('pk:due', 'secret');
+			if (opened.isErr()) noteOutdatedShown('pk:due', opened.error);
 			await runIfDue();
 			expect(restore).toHaveBeenCalledTimes(2);
 			expect(showToast).not.toHaveBeenCalled();
@@ -1872,11 +1893,36 @@ describe('the periodic run', () => {
 			revoke.mockResolvedValueOnce(offline);
 			await revokeNow();
 			approve.mockResolvedValueOnce(outdated);
-			await approveNow();
+			await approveShown();
 			resume.mockResolvedValue(outdated);
 			await runIfDue();
 			await runIfDue();
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('still says it when the sheet was closed before it could say so', async () => {
+			approve.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
+			await approveNow();
+			await approveNow();
+			restore.mockResolvedValueOnce(outdated);
+			expect((await openDispatchStore('pk:due', 'secret')).isErr()).toBe(true);
+			resume.mockResolvedValue(outdated);
+			await runIfDue();
+			await runIfDue();
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('goes on trying an approval that was kept when the sheet of another one said so', async () => {
+			await runIfDue();
+			approve.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
+			await approveNow();
+			await approveShown();
+			expect(await runIfDue()).toBe(true);
+			// Its app, too, was connected by a newer version.
+			resume.mockResolvedValueOnce(outdated);
+			expect(await runIfDue()).toBe(true);
+			expect(resume).toHaveBeenCalledTimes(4);
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
 		});
 
 		it('says so, too, when already the restore before it is', async () => {
@@ -1900,9 +1946,7 @@ describe('the periodic run', () => {
 			await runIfDue();
 			await runIfDue();
 			expect(resume).toHaveBeenCalledTimes(3);
-			expect(jest.mocked(showToast).mock.calls).toEqual([
-				[{ type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' }],
-			]);
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
 		});
 
 		it('says one after the other why two approvals ended', async () => {
@@ -1916,9 +1960,9 @@ describe('the periodic run', () => {
 			const texts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
 			const taken = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
 			// All of its time, as the text is long.
-			jest.advanceTimersByTime(8000);
+			jest.advanceTimersByTime(8499);
 			const first = texts();
-			jest.runAllTimers();
+			jest.advanceTimersByTime(1);
 			const all = texts();
 			jest.useRealTimers();
 			// A toast takes the place of the one before.
@@ -1955,6 +1999,16 @@ describe('the periodic run', () => {
 			await runIfDue();
 			await runIfDue();
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('says it when an approval was kept, too', async () => {
+			revoke.mockResolvedValueOnce(offline);
+			await revokeNow();
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(offline);
+			for (let run = 0; run < 3; run += 1) await runIfDue();
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
 		});
 	});
 
@@ -2400,6 +2454,37 @@ describe('a revocation during a run', () => {
 		]);
 	});
 
+	it('has what the runs say wait for the result of the sheet, and shows one after the other', async () => {
+		pubkyData = { name: 'Alice' };
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(err(new Error('dispatch-refused/update-required: x')));
+		const release = holdMessages();
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(err(new Error('dispatch-refused/label-taken: shop.example')));
+		expect((await revoked).isOk()).toBe(true);
+		await resumed;
+		const texts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
+		const taken = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
+		const other = holdMessages();
+		jest.useFakeTimers();
+		release({ durationMs: 8000 });
+		jest.advanceTimersByTime(8499);
+		const before = texts();
+		jest.advanceTimersByTime(1);
+		// Another sheet is still at work.
+		const during = texts();
+		other();
+		// This one stays longer, too.
+		jest.advanceTimersByTime(8499);
+		const first = texts();
+		jest.advanceTimersByTime(1);
+		const all = texts();
+		jest.useRealTimers();
+		expect([before, during]).toEqual([[], []]);
+		expect(first).toEqual([taken]);
+		expect(all).toEqual([taken, 'auth.dispatchRefused.update-required']);
+	});
+
 	it('leaves nothing to try when the run that sent it goes through', async () => {
 		pubkyData = { dispatchKeptAt: Date.now(), dispatchKeptUntried: true };
 		revoke.mockResolvedValueOnce(busy);
@@ -2423,6 +2508,20 @@ describe('a revocation during a run', () => {
 		expect(pubkyData?.dispatchRevoking).toEqual(['to.bitkit']);
 		// The sheet says it.
 		expect(showToast).not.toHaveBeenCalled();
+		await resumed;
+	});
+
+	it('needs the right time on this phone when the run that should send it says so', async () => {
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(err(new Error('dispatch-pending/clock: x')));
+		enrolled.mockResolvedValue(ok(true));
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(ok(0));
+		const result = await revoked;
+		expect(result.isErr() && isClockOff(result.error)).toBe(true);
+		// Kept for the next run all the same.
+		expect(pubkyData?.dispatchRevoking).toEqual(['to.bitkit']);
+		expect(pubkyData?.dispatchKeptAt).toEqual(expect.any(Number));
 		await resumed;
 	});
 
@@ -2579,6 +2678,133 @@ describe('the apps that surely have Paykit access', () => {
 		pubkyData = { dispatchRevoking: [unnamed] };
 		list.mockResolvedValue(ok(['shop.example']));
 		expect(await known()).toEqual(['shop.example']);
+	});
+});
+
+describe('an app that whoever manages the pubky approved', () => {
+	const read = jest.mocked(get);
+	const own = '0a'.repeat(16);
+	const another = 'cd'.repeat(16);
+	const shopId = 'k3f9mq7x2bta8hncw1ygzdjr6e';
+	// The App ID of the Bitkit on this phone, as its path has it and as Bitkit shares it.
+	const bitkitId = '1ui67gx683i4nh5hmgbywkrkgc';
+	const bitkit = { appId: '94ebee99fe3e6ba1737c59820a288a33', clientId: 'bitkit.to' };
+	const grant = (client_id: string, capabilities: string, issued_at = 1): GrantInfo => ({
+		...{ grant_id: `${client_id}${issued_at}`, client_id, issued_at, expires_at: 9 },
+		capabilities,
+	});
+	const record = (appId: string): string => `/pub/pubky-dispatch/v1/apps/${appId}.json:rw`;
+	const grants = [
+		grant('shop.example', `/pub/shop/:rw,${record(shopId)}`),
+		grant('bitkit.to', record(bitkitId)),
+		grant('plain', '/pub/plain/:rw'),
+		// It asked for the record of another app.
+		grant('late', record(shopId), 2),
+	];
+	const base64Url = (value: Buffer | string): string => Buffer.from(value as string).toString('base64url');
+	/** The public record of a pubky whose signer has this ID. */
+	const identity = (signer: string, appIds = [shopId, bitkitId]): ReturnType<typeof ok<string>> => {
+		const apps = appIds.map(app_id => ({ app_id, cert: 'x' }));
+		const body = { signer: base64Url(Buffer.from(signer, 'hex')), apps, removed: [] };
+		return ok(JSON.stringify({ body: base64Url(JSON.stringify(body)), sig: 'x' }));
+	};
+	const keep = (id: { status: string; value?: string }): void => {
+		readEntry.mockImplementation(async ({ key }: { key: string }) =>
+			key === 'dispatch-install-id:abc' ? id : { status: 'not_found' },
+		);
+	};
+	const isLeft = (...clientIds: string[]): Promise<boolean> => isLeftElsewhere(clientIds, 'pk:abc', grants);
+
+	beforeEach(() => {
+		keep({ status: 'not_found' });
+		read.mockResolvedValue(identity(another));
+		jest.mocked(listBitkitApps).mockResolvedValue([bitkit]);
+	});
+
+	it('keeps its access there, and the page of the pubky gets the button', async () => {
+		expect(await isLeft('shop.example')).toBe(true);
+		expect(read).toHaveBeenCalledWith('pubky://abc/pub/pubky-dispatch/v1/identity.json');
+		expect(pubkyData?.dispatchNotice).toBe('other');
+		pubkyData = {};
+		// This Ring managed the pubky before.
+		keep({ status: 'found', value: own });
+		expect(await isLeft('plain', 'shop.example')).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBe('other');
+	});
+
+	it.each([
+		['the record', () => read.mockResolvedValue(err('offline'))],
+		['its own ID', () => keep({ status: 'error' })],
+	])('is known to only from what Ring noted before while it cannot read %s', async (_, fail) => {
+		fail();
+		expect(await isLeft('shop.example')).toBe(false);
+		expect(pubkyData?.dispatchNotice).toBeUndefined();
+		pubkyData = { dispatchNotice: 'other' };
+		expect(await isLeft('shop.example')).toBe(true);
+	});
+
+	it('is not one while this Ring manages the pubky', async () => {
+		keep({ status: 'found', value: own });
+		read.mockResolvedValue(identity(own));
+		expect(await isLeft('shop.example')).toBe(false);
+		expect(pubkyData?.dispatchNotice).toBeUndefined();
+	});
+
+	it.each(['retry', 'clock', 'failed', 'lost'] as const)(
+		'is not said to be one while Ring has yet to find out who manages the pubky (%s)',
+		async dispatchNotice => {
+			pubkyData = { dispatchNotice };
+			expect(await isLeft('shop.example')).toBe(false);
+			expect(pubkyData.dispatchNotice).toBe(dispatchNotice);
+		},
+	);
+
+	it('leaves a take-over that failed to its next try', async () => {
+		pubkyData = { dispatchNotice: 'takeover-failed' };
+		expect(await isLeft('shop.example')).toBe(true);
+		expect(pubkyData.dispatchNotice).toBe('takeover-failed');
+	});
+
+	it('is not said to be one when this Ring took the pubky over meanwhile', async () => {
+		const file = Promise.withResolvers<Awaited<ReturnType<typeof get>>>();
+		read.mockReturnValueOnce(file.promise);
+		takeOverSigning.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
+		const left = isLeft('shop.example');
+		await restoreDispatch('pk:abc', 'secret', true);
+		pubkyData = {};
+		file.resolve(identity(another));
+		expect(await left).toBe(false);
+		expect(pubkyData?.dispatchNotice).toBeUndefined();
+	});
+
+	it('is known to be one only from before while this Ring signs for the pubky', async () => {
+		const call = Promise.withResolvers<Awaited<ReturnType<typeof dispatchApproveRequest>>>();
+		approve.mockReturnValueOnce(call.promise);
+		const store = { dir: '/docs/dispatch-signer', key: 'a'.repeat(64) };
+		const shown = {} as DispatchEnrollmentReview;
+		const approval = approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, shown);
+		expect(await isLeft('shop.example')).toBe(false);
+		pubkyData = { dispatchNotice: 'other' };
+		expect(await isLeft('shop.example')).toBe(true);
+		call.resolve(ok(undefined));
+		await approval;
+	});
+
+	it('is not one after it was revoked there', async () => {
+		pubkyData = { dispatchNotice: 'other' };
+		read.mockResolvedValue(identity(another, [bitkitId]));
+		expect(await isLeft('shop.example')).toBe(false);
+	});
+
+	it('is none that has no access there, or only asked for the record of another app', async () => {
+		expect(await isLeft('plain', 'late')).toBe(false);
+		expect(read).not.toHaveBeenCalled();
+	});
+
+	it('is not the Bitkit on this phone itself', async () => {
+		expect(await isLeft('bitkit.to')).toBe(false);
+		expect(await isLeft('bitkit.to', 'shop.example')).toBe(true);
+		expect(listBitkitApps).toHaveBeenCalledWith('abc');
 	});
 });
 

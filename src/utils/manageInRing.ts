@@ -1,8 +1,5 @@
-import { Buffer } from 'buffer';
-import { get } from '@synonymdev/react-native-pubky';
 import type { Dispatch } from 'redux';
 import i18n from '../i18n';
-import { base64UrlDecode } from '../passkey/envelope.ts';
 import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
 import { refreshAuthorizedGrants, showChangedApps } from './authorizedGrants.ts';
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
@@ -13,25 +10,13 @@ import {
 	resumeDispatch,
 	resumeDispatchIfDue,
 } from './dispatch.ts';
+import { readDispatchRecord } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { checkNetworkConnection } from './helpers.ts';
 import { getPubkySigningKey, truncatePubky } from './pubky.ts';
 import { listBitkitSignerIds } from './sharedPubky.ts';
 import { canManagePubkyGrantsFromStore, getAllPubkysFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import { showToast } from './toast.ts';
-
-/** The ID, in hex, of the signer that the pubky's public Dispatch record names now. */
-const readSignerId = async (publicKey: string): Promise<string | undefined> => {
-	const file = await get(`pubky://${publicKey}/pub/pubky-dispatch/v1/identity.json`);
-	if (file.isErr()) return undefined;
-	try {
-		const { body } = JSON.parse(file.value);
-		const { signer } = JSON.parse(Buffer.from(base64UrlDecode(body)).toString('utf8'));
-		return Buffer.from(base64UrlDecode(signer)).toString('hex');
-	} catch {
-		return undefined;
-	}
-};
 
 /**
  * Whether the Bitkit on this phone manages `pubky`: the pubky's record names the signer ID that
@@ -41,8 +26,8 @@ const isManagedByBitkit = async (pubky: string): Promise<boolean> => {
 	const publicKey = toZ32Pubky(pubky);
 	const signerIds = await listBitkitSignerIds(publicKey);
 	if (signerIds.length === 0) return false;
-	const signerId = await readSignerId(publicKey);
-	return signerId !== undefined && signerIds.some(id => id.toLowerCase() === signerId);
+	const record = await readDispatchRecord(publicKey);
+	return !!record && signerIds.some(id => id.toLowerCase() === record.signerId);
 };
 
 /** Only Ring's own pubkys: one made in Bitkit stays with Bitkit. */
@@ -137,7 +122,9 @@ export const loadShownApps = async (pubky: string, dispatch: Dispatch): Promise<
 	const listed = await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 	if (listed.isErr()) return;
 	const { apps } = await enrolledDispatchApps(pubky);
-	if (!apps.length || !(await resumeDispatchIfDue(pubky, getPubkySigningKey, true, ended))) return;
+	// None is left for a run to drop, unless one that ended meanwhile dropped the last: the list may have it.
+	if (!apps.length && endedDispatchRuns(pubky) === ended) return;
+	if (!(await resumeDispatchIfDue(pubky, getPubkySigningKey, true, ended))) return;
 	await showChangedApps(pubky, dispatch);
 };
 

@@ -25,11 +25,12 @@ import { beginAuthReview } from '../src/utils/authReview';
 import { defaultPubkyState } from '../src/store/shapes/pubky';
 import type { AuthCapability } from '../src/utils/authCapabilities';
 import type { XCallbackParams } from '../src/utils/inputParser';
-import { checkNetworkConnection } from '../src/utils/helpers';
+import { checkNetworkConnection, sleep } from '../src/utils/helpers';
 import {
 	approveDispatchEnrollment,
 	DispatchError,
 	dispatchTurn,
+	holdWhileLeaving,
 	noteOutdatedShown,
 	openDispatchStore,
 	resumeDispatch,
@@ -106,6 +107,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
 	noteOutdatedShown: jest.fn(),
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
+	holdWhileLeaving: jest.fn(),
 	dispatchTurn: jest.fn(async () => undefined),
 	watchDispatchTurns: jest.fn(() => jest.fn()),
 	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
@@ -541,6 +543,19 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(openXSuccess).toHaveBeenCalledTimes(1);
 			expect(openXCancel).not.toHaveBeenCalled();
 			expect(openXError).not.toHaveBeenCalled();
+		});
+
+		it('has what the runs say wait from before the sheet closes until the app is opened', async () => {
+			reviewed();
+			jest.mocked(approveDispatchEnrollment).mockResolvedValueOnce(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			const steps = [resumeDispatch, holdWhileLeaving, sleep, hideSheet, openXSuccess];
+			const order = steps.map(step => jest.mocked(step).mock.invocationCallOrder.at(-1) ?? 0);
+			expect(order).toEqual([...order].sort((a, b) => a - b));
+			expect(resumeDispatch).toHaveBeenCalledTimes(1);
+			expect(holdWhileLeaving).toHaveBeenCalledTimes(1);
 		});
 
 		it('shows a request from a QR code that was approved already as authorized', async () => {

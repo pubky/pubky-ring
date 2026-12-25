@@ -1,5 +1,5 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
-import { AppState } from 'react-native';
+import { AppState, type AppStateStatus } from 'react-native';
 import {
 	dispatchAppEnrolled,
 	dispatchApproveRequest,
@@ -24,6 +24,7 @@ import {
 	endedDispatchRuns,
 	enrolledDispatchApps,
 	holdMessages,
+	holdWhileLeaving,
 	isClockOff,
 	isDispatchAppEnrolled,
 	isLeftElsewhere,
@@ -2054,6 +2055,33 @@ describe('the periodic run', () => {
 			jest.runAllTimers();
 			AppState.currentState = currentState;
 			expect([before, shownTexts()]).toEqual([[], [text]]);
+		});
+
+		it.each<[string, AppStateStatus[]]>([
+			['Ring is opened again', ['inactive', 'background', 'active']],
+			['it is clear that Ring stays', ['active']],
+			['the user told iOS not to open it', ['inactive', 'active']],
+		])('not while Ring opens another app, but once %s', async (_, states) => {
+			resume.mockResolvedValueOnce(ran(null, dropped(taken)));
+			const { currentState } = AppState;
+			const listeners = new Set<(state: AppStateStatus) => void>();
+			jest.mocked(AppState.addEventListener).mockImplementationOnce((_type, listener) => {
+				listeners.add(listener);
+				return { remove: () => listeners.delete(listener) } as never;
+			});
+			holdWhileLeaving();
+			await resumeDispatch('pk:due', 'secret');
+			const shown = [shownTexts()];
+			for (const state of states) {
+				AppState.currentState = state;
+				listeners.forEach(listener => listener(state));
+				// As the app does when it was in the background.
+				if (state === 'active' && states.includes('background')) tellEnded('pk:due');
+				jest.advanceTimersByTime(5000);
+				shown.push(shownTexts());
+			}
+			AppState.currentState = currentState;
+			expect(shown).toEqual([...states.map(() => []), [takenText]]);
 		});
 
 		it('goes on when that could not be saved', async () => {

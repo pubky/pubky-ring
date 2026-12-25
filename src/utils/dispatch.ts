@@ -856,6 +856,30 @@ export const holdMessages = (): ((toast?: { durationMs?: number }) => void) => {
 	};
 };
 
+// How long Ring may take to leave the screen once it is about to open another app.
+const LEAVE_MS = 5000;
+
+/**
+ * Have what the runs say wait while Ring opens another app: on its way out nobody would see it. In the
+ * background it isn't shown, and is said when Ring is opened again. Ends by itself, as Ring can also stay.
+ */
+export const holdWhileLeaving = (): void => {
+	const release = holdMessages();
+	let isLate = false;
+	const endIn = (state?: string | null): void => {
+		// Not while iOS asks whether Ring may open that app: Ring is `inactive` behind the question.
+		if (state !== 'background' && (!isLate || state === 'inactive')) return;
+		clearTimeout(timer);
+		subscription.remove();
+		release();
+	};
+	const subscription = AppState.addEventListener('change', endIn);
+	const timer = setTimeout(() => {
+		isLate = true;
+		endIn(AppState.currentState);
+	}, LEAVE_MS);
+};
+
 /**
  * Call `show` once no message is on the screen. Not while Ring is in the background, where an approval leaves it
  * when it opens the app: nobody would see it, and what wasn't shown is said again when Ring is opened.

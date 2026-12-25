@@ -34,6 +34,7 @@ import { publishPasskeyReadyHint } from '../passkey/readyHint.ts';
 import DispatchEnrollmentCard from '../components/DispatchEnrollmentCard.tsx';
 import {
 	DispatchError,
+	holdWhileLeaving,
 	isDispatchEnrollmentUrl,
 	noteOutdatedShown,
 	OUTDATED_REVIEW,
@@ -183,6 +184,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const leaveAfterSuccess = useCallback(
 		async (signal: AbortSignal): Promise<void> => {
 			if (!xCallback?.xSuccess) return;
+			// The approval has started a run, which can end meanwhile.
+			holdWhileLeaving();
 			await sleep(AUTH_SUCCESS_FADE_DURATION + 300);
 			if (!signal.aborted) handleClose();
 			await returnSuccess();

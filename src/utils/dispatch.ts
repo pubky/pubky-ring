@@ -22,7 +22,7 @@ import {
 } from '@synonymdev/react-native-pubky';
 import { SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
-import { readDispatchRecord, toZ32AppId } from './dispatchRecord.ts';
+import { readDispatchRecord, toZ32AppId, type DispatchRecord } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
@@ -833,6 +833,18 @@ export const revokeDispatchApp = async (
 	);
 };
 
+// How long the result of a revocation waits for the pubky's record at most.
+const RECORD_TIMEOUT_MS = 5000;
+
+/** `readDispatchRecord`, but a record that takes too long can't be read. */
+const readRecordInTime = (publicKey: string): Promise<DispatchRecord | undefined> => {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const tooLong = new Promise<undefined>(resolve => {
+		timer = setTimeout(() => resolve(undefined), RECORD_TIMEOUT_MS);
+	});
+	return Promise.race([readDispatchRecord(publicKey), tooLong]).finally(() => clearTimeout(timer));
+};
+
 /**
  * Whether an app whose grants were revoked, those of the `grants` with the IDs `revoked`, keeps its access at
  * the Dispatch because another app or phone manages `pubky`: this Ring has no record of an app approved
@@ -855,7 +867,7 @@ export const isLeftElsewhere = async (
 	const wasBusy = signerCalls.has(pubky);
 	const turns = signerTurns.get(pubky);
 	const [record, kept, bitkits] = await Promise.all([
-		readDispatchRecord(publicKey),
+		readRecordInTime(publicKey),
 		readKeychainEntry({ key: installIdKey(pubky) }),
 		listBitkitApps(publicKey),
 	]);

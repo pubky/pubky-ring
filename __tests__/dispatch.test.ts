@@ -2505,6 +2505,24 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(await isLeft('shop.example')).toBe(true);
 	});
 
+	it('is known to only from what Ring noted before when the record takes too long', async () => {
+		jest.useFakeTimers();
+		read.mockReturnValue(new Promise(() => undefined));
+		const answers: boolean[] = [];
+		const ask = async (): Promise<void> => {
+			isLeft('shop.example').then(left => answers.push(left));
+			await jest.advanceTimersByTimeAsync(4999);
+		};
+		await ask();
+		expect(answers).toEqual([]);
+		await jest.advanceTimersByTimeAsync(1);
+		pubkyData = { dispatchNotice: 'other' };
+		await ask();
+		await jest.advanceTimersByTimeAsync(1);
+		jest.useRealTimers();
+		expect(answers).toEqual([false, true]);
+	});
+
 	it('is not one while this Ring manages the pubky', async () => {
 		keep({ status: 'found', value: own });
 		read.mockResolvedValue(identity(own));

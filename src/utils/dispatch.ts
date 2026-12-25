@@ -639,11 +639,11 @@ const noteKept = (pubky: string, error: Error): void => {
 const noteEnded = async (pubky: string, { approvals, due }: DispatchResumed): Promise<void> => {
 	const ended = approvals.filter(({ outcome }) => outcome === 'dropped');
 	if (!ended.length) return;
-	const reasons = ended.map(({ clientId, error }): [string, string] => {
+	const reasons = ended.map(({ appId, error }): [string, string] => {
 		// Without its own, the signer stopped for all of them. Otherwise the approval's hour was over.
 		const reason = error ?? due ?? '';
 		const refusal = dispatchRefusal(reason);
-		return [clientId, refusal ? `dispatch-refused/${refusal}: ${dispatchLabelHolder(reason) ?? ''}` : ''];
+		return [appId, refusal ? `dispatch-refused/${refusal}: ${dispatchLabelHolder(reason) ?? ''}` : ''];
 	});
 	setPubkyDataInStore(pubky, {
 		dispatchEnded: { ...getPubkyDataFromStore(pubky)?.dispatchEnded, ...Object.fromEntries(reasons) },
@@ -652,9 +652,9 @@ const noteEnded = async (pubky: string, { approvals, due }: DispatchResumed): Pr
 };
 
 /** The user doesn't have to hear any more why the approvals ended that `isOver` picks. */
-const forgetEnded = (pubky: string, isOver: (clientId: string, reason: string) => boolean): void => {
+const forgetEnded = (pubky: string, isOver: (appId: string, reason: string) => boolean): void => {
 	const ended = Object.entries(getPubkyDataFromStore(pubky)?.dispatchEnded ?? {});
-	const left = ended.filter(([clientId, reason]) => !isOver(clientId, reason));
+	const left = ended.filter(([appId, reason]) => !isOver(appId, reason));
 	if (left.length < ended.length) setPubkyDataInStore(pubky, { dispatchEnded: Object.fromEntries(left) });
 };
 
@@ -683,7 +683,7 @@ export const approveDispatchEnrollment = async (
 		store,
 	);
 	// Its sheet says how this one went.
-	forgetEnded(pubky, clientId => clientId === review.clientId);
+	forgetEnded(pubky, appId => appId === review.appId);
 	if (res.isErr()) {
 		noteKept(pubky, res.error);
 		// Kept, but its runs wait until this Ring manages the pubky.

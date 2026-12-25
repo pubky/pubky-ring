@@ -116,10 +116,12 @@ const approvalThat = (
 	outcome: DispatchResumedApproval['outcome'],
 	error: string | null,
 	clientId: string,
-): DispatchResumedApproval => ({ appId: 'y'.repeat(26), clientId, outcome, error });
+	// Each app has its own, also when several have the same client ID.
+	appId = `id of ${clientId}`,
+): DispatchResumedApproval => ({ appId, clientId, outcome, error });
 /** One that ended. Without an `error` its hour was over, or `due` says why. */
-const dropped = (error: string | null = null, clientId = 'to.bitkit'): DispatchResumedApproval =>
-	approvalThat('dropped', error, clientId);
+const dropped = (error: string | null = null, clientId = 'to.bitkit', appId?: string): DispatchResumedApproval =>
+	approvalThat('dropped', error, clientId, appId);
 // What Ring has stored for the pubky.
 let pubkyData: ISetPubkyData | undefined;
 
@@ -1633,8 +1635,8 @@ describe('the periodic run', () => {
 		expect(await runIfDue()).toBe(false);
 	});
 
-	const approveNow = (clientId = 'shop.example'): Promise<Result<string>> => {
-		const shown = { clientId } as DispatchEnrollmentReview;
+	const approveNow = (clientId = 'shop.example', appId = `id of ${clientId}`): Promise<Result<string>> => {
+		const shown = { appId, clientId } as DispatchEnrollmentReview;
 		return approveDispatchEnrollment('pubkyauth://x', 'pk:due', 'secret', { dir: '/d', key: 'k' }, shown);
 	};
 	const revokeNow = (): Promise<unknown> => revokeDispatchApp('to.bitkit', 'pk:due', 'secret');
@@ -2070,6 +2072,27 @@ describe('the periodic run', () => {
 			expect(shownTexts()).toEqual(['auth.dispatchNotReady']);
 		});
 
+		it('also when two apps with the same client ID end for different reasons', async () => {
+			resume.mockResolvedValueOnce(ran(null, dropped(taken, 'app', 'first'), dropped(null, 'app', 'second')));
+			await runIfDue();
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual([takenText, 'auth.dispatchNotReady']);
+		});
+
+		it.each([
+			['another app', 'other.example'],
+			['another app with the same client ID', 'shop.example'],
+		])('although %s was approved before the user was told', async (_, clientId) => {
+			resume.mockResolvedValueOnce(ran(null, dropped(taken, 'shop.example', 'first')));
+			const release = holdMessages();
+			await runIfDue();
+			approve.mockResolvedValueOnce(ok(''));
+			await approveNow(clientId, 'second');
+			release();
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual([takenText]);
+		});
+
 		it('and goes on with one that has to wait, also while another approval is open', async () => {
 			approve.mockResolvedValueOnce(err(new Error(offline)));
 			await approveNow();
@@ -2253,7 +2276,7 @@ describe('the periodic run', () => {
 			await runIfDue();
 			// Closed now, Ring says it after the next start.
 			expect(pubkyData?.dispatchOutdatedTold).toBeUndefined();
-			expect(Object.keys(pubkyData?.dispatchEnded ?? {})).toEqual(['to.bitkit']);
+			expect(Object.values(pubkyData?.dispatchEnded ?? {})).toEqual(['dispatch-refused/update-required: ']);
 			release();
 			expect(pubkyData?.dispatchOutdatedTold).toBe(true);
 			expect(pubkyData?.dispatchEnded).toEqual({});

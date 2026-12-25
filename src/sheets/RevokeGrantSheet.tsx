@@ -25,6 +25,7 @@ import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { RootState } from '../types';
 import type { GrantInfo } from '../types/pubky.ts';
 import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSelectors';
+import { getPubky } from '../store/selectors/pubkySelectors.ts';
 import { LONG_TOAST_MS } from '../utils/constants.ts';
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
@@ -36,7 +37,7 @@ import {
 	knowsAllApps,
 	noteOutdatedTold,
 } from '../utils/dispatch.ts';
-import { endingGrants, isPaykitOnly, type EndingGrants } from '../utils/grantOrder.ts';
+import { endingGrants, isDirect, isPaykitOnly, type EndingGrants } from '../utils/grantOrder.ts';
 
 /**
  * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that keep Paykit
@@ -160,7 +161,7 @@ const RevokeGrantSheet = ({
 	const isParent = isSuite(ending);
 	const message = isParent
 		? 'grants.revokeParent'
-		: grant.kind === 'child'
+		: ending.own.every(item => item.kind === 'child')
 			? 'grants.revokeChild'
 			: 'grants.revokeConfirm';
 	const [clientIds, sharedIds] = useMemo(() => endingApps(entry.grants, ending), [ending, entry]);
@@ -179,7 +180,9 @@ const RevokeGrantSheet = ({
 		};
 	}, [checkKey, clientIds, entry.grants, pubky, sharedIds]);
 	const isUnsure = !!paykit && !isSure(paykit) && !isPaykitOnly(grant);
-	// Said only once Ring knows that none of it can stay. Confirming doesn't wait for that.
+	// Said only once Ring knows that none of it can stay. Confirming doesn't wait for that. A run can find out
+	// meanwhile that another one manages the pubky.
+	const notice = useSelector((state: RootState) => getPubky(state, pubky)?.dispatchNotice);
 	const [isAllKnown, setIsAllKnown] = useState(false);
 	useEffect(() => {
 		let active = true;
@@ -191,8 +194,10 @@ const RevokeGrantSheet = ({
 		return () => {
 			active = false;
 		};
-	}, [pubky]);
-	const endsEverywhere = canRevoke && !isParent && isAllKnown && !!paykit && isSure(paykit);
+	}, [notice, pubky]);
+	// A suite that stays can let its app in again.
+	const endsEverywhere =
+		canRevoke && ending.own.every(isDirect) && !notice && isAllKnown && !!paykit && isSure(paykit);
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
 	const closeSheet = useCallback((): void => {

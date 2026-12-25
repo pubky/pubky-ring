@@ -1177,7 +1177,7 @@ export const knowsAllApps = async (pubky: string): Promise<boolean> => {
 	if (!record || kept.status !== 'found' || kept.value !== record.signerId || listed.isErr()) return false;
 	// Native also says so while a restore is unfinished, which can yet bring one.
 	const anyUnnamed = await track(dispatchAppEnrolled(UNNAMED_APP, publicKey, value.dir, value.key));
-	return anyUnnamed.isOk() && !anyUnnamed.value;
+	return anyUnnamed.isOk() && !anyUnnamed.value && !getPubkyDataFromStore(pubky)?.dispatchNotice;
 };
 
 /**

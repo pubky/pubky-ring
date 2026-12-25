@@ -24,7 +24,7 @@ import reducer, {
 	removeAuthorizedGrant,
 	type AuthorizedGrantsEntry,
 } from '../src/store/slices/authorizedGrantsSlice';
-import type { GrantInfo } from '../src/types/pubky';
+import type { DispatchNotice, GrantInfo } from '../src/types/pubky';
 import { paykitOnlyGrant } from '../src/utils/grantOrder';
 import { hideSheet } from '../src/sheets/sheetNavigation';
 import { showToast } from '../src/utils/toast';
@@ -121,6 +121,11 @@ const revokedIds = (): string[] =>
 const left = (store: ReturnType<typeof mountSheet>): string[] =>
 	store.getState().authorizedGrants.byPubky.user.grants.map(item => item.grant_id);
 
+type PubkyState = { pubkys: Record<string, { dispatchNotice?: DispatchNotice }> };
+const noteNotice = (dispatchNotice?: DispatchNotice) => ({ type: 'notice', dispatchNotice });
+const pubkyReducer = (state: PubkyState = { pubkys: {} }, action: { type: string }): PubkyState =>
+	action.type === 'notice' ? { pubkys: { user: action as ReturnType<typeof noteNotice> } } : state;
+
 const mountSheet = (grant = parent, rows = grants) => {
 	const user: AuthorizedGrantsEntry = {
 		sessionId: 'session',
@@ -131,7 +136,7 @@ const mountSheet = (grant = parent, rows = grants) => {
 		requestId: 1,
 	};
 	const store = configureStore({
-		reducer: { authorizedGrants: reducer },
+		reducer: { authorizedGrants: reducer, pubky: pubkyReducer },
 		preloadedState: { authorizedGrants: { byPubky: { user } } },
 	});
 	render(
@@ -608,7 +613,7 @@ describe('several suites with the same client ID', () => {
 describe('says that the access ends on all devices', () => {
 	it.each([
 		['an app', direct, true],
-		['an app of a suite', child, true],
+		['an app of a suite, which can let it in again', child, false],
 		['an app that never used its approval', paykitOnlyGrant('shop.example'), true],
 		['a suite, which has its own text', parent, false],
 	])('of %s', async (_, grant, isSaid) => {
@@ -622,6 +627,37 @@ describe('says that the access ends on all devices', () => {
 		expect(knowsAllApps).toHaveBeenCalledWith('user');
 		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
 		expect(screen.getByText('grants.revokeConfirm')).toBeVisible();
+	});
+
+	it('not of an app that also has access from a suite, although its row does not say so', async () => {
+		await renderSheet(own(child), [...grants, own(child)]);
+		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
+		expect(screen.getByText('grants.revokeConfirm')).toBeVisible();
+	});
+
+	it('not of the access from the suite alone when the app has its own, too', async () => {
+		await renderSheet(child, [...grants, own(child)]);
+		expect(screen.queryByText('grants.revokeChild')).toBeNull();
+		expect(screen.getByText('grants.revokeConfirm')).toBeVisible();
+	});
+
+	it('no longer once a run finds that another one manages the pubky, and again when Ring does', async () => {
+		const store = await renderSheet(direct);
+		const note = (notice?: DispatchNotice): Promise<void> =>
+			act(async () => {
+				store.dispatch(noteNotice(notice));
+			});
+		expect(screen.getByText('grants.revokeEverywhere')).toBeVisible();
+		jest.mocked(knowsAllApps).mockResolvedValue(false);
+		await note('other');
+		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
+		await note();
+		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
+		jest.mocked(knowsAllApps).mockResolvedValue(true);
+		await note('retry');
+		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
+		await note();
+		expect(screen.getByText('grants.revokeEverywhere')).toBeVisible();
 	});
 
 	it('not while Ring cannot tell all permissions of the app', async () => {

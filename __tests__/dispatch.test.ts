@@ -4428,6 +4428,10 @@ describe('knows all apps of a pubky, so that revoking one ends its access on eve
 		['another one manages the pubky, which Ring has yet to notice', () => identity('cd'.repeat(16))],
 		['another one manages the pubky, as Ring knows', () => (pubkyData = { dispatchNotice: 'other' })],
 		['Ring has yet to find out who does', () => (pubkyData = { dispatchNotice: 'retry' })],
+		['a run finds that out meanwhile', () => jest.mocked(dispatchEnrolledApps).mockImplementation(async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			return ok(['shop.example']);
+		})],
 		['this Ring never approved anything', () => kept()],
 		['this Ring never signed for the pubky', () => kept('a'.repeat(64))],
 		['the record cannot be read', () => jest.mocked(get).mockResolvedValue(err('offline'))],

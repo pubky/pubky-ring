@@ -475,6 +475,52 @@ describe('an app with several rows', () => {
 	});
 });
 
+describe('several suites with the same client ID', () => {
+	const second = { ...parent, grant_id: 'second-suite' };
+	const wallet = { ...child, grant_id: 'wallet', client_id: 'wallet', parent_id: second.grant_id };
+	const all = [...grants, second, wallet];
+	const tellsApps = (): string[] => [child, sibling, wallet].flatMap(({ client_id }) =>
+		screen.queryByText(client_id.replace('\u2029', '\\u{2029}')) ? [client_id] : [],
+	);
+
+	it.each([
+		['a suite that the sheet did not show', all, all],
+		['an app that the suite got since', [...grants, { ...wallet, parent_id: parent.grant_id }], undefined],
+	])('ends only after the user saw it: %s', async (_, listed, again) => {
+		serverLists(listed);
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+		const store = await renderSheet(parent, grants);
+		expect(tellsApps()).toEqual([child.client_id, sibling.client_id]);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.listChanged');
+		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+		expect(refreshAuthorizedGrants).toHaveBeenCalledWith(expect.objectContaining({ forceReload: true }));
+
+		// The list loads again, and the user goes on.
+		await act(async () => {
+			store.dispatch(loadAuthorizedGrantsStarted({ ...request, requestId: 2 }));
+			store.dispatch(
+				loadAuthorizedGrantsSucceeded({ ...request, requestId: 2, sessionId: 'session', grants: listed }),
+			);
+		});
+		expect(tellsApps()).toEqual([child.client_id, sibling.client_id, wallet.client_id]);
+		await press();
+		expect(revokedIds()).toEqual(again ? [second.grant_id, parent.grant_id] : [parent.grant_id]);
+		expect(left(store)).toEqual([direct.grant_id]);
+	});
+
+	it('go together when the sheet showed both', async () => {
+		serverLists(all);
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+		const store = await renderSheet(parent, all);
+		expect(tellsApps()).toHaveLength(3);
+		await press();
+		expect(revokedIds()).toEqual([second.grant_id, parent.grant_id]);
+		expect(left(store)).toEqual([direct.grant_id]);
+	});
+});
+
 describe('says that the access ends on all devices', () => {
 	it.each([
 		['an app', direct, true],

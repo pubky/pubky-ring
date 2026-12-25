@@ -119,6 +119,14 @@ const endingApps = (grants: GrantInfo[], { own, children }: EndingGrants): [stri
 
 const isSuite = ({ own }: EndingGrants): boolean => own.some(item => item.kind === 'parent');
 
+/** Whether another suite ends than those that the sheet showed, or another app with one. */
+const endsMore = (now: EndingGrants, shown: EndingGrants): boolean => {
+	const suites = ({ own }: EndingGrants): string[] =>
+		own.filter(item => item.kind === 'parent').map(item => item.grant_id);
+	const apps = ({ children }: EndingGrants): string[] => children.map(item => item.client_id);
+	return hasOther(suites(now), suites(shown)) || hasOther(apps(now), apps(shown));
+};
+
 const hasGrant = (entry: AuthorizedGrantsEntry, sessionId: string, grantId: string): boolean =>
 	entry.status === 'success' &&
 	entry.sessionId === sessionId &&
@@ -220,7 +228,7 @@ const RevokeGrantSheet = ({
 			const listed = [...server.value.grants, ...entry.grants.filter(isPaykitOnly)];
 			const found = endingGrants(listed, grant);
 			// Nor may other apps lose their access with a suite that the sheet didn't show.
-			if (server.value.sessionId !== sessionId || (isSuite(found) && !isParent)) {
+			if (server.value.sessionId !== sessionId || endsMore(found, ending)) {
 				refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 				throw new Error(t('grants.listChanged'));
 			}
@@ -310,9 +318,9 @@ const RevokeGrantSheet = ({
 		canRevoke,
 		clientIds,
 		dispatch,
+		ending,
 		entry,
 		grant,
-		isParent,
 		navigation,
 		paykit,
 		pubky,

@@ -11,6 +11,7 @@ import {
 	dispatchRevokeApp,
 	dispatchTakeOverSigning,
 	generateSecretKey,
+	get,
 } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
 import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
@@ -20,6 +21,7 @@ import {
 	endedDispatchRuns,
 	enrolledDispatchApps,
 	isDispatchAppEnrolled,
+	isLeftElsewhere,
 	isRevocationKept,
 	isRingOutdated,
 	isSignedElsewhere,
@@ -37,7 +39,7 @@ import {
 	type DispatchEnrollmentReview,
 	type EnrolledApps,
 } from '../src/utils/dispatch';
-import { listBitkitApps } from '../src/utils/sharedPubky';
+import { listBitkitApps, listBitkitSignerIds } from '../src/utils/sharedPubky';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
 import { showToast } from '../src/utils/toast';
 import type { GrantInfo, ISetPubkyData } from '../src/types/pubky';
@@ -65,13 +67,17 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	dispatchRevokeApp: jest.fn(),
 	dispatchTakeOverSigning: jest.fn(),
 	generateSecretKey: jest.fn(),
+	get: jest.fn(),
 	isDispatchEnrollmentUrl: jest.fn(),
 }));
 jest.mock('../src/utils/keychain', () => ({
 	readKeychainEntry: jest.fn(),
 	setKeychainValue: jest.fn(),
 }));
-jest.mock('../src/utils/sharedPubky', () => ({ listBitkitApps: jest.fn(async () => []) }));
+jest.mock('../src/utils/sharedPubky', () => ({
+	listBitkitApps: jest.fn(async () => []),
+	listBitkitSignerIds: jest.fn(async () => []),
+}));
 jest.mock('../src/utils/store-helpers', () => ({
 	flushStore: jest.fn(async () => undefined),
 	getPubkyDataFromStore: jest.fn(),
@@ -2433,6 +2439,199 @@ describe('the apps that surely have Paykit access', () => {
 		pubkyData = { dispatchRevoking: [unnamed] };
 		list.mockResolvedValue(ok(['shop.example']));
 		expect(await known()).toEqual(['shop.example']);
+	});
+});
+
+describe('an app that whoever manages the pubky approved', () => {
+	const read = jest.mocked(get);
+	const own = '0a'.repeat(16);
+	const another = 'cd'.repeat(16);
+	const shopId = 'k3f9mq7x2bta8hncw1ygzdjr6e';
+	// The App ID of the Bitkit on this phone, as its path has it and as Bitkit shares it.
+	const bitkitId = '1ui67gx683i4nh5hmgbywkrkgc';
+	const bitkit = { appId: '94ebee99fe3e6ba1737c59820a288a33', clientId: 'bitkit.to' };
+	const grant = (client_id: string, capabilities: string, issued_at = 1): GrantInfo => ({
+		...{ grant_id: `${client_id}${issued_at}`, client_id, issued_at, expires_at: 9 },
+		capabilities,
+	});
+	const record = (appId: string): string => `/pub/pubky-dispatch/v1/apps/${appId}.json:rw`;
+	const grants = [
+		grant('shop.example', `/pub/shop/:rw,${record(shopId)}`),
+		grant('bitkit.to', record(bitkitId)),
+		grant('plain', '/pub/plain/:rw'),
+		// It asked for the record of another app.
+		grant('late', record(shopId), 2),
+	];
+	const base64Url = (value: Buffer | string): string => Buffer.from(value as string).toString('base64url');
+	/** The public record of a pubky whose signer has this ID. */
+	const identity = (signer: string, appIds = [shopId, bitkitId]): ReturnType<typeof ok<string>> => {
+		const apps = appIds.map(app_id => ({ app_id, cert: 'x' }));
+		const body = { signer: base64Url(Buffer.from(signer, 'hex')), apps, removed: [] };
+		return ok(JSON.stringify({ body: base64Url(JSON.stringify(body)), sig: 'x' }));
+	};
+	const keep = (id: { status: string; value?: string }): void => {
+		readEntry.mockImplementation(async ({ key }: { key: string }) =>
+			key === 'dispatch-install-id:abc' ? id : { status: 'not_found' },
+		);
+	};
+	/** After the grants of these apps were revoked. */
+	const isLeft = (...clientIds: string[]): Promise<boolean> => {
+		const revoked = grants.filter(({ client_id }) => clientIds.includes(client_id));
+		return isLeftElsewhere(revoked.map(({ grant_id }) => grant_id), 'pk:abc', grants);
+	};
+
+	beforeEach(() => {
+		keep({ status: 'not_found' });
+		read.mockResolvedValue(identity(another));
+		jest.mocked(listBitkitApps).mockResolvedValue([bitkit]);
+		jest.mocked(listBitkitSignerIds).mockResolvedValue([]);
+	});
+
+	it('keeps its access there, and the page of the pubky gets the button', async () => {
+		expect(await isLeft('shop.example')).toBe(true);
+		expect(read).toHaveBeenCalledWith('pubky://abc/pub/pubky-dispatch/v1/identity.json');
+		expect(pubkyData?.dispatchNotice).toBe('other');
+		pubkyData = {};
+		// This Ring managed the pubky before.
+		keep({ status: 'found', value: own });
+		expect(await isLeft('plain', 'shop.example')).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBe('other');
+	});
+
+	it.each([
+		['the record', () => read.mockResolvedValue(err('offline'))],
+		['its own ID', () => keep({ status: 'error' })],
+	])('is known to only from what Ring noted before while it cannot read %s', async (_, fail) => {
+		fail();
+		expect(await isLeft('shop.example')).toBe(false);
+		expect(pubkyData?.dispatchNotice).toBeUndefined();
+		pubkyData = { dispatchNotice: 'other' };
+		expect(await isLeft('shop.example')).toBe(true);
+		// Whether that take-over got through or not, it didn't revoke the app.
+		pubkyData = { dispatchNotice: 'takeover-failed' };
+		expect(await isLeft('shop.example')).toBe(true);
+		expect(pubkyData.dispatchNotice).toBe('takeover-failed');
+	});
+
+	it('is still known to be one after a take-over that failed before it began', async () => {
+		pubkyData = { dispatchNotice: 'other' };
+		read.mockResolvedValue(err('offline'));
+		readEntry.mockResolvedValue({ status: 'error' });
+		expect((await restoreDispatch('pk:abc', 'secret', true)).isErr()).toBe(true);
+		expect(takeOverSigning).not.toHaveBeenCalled();
+		expect(pubkyData.dispatchNotice).toBe('takeover-failed');
+		expect(await isLeft('shop.example')).toBe(true);
+	});
+
+	it('is known to only from what Ring noted before when the record takes too long', async () => {
+		jest.useFakeTimers();
+		read.mockReturnValue(new Promise(() => undefined));
+		const answers: boolean[] = [];
+		const ask = async (): Promise<void> => {
+			isLeft('shop.example').then(left => answers.push(left));
+			await jest.advanceTimersByTimeAsync(4999);
+		};
+		await ask();
+		expect(answers).toEqual([]);
+		await jest.advanceTimersByTimeAsync(1);
+		pubkyData = { dispatchNotice: 'other' };
+		await ask();
+		await jest.advanceTimersByTimeAsync(1);
+		jest.useRealTimers();
+		expect(answers).toEqual([false, true]);
+	});
+
+	it('is known to only from what Ring noted before when the record names no apps', async () => {
+		const body = base64Url(JSON.stringify({ signer: base64Url(Buffer.from(another, 'hex')) }));
+		read.mockResolvedValue(ok(JSON.stringify({ body, sig: 'x' })));
+		expect(await isLeft('shop.example')).toBe(false);
+		pubkyData = { dispatchNotice: 'other' };
+		expect(await isLeft('shop.example')).toBe(true);
+	});
+
+	it('is not one while this Ring manages the pubky', async () => {
+		keep({ status: 'found', value: own });
+		read.mockResolvedValue(identity(own));
+		expect(await isLeft('shop.example')).toBe(false);
+		expect(pubkyData?.dispatchNotice).toBeUndefined();
+	});
+
+	it.each(['retry', 'clock', 'failed'] as const)(
+		'is not said to be one while Ring has yet to find out who manages the pubky (%s)',
+		async dispatchNotice => {
+			pubkyData = { dispatchNotice };
+			expect(await isLeft('shop.example')).toBe(false);
+			expect(pubkyData.dispatchNotice).toBe(dispatchNotice);
+		},
+	);
+
+	it('leaves a take-over that failed to its next try', async () => {
+		pubkyData = { dispatchNotice: 'takeover-failed' };
+		expect(await isLeft('shop.example')).toBe(true);
+		expect(pubkyData.dispatchNotice).toBe('takeover-failed');
+	});
+
+	it('is not said to be one when this Ring took the pubky over meanwhile', async () => {
+		const file = Promise.withResolvers<Awaited<ReturnType<typeof get>>>();
+		read.mockReturnValueOnce(file.promise);
+		takeOverSigning.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
+		const left = isLeft('shop.example');
+		await restoreDispatch('pk:abc', 'secret', true);
+		pubkyData = {};
+		file.resolve(identity(another));
+		expect(await left).toBe(false);
+		expect(pubkyData?.dispatchNotice).toBeUndefined();
+	});
+
+	it('is known to be one only from before while this Ring signs for the pubky', async () => {
+		const call = Promise.withResolvers<Awaited<ReturnType<typeof dispatchApproveRequest>>>();
+		approve.mockReturnValueOnce(call.promise);
+		const store = { dir: '/docs/dispatch-signer', key: 'a'.repeat(64) };
+		const shown = {} as DispatchEnrollmentReview;
+		const approval = approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, shown);
+		expect(await isLeft('shop.example')).toBe(false);
+		pubkyData = { dispatchNotice: 'other' };
+		expect(await isLeft('shop.example')).toBe(true);
+		call.resolve(ok(undefined));
+		await approval;
+	});
+
+	it('is not one after it was revoked there', async () => {
+		pubkyData = { dispatchNotice: 'other' };
+		read.mockResolvedValue(identity(another, [bitkitId]));
+		expect(await isLeft('shop.example')).toBe(false);
+	});
+
+	it('is none that has no access there, or only asked for the record of another app', async () => {
+		expect(await isLeft('plain', 'late')).toBe(false);
+		expect(read).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['is one though a grant for data with its client ID stays', '/pub/shop/:rw', true],
+		['is none while another grant connects it', `/pub/more/:rw,${record(shopId)}`, false],
+	])('%s', async (_, capabilities, left) => {
+		const other = grant('shop.example', capabilities, 0);
+		expect(await isLeftElsewhere(['shop.example1'], 'pk:abc', [other, ...grants])).toBe(left);
+		// It is one, too, once that grant goes as well.
+		expect(await isLeftElsewhere(['shop.example0', 'shop.example1'], 'pk:abc', [other, ...grants])).toBe(true);
+	});
+
+	it('is not the Bitkit on this phone when that manages the pubky itself', async () => {
+		jest.mocked(listBitkitSignerIds).mockResolvedValue([another.toUpperCase()]);
+		expect(await isLeft('bitkit.to')).toBe(false);
+		expect(await isLeft('bitkit.to', 'shop.example')).toBe(true);
+		expect(listBitkitApps).toHaveBeenCalledWith('abc');
+		expect(listBitkitSignerIds).toHaveBeenCalledWith('abc');
+	});
+
+	it('can be the Bitkit on this phone when another phone manages the pubky', async () => {
+		jest.mocked(listBitkitSignerIds).mockResolvedValue([own]);
+		expect(await isLeft('bitkit.to')).toBe(true);
+		// It may be the one that does while Ring can't read who that is.
+		read.mockResolvedValue(err('offline'));
+		expect(pubkyData?.dispatchNotice).toBe('other');
+		expect(await isLeft('bitkit.to')).toBe(false);
 	});
 });
 

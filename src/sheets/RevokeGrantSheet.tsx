@@ -260,7 +260,8 @@ const RevokeGrantSheet = ({
 				}
 				revoked.push(grantId);
 			}
-			if (paykitState === 'done' && (await isLeftElsewhere(clientIds, pubky, entry.grants)))
+			const gone = [...going, ...children.map(child => child.grant_id)];
+			if (paykitState === 'done' && (await isLeftElsewhere(gone, pubky, entry.grants)))
 				paykitState = 'elsewhere';
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
 			if (currentEntry().sessionId !== sessionId) throw new Error(t('grants.listChanged'));
@@ -304,6 +305,7 @@ const RevokeGrantSheet = ({
 		showToast(told[paykitState]);
 	}, [
 		canRevoke,
+		children,
 		clientIds,
 		dispatch,
 		entry,

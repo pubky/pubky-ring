@@ -2471,7 +2471,11 @@ describe('an app that whoever manages the pubky approved', () => {
 			key === 'dispatch-install-id:abc' ? id : { status: 'not_found' },
 		);
 	};
-	const isLeft = (...clientIds: string[]): Promise<boolean> => isLeftElsewhere(clientIds, 'pk:abc', grants);
+	/** After the grants of these apps were revoked. */
+	const isLeft = (...clientIds: string[]): Promise<boolean> => {
+		const revoked = grants.filter(({ client_id }) => clientIds.includes(client_id));
+		return isLeftElsewhere(revoked.map(({ grant_id }) => grant_id), 'pk:abc', grants);
+	};
 
 	beforeEach(() => {
 		keep({ status: 'not_found' });
@@ -2557,6 +2561,16 @@ describe('an app that whoever manages the pubky approved', () => {
 	it('is none that has no access there, or only asked for the record of another app', async () => {
 		expect(await isLeft('plain', 'late')).toBe(false);
 		expect(read).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['is one though a grant for data with its client ID stays', '/pub/shop/:rw', true],
+		['is none while another grant connects it', `/pub/more/:rw,${record(shopId)}`, false],
+	])('%s', async (_, capabilities, left) => {
+		const other = grant('shop.example', capabilities, 0);
+		expect(await isLeftElsewhere(['shop.example1'], 'pk:abc', [other, ...grants])).toBe(left);
+		// It is one, too, once that grant goes as well.
+		expect(await isLeftElsewhere(['shop.example0', 'shop.example1'], 'pk:abc', [other, ...grants])).toBe(true);
 	});
 
 	it('is not the Bitkit on this phone itself', async () => {

@@ -834,18 +834,22 @@ export const revokeDispatchApp = async (
 };
 
 /**
- * Whether one of the apps `clientIds` keeps its access at the Dispatch because another app or phone manages
- * `pubky`: this Ring has no record of an app approved there, and can't revoke it. The `grants` tell the
- * App IDs, as every approval grants the app its own record. False while Ring can't tell who manages it.
+ * Whether an app whose grants were revoked, those of the `grants` with the IDs `revoked`, keeps its access at
+ * the Dispatch because another app or phone manages `pubky`: this Ring has no record of an app approved
+ * there, and can't revoke it. The grants tell the App IDs, as every approval grants the app its own record.
+ * An app that another grant still connects there doesn't count. False while Ring can't tell who manages it.
  */
 export const isLeftElsewhere = async (
-	clientIds: string[],
+	revoked: string[],
 	pubky: string,
 	grants: GrantInfo[],
 ): Promise<boolean> => {
-	const appIds = grantedDispatchApps(grants).filter(appId =>
-		clientIds.includes(dispatchAppOwner(grants, appId) ?? ''),
-	);
+	const isRevoked = (grant: GrantInfo): boolean => revoked.includes(grant.grant_id);
+	const appIds = grantedDispatchApps(grants.filter(isRevoked)).filter(appId => {
+		const owner = dispatchAppOwner(grants, appId);
+		const own = grants.filter(grant => grant.client_id === owner);
+		return own.some(isRevoked) && !dispatchAppOwner(own.filter(grant => !isRevoked(grant)), appId);
+	});
 	if (!appIds.length) return false;
 	const publicKey = toZ32Pubky(pubky);
 	const wasBusy = signerCalls.has(pubky);

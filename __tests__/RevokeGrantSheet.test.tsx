@@ -355,7 +355,7 @@ it('says that whoever manages the pubky has to revoke an app that only they can,
 	});
 	const store = await renderSheet();
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(isLeftElsewhere).toHaveBeenCalledWith(['suite', 'chat', 'photos\u2029app'], 'user', grants);
+	expect(isLeftElsewhere).toHaveBeenCalledWith(['parent', 'child', 'sibling'], 'user', grants);
 	expect(store.getState().authorizedGrants.byPubky.user.grants).toEqual([direct]);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
 	expect(jest.mocked(showToast).mock.calls).toEqual([
@@ -368,6 +368,17 @@ it('says that whoever manages the pubky has to revoke an app that only they can,
 			},
 		],
 	]);
+});
+
+it('says so also when an older grant with the same client ID, which stays, is only for data', async () => {
+	const app = { ...direct, grant_id: 'app', capabilities: '/pub/:rw,/pub/pubky-dispatch/v1/apps/a.json:rw' };
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+	jest.mocked(isLeftElsewhere).mockImplementationOnce(async revoked => revoked.includes('app'));
+	const store = await renderSheet(app, [app, direct]);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(isLeftElsewhere).toHaveBeenCalledWith(['app'], 'user', [app, direct]);
+	expect(store.getState().authorizedGrants.byPubky.user.grants).toEqual([direct]);
+	expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'grants.revokeElsewhere' }));
 });
 
 it('keeps the access when its Paykit revocation is not kept for later', async () => {

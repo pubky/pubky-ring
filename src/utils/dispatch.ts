@@ -881,12 +881,13 @@ export const isLeftElsewhere = async (
 		!ownIds.includes(appId) && (!record || record.appIds.includes(appId));
 	if (!appIds.some(isLeft)) return false;
 	if (record && kept.status === 'found' && kept.value === record.signerId) return false;
-	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
-	if (notice === 'other') return true;
+	// Also after a take-over that failed. It may have got through all the same, but it didn't revoke the app, and
+	// the pubky's page has the button that the user hears of until Ring knows.
+	if (isManagedElsewhere(pubky)) return true;
 	if (!record || kept.status === 'error') return false;
 	// Until its next run, this Ring may be the one that the record names. So it may after a call that signs,
 	// which can have taken the pubky over since the record was read.
-	const isRunDue = !!notice && !isTakeOverOpen(pubky);
+	const isRunDue = !!getPubkyDataFromStore(pubky)?.dispatchNotice;
 	if (isRunDue || wasBusy || signerTurns.get(pubky) !== turns) return false;
 	// The user can manage the pubky here instead, with the button on its page.
 	noteElsewhere(pubky);

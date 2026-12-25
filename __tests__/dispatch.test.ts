@@ -2507,6 +2507,20 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(pubkyData?.dispatchNotice).toBeUndefined();
 		pubkyData = { dispatchNotice: 'other' };
 		expect(await isLeft('shop.example')).toBe(true);
+		// Whether that take-over got through or not, it didn't revoke the app.
+		pubkyData = { dispatchNotice: 'takeover-failed' };
+		expect(await isLeft('shop.example')).toBe(true);
+		expect(pubkyData.dispatchNotice).toBe('takeover-failed');
+	});
+
+	it('is still known to be one after a take-over that failed before it began', async () => {
+		pubkyData = { dispatchNotice: 'other' };
+		read.mockResolvedValue(err('offline'));
+		readEntry.mockResolvedValue({ status: 'error' });
+		expect((await restoreDispatch('pk:abc', 'secret', true)).isErr()).toBe(true);
+		expect(takeOverSigning).not.toHaveBeenCalled();
+		expect(pubkyData.dispatchNotice).toBe('takeover-failed');
+		expect(await isLeft('shop.example')).toBe(true);
 	});
 
 	it('is known to only from what Ring noted before when the record takes too long', async () => {

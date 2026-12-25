@@ -35,6 +35,7 @@ import {
 	knownDispatchApps,
 	noteOutdatedShown,
 	noteOutdatedTold,
+	noteStopped,
 	openDispatchStore,
 	restoreDispatch,
 	resumeDispatch,
@@ -2104,6 +2105,58 @@ describe('the periodic run', () => {
 			expect(restore).toHaveBeenCalledTimes(1);
 		});
 
+		it.each<[string, () => unknown]>([
+			['another approval finds', async () => {
+				approve.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: x')));
+				await approveNow('b.example');
+			}],
+			['a revocation finds', async () => {
+				revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: x')));
+				await revokeNow();
+			}],
+			['the restore before an approval finds', () => openDispatchStore('pk:due', 'secret')],
+			['"Set up again" finds', async () => {
+				pubkyData = { ...pubkyData, dispatchNotice: 'lost' };
+				await restoreDispatch('pk:due', 'secret', 'start');
+			}],
+			['the look before a run finds', () => {
+				pubkyData = { ...pubkyData, dispatchNotice: 'retry' };
+			}],
+			// As before the user is asked whether Ring should manage it instead.
+			['the record of the pubky says', () => noteStopped('pk:due', 'other')],
+		])('also when %s that another one manages the pubky, until a run gets its answer', async (_, find) => {
+			pubkyData = { name: 'Alice' };
+			approve.mockResolvedValueOnce(err(new Error(offline)));
+			await approveNow();
+			restore.mockResolvedValue(ok({ state: 'other', reconnect: [] }));
+			await find();
+			resume
+				.mockResolvedValueOnce(err(new Error(offline)))
+				.mockResolvedValueOnce(ran(offline, approvalThat('pending', offline, 'shop.example')))
+				.mockResolvedValueOnce(ran('dispatch-refused/other-signer: x', dropped(null, 'shop.example')));
+			const runs: boolean[] = [];
+			for (let run = 0; run < 4; run += 1) {
+				// Also after the hour of the approval.
+				now += HOUR;
+				runs.push(await runIfDue());
+				expect(pubkyData?.dispatchNotice).toBe('other');
+			}
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual(['auth.dispatchRefused.other-signer']);
+			expect(runs).toEqual([true, true, true, false]);
+			expect(takeOverSigning).not.toHaveBeenCalled();
+		});
+
+		it('also when the look before the run finds that the Dispatch lost the account', async () => {
+			pubkyData = { name: 'Alice', dispatchNotice: 'retry' };
+			restore.mockResolvedValue(err(new Error('dispatch-refused/account-lost: x')));
+			resume.mockResolvedValueOnce(ran('dispatch-refused/account-lost: x', dropped()));
+			expect(await runIfDue()).toBe(true);
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual(['auth.dispatchRefused.account-lost']);
+			expect(pubkyData?.dispatchNotice).toBe('lost');
+		});
+
 		it('and says nothing of one that has not', async () => {
 			const open = [
 				approvalThat('completed', null, 'a.example'),
@@ -2741,7 +2794,9 @@ describe('the periodic run', () => {
 	});
 
 	it('leaves a restore that would disconnect apps to the user', async () => {
-		pubkyData = { dispatchNotice: 'retry' };
+		approve.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await approveNow();
+		pubkyData = { ...pubkyData, dispatchNotice: 'retry' };
 		restore.mockResolvedValue(ok({ state: 'confirm', reconnect: [], lost: ['app'], survey: 's' }));
 		await runIfDue();
 		await runIfDue();

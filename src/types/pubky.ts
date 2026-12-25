@@ -43,7 +43,8 @@ export interface Pubky {
 	sourceApp?: string;
 	dispatchNotice?: DispatchNotice;
 	// That notice (`other`) has yet to be checked: it is only what the pubky's record said, whose signature
-	// Ring doesn't check, or Ring asked again and has no answer. The next run asks.
+	// Ring doesn't check, or Ring asked again and has no answer, or no run named yet what ended with that. The
+	// next run asks.
 	dispatchNoticeUnchecked?: boolean;
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
@@ -52,7 +53,8 @@ export interface Pubky {
 	dispatchEnded?: { [appId: string]: string };
 	// The user was told that what is kept needs an update of Ring. Not of what is kept after that.
 	dispatchOutdatedTold?: boolean;
-	// No run of the signer went through since then. One that did may have left it open all the same.
+	// No run of the signer went through since then, or found that none can. One that did may have left it open
+	// all the same.
 	dispatchKeptUntried?: boolean;
 	// Client IDs of the apps whose Paykit revocation may be open: the Dispatch hasn't said yet that it
 	// took it. Authorized Apps lists them until it did.

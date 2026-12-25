@@ -6,6 +6,7 @@ import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
 import {
 	endedDispatchRuns,
 	enrolledDispatchApps,
+	noteStopped,
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
@@ -46,7 +47,7 @@ export const findPubkyToAskAbout = async (): Promise<string | undefined> => {
 		// Deleted, or taken over from its page, meanwhile.
 		if (!canAskAbout(pubky)) continue;
 		// Its page offers the button from now on, whatever the answer.
-		setPubkyDataInStore(pubky, { dispatchNotice: 'other' });
+		noteStopped(pubky, 'other');
 		return pubky;
 	}
 	return undefined;

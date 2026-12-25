@@ -54,12 +54,15 @@ export class DispatchError extends Error {
 // Another app or phone signs for the pubky. The user can have this Ring manage it instead.
 const OTHER_SIGNER: string[] = ['other-signer', 'first-account-present', 'first-enrollment-changed'];
 
+/** The refusal in what native says, or in what Ring made of it. */
+const refusalIn = (error: Error): string =>
+	dispatchRefusal(error instanceof DispatchError ? `${error.code}: ` : error) ?? '';
+
 /** Whether a call failed with `error` because another app or phone signs for the pubky. */
-export const isSignedElsewhere = (error: Error): boolean =>
-	OTHER_SIGNER.includes(dispatchRefusal(error instanceof DispatchError ? `${error.code}: ` : error) ?? '');
+export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.includes(refusalIn(error));
 
 /** Whether a call failed because the Dispatch lost the pubky's account for good. */
-const isAccountLost = (error: Error): boolean => dispatchRefusal(error) === 'account-lost';
+const isAccountLost = (error: Error): boolean => refusalIn(error) === 'account-lost';
 
 const LONG_REFUSALS = [...OTHER_SIGNER, 'label-taken', 'account-lost'].map(code => `dispatch-refused/${code}`);
 /** How long a toast with the message of `error` stays: longer for the refusals with a long text. */
@@ -70,9 +73,7 @@ export const toastTime = (error?: Error): { durationMs?: number } =>
 export const OUTDATED_REVIEW = ['dispatch-refused/request', 'dispatch-refused/origin'];
 
 /** Whether a newer version wrote the records that signing needs. Only an update of Ring helps then. */
-export const isRingOutdated = (error: Error): boolean =>
-	dispatchRefusal(error) === 'update-required' ||
-	(error instanceof DispatchError && error.code === 'dispatch-refused/update-required');
+export const isRingOutdated = (error: Error): boolean => refusalIn(error) === 'update-required';
 
 /** Whether a call failed because this phone's clock is wrong, which only the user can correct. */
 export const isClockOff = (error: Error): boolean => dispatchPending(error) === 'clock';
@@ -289,10 +290,12 @@ const rememberInstallId = async (
 
 const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): void => {
 	const data = getPubkyDataFromStore(pubky);
-	if (data?.dispatchNotice === dispatchNotice && !data?.dispatchNoticeUnchecked) return;
+	// While another one manages the pubky no run is due, but only a run names the approvals that ended with that.
+	const dispatchNoticeUnchecked = (dispatchNotice === 'other' && data?.dispatchKeptUntried) || undefined;
+	if (data?.dispatchNotice === dispatchNotice && data?.dispatchNoticeUnchecked === dispatchNoticeUnchecked) return;
 	setPubkyDataInStore(pubky, {
 		dispatchNotice,
-		dispatchNoticeUnchecked: undefined,
+		dispatchNoticeUnchecked,
 		// Who has to connect again is up to the one that manages the pubky now.
 		...(dispatchNotice === 'other' ? { dispatchReconnect: undefined } : {}),
 	});
@@ -325,7 +328,7 @@ const isUnmanaged = (pubky: string): boolean =>
 	isManagedElsewhere(pubky) || getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
 
 /** Why no call can sign for `pubky` until the user acts. A take-over that is still to be finished says more. */
-const noteStopped = (pubky: string, notice: 'other' | 'lost'): void => {
+export const noteStopped = (pubky: string, notice: 'other' | 'lost'): void => {
 	if (!isTakeOverOpen(pubky)) setNotice(pubky, notice);
 };
 
@@ -432,6 +435,8 @@ const restore = async (
 		// Going on would disconnect apps, which only the user can agree to. Nothing was changed: the pubky's
 		// page has the button, and the next start doesn't ask again for a take-over the user started.
 		if (state === 'confirm') {
+			// Its records are gone, and with them what was kept: no run could name that.
+			noteTried(pubky);
 			setNotice(pubky, 'other');
 			return err(notReady);
 		}
@@ -957,9 +962,11 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	if (resumed.isErr()) return err(resumed.error);
 	const { approvals, due } = resumed.value;
 	await noteEnded(pubky, resumed.value);
-	if (due !== null) return err(due);
 	const isThrough = !approvals.some(({ outcome }) => outcome === 'pending');
-	if (isThrough) noteTried(pubky);
+	const why = due === null ? undefined : new Error(due);
+	// When the signer stopped for good, nothing that was kept is left to try either.
+	if (isThrough && (!why || isSignedElsewhere(why) || isAccountLost(why))) noteTried(pubky);
+	if (why) return err(why);
 	if (!revoking.length) return ok(isThrough);
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));
@@ -1150,8 +1157,8 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<boole
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) {
 			if (isRingOutdated(restored.error)) tellOutdated(pubky);
-			// When another one manages the pubky, no run comes after this one: it still names the approvals that end so.
-			if (!isSignedElsewhere(restored.error)) return err(restored.error);
+			// These two are answers, and only a run names the approvals that ended with that.
+			if (!isSignedElsewhere(restored.error) && !isAccountLost(restored.error)) return err(restored.error);
 			stopped = restored.error;
 		}
 	}

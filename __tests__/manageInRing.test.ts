@@ -22,7 +22,7 @@ import {
 import { checkNetworkConnection } from '../src/utils/helpers';
 import { getPubkySigningKey } from '../src/utils/pubky';
 import { listBitkitSignerIds } from '../src/utils/sharedPubky';
-import type { ISetPubkyData } from '../src/types/pubky';
+import type { DispatchNotice, ISetPubkyData } from '../src/types/pubky';
 
 let mockPubkys: Record<string, ISetPubkyData> = {};
 
@@ -45,6 +45,10 @@ jest.mock('../src/utils/deviceAuth', () => ({
 jest.mock('../src/utils/dispatch', () => ({
 	endedDispatchRuns: jest.fn(),
 	enrolledDispatchApps: jest.fn(),
+	// Leaves it to a run to name what was kept.
+	noteStopped: (pubky: string, dispatchNotice: DispatchNotice) => {
+		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], dispatchNotice, dispatchNoticeUnchecked: true } };
+	},
 	restoreDispatch: jest.fn(),
 	resumeDispatch: jest.fn(),
 	resumeDispatchIfDue: jest.fn(),
@@ -110,7 +114,7 @@ describe('findPubkyToAskAbout', () => {
 		expect(await findPubkyToAskAbout()).toBe('pk:abc');
 		expect(shared).toHaveBeenCalledWith('abc');
 		expect(read).toHaveBeenCalledWith('pubky://abc/pub/pubky-dispatch/v1/identity.json');
-		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'other' });
+		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
 	});
 
 	it('finds it when Bitkit shares its ID in capitals', async () => {

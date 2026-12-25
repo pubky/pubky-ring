@@ -2541,6 +2541,14 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(answers).toEqual([false, true]);
 	});
 
+	it('is known to only from what Ring noted before when the record names no apps', async () => {
+		const body = base64Url(JSON.stringify({ signer: base64Url(Buffer.from(another, 'hex')) }));
+		read.mockResolvedValue(ok(JSON.stringify({ body, sig: 'x' })));
+		expect(await isLeft('shop.example')).toBe(false);
+		pubkyData = { dispatchNotice: 'other' };
+		expect(await isLeft('shop.example')).toBe(true);
+	});
+
 	it('is not one while this Ring manages the pubky', async () => {
 		keep({ status: 'found', value: own });
 		read.mockResolvedValue(identity(own));

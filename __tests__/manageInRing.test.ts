@@ -45,9 +45,10 @@ jest.mock('../src/utils/deviceAuth', () => ({
 jest.mock('../src/utils/dispatch', () => ({
 	endedDispatchRuns: jest.fn(),
 	enrolledDispatchApps: jest.fn(),
-	// Leaves it to a run to name what was kept.
+	// An answer about who manages the pubky, except that it leaves it to a run to name what was kept.
 	noteStopped: (pubky: string, dispatchNotice: DispatchNotice) => {
-		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], dispatchNotice, dispatchNoticeUnchecked: true } };
+		const dispatchNoticeUnchecked = mockPubkys[pubky].dispatchKeptUntried;
+		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], dispatchNotice, dispatchNoticeUnchecked } };
 	},
 	restoreDispatch: jest.fn(),
 	resumeDispatch: jest.fn(),
@@ -114,6 +115,18 @@ describe('findPubkyToAskAbout', () => {
 		expect(await findPubkyToAskAbout()).toBe('pk:abc');
 		expect(shared).toHaveBeenCalledWith('abc');
 		expect(read).toHaveBeenCalledWith('pubky://abc/pub/pubky-dispatch/v1/identity.json');
+		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'other' });
+	});
+
+	it('leaves it to a run to name what was kept', async () => {
+		mockPubkys = { 'pk:abc': { dispatchKeptUntried: true } };
+		await findPubkyToAskAbout();
+		expect(mockPubkys['pk:abc']).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
+	});
+
+	it('has a run still ask who manages the pubky when one was to: the record alone does not settle that', async () => {
+		mockPubkys = { 'pk:abc': { dispatchNotice: 'other', dispatchNoticeUnchecked: true } };
+		expect(await findPubkyToAskAbout()).toBe('pk:abc');
 		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
 	});
 

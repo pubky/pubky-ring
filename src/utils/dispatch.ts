@@ -845,6 +845,16 @@ const tellEnded = (pubky: string, error: Error): void => {
 };
 
 /**
+ * Say that an approval ended with `error`, when the run left open whether that was about one. Not when none may
+ * be kept, nor once the user knows that Ring needs an update: they can hear so while this waits.
+ */
+const tellIfKept = (pubky: string, error: Error): void =>
+	whenFree(() => {
+		if (!isApprovalKept(pubky) || getPubkyDataFromStore(pubky)?.dispatchOutdatedTold) return;
+		tellEnded(pubky, error);
+	});
+
+/**
  * Finish what is kept for `pubky`. A run that goes through has sent the revocations kept before it.
  * Native says so itself when asked for the app, except while it calls every app enrolled.
  */
@@ -893,8 +903,8 @@ export const revokeDispatchApp = async (
 				const sent = await signing(run, pubky, secretKey, value);
 				if (!(await isRevocationOpen(clientId, pubky, value, sent))) {
 					revoked = ok(true);
-					// The Dispatch took the revocation, so this was about an approval kept before.
-					if (sent.isErr() && isRingOutdated(sent.error)) tellEnded(pubky, sent.error);
+					// The Dispatch took the revocation, so this is about an approval kept before, or the signer.
+					if (sent.isErr() && isRingOutdated(sent.error)) tellIfKept(pubky, sent.error);
 				} else if (sent.isErr() && isUpToUser(sent.error)) revoked = err(sent.error);
 			} else {
 				// In its turn: beside a restore it could read the ID from before that.
@@ -1032,10 +1042,9 @@ const tellRefused = (pubky: string, refused: Error, next: Result<number>): void 
 		return;
 	}
 	// With `label-taken` another approval ended, which `runKept` just said. With any other error the run failed
-	// before it could tell. When the user knows, or no approval may be kept, a later one finds out.
-	const isUnsure = next.isErr() && dispatchRefusal(next.error) !== 'label-taken';
-	if (isUnsure && (getPubkyDataFromStore(pubky)?.dispatchOutdatedTold || !isApprovalKept(pubky))) return;
-	tellEnded(pubky, refused);
+	// before it could tell.
+	if (next.isErr() && dispatchRefusal(next.error) !== 'label-taken') tellIfKept(pubky, refused);
+	else tellEnded(pubky, refused);
 };
 
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<number>> => {

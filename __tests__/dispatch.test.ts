@@ -2028,6 +2028,24 @@ describe('the periodic run', () => {
 			expect(shownTexts()).toEqual([...before, ended.description]);
 		});
 
+		it('does not say that one was refused after the update notice that waited', async () => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			const release = holdMessages();
+			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(outdated);
+			await runIfDue();
+			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(offline);
+			await runIfDue();
+			release();
+			jest.runAllTimers();
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+			// The approval may still be open, and Ring says so once it is not.
+			resume.mockResolvedValueOnce(outdated);
+			await runIfDue();
+			jest.runAllTimers();
+			expect(jest.mocked(showToast).mock.calls).toEqual([told, [ended]]);
+		});
+
 		it('says it when an approval was kept, too', async () => {
 			revoke.mockResolvedValueOnce(offline);
 			await revokeNow();
@@ -2393,6 +2411,8 @@ describe('a revocation while no run is under way', () => {
 });
 
 describe('a revocation during a run', () => {
+	const oneKept = { dispatchApprovalsKept: { 'shop.example': Date.now() } };
+	const twoKept = { dispatchApprovalsKept: { ...oneKept.dispatchApprovalsKept, 'other.example': Date.now() } };
 	const busy = err<boolean>(new Error('dispatch-pending/retry: signer: the store is in use'));
 	const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
 	let run: PromiseWithResolvers<Awaited<ReturnType<typeof dispatchResume>>>;
@@ -2468,8 +2488,19 @@ describe('a revocation during a run', () => {
 		await resumed;
 	});
 
+	it('says nothing of an approval when none was kept', async () => {
+		revoke.mockResolvedValueOnce(busy);
+		// The work of the signer itself needs the update.
+		resume.mockResolvedValue(err(new Error('dispatch-refused/update-required: x')));
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(ok(0));
+		expect((await revoked).isOk()).toBe(true);
+		await resumed;
+		expect(showToast).not.toHaveBeenCalled();
+	});
+
 	it('says, too, that an approval kept before needs an update of Ring', async () => {
-		pubkyData = { name: 'Alice' };
+		pubkyData = { name: 'Alice', ...oneKept };
 		revoke.mockResolvedValueOnce(busy);
 		resume.mockResolvedValue(err(new Error('dispatch-refused/update-required: x')));
 		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
@@ -2482,7 +2513,7 @@ describe('a revocation during a run', () => {
 	});
 
 	it('has what the runs say wait for the result of the sheet, and shows one after the other', async () => {
-		pubkyData = { name: 'Alice' };
+		pubkyData = { name: 'Alice', ...twoKept };
 		revoke.mockResolvedValueOnce(busy);
 		resume.mockResolvedValue(err(new Error('dispatch-refused/update-required: x')));
 		const release = holdMessages();

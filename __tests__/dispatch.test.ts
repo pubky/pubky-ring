@@ -20,6 +20,7 @@ import {
 	dispatchTurn,
 	endedDispatchRuns,
 	enrolledDispatchApps,
+	holdMessages,
 	isClockOff,
 	isDispatchAppEnrolled,
 	isLeftElsewhere,
@@ -1806,8 +1807,9 @@ describe('the periodic run', () => {
 			await runIfDue();
 			const texts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
 			const taken = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
+			jest.advanceTimersByTime(4499);
 			const first = texts();
-			jest.runAllTimers();
+			jest.advanceTimersByTime(1);
 			const all = texts();
 			jest.useRealTimers();
 			// A toast takes the place of the one before.
@@ -2297,6 +2299,36 @@ describe('a revocation during a run', () => {
 		expect(jest.mocked(showToast).mock.calls).toEqual([
 			[{ type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' }],
 		]);
+	});
+
+	it('has what the runs say wait for the result of the sheet, and shows one after the other', async () => {
+		pubkyData = { name: 'Alice' };
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(err(new Error('dispatch-refused/update-required: x')));
+		const release = holdMessages();
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(err(new Error('dispatch-refused/label-taken: shop.example')));
+		expect((await revoked).isOk()).toBe(true);
+		await resumed;
+		const texts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
+		const taken = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
+		const other = holdMessages();
+		jest.useFakeTimers();
+		release({ durationMs: 8000 });
+		jest.advanceTimersByTime(8499);
+		const before = texts();
+		jest.advanceTimersByTime(1);
+		// Another sheet is still at work.
+		const during = texts();
+		other();
+		jest.advanceTimersByTime(4499);
+		const first = texts();
+		jest.advanceTimersByTime(1);
+		const all = texts();
+		jest.useRealTimers();
+		expect([before, during]).toEqual([[], []]);
+		expect(first).toEqual([taken]);
+		expect(all).toEqual([taken, 'auth.dispatchRefused.update-required']);
 	});
 
 	it('leaves nothing to try when the run that sent it goes through', async () => {

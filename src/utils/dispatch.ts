@@ -763,12 +763,41 @@ const isRevocationOpen = async (
 	return !(sent.isOk() && listed.value.some(isUnnamedApp));
 };
 
+// How long a toast stays unless it says so itself, and what its animations take.
+const TOAST_MS = 4000;
+const TOAST_ANIMATIONS_MS = 500;
+// How many results are about to be shown, or are on the screen, and what the runs have to say after that.
+let holders = 0;
+const held: (() => void)[] = [];
+
+/**
+ * Have what the runs say wait for a result that the caller will show: a toast takes the place of the one
+ * before at once. Returns what to call when it is shown, with the toast if it is one.
+ */
+export const holdMessages = (): ((toast?: { durationMs?: number }) => void) => {
+	holders += 1;
+	const release = (): void => {
+		holders -= 1;
+		if (holders) return;
+		held.shift()?.();
+		// One after the other.
+		if (held.length) holdMessages()({});
+	};
+	return toast => {
+		if (toast) setTimeout(release, (toast.durationMs ?? TOAST_MS) + TOAST_ANIMATIONS_MS);
+		else release();
+	};
+};
+
 /** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */
 const tell = (pubky: string, description: string): void => {
-	const data = getPubkyDataFromStore(pubky);
-	// Deleted meanwhile.
-	if (!data) return;
-	showToast({ type: 'error', title: getPubkyDisplayName(data), description });
+	const show = (): void => {
+		const data = getPubkyDataFromStore(pubky);
+		// Deleted meanwhile.
+		if (data) showToast({ type: 'error', title: getPubkyDisplayName(data), description });
+	};
+	if (holders) held.push(show);
+	else show();
 };
 
 /** Say why an approval that was kept ended. Native says so only this once. */
@@ -921,9 +950,6 @@ const tellOutdated = (pubky: string): void => {
 	tell(pubky, i18n.t('auth.dispatchOutdated'));
 };
 
-// How long a toast stays. The next one takes its place at once.
-const TOAST_MS = 4500;
-
 /**
  * Say what needs an update of Ring after a run ended with `refused`. Native also refuses a single
  * approval so, for an app that a newer version connected, while Ring still manages the pubky. That
@@ -936,7 +962,8 @@ const tellRefused = (pubky: string, refused: Error, next: Result<number>): void 
 	}
 	// Another approval ended, which `runKept` just said.
 	if (next.isErr() && dispatchRefusal(next.error) === 'label-taken') {
-		setTimeout(() => tellEnded(pubky, refused), TOAST_MS);
+		holdMessages()({});
+		tellEnded(pubky, refused);
 		return;
 	}
 	// It failed before it could tell, and only a revocation was kept. A later run finds out.

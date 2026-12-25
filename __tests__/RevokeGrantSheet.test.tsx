@@ -11,7 +11,7 @@ import {
 	revokeDispatchEnrollments,
 } from '../src/utils/pubky';
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
-import { isLeftElsewhere, knownDispatchApps } from '../src/utils/dispatch';
+import { holdMessages, isLeftElsewhere, knownDispatchApps } from '../src/utils/dispatch';
 import reducer, {
 	loadAuthorizedGrantsStarted,
 	loadAuthorizedGrantsSucceeded,
@@ -57,7 +57,12 @@ jest.mock('../src/navigation/hooks.ts', () => ({ useTypedNavigation: () => mockN
 jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ hideSheet: jest.fn() }));
 jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/utils/authorizedGrants.ts', () => ({ refreshAuthorizedGrants: jest.fn() }));
-jest.mock('../src/utils/dispatch.ts', () => ({ isLeftElsewhere: jest.fn(), knownDispatchApps: jest.fn() }));
+const mockRelease = jest.fn();
+jest.mock('../src/utils/dispatch.ts', () => ({
+	holdMessages: jest.fn(() => mockRelease),
+	isLeftElsewhere: jest.fn(),
+	knownDispatchApps: jest.fn(),
+}));
 jest.mock('../src/utils/pubky.ts', () => ({
 	listAuthorizedGrants: jest.fn(),
 	paykitEnrolledApps: jest.fn(),
@@ -345,6 +350,31 @@ it.each([
 	expect(jest.mocked(showToast).mock.calls).toEqual([
 		[{ type: 'error', title: 'grants.notFullyRevoked', ...text }],
 	]);
+});
+
+it.each<[string, Awaited<ReturnType<typeof revokeAuthorizedGrant>>, boolean, object | undefined]>([
+	['it is revoked', ok('revoked'), false, { type: 'success' }],
+	['it is not, which the sheet says', err('offline'), false, undefined],
+	['it is not, and the sheet was closed', err('offline'), true, { type: 'error', description: 'offline' }],
+])('has the messages of runs wait until its own when %s', async (_, answer, isClosed, toast) => {
+	const answered = Promise.withResolvers<typeof answer>();
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
+	jest.mocked(revokeDispatchEnrollments).mockImplementationOnce(async () => {
+		expect(holdMessages).toHaveBeenCalledTimes(1);
+		return ok('done');
+	});
+	jest.mocked(revokeAuthorizedGrant).mockReturnValueOnce(answered.promise);
+	await renderSheet(direct);
+	await act(async () => {
+		fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton'));
+	});
+	expect(revokeAuthorizedGrant).toHaveBeenCalledTimes(1);
+	if (isClosed) screen.unmount();
+	expect(mockRelease).not.toHaveBeenCalled();
+	await act(async () => answered.resolve(answer));
+	expect(mockRelease.mock.calls).toEqual([[toast && expect.objectContaining(toast)]]);
+	expect(jest.mocked(showToast).mock.calls).toEqual(toast ? mockRelease.mock.calls : []);
+	expect(holdMessages).toHaveBeenCalledTimes(1);
 });
 
 it('says that whoever manages the pubky has to revoke an app that only they can, after ending its access here', async () => {

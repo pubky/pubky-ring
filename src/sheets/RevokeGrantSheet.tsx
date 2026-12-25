@@ -29,8 +29,13 @@ import { LONG_TOAST_MS } from '../utils/constants.ts';
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
-import { holdMessages, isLeftElsewhere, knownDispatchApps, noteOutdatedTold } from '../utils/dispatch.ts';
-import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
+import {
+	holdMessages,
+	isLeftElsewhere,
+	knownDispatchApps,
+	noteOutdatedTold,
+} from '../utils/dispatch.ts';
+import { endingGrants, isPaykitOnly, type EndingGrants } from '../utils/grantOrder.ts';
 
 /**
  * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that keep Paykit
@@ -78,13 +83,14 @@ const hasOther = (ids: string[] = [], than: string[] = []): boolean => ids.some(
 
 /**
  * Whether what Ring reads now differs from what the sheet said, so that the user confirms again: another
- * app keeps Paykit, Ring can no longer tell for one, one loses it that it couldn't tell for, or
- * confirming may now take the access of one that it still can't name, or no longer does. An app going
+ * app keeps Paykit, or no longer does, Ring can no longer tell for one, one loses it that it couldn't tell
+ * for, or confirming may now take the access of one that it still can't name, or no longer does. An app going
  * that enrolled since then, while Ring could tell, goes with the others. For a grant with nothing but
  * Paykit the sheet never says that Ring can't tell, as only its Paykit access can go.
  */
 const saysOtherwise = (now: PaykitCheck, shown: PaykitCheck, isOnlyPaykit: boolean): boolean => {
 	if (hasOther(now.sharedNamed, shown.sharedNamed)) return true;
+	if (shown.shared?.some(id => now.enrolled?.includes(id))) return true;
 	if (!isSure(shown) && hasOther(now.named, shown.named)) return true;
 	if (isSure(now) || isOnlyPaykit) return false;
 	return (
@@ -96,15 +102,21 @@ const saysOtherwise = (now: PaykitCheck, shown: PaykitCheck, isOnlyPaykit: boole
 };
 
 // The apps whose revocation is under way. It goes on when its sheet closes, so opening that again starts
-// no second. Nor does another grant with the same client ID: each would leave Paykit to the other.
+// no second. Nor does another row of the app, as the first takes that, too.
 const revoking = new Set<string>();
 
-const grantIds = (entry: AuthorizedGrantsEntry, without: string[] = []): string =>
-	entry.grants
-		.map(item => item.grant_id)
-		.filter(id => !without.includes(id))
-		.sort()
-		.join('\n');
+/**
+ * The client IDs of the apps whose grants among `grants` end, and those of them that another app's own grant
+ * still uses. Paykit enrollments are kept by client ID, so the latter keep their Paykit access.
+ */
+const endingApps = (grants: GrantInfo[], { own, children }: EndingGrants): [string[], string[]] => {
+	const ending = new Set([...own, ...children].map(item => item.grant_id));
+	const kept = new Set(grants.filter(item => !ending.has(item.grant_id)).map(item => item.client_id));
+	const ids = [own[0], ...children].map(item => item.client_id);
+	return [ids.filter(id => !kept.has(id)), ids.filter(id => kept.has(id))];
+};
+
+const isSuite = ({ own }: EndingGrants): boolean => own.some(item => item.kind === 'parent');
 
 const hasGrant = (entry: AuthorizedGrantsEntry, sessionId: string, grantId: string): boolean =>
 	entry.status === 'success' &&
@@ -130,41 +142,16 @@ const RevokeGrantSheet = ({
 	}, []);
 	const entry = useSelector((state: RootState) => getAuthorizedGrantsEntry(state, pubky));
 	const canRevoke = hasGrant(entry, sessionId, grant.grant_id);
-	const isParent = grant.kind === 'parent';
+	// All that the app has, which can be more than its row stands for.
+	const ending = useMemo(() => endingGrants(canRevoke ? entry.grants : [], grant), [canRevoke, entry, grant]);
+	const { children } = ending;
+	const isParent = isSuite(ending);
 	const message = isParent
 		? 'grants.revokeParent'
 		: grant.kind === 'child'
 			? 'grants.revokeChild'
 			: 'grants.revokeConfirm';
-	const children = useMemo(
-		() =>
-			isParent && canRevoke
-				? entry.grants.filter(child => child.kind === 'child' && child.parent_id === grant.grant_id)
-				: [],
-		[canRevoke, entry, grant.grant_id, isParent],
-	);
-	// Every grant its row stands for, the shown one last: while it is left, the user can try again.
-	const going = useMemo(
-		() => [
-			...sameAppGrants(entry.grants, grant)
-				.map(item => item.grant_id)
-				.filter(id => id !== grant.grant_id),
-			grant.grant_id,
-		],
-		[entry, grant],
-	);
-	// Paykit enrollments are kept by client ID, which apps report themselves: one another
-	// remaining grant still uses keeps its Paykit access.
-	const [clientIds, sharedIds] = useMemo(() => {
-		const revoked = new Set([...going, ...children.map(child => child.grant_id)]);
-		const kept = new Set(
-			entry.status === 'success'
-				? entry.grants.filter(item => !revoked.has(item.grant_id)).map(item => item.client_id)
-				: [],
-		);
-		const ids = [grant.client_id, ...children.map(child => child.client_id)];
-		return [ids.filter(id => !kept.has(id)), ids.filter(id => kept.has(id))];
-	}, [children, entry, going, grant.client_id]);
+	const [clientIds, sharedIds] = useMemo(() => endingApps(entry.grants, ending), [ending, entry]);
 	// Revoking Paykit can't be undone: the app enrolls again only with new keys.
 	// Unknown until checked for these apps: confirming waits, so the warning is never skipped.
 	const checkKey = `${pubky}\n${clientIds.join('\n')}\n\n${sharedIds.join('\n')}`;
@@ -197,16 +184,12 @@ const RevokeGrantSheet = ({
 		// A run can find out meanwhile why an approval ended, and says so only once.
 		const releaseMessages = holdMessages();
 		const currentEntry = (): AuthorizedGrantsEntry => getAuthorizedGrantsEntry(store.getState(), pubky);
-		// Before submission the list must still hold what the user reviewed. The screen behind loads it
-		// again once this sheet closes, which changes nothing by itself, nor does what went meanwhile. Nor
-		// does another app that had nothing but Paykit, and left by itself.
 		const revoked: string[] = [];
-		const others = entry.grants
-			.filter(item => isPaykitOnly(item) && item.grant_id !== grant.grant_id)
-			.map(item => item.grant_id);
+		// The screen behind can load the list again meanwhile. What came or went there changes nothing, except
+		// that an app with nothing but Paykit has left by itself when its row is gone.
 		const isCurrent = (): boolean =>
 			currentEntry().sessionId === sessionId &&
-			grantIds(currentEntry(), [...others, ...revoked]) === grantIds(entry, [...others, ...revoked]);
+			(!isPaykitOnly(grant) || currentEntry().grants.some(item => item.grant_id === grant.grant_id));
 		const removeRevoked = (): void =>
 			revoked.forEach(grantId => dispatch(removeAuthorizedGrant({ pubky, grantId })));
 		let paykitState: PaykitRevocation = 'later';
@@ -216,39 +199,33 @@ const RevokeGrantSheet = ({
 			// An app this device enrolled in Paykit loses its payment permissions first: its
 			// Dispatch certificate stays valid after the Homeserver grant goes.
 			if (!isCurrent() || !paykit) throw new Error(t('grants.listChanged'));
-			// Read once more, and revoked exactly as read. One of the apps going that enrolled since the
+			// What the app has is read from the Homeserver, as the list on screen can have missed some of it.
+			const server = await listAuthorizedGrants({ pubky, dispatch });
+			if (server.isErr()) throw server.error;
+			const listed = [...server.value.grants, ...entry.grants.filter(isPaykitOnly)];
+			const found = endingGrants(listed, grant);
+			// Nor may other apps lose their access with a suite that the sheet didn't show.
+			if (server.value.sessionId !== sessionId || (isSuite(found) && !isParent)) {
+				refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
+				throw new Error(t('grants.listChanged'));
+			}
+			// Read once more, too, and revoked exactly as read. One of the apps going that enrolled since the
 			// sheet checked goes with them. The user first sees an app that stays, and whether Ring can
 			// check the ones going, if that changed: when it can't, the sheet says that their Paykit stays.
-			const found = await readPaykit(pubky, clientIds, sharedIds, entry.grants);
-			const { enrolled, shared } = found;
-			if (saysOtherwise(found, paykit, isPaykitOnly(grant))) {
-				setChecked({ ...paykit, ...found });
+			const foundPaykit = await readPaykit(pubky, ...endingApps(listed, found), listed);
+			const { enrolled } = foundPaykit;
+			if (saysOtherwise(foundPaykit, paykit, isPaykitOnly(grant))) {
+				setChecked({ ...paykit, ...foundPaykit });
 				throw new Error(t(closed.current ? 'grants.listChanged' : 'grants.revokePaykitChanged'));
 			}
-			if (enrolled?.length || shared?.length) {
-				// Which grants share a client ID is read from the Homeserver, not only the list on
-				// screen: one the list missed would lose its Paykit access too, and one that is gone
-				// already would leave it to the app.
-				const server = await listAuthorizedGrants({ pubky, dispatch });
-				if (server.isErr()) throw server.error;
-				const listed = server.value;
-				const listedIds = listed.grants
-					.map(item => item.grant_id)
-					.sort()
-					.join('\n');
-				const unlisted = entry.grants.filter(isPaykitOnly).map(item => item.grant_id);
-				if (listed.sessionId !== sessionId || listedIds !== grantIds(entry, unlisted)) {
-					refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
-					throw new Error(t('grants.listChanged'));
-				}
-			}
-			// Paykit is all this app has: without it nothing would be revoked.
+			// Paykit is all the sheet showed of this app: without it that would stay.
 			if (!enrolled && isPaykitOnly(grant)) throw new Error(t('grants.revokeTryAgain'));
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
 			paykitState = revokedPaykit.value;
-			if (isPaykitOnly(grant)) {
+			// Otherwise the rest of what the app has goes all the same.
+			if (found.own.every(isPaykitOnly)) {
 				if (paykitState === 'later') throw new Error(t('grants.revokeLaterPaykitOnly'));
 				if (paykitState === 'clock') throw new Error(t('auth.dispatchPending.clock'));
 				if (paykitState === 'outdated') {
@@ -256,15 +233,17 @@ const RevokeGrantSheet = ({
 					throw new Error(t('auth.dispatchOutdated'));
 				}
 			}
-			for (const grantId of going) {
-				if (!isPaykitOnly(grant)) {
+			// The shown one last: while it is left, the user can try again.
+			for (const item of found.own) {
+				const grantId = item.grant_id;
+				if (!isPaykitOnly(item)) {
 					const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent });
 					if (result.isErr()) throw result.error;
 				}
 				revoked.push(grantId);
 			}
-			const gone = [...going, ...children.map(child => child.grant_id)];
-			if (paykitState === 'done' && (await isLeftElsewhere(gone, pubky, entry.grants)))
+			const gone = [...found.own, ...found.children].map(item => item.grant_id);
+			if (paykitState === 'done' && (await isLeftElsewhere(gone, pubky, listed)))
 				paykitState = 'elsewhere';
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
 			if (currentEntry().sessionId !== sessionId) throw new Error(t('grants.listChanged'));
@@ -314,12 +293,11 @@ const RevokeGrantSheet = ({
 		releaseMessages(told[paykitState]);
 	}, [
 		canRevoke,
-		children,
 		clientIds,
 		dispatch,
 		entry,
-		going,
 		grant,
+		isParent,
 		navigation,
 		paykit,
 		pubky,
@@ -361,7 +339,7 @@ const RevokeGrantSheet = ({
 						<Key />
 					</ThemedView>
 					<View style={styles.appText}>
-						<TextSmM>{t(isParent ? 'auth.holderId' : 'grants.appId')}</TextSmM>
+						<TextSmM>{t(grant.kind === 'parent' ? 'auth.holderId' : 'grants.appId')}</TextSmM>
 						<GrantClientId value={grant.client_id} />
 						<TextSmM>{getGrantSubtitle(t, grant)}</TextSmM>
 					</View>

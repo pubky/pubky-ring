@@ -2338,12 +2338,14 @@ describe('the periodic run', () => {
 			showResult({ type: 'error', title: 'common.error', description: 'refused', durationMs: 8000 });
 			jest.advanceTimersByTime(8499);
 			const before = shownTexts();
-			await resumeDispatch('pk:due', 'secret');
+			// By itself: no run comes first.
+			jest.advanceTimersByTime(1);
+			const after = shownTexts();
 			jest.runAllTimers();
 			await resumeDispatch('pk:due', 'secret');
 			jest.runAllTimers();
-			expect(before).toEqual([text, 'refused']);
-			expect(shownTexts()).toEqual([text, 'refused', text]);
+			expect([before, after]).toEqual([[text, 'refused'], [text, 'refused', text]]);
+			expect(shownTexts()).toEqual(after);
 		});
 
 		it.each<[AppStateStatus, number]>([
@@ -3929,7 +3931,7 @@ describe('an app that whoever manages the pubky approved', () => {
 			['cannot be read', err(new Error('signer store: busy'))],
 			['is missing', ok(undefined)],
 		])('has the next run ask when the ID of the signer here %s', async (_, id) => {
-			pubkyData = { dispatchNotice: 'other', dispatchNoticeUnchecked: true };
+			pubkyData = { dispatchNotice: 'other' };
 			nativeSays('signing');
 			installId.mockResolvedValue(id);
 			expect((await revokeShop()).isOk()).toBe(true);

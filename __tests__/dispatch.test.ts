@@ -2130,6 +2130,35 @@ describe('the periodic run', () => {
 			expect(showToast).toHaveBeenCalledTimes(2);
 		});
 
+		it.each<[string, DispatchNotice, DispatchNotice | undefined, string]>([
+			['account-lost', 'lost', 'lost', 'auth.dispatchRefused.account-lost'],
+			['account-lost', 'lost', undefined, 'auth.dispatchNotReady'],
+			['account-lost', 'lost', 'other', 'auth.dispatchNotReady'],
+			['other-signer', 'other', 'other', 'auth.dispatchRefused.other-signer'],
+			['other-signer', 'other', 'takeover-failed', 'auth.dispatchRefused.other-signer'],
+			['other-signer', 'other', undefined, 'auth.dispatchNotReady'],
+		])('and names a button only while it is there: %s, with %s first and then %s', async (code, first, then, text) => {
+			const refused = `dispatch-refused/${code}: x`;
+			resume.mockResolvedValueOnce(ran(refused, dropped(refused, 'a.example'), dropped('', 'b.example')));
+			const release = holdMessages();
+			await runIfDue();
+			const noted = pubkyData?.dispatchNotice;
+			pubkyData = { ...pubkyData, dispatchNotice: then };
+			release();
+			jest.runAllTimers();
+			expect(noted).toBe(first);
+			// The same text only once, whatever the reasons were.
+			expect(shownTexts()).toEqual([...new Set([text, 'auth.dispatchNotReady'])]);
+		});
+
+		it('and only once when two reasons have the same text', async () => {
+			const [one, another] = ['restore', 'no-dispatch'].map(code => `dispatch-refused/${code}: x`);
+			resume.mockResolvedValueOnce(ran(null, dropped(one, 'a.example'), dropped(another, 'b.example')));
+			await runIfDue();
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual(['auth.dispatchRefused.any']);
+		});
+
 		it('also when Ring was closed before it could say so', async () => {
 			let saved: ISetPubkyData | undefined;
 			jest.mocked(flushStore).mockImplementationOnce(async () => {

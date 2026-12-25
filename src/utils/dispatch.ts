@@ -918,6 +918,17 @@ const tell = (pubky: string, description: string, time: { durationMs?: number } 
 
 const isOutdatedReason = (reason: string): boolean => dispatchRefusal(reason) === 'update-required';
 
+/** What the user hears of an approval that ended for `reason`. */
+const whyEnded = (pubky: string, reason: string): Error => {
+	const refusal = dispatchRefusal(reason) ?? '';
+	// These texts name a button on the pubky's page. Once that has gone, the user only has to try again.
+	const isGone =
+		refusal === 'account-lost'
+			? getPubkyDataFromStore(pubky)?.dispatchNotice !== 'lost'
+			: OTHER_SIGNER.includes(refusal) && !isManagedElsewhere(pubky);
+	return reason && !isGone ? dispatchError(new Error(reason)) : new Error(i18n.t('auth.dispatchNotReady'));
+};
+
 /**
  * Say why approvals ended that were kept for `pubky`, one reason after the other. Also when Ring is opened: it
  * may have been closed before it could.
@@ -926,9 +937,9 @@ export const tellEnded = (pubky: string): void =>
 	whenFree(() => {
 		const [reason] = Object.values(getPubkyDataFromStore(pubky)?.dispatchEnded ?? {});
 		if (reason === undefined) return;
-		// The text doesn't name the app that asked: once is enough for all that ended so.
-		forgetEnded(pubky, (_, other) => other === reason);
-		const why = reason ? dispatchError(new Error(reason)) : new Error(i18n.t('auth.dispatchNotReady'));
+		const why = whyEnded(pubky, reason);
+		// The text doesn't name the app that asked: once is enough for all that it is true of.
+		forgetEnded(pubky, (_, other) => whyEnded(pubky, other).message === why.message);
 		noteOutdatedShown(pubky, why);
 		tell(pubky, why.message, toastTime(why));
 		tellEnded(pubky);
@@ -1150,15 +1161,16 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<boole
 	const { value } = store;
 	const run = async (): Promise<Result<boolean>> => {
 		const done = await runKept(pubky, secretKey, value);
-		// First, as it is also why the approvals ended then.
-		if (done.isErr() && isRingOutdated(done.error)) tellOutdated(pubky);
-		tellEnded(pubky);
 		if (done.isErr()) return done;
 		if (stopped) return err(stopped);
 		await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
 		return done;
 	};
 	const resumed = await signing(run, pubky, secretKey, value);
+	// First, as it is also why the approvals ended then.
+	if (resumed.isErr() && isRingOutdated(resumed.error)) tellOutdated(pubky);
+	// Only now is it noted who manages the pubky, which the texts are about.
+	tellEnded(pubky);
 	if (resumed.isOk() && resumed.value) resumedAt.set(pubky, Date.now());
 	return resumed;
 };

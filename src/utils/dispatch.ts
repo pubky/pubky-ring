@@ -1174,14 +1174,20 @@ const noteTakenOverInTime = async (pubky: string, secretKey: string, store: Stor
 	// Also when Ring is closed before that has its turn, or it never gets one.
 	askAgain(pubky);
 	let isLate = false;
+	let leaveTurn = (): void => undefined;
+	const late = new Promise<void>(resolve => {
+		leaveTurn = resolve;
+	});
 	const isOld = (): boolean => isLate && signerTurns.get(pubky) !== turns;
 	const check = inTurn(pubky, async () => {
 		// Native goes on after that, and a wipe waits for it.
-		if (!isLate) await inTime(track(noteTakenOver(pubky, secretKey, store, isOld)));
+		if (!isLate) await Promise.race([track(noteTakenOver(pubky, secretKey, store, isOld)), late]);
 	});
 	const turns = signerTurns.get(pubky);
+	// The time it waits for its turn counts, too.
 	await inTime(check).catch(() => undefined);
 	isLate = true;
+	leaveTurn();
 };
 
 /** Whether an approval or a revocation may still be kept that the user hasn't heard needs an update of Ring. */

@@ -3874,6 +3874,31 @@ describe('an app that whoever manages the pubky approved', () => {
 			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchReconnect: undefined });
 		});
 
+		it('is through with that after 5 seconds, also when it had to wait for its turn', async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			nativeSays('signing');
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+			restore.mockReset();
+			restore.mockReturnValueOnce(answer.promise);
+			resume.mockReset();
+			const before = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+			resume.mockReturnValueOnce(before.promise);
+			const run = resumeDispatch('pk:abc', 'secret');
+			await jest.advanceTimersByTimeAsync(0);
+			const revoked = revokeShop();
+			await jest.advanceTimersByTimeAsync(4000);
+			before.resolve(err(new Error('dispatch-pending/retry: offline')));
+			await run;
+			await jest.advanceTimersByTimeAsync(999);
+			const asked = restore.mock.calls.length;
+			const wasBusy = isSignerBusy('pk:abc');
+			await jest.advanceTimersByTimeAsync(1);
+			const isBusy = isSignerBusy('pk:abc');
+			answer.resolve(ok({ state: 'signing', reconnect: [] }));
+			expect((await revoked).isOk()).toBe(true);
+			expect([asked, wasBusy, isBusy]).toEqual([1, true, false]);
+		});
+
 		it('leaves it to the next run when what is before it takes too long', async () => {
 			pubkyData = { dispatchNotice: 'other' };
 			nativeSays('signing');

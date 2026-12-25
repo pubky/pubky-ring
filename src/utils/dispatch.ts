@@ -348,23 +348,26 @@ const signing = <T>(
 
 /** The take-over the user asked for, or the one more try after it was stopped. */
 type TakeOver = 'asked' | 'again';
+/**
+ * What the user asked for on the pubky's page: that this Ring takes the pubky over from another app or phone,
+ * or only that the account the Dispatch lost starts again. That never takes it from another one.
+ */
+export type ManageRequest = 'takeOver' | 'start';
 // What stays noted of a take-over that closing the app stops, and of one that fails. After the second
 // try only the user goes on: Ring just finds out whether it manages the pubky by then (`retry`).
 const TAKE_OVER_NOTICES: Record<TakeOver, { stopped: DispatchNotice; failed: DispatchNotice }> = {
 	asked: { stopped: 'takeover-failed', failed: 'takeover-failed' },
 	again: { stopped: 'retry', failed: 'other' },
 };
-const LOST_NOTICES = { stopped: 'lost', failed: 'lost' } as const;
 
 const restore = async (
 	pubky: string,
 	secretKey: string,
-	takeOver: TakeOver | undefined,
+	request: TakeOver | 'start' | undefined,
 ): Promise<Result<void>> => {
-	// The pubky's page offers to start a lost account until that worked, or another one did. Ring never does it by
-	// itself.
-	const isLost = getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
-	const notices = takeOver && (isLost ? LOST_NOTICES : TAKE_OVER_NOTICES[takeOver]);
+	const isStart = request === 'start';
+	const takeOver = isStart ? undefined : request;
+	const notices = takeOver && TAKE_OVER_NOTICES[takeOver];
 	/** Note that a try was `stopped`, as while it is under way, or `failed`: it left open who manages the pubky. */
 	const noteOpen = (step: 'stopped' | 'failed', notice: DispatchNotice): void => {
 		const noted = getPubkyDataFromStore(pubky)?.dispatchNotice;
@@ -372,6 +375,7 @@ const restore = async (
 		// Another one does as far as Ring knows, and only an answer changes that: the button on the pubky's page
 		// stays, and so does what the user hears of a revocation. The next run asks again.
 		else if (noted === 'other') setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
+		// The page offers to start a lost account until that worked, or another one did.
 		else if (noted !== 'lost') setNotice(pubky, notice);
 	};
 	const failed = (error: Error, notice: DispatchNotice): Result<void> => {
@@ -380,15 +384,15 @@ const restore = async (
 		else noteOpen('failed', notice);
 		return err(error);
 	};
-	// "Manage in Ring" isn't about an app.
-	const notReady = i18n.t(takeOver === 'asked' ? 'manageInRing.failed' : 'auth.dispatchNotReady');
+	// The buttons on the pubky's page aren't about an app.
+	const notReady = i18n.t(isStart || takeOver === 'asked' ? 'manageInRing.failed' : 'auth.dispatchNotReady');
 	const store = await requireStore(pubky);
 	// Deleted, or wiped, while this waited.
 	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 	if (store.isErr()) return failed(store.error, 'failed');
 	const { dir, key } = store.value;
 	// Open while it waits: if the app is closed meanwhile, the next start goes on with it.
-	if (takeOver && !isLost) setNotice(pubky, 'takeover-failed');
+	if (takeOver) setNotice(pubky, 'takeover-failed');
 	return inTurn(pubky, async (): Promise<Result<void>> => {
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		// Noted and saved before it starts: the app may be closed meanwhile. Any later call finishes it then,
@@ -401,26 +405,24 @@ const restore = async (
 		// that seems to be another one may have been this one.
 		const isUnsure = remembered?.status === 'error';
 		const id = remembered?.status === 'found' ? remembered.value : undefined;
-		const restored = takeOver
+		let restored = takeOver
 			? await dispatchTakeOverSigning(secretKey, dir, key)
 			: await dispatchRestore(secretKey, dir, key, id);
+		// Still lost, and no other one started it before this: only then the user's tap starts it.
+		if (isStart && restored.isErr() && isAccountLost(restored.error))
+			restored = await dispatchTakeOverSigning(secretKey, dir, key);
 		const isSigning = restored.isOk() && restored.value.state === 'signing';
 		const isIdKept = await rememberInstallId(pubky, secretKey, store.value, isSigning);
 		if (restored.isErr()) {
 			const pending = dispatchPending(restored.error);
 			if (isClockOff(restored.error)) return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
-			if (takeOver && isRingOutdated(restored.error)) {
+			if (request && isRingOutdated(restored.error)) {
 				const outdated = i18n.t('auth.dispatchOutdated');
 				return failed(new DispatchError('dispatch-refused/update-required', outdated), 'failed');
 			}
 			const another = isSignedElsewhere(restored.error);
-			// Another one was faster to start the lost account, and manages the pubky now.
-			if (isLost && takeOver && another) {
-				setNotice(pubky, 'other');
-				return err(notReady);
-			}
-			// The other texts are about a request to approve, and a take-over has none.
-			if (pending || takeOver) return failed(new Error(notReady), 'retry');
+			// The other texts are about a request to approve, and the buttons have none.
+			if (pending || takeOver || (isStart && !another)) return failed(new Error(notReady), 'retry');
 			if (another && isUnsure) return failed(new Error(notReady), 'retry');
 			if (isAccountLost(restored.error)) return failed(dispatchError(restored.error), 'lost');
 			return failed(dispatchError(restored.error), another ? 'other' : 'failed');
@@ -447,24 +449,28 @@ const restores: PubkyQueue = new Map();
 const queueRestore = (
 	pubky: string,
 	secretKey: string,
-	takeOver: TakeOver | undefined,
+	request: TakeOver | 'start' | undefined,
 	isDue: () => boolean = () => true,
 ): Promise<Result<void>> =>
-	enqueue(restores, pubky, async () => (isDue() ? restore(pubky, secretKey, takeOver) : ok(undefined)));
+	enqueue(restores, pubky, async () => (isDue() ? restore(pubky, secretKey, request) : ok(undefined)));
 
 /**
  * Set this install's signer for `pubky` up again when its records are gone, as after a reinstall.
- * Does nothing for a pubky another app or phone manages, unless `takeOver` says that the user asked
- * for it: that one stops managing it. Then it also starts an account again that the Dispatch lost.
+ * Does nothing for a pubky another app or phone manages, unless the user made the `request` to take it
+ * over: that one stops managing it. An account that the Dispatch lost starts again only for either request.
  * One at a time, and what it finds is on the pubky's page.
  */
-export const restoreDispatch = (pubky: string, secretKey: string, takeOver = false): Promise<Result<void>> =>
+export const restoreDispatch = (
+	pubky: string,
+	secretKey: string,
+	request?: ManageRequest,
+): Promise<Result<void>> =>
 	// A stopped take-over stays noted until `finishTakeOver` goes on with it.
 	queueRestore(
 		pubky,
 		secretKey,
-		takeOver ? 'asked' : undefined,
-		() => takeOver || !isTakeOverOpen(pubky),
+		request === 'takeOver' ? 'asked' : request,
+		() => request === 'takeOver' || !isTakeOverOpen(pubky),
 	);
 
 /**

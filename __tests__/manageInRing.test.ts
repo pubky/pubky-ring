@@ -160,7 +160,7 @@ describe('findPubkyToAskAbout', () => {
 describe('manageInRing', () => {
 	it('takes the pubky over and never asks about it again', async () => {
 		await manageInRing('pk:abc', dispatch);
-		expect(restore).toHaveBeenCalledWith('pk:abc', 'secret', true);
+		expect(restore).toHaveBeenCalledWith('pk:abc', 'secret', 'takeOver');
 		expect(mockPubkys['pk:abc'].manageInRingAsked).toBe(true);
 		expect(showToast).not.toHaveBeenCalled();
 		expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
@@ -185,6 +185,16 @@ describe('manageInRing', () => {
 			[{ pubky: 'pk:abc', dispatch, forceReload: true }],
 		]);
 		expect(showToast).not.toHaveBeenCalled();
+	});
+
+	it('only starts a lost account again when the button said so, whatever Ring finds out meanwhile', async () => {
+		mockPubkys = { 'pk:abc': { dispatchNotice: 'lost' } };
+		jest.mocked(requireDeviceAuthentication).mockImplementationOnce(async () => {
+			mockPubkys = { 'pk:abc': { dispatchNotice: 'other' } };
+			return true;
+		});
+		await manageInRing('pk:abc', dispatch, 'start');
+		expect(restore.mock.calls).toEqual([['pk:abc', 'secret', 'start']]);
 	});
 
 	it('ignores a second tap while the first one goes on', async () => {

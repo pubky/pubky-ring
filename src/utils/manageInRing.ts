@@ -10,6 +10,7 @@ import {
 	resumeDispatch,
 	resumeDispatchIfDue,
 	tellEnded,
+	type ManageRequest,
 } from './dispatch.ts';
 import { readDispatchRecord } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
@@ -60,11 +61,15 @@ const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): P
 };
 
 /**
- * Have this Ring manage `pubky` instead of the app or phone that does now, or start its account again
- * when the Dispatch lost it: native finds out which. Only ever called for the user's own tap. A
- * failure is shown, and the pubky's page keeps the button.
+ * Have this Ring manage `pubky` instead of the app or phone that does now, or only `start` its account again
+ * when the Dispatch lost it: the `request` is what the button said that the user tapped. Only ever called for
+ * their own tap. A failure is shown, and the pubky's page keeps a button.
  */
-export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+export const manageInRing = async (
+	pubky: string,
+	dispatch: Dispatch,
+	request: ManageRequest = 'takeOver',
+): Promise<void> => {
 	if (managing.has(pubky)) return;
 	managing.add(pubky);
 	setPubkyDataInStore(pubky, { manageInRingAsked: true });
@@ -73,7 +78,7 @@ export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<v
 		await requireDeviceAuthentication(i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }));
 		const secretKey = await getPubkySigningKey(pubky);
 		if (secretKey.isErr()) throw secretKey.error;
-		const managed = await restoreDispatch(pubky, secretKey.value, true);
+		const managed = await restoreDispatch(pubky, secretKey.value, request);
 		if (managed.isErr()) throw managed.error;
 		sendKept(pubky, secretKey.value, dispatch).catch(() => undefined);
 	} catch (error) {

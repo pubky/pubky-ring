@@ -57,8 +57,9 @@ export const PubkyDetailCard = memo(
 		// This Ring may manage the pubky already, so the button says something else.
 		const isLost = pubkyData.dispatchNotice === 'lost';
 		const handleManagePress = useCallback(() => {
-			manageInRing(pubky, dispatch).then();
-		}, [dispatch, pubky]);
+			// Only the button that says so takes the pubky over from another app or phone.
+			manageInRing(pubky, dispatch, isLost ? 'start' : 'takeOver').then();
+		}, [dispatch, isLost, pubky]);
 
 		const buttonIcon = canAuthorize ? <Scan /> : undefined;
 		const buttonText = canAuthorize ? t('auth.authorize') : t('pubky.setup');

@@ -66,7 +66,7 @@ describe('PubkyDetailCard', () => {
 			await renderCard({ dispatchNotice });
 			expect(screen.queryByText('manageInRing.lost')).toBeNull();
 			fireEvent.press(screen.getByText('manageInRing.action'));
-			expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch');
+			expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch', 'takeOver');
 		},
 	);
 
@@ -77,7 +77,7 @@ describe('PubkyDetailCard', () => {
 		// Ring manages the pubky already.
 		expect(screen.queryByText('manageInRing.action')).toBeNull();
 		fireEvent.press(screen.getByText('manageInRing.setUpAgain'));
-		expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch');
+		expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch', 'start');
 	});
 
 	it('has no such button for a pubky Ring manages or one made in Bitkit', async () => {

@@ -2965,6 +2965,7 @@ describe('an app that whoever manages the pubky approved', () => {
 		['can still be one that this Ring did not approve', false, true, 'takeover-failed'],
 	])('%s after a take-over that failed', async (_, wasRevoked, left, notice) => {
 		readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(wasRevoked ? ['shop.example'] : []));
 		pubkyData = { dispatchNotice: 'takeover-failed' };
 		revoke.mockResolvedValueOnce(ok(wasRevoked));
 		read.mockResolvedValue(err('offline'));
@@ -2972,6 +2973,20 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(pubkyData?.dispatchNotice).toBe(notice);
 		expect(await isLeft('shop.example')).toBe(left);
 	});
+
+	it.each(['other', 'takeover-failed'] as const)(
+		'is still one when Ring only dropped a request of it that was not signed yet (%s)',
+		async dispatchNotice => {
+			readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+			// Native lists no app that it signed nothing for, but calls it revoked all the same.
+			jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok([]));
+			revoke.mockResolvedValueOnce(ok(true));
+			pubkyData = { dispatchNotice };
+			expect((await revokeDispatchApp('shop.example', 'pk:abc', 'secret')).isOk()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBe(dispatchNotice);
+			expect(await isLeft('shop.example')).toBe(true);
+		},
+	);
 
 	it('is still known to be one after a take-over that failed before it began', async () => {
 		pubkyData = { dispatchNotice: 'other' };

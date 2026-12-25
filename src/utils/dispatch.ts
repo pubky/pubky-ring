@@ -889,6 +889,10 @@ export const revokeDispatchApp = async (
 			recording.add(revocationKey(pubky, clientId));
 			noteRevoking(pubky, clientId, true);
 			await flushStore().catch(() => undefined);
+			// Native also calls an app revoked when it only dropped a request of it that wasn't signed yet. It lists
+			// none of those, and another one can have approved that app.
+			const listed = isManagedElsewhere(pubky) && (await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key));
+			const wasSigned = listed && listed.isOk() && listed.value.includes(clientId);
 			// Without waiting for a call under way: native records it first, and that call grants the app
 			// nothing from then on. Only the signer it uses is missing then, so a run sends it once that is
 			// free. Also when another revocation that began meanwhile had the signer.
@@ -916,9 +920,9 @@ export const revokeDispatchApp = async (
 			// pubky neither can: the first run after a take-over does. Noted anew: a run that began before it
 			// was kept can have called it done.
 			noteRevoking(pubky, clientId, revoked.isErr());
-			// This Ring revoked the app itself, so it manages the pubky: a take-over that had failed got through. The
+			// This Ring revoked at the Dispatch, so it manages the pubky: a take-over that had failed got through. The
 			// next run finds out the rest.
-			if (revoked.isOk() && revoked.value && isManagedElsewhere(pubky)) setNotice(pubky, 'retry');
+			if (wasSigned && revoked.isOk() && revoked.value && isManagedElsewhere(pubky)) setNotice(pubky, 'retry');
 			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteElsewhere(pubky);
 			else if (revoked.isErr() && isRingOutdated(revoked.error)) {
 				noteTried(pubky);

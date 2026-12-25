@@ -1158,7 +1158,9 @@ export const resumeDispatchIfDue = async (
 	if (isEnded()) return true;
 	if (!isResumeDue(pubky, isListShown)) return false;
 	const store = await getStore(false);
-	if (store.isErr() || !store.value) return false;
+	if (store.isErr()) return false;
+	// Nothing is kept without one. Who manages the pubky is still to be checked.
+	if (!store.value && !getPubkyDataFromStore(pubky)?.dispatchNoticeUnchecked) return false;
 	const secretKey = await readKey(pubky);
 	if (secretKey.isErr()) return false;
 	// An approval or a take-over the user started meanwhile counts. A run under way is shared below: who

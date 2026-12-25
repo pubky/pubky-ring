@@ -2845,6 +2845,22 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(resume).toHaveBeenCalledTimes(runs);
 	});
 
+	it('has the next run check who does also in a Ring that never approved an app', async () => {
+		installId.mockResolvedValue(ok(undefined));
+		restore.mockReset();
+		restore.mockResolvedValue(ok({ state: 'other', reconnect: [] }));
+		const readKey = jest.fn(async (): Promise<Result<string>> => ok('secret'));
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 24 * 60 * 60 * 1000);
+		await resumeDispatchIfDue('pk:abc', readKey);
+		expect(readKey).not.toHaveBeenCalled();
+		expect(await isLeft('shop.example')).toBe(true);
+		expect(await resumeDispatchIfDue('pk:abc', readKey)).toBe(true);
+		expect(await resumeDispatchIfDue('pk:abc', readKey)).toBe(false);
+		clock.mockRestore();
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(pubkyData).toEqual({ dispatchNotice: 'other' });
+	});
+
 	describe('keeps the button, and stays one for the next revocation, while the check', () => {
 		const readKey = async (): Promise<Result<string>> => ok('secret');
 		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));

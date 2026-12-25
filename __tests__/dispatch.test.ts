@@ -34,6 +34,7 @@ import {
 	isSignedElsewhere,
 	isSignerBusy,
 	knownDispatchApps,
+	knowsAllApps,
 	noteOutdatedShown,
 	noteOutdatedTold,
 	noteStopped,
@@ -4273,6 +4274,67 @@ it('finds and revokes an enrolled app with the saved key, and nothing without on
 
 	expect(enrolled).toHaveBeenCalledWith('to.bitkit', 'abc', expect.any(String), 'a'.repeat(64));
 	expect(revoke).toHaveBeenCalledWith('to.bitkit', 'secret', expect.any(String), 'a'.repeat(64));
+});
+
+describe('knows all apps of a pubky, so that revoking one ends its access on every device', () => {
+	const own = '0a'.repeat(16);
+	const unnamed = 'dispatch-app:1ui67gx683i4nh5hmgbywkrkgc';
+	const identity = (signer: string): void => {
+		const base64Url = (value: Buffer | string): string => Buffer.from(value as string).toString('base64url');
+		const body = base64Url(JSON.stringify({ signer: base64Url(Buffer.from(signer, 'hex')), apps: [] }));
+		jest.mocked(get).mockResolvedValue(ok(JSON.stringify({ body, sig: 'x' })));
+	};
+	/** What this install has in the Keychain: the key of its records, and the signer ID it kept. */
+	const kept = (storeKey?: string, id?: string): void => {
+		readEntry.mockImplementation(async ({ key }: { key: string }) => {
+			const value = key === 'dispatch-install-id:abc' ? id : storeKey;
+			return value ? { status: 'found', value } : { status: 'not_found' };
+		});
+	};
+	const nativeLists = (...apps: string[]): void => {
+		jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(apps));
+		enrolled.mockResolvedValue(ok(apps.includes(unnamed)));
+	};
+	beforeEach(() => {
+		kept('a'.repeat(64), own);
+		identity(own);
+		nativeLists('shop.example', 'bitkit.to');
+		jest.mocked(listBitkitApps).mockResolvedValue([]);
+	});
+
+	it('while it manages the pubky', async () => {
+		expect(await knowsAllApps('pk:abc')).toBe(true);
+		expect(get).toHaveBeenCalledWith('pubky://abc/pub/pubky-dispatch/v1/identity.json');
+	});
+
+	it.each<[string, () => unknown]>([
+		['another one manages the pubky, which Ring has yet to notice', () => identity('cd'.repeat(16))],
+		['another one manages the pubky, as Ring knows', () => (pubkyData = { dispatchNotice: 'other' })],
+		['Ring has yet to find out who does', () => (pubkyData = { dispatchNotice: 'retry' })],
+		['this Ring never approved anything', () => kept()],
+		['this Ring never signed for the pubky', () => kept('a'.repeat(64))],
+		['the record cannot be read', () => jest.mocked(get).mockResolvedValue(err('offline'))],
+		['the apps cannot be read', () => jest.mocked(dispatchEnrolledApps).mockResolvedValue(err('busy'))],
+		['a restore is unfinished', () => enrolled.mockResolvedValue(ok(true))],
+		['that cannot be read', () => enrolled.mockResolvedValue(err('busy'))],
+		// For example the Bitkit of another phone that managed the pubky before.
+		['it knows one only by its App ID', () => nativeLists('shop.example', unnamed)],
+	])('but not while %s', async (_, change) => {
+		change();
+		expect(await knowsAllApps('pk:abc')).toBe(false);
+	});
+
+	it('when the Bitkit on this phone tells the client ID of the one it knew only by its App ID', async () => {
+		nativeLists('shop.example', unnamed);
+		jest.mocked(listBitkitApps).mockResolvedValue([
+			{ appId: '94ebee99fe3e6ba1737c59820a288a33', clientId: 'bitkit.to' },
+		]);
+		jest.mocked(dispatchNameApp).mockImplementationOnce(async () => {
+			nativeLists('shop.example', 'bitkit.to');
+			return ok(true);
+		});
+		expect(await knowsAllApps('pk:abc')).toBe(true);
+	});
 });
 
 describe('wipe', () => {

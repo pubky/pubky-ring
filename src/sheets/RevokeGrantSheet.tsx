@@ -33,6 +33,7 @@ import {
 	holdMessages,
 	isLeftElsewhere,
 	knownDispatchApps,
+	knowsAllApps,
 	noteOutdatedTold,
 } from '../utils/dispatch.ts';
 import { endingGrants, isPaykitOnly, type EndingGrants } from '../utils/grantOrder.ts';
@@ -167,6 +168,20 @@ const RevokeGrantSheet = ({
 		};
 	}, [checkKey, clientIds, entry.grants, pubky, sharedIds]);
 	const isUnsure = !!paykit && !isSure(paykit) && !isPaykitOnly(grant);
+	// Said only once Ring knows that none of it can stay. Confirming doesn't wait for that.
+	const [isAllKnown, setIsAllKnown] = useState(false);
+	useEffect(() => {
+		let active = true;
+		knowsAllApps(pubky)
+			.catch(() => false)
+			.then(known => {
+				if (active) setIsAllKnown(known);
+			});
+		return () => {
+			active = false;
+		};
+	}, [pubky]);
+	const endsEverywhere = canRevoke && !isParent && isAllKnown && !!paykit && isSure(paykit);
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
 	const closeSheet = useCallback((): void => {
@@ -315,6 +330,7 @@ const RevokeGrantSheet = ({
 				contentContainerStyle={styles.scrollContent}
 			>
 				<TextBaseM>{t(canRevoke ? message : unavailableMessage)}</TextBaseM>
+				{endsEverywhere && <TextSmM testID="RevokeGrantEverywhere">{t('grants.revokeEverywhere')}</TextSmM>}
 				{canRevoke && !!paykit?.named?.length && (
 					<TextSmM testID="RevokeGrantPaykit">
 						{t('grants.revokePaykit', { apps: paykit.named.map(escapeGrantText).join(', ') })}

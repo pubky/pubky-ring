@@ -192,6 +192,7 @@
 		"revoke": "Revoke app access",
 		"revokeAction": "Revoke",
 		"revokeConfirm": "Are you sure you want to revoke this authorization?",
+		"revokeEverywhere": "Revoking removes this app’s access to this pubky on all your devices.",
 		"revokePaykit": "Revoking also ends permission to use your pubky for {{apps}}.",
 		"revoked": "Access revoked",
 		"revokedDescription": "This authorization can no longer access your Pubky.",

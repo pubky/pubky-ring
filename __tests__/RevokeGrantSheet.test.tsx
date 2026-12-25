@@ -15,6 +15,7 @@ import {
 	holdMessages,
 	isLeftElsewhere,
 	knownDispatchApps,
+	knowsAllApps,
 	noteOutdatedTold,
 } from '../src/utils/dispatch';
 import reducer, {
@@ -69,6 +70,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	holdMessages: jest.fn(() => mockRelease),
 	isLeftElsewhere: jest.fn(),
 	knownDispatchApps: jest.fn(),
+	knowsAllApps: jest.fn(),
 	noteOutdatedTold: jest.fn(),
 }));
 jest.mock('../src/utils/pubky.ts', () => ({
@@ -104,6 +106,7 @@ beforeEach(() => {
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok([]));
 	jest.mocked(knownDispatchApps).mockImplementation(async ids => ids);
 	jest.mocked(isLeftElsewhere).mockResolvedValue(false);
+	jest.mocked(knowsAllApps).mockResolvedValue(true);
 	jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants, sessionId: 'session' }));
 });
 
@@ -466,6 +469,43 @@ describe('an app with several rows', () => {
 		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
 		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 		expect(refreshAuthorizedGrants).toHaveBeenCalledWith(expect.objectContaining({ forceReload: true }));
+	});
+});
+
+describe('says that the access ends on all devices', () => {
+	it.each([
+		['an app', direct, true],
+		['an app of a suite', child, true],
+		['an app that never used its approval', paykitOnlyGrant('shop.example'), true],
+		['a suite, which has its own text', parent, false],
+	])('of %s', async (_, grant, isSaid) => {
+		await renderSheet(grant, [...new Set([...grants, grant])]);
+		expect(!!screen.queryByText('grants.revokeEverywhere')).toBe(isSaid);
+	});
+
+	it('not while Ring does not manage the pubky, or knows an app only by its App ID', async () => {
+		jest.mocked(knowsAllApps).mockResolvedValue(false);
+		await renderSheet(direct);
+		expect(knowsAllApps).toHaveBeenCalledWith('user');
+		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
+		expect(screen.getByText('grants.revokeConfirm')).toBeVisible();
+	});
+
+	it('not while Ring cannot tell all permissions of the app', async () => {
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(err('keychain locked'));
+		await renderSheet(direct);
+		expect(screen.getByTestId('RevokeGrantPaykitUnknown')).toBeTruthy();
+		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
+	});
+
+	it('without holding up the confirmation', async () => {
+		const known = Promise.withResolvers<boolean>();
+		jest.mocked(knowsAllApps).mockReturnValue(known.promise);
+		await renderSheet(direct);
+		expect(screen.getByTestId('RevokeGrantConfirmButton')).toBeEnabled();
+		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
+		await act(async () => known.resolve(true));
+		expect(screen.getByText('grants.revokeEverywhere')).toBeVisible();
 	});
 });
 

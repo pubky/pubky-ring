@@ -1122,6 +1122,28 @@ export const revokeDispatchApp = async (
 };
 
 /**
+ * Whether revoking an app of `pubky` by its client ID ends its access at the Dispatch on every device. This
+ * Ring then manages the pubky, as its public record says now, and knows the client ID of every app there. One
+ * that managed the pubky before Ring did can be known only by its App ID, and nothing says which app it is.
+ */
+export const knowsAllApps = async (pubky: string): Promise<boolean> => {
+	const store = await getStore(false);
+	if (store.isErr() || !store.value || getPubkyDataFromStore(pubky)?.dispatchNotice) return false;
+	const { value } = store;
+	const publicKey = toZ32Pubky(pubky);
+	const [record, kept, listed] = await Promise.all([
+		inTime(readDispatchRecord(publicKey)),
+		readKeychainEntry({ key: installIdKey(pubky) }),
+		// This can find out the name of one.
+		track(listEnrolled(publicKey, value)),
+	]);
+	if (!record || kept.status !== 'found' || kept.value !== record.signerId || listed.isErr()) return false;
+	// Native also says so while a restore is unfinished, which can yet bring one.
+	const anyUnnamed = await track(dispatchAppEnrolled(UNNAMED_APP, publicKey, value.dir, value.key));
+	return anyUnnamed.isOk() && !anyUnnamed.value;
+};
+
+/**
  * Whether an app whose grants were revoked, those of the `grants` with the IDs `revoked`, keeps its access at
  * the Dispatch because another app or phone manages `pubky`: this Ring has no record of an app approved
  * there, and can't revoke it. The grants tell the App IDs, as every approval grants the app its own record.

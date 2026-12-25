@@ -888,12 +888,17 @@ export const holdMessages = (): ((toast?: { durationMs?: number }, onSeen?: () =
 
 // How long Ring may take to leave the screen once it is about to open another app.
 const LEAVE_MS = 5000;
+// How many wait for that.
+let leaving = 0;
 
 /**
  * Have what the runs say wait while Ring opens another app: on its way out nobody would see it. In the
  * background it isn't shown, and is said when Ring is opened again. Ends by itself, as Ring can also stay.
  */
 export const holdWhileLeaving = (): void => {
+	// It has left already.
+	if (AppState.currentState === 'background') return;
+	leaving += 1;
 	const release = holdMessages();
 	let isLate = false;
 	const endIn = (state?: string | null): void => {
@@ -901,6 +906,7 @@ export const holdWhileLeaving = (): void => {
 		if (state !== 'background' && (!isLate || state === 'inactive')) return;
 		clearTimeout(timer);
 		subscription.remove();
+		leaving -= 1;
 		release();
 	};
 	const subscription = AppState.addEventListener('change', endIn);
@@ -916,7 +922,7 @@ export const holdWhileLeaving = (): void => {
  */
 const whenFree = (show: () => void): void => {
 	// The user may be leaving Ring, or iOS asks something in front of it.
-	if (AppState.currentState === 'inactive') holdWhileLeaving();
+	if (AppState.currentState === 'inactive' && !leaving) holdWhileLeaving();
 	if (holders) held.push(() => whenFree(show));
 	else if (AppState.currentState !== 'background') show();
 };

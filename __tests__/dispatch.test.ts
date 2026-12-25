@@ -2346,6 +2346,30 @@ describe('the periodic run', () => {
 			expect(shownTexts()).toEqual([text, 'refused', text]);
 		});
 
+		it.each<[AppStateStatus, number]>([
+			['inactive', 1],
+			// Nothing is shown there anyway, and what waits is said when Ring is opened again.
+			['background', 0],
+		])('and looks only once at when Ring is %s no more, however many wait', async (state, looks) => {
+			resume.mockResolvedValueOnce(ran(null, dropped(taken, 'a.example'), dropped(null, 'b.example')));
+			const { currentState } = AppState;
+			AppState.currentState = state;
+			jest.mocked(AppState.addEventListener).mockClear();
+			if (state === 'background') holdWhileLeaving();
+			await resumeDispatch('pk:due', 'secret');
+			await resumeDispatch('pk:next', 'secret');
+			tellEnded('pk:due');
+			const listeners = jest.mocked(AppState.addEventListener).mock.calls.length;
+			AppState.currentState = 'active';
+			if (state === 'background') tellEnded('pk:due');
+			const shown = shownTexts();
+			jest.runAllTimers();
+			AppState.currentState = currentState;
+			expect(listeners).toBe(looks);
+			expect(shown).toEqual(state === 'background' ? [takenText] : []);
+			expect(shownTexts()).toEqual([takenText, 'auth.dispatchNotReady']);
+		});
+
 		it('again when Ring was left before that had its time', async () => {
 			resume.mockResolvedValueOnce(ran(null, dropped(taken)));
 			await runIfDue();

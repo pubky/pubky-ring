@@ -415,12 +415,10 @@ const restore = async (
 		// that seems to be another one may have been this one.
 		const isUnsure = remembered?.status === 'error';
 		const id = remembered?.status === 'found' ? remembered.value : undefined;
-		let restored = takeOver
+		// The user's tap starts a lost account again, but never in place of another one that was faster.
+		const restored = takeOver
 			? await dispatchTakeOverSigning(secretKey, dir, key)
-			: await dispatchRestore(secretKey, dir, key, id);
-		// Still lost, and no other one started it before this: only then the user's tap starts it.
-		if (isStart && restored.isErr() && isAccountLost(restored.error))
-			restored = await dispatchTakeOverSigning(secretKey, dir, key);
+			: await dispatchRestore(secretKey, dir, key, id, undefined, isStart);
 		const isSigning = restored.isOk() && restored.value.state === 'signing';
 		const isIdKept = await rememberInstallId(pubky, secretKey, store.value, isSigning);
 		if (restored.isErr()) {

@@ -635,6 +635,8 @@ export const approveDispatchEnrollment = async (
 			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));
 		return err(dispatchError(res.error));
 	}
+	// Most likely the one that was kept, which the user tried again.
+	forgetApproval(pubky);
 	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
 	// may have finished a restore, and only asking again tells which apps have to connect again.
 	if (getPubkyDataFromStore(pubky)?.dispatchNotice === 'other') setNotice(pubky, 'retry');
@@ -824,6 +826,7 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	const done = await dispatchResume(secretKey, dir, key);
 	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') tellEnded(pubky, done.error);
 	if (done.isOk()) noteTried(pubky);
+	if (done.isOk() && done.value) forgetApproval(pubky);
 	if (done.isErr() || !revoking.length) return done;
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));

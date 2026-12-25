@@ -1945,6 +1945,28 @@ describe('the periodic run', () => {
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
 		});
 
+		it.each<[string, () => void, () => Promise<unknown>]>([
+			['a run sent it', () => resume.mockResolvedValueOnce(ok(1)), runIfDue],
+			['the user approved it again', () => approve.mockResolvedValueOnce(ok('')), () => approveNow()],
+			[
+				'the user heard why it ended',
+				() => resume.mockResolvedValueOnce(err(new Error('dispatch-refused/label-taken: shop.example'))),
+				runIfDue,
+			],
+		])('says nothing of an approval once %s and only a revocation is kept', async (_, answer, settle) => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			answer();
+			await settle();
+			jest.runAllTimers();
+			jest.mocked(showToast).mockClear();
+			revoke.mockResolvedValueOnce(offline);
+			await revokeNow();
+			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(offline);
+			await runIfDue();
+			expect(showToast).not.toHaveBeenCalled();
+		});
+
 		it('says it when an approval was kept, too', async () => {
 			revoke.mockResolvedValueOnce(offline);
 			await revokeNow();

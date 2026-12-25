@@ -2370,17 +2370,38 @@ describe('the periodic run', () => {
 			expect(shownTexts()).toEqual([takenText, 'auth.dispatchNotReady']);
 		});
 
-		it('again when Ring was left before that had its time', async () => {
-			resume.mockResolvedValueOnce(ran(null, dropped(taken)));
-			await runIfDue();
-			const { currentState } = AppState;
-			AppState.currentState = 'background';
-			jest.runAllTimers();
-			AppState.currentState = currentState;
+		const outdated = ran('dispatch-refused/update-required: x', dropped());
+		it.each<[string, AppStateStatus[], Result<DispatchResumed>, string]>([
+			['the user left it', ['inactive', 'background'], ran(null, dropped(taken)), takenText],
+			['the user left it and came back', ['inactive', 'background', 'active'], ran(null, dropped(taken)), takenText],
+			['the user left it and came back', ['background', 'active'], outdated, 'auth.dispatchOutdated'],
+			['the user looks at the other apps', ['inactive'], ran(null, dropped(taken)), takenText],
+			['iOS showed something over it', ['inactive', 'active'], ran(null, dropped(taken)), takenText],
+		])('again when Ring was not in front for all of its time: %s (%j)', async (_, states, answer, text) => {
+			resume.mockResolvedValueOnce(answer).mockResolvedValue(ran(answer.isOk() ? answer.value.due : null));
+			const { currentState, addEventListener } = AppState;
+			const listeners = new Set<(state: AppStateStatus) => void>();
+			AppState.addEventListener = (_type, listener) => {
+				listeners.add(listener as (state: AppStateStatus) => void);
+				return { remove: () => listeners.delete(listener as (state: AppStateStatus) => void) } as never;
+			};
+			const enter = (state: AppStateStatus): void => {
+				AppState.currentState = state;
+				[...listeners].forEach(listener => listener(state));
+			};
+			await resumeDispatch('pk:due', 'secret');
+			jest.advanceTimersByTime(500);
+			states.forEach(enter);
+			// Its time is over, and Ring is opened again at the latest now.
+			jest.advanceTimersByTime(8000);
+			enter('active');
 			tellEnded('pk:due');
 			jest.runAllTimers();
-			tellEnded('pk:due');
-			expect(shownTexts()).toEqual([takenText, takenText]);
+			await resumeDispatch('pk:due', 'secret');
+			jest.runAllTimers();
+			Object.assign(AppState, { currentState, addEventListener });
+			expect(shownTexts()).toEqual([text, text]);
+			expect(listeners.size).toBe(0);
 		});
 
 		it.each([

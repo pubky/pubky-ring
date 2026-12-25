@@ -864,7 +864,7 @@ const held: (() => void)[] = [];
 /**
  * Have what the runs say wait for a result that the caller will show: a toast takes the place of the one
  * before at once. Returns what to call when it is shown, with the toast if it is one. `onSeen` is called once
- * that had its time: not when another one took its place, or the user left Ring.
+ * that had its time: not when another one took its place, or Ring wasn't in front all the while.
  */
 export const holdMessages = (): ((toast?: { durationMs?: number }, onSeen?: () => void) => void) => {
 	holders += 1;
@@ -876,9 +876,16 @@ export const holdMessages = (): ((toast?: { durationMs?: number }, onSeen?: () =
 	return (toast, onSeen) => {
 		if (!toast) return release();
 		const own = shownToasts();
+		let wasCovered = false;
+		// `inactive` counts, too: iOS has the other apps, its notifications or a question in front of Ring then. That
+		// can be short, but to read a message twice is better than never.
+		const subscription = AppState.addEventListener('change', state => {
+			wasCovered ||= state !== 'active';
+		});
 		setTimeout(
 			() => {
-				if (shownToasts() === own && AppState.currentState !== 'background') onSeen?.();
+				subscription.remove();
+				if (shownToasts() === own && !wasCovered) onSeen?.();
 				release();
 			},
 			(toast.durationMs ?? TOAST_MS) + TOAST_ANIMATIONS_MS,

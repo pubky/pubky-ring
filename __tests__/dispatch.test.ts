@@ -108,6 +108,8 @@ let pubkyData: ISetPubkyData | undefined;
 
 beforeEach(() => {
 	jest.clearAllMocks();
+	// Only how long a message stays, and how long Ring waits for a record.
+	jest.useFakeTimers({ doNotFake: ['Date', 'nextTick', 'performance', 'queueMicrotask', 'setImmediate'] });
 	jest.mocked(RNFS.exists).mockResolvedValue(false);
 	review.mockResolvedValue(ok({ enrolled: true }));
 	installId.mockResolvedValue(ok(undefined));
@@ -120,6 +122,14 @@ beforeEach(() => {
 	setValue.mockImplementation(async ({ value }: { value: string }) => ok(value));
 	random.mockResolvedValue(ok({ secret_key: 'b'.repeat(64), public_key: 'pk', uri: 'pubky://pk' }));
 });
+
+afterEach(() => {
+	// Else a message of this test holds those of the next.
+	jest.runAllTimers();
+	jest.useRealTimers();
+});
+
+const shownTexts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
 
 it('opens the store with the saved key', async () => {
 	readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
@@ -1674,6 +1684,40 @@ describe('the periodic run', () => {
 		]);
 	});
 
+	it('says one after the other what the runs of several pubkys found', async () => {
+		const [first, second, third] = ['a.example', 'b.example', 'c.example'].map(app => ({
+			answer: err(new Error(`dispatch-refused/label-taken: ${app}`)),
+			text: `auth.dispatchRefused.label-taken {"app":"${app}"}`,
+		}));
+		resume.mockResolvedValueOnce(first.answer).mockResolvedValueOnce(second.answer);
+		const release = holdMessages();
+		await runIfDue();
+		release();
+		expect(shownTexts()).toEqual([first.text]);
+		// The one that waited is on the screen now.
+		await resumeDispatchIfDue('pk:next', readKey);
+		jest.advanceTimersByTime(4499);
+		expect(shownTexts()).toEqual([first.text]);
+		jest.advanceTimersByTime(1);
+		expect(shownTexts()).toEqual([first.text, second.text]);
+		jest.advanceTimersByTime(4500);
+		// Nothing is on the screen any more.
+		resume.mockResolvedValueOnce(third.answer);
+		await runIfDue();
+		expect(shownTexts()).toEqual([first.text, second.text, third.text]);
+	});
+
+	it('goes on with the next message when the pubky of one was deleted while it waited', async () => {
+		pubkyData = { name: 'Alice' };
+		resume.mockResolvedValue(err(new Error('dispatch-refused/label-taken: shop.example')));
+		const release = holdMessages();
+		await runIfDue();
+		await resumeDispatchIfDue('pk:next', readKey);
+		jest.mocked(getPubkyDataFromStore).mockImplementation(pubky => (pubky === 'pk:next' ? pubkyData : undefined) as never);
+		release();
+		expect(shownTexts()).toHaveLength(1);
+	});
+
 	it('says nothing about a pubky deleted meanwhile', async () => {
 		resume.mockImplementationOnce(async () => {
 			pubkyData = undefined;
@@ -1719,6 +1763,7 @@ describe('the periodic run', () => {
 				now += later;
 				await runIfDue();
 				await runIfDue();
+				jest.runAllTimers();
 				expect(jest.mocked(showToast).mock.calls).toEqual(toasts);
 				expect(pubkyData?.dispatchKeptUntried).toBeUndefined();
 			}
@@ -1809,23 +1854,18 @@ describe('the periodic run', () => {
 		});
 
 		it('says one after the other why two approvals ended', async () => {
-			jest.useFakeTimers({ doNotFake: ['Date'] });
 			approve.mockResolvedValueOnce(offline);
 			await approveNow();
 			resume
 				.mockResolvedValueOnce(outdated)
 				.mockResolvedValueOnce(err(new Error('dispatch-refused/label-taken: shop.example')));
 			await runIfDue();
-			const texts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
 			const taken = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
 			jest.advanceTimersByTime(4499);
-			const first = texts();
-			jest.advanceTimersByTime(1);
-			const all = texts();
-			jest.useRealTimers();
 			// A toast takes the place of the one before.
-			expect(first).toEqual([taken]);
-			expect(all).toEqual([taken, 'auth.dispatchRefused.update-required']);
+			expect(shownTexts()).toEqual([taken]);
+			jest.advanceTimersByTime(1);
+			expect(shownTexts()).toEqual([taken, 'auth.dispatchRefused.update-required']);
 		});
 
 		it('counts the run after it, when that one goes through', async () => {
@@ -2321,25 +2361,19 @@ describe('a revocation during a run', () => {
 		run.resolve(err(new Error('dispatch-refused/label-taken: shop.example')));
 		expect((await revoked).isOk()).toBe(true);
 		await resumed;
-		const texts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
 		const taken = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
 		const other = holdMessages();
-		jest.useFakeTimers();
 		release({ durationMs: 8000 });
 		jest.advanceTimersByTime(8499);
-		const before = texts();
+		expect(shownTexts()).toEqual([]);
 		jest.advanceTimersByTime(1);
 		// Another sheet is still at work.
-		const during = texts();
+		expect(shownTexts()).toEqual([]);
 		other();
 		jest.advanceTimersByTime(4499);
-		const first = texts();
+		expect(shownTexts()).toEqual([taken]);
 		jest.advanceTimersByTime(1);
-		const all = texts();
-		jest.useRealTimers();
-		expect([before, during]).toEqual([[], []]);
-		expect(first).toEqual([taken]);
-		expect(all).toEqual([taken, 'auth.dispatchRefused.update-required']);
+		expect(shownTexts()).toEqual([taken, 'auth.dispatchRefused.update-required']);
 	});
 
 	it('leaves nothing to try when the run that sent it goes through', async () => {
@@ -2620,7 +2654,6 @@ describe('an app that whoever manages the pubky approved', () => {
 	});
 
 	it('is known to only from what Ring noted before when the record takes too long', async () => {
-		jest.useFakeTimers();
 		read.mockReturnValue(new Promise(() => undefined));
 		const answers: boolean[] = [];
 		const ask = async (): Promise<void> => {
@@ -2633,7 +2666,6 @@ describe('an app that whoever manages the pubky approved', () => {
 		pubkyData = { dispatchNotice: 'other' };
 		await ask();
 		await jest.advanceTimersByTimeAsync(1);
-		jest.useRealTimers();
 		expect(answers).toEqual([false, true]);
 	});
 

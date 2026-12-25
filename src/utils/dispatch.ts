@@ -766,7 +766,7 @@ const isRevocationOpen = async (
 // How long a toast stays unless it says so itself, and what its animations take.
 const TOAST_MS = 4000;
 const TOAST_ANIMATIONS_MS = 500;
-// How many results are about to be shown, or are on the screen, and what the runs have to say after that.
+// How many messages are about to be shown, or are on the screen, and what the runs have to say after that.
 let holders = 0;
 const held: (() => void)[] = [];
 
@@ -778,10 +778,8 @@ export const holdMessages = (): ((toast?: { durationMs?: number }) => void) => {
 	holders += 1;
 	const release = (): void => {
 		holders -= 1;
-		if (holders) return;
-		held.shift()?.();
-		// One after the other.
-		if (held.length) holdMessages()({});
+		// One after the other: one that is shown holds the rest.
+		while (!holders && held.length) held.shift()?.();
 	};
 	return toast => {
 		if (toast) setTimeout(release, (toast.durationMs ?? TOAST_MS) + TOAST_ANIMATIONS_MS);
@@ -794,7 +792,9 @@ const tell = (pubky: string, description: string): void => {
 	const show = (): void => {
 		const data = getPubkyDataFromStore(pubky);
 		// Deleted meanwhile.
-		if (data) showToast({ type: 'error', title: getPubkyDisplayName(data), description });
+		if (!data) return;
+		showToast({ type: 'error', title: getPubkyDisplayName(data), description });
+		holdMessages()({});
 	};
 	if (holders) held.push(show);
 	else show();
@@ -980,15 +980,11 @@ const tellRefused = (pubky: string, refused: Error, next: Result<number>): void 
 		tellOutdated(pubky);
 		return;
 	}
-	// Another approval ended, which `runKept` just said.
-	if (next.isErr() && dispatchRefusal(next.error) === 'label-taken') {
-		holdMessages()({});
-		tellEnded(pubky, refused);
-		return;
-	}
-	// It failed before it could tell, and only a revocation was kept. A later run finds out.
+	// With `label-taken` another approval ended, which `runKept` just said. With any other error the run failed
+	// before it could tell. When only a revocation was kept, a later one finds out.
+	const isUnsure = next.isErr() && dispatchRefusal(next.error) !== 'label-taken';
 	const isRevocation = !!getPubkyDataFromStore(pubky)?.dispatchRevoking?.length && !isApprovalKept(pubky);
-	if (next.isErr() && isRevocation) return;
+	if (isUnsure && isRevocation) return;
 	tellEnded(pubky, refused);
 };
 

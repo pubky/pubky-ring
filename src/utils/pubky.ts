@@ -93,7 +93,7 @@ import {
 	revokeDispatchApp,
 } from './dispatch.ts';
 import { isDirect } from './grantOrder.ts';
-import { readQueryValue, requestQueryOf } from './requestQuery.ts';
+import { decodeQueryComponent, encodedQueryValues, requestQueryOf } from './requestQuery.ts';
 import {
 	getExternalSecretKey,
 	listExternalPubkys,
@@ -1678,8 +1678,9 @@ export const performAuth = async ({
 		if (secretKeyRes.isErr()) return err(i18n.t('pubkyErrors.failedToGetSecretKey'));
 		const secretKey = secretKeyRes.value;
 		// An enrollment sees to it itself.
-		const clientId = !dispatchEnrollment && readQueryValue(requestQueryOf(authUrl) ?? '', 'cid');
-		if (clientId) await allowRevokedApp(pubky, clientId);
+		const [clientId] = encodedQueryValues(requestQueryOf(authUrl) ?? '', 'cid');
+		if (clientId && !dispatchEnrollment)
+			await allowRevokedApp(pubky, decodeQueryComponent(clientId) ?? clientId);
 
 		if (isParentGrant && approvedCapabilities) {
 			const precheck = beforeSign?.();

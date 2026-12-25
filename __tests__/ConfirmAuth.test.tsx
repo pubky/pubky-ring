@@ -1606,6 +1606,16 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(auth).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		['My+App%2BShop', 'My App+Shop'],
+		['100%', '100%'],
+	])('reads its client ID as native does: %s', async (written, clientId) => {
+		jest.mocked(auth).mockResolvedValue(ok('success') as never);
+		const url = `pubkyauth://signin_grant?caps=&relay=https%3A%2F%2Frelay.example.com&cid=${written}&cpk=c`;
+		await performAuth({ pubky: 'pubky1', authUrl: url, dispatch: jest.fn() });
+		expect(jest.mocked(allowRevokedApp).mock.calls).toEqual([['pubky1', clientId]]);
+	});
+
 	it('shows the identity-only details for a request without data permissions', () => {
 		mockAlwaysShowDetails = true;
 		renderRequest([]);

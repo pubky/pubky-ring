@@ -1816,6 +1816,35 @@ describe('the periodic run', () => {
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
 		});
 
+		it('does not start again under an open approval once a revocation said so', async () => {
+			revoke.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
+			await revokeNow();
+			await revokeNow();
+			resume.mockResolvedValue(outdated);
+			const close = watchDispatchTurns('pk:due', jest.fn());
+			await runIfDue();
+			close();
+			expect(resume).not.toHaveBeenCalled();
+			await runIfDue();
+			expect(resume).toHaveBeenCalledTimes(1);
+		});
+
+		it('does not start again under an open approval once a run found it and the user knows', async () => {
+			approve.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
+			await approveNow();
+			await approveShown();
+			resume.mockResolvedValueOnce(err(new Error('dispatch-refused/label-taken: shop.example')));
+			await runIfDue();
+			resume.mockResolvedValue(outdated);
+			const close = watchDispatchTurns('pk:due', jest.fn());
+			await runIfDue();
+			const calls = resume.mock.calls.length;
+			await runIfDue();
+			await runIfDue();
+			close();
+			expect(resume).toHaveBeenCalledTimes(calls);
+		});
+
 		it('goes on trying an approval that was kept when the sheet of another one said so', async () => {
 			await runIfDue();
 			approve.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);

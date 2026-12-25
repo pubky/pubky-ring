@@ -880,8 +880,10 @@ export const revokeDispatchApp = async (
 			noteRevoking(pubky, clientId, revoked.isErr());
 			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteElsewhere(pubky);
 			// The user hears it now, and no run says it again.
-			else if (revoked.isErr() && isRingOutdated(revoked.error)) noteOutdatedTold(pubky);
-			else if (revoked.isErr()) noteKept(pubky, revoked.error, false);
+			else if (revoked.isErr() && isRingOutdated(revoked.error)) {
+				noteTried(pubky);
+				noteOutdatedTold(pubky);
+			} else if (revoked.isErr()) noteKept(pubky, revoked.error, false);
 			return revoked;
 		})(),
 	);
@@ -1019,9 +1021,9 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 	const { value } = store;
 	const run = async (): Promise<Result<number>> => {
 		let done = await runKept(pubky, secretKey, value);
-		if (done.isErr() && isRingOutdated(done.error) && (isAnyUntold(pubky) || isApprovalKept(pubky))) {
+		if (done.isErr() && isRingOutdated(done.error)) {
 			const refused = done.error;
-			done = await runKept(pubky, secretKey, value);
+			if (isAnyUntold(pubky) || isApprovalKept(pubky)) done = await runKept(pubky, secretKey, value);
 			tellRefused(pubky, refused, done);
 		}
 		if (done.isOk()) await noteTakenOver(pubky, secretKey, value).catch(() => undefined);

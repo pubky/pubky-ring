@@ -63,6 +63,10 @@ export const isRingOutdated = (error: Error): boolean =>
 /** Whether a call failed because this phone's clock is wrong, which only the user can correct. */
 export const isClockOff = (error: Error): boolean => dispatchPending(error) === 'clock';
 
+/** Whether another try fails with `error`, too, until the user does something about it. */
+const isUpToUser = (error: Error): boolean =>
+	isSignedElsewhere(error) || isRingOutdated(error) || isClockOff(error);
+
 const UNNAMED_APP = 'dispatch-app:';
 /**
  * Whether native names a connected app only by its ID at the Dispatch, which says nothing to the user:
@@ -823,8 +827,7 @@ export const revokeDispatchApp = async (
 					revoked = ok(true);
 					// The Dispatch took the revocation, so this was about an approval kept before.
 					if (sent.isErr() && isRingOutdated(sent.error)) tellEnded(pubky, sent.error);
-				} else if (sent.isErr() && (isSignedElsewhere(sent.error) || isRingOutdated(sent.error)))
-					revoked = err(sent.error);
+				} else if (sent.isErr() && isUpToUser(sent.error)) revoked = err(sent.error);
 			} else {
 				// In its turn: beside a restore it could read the ID from before that.
 				const wentThrough = revoked.isOk() && revoked.value;

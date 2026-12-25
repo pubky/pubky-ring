@@ -20,6 +20,7 @@ import {
 	dispatchTurn,
 	endedDispatchRuns,
 	enrolledDispatchApps,
+	isClockOff,
 	isDispatchAppEnrolled,
 	isLeftElsewhere,
 	isRevocationKept,
@@ -2292,6 +2293,20 @@ describe('a revocation during a run', () => {
 		expect(pubkyData?.dispatchRevoking).toEqual(['to.bitkit']);
 		// The sheet says it.
 		expect(showToast).not.toHaveBeenCalled();
+		await resumed;
+	});
+
+	it('needs the right time on this phone when the run that should send it says so', async () => {
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(err(new Error('dispatch-pending/clock: x')));
+		enrolled.mockResolvedValue(ok(true));
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(ok(0));
+		const result = await revoked;
+		expect(result.isErr() && isClockOff(result.error)).toBe(true);
+		// Kept for the next run all the same.
+		expect(pubkyData?.dispatchRevoking).toEqual(['to.bitkit']);
+		expect(pubkyData?.dispatchKeptAt).toEqual(expect.any(Number));
 		await resumed;
 	});
 

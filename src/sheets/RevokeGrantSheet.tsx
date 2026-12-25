@@ -193,6 +193,8 @@ const RevokeGrantSheet = ({
 			});
 		return () => {
 			active = false;
+			// What comes next is not said on this answer.
+			setIsAllKnown(false);
 		};
 	}, [notice, pubky]);
 	// A suite that stays can let its app in again.

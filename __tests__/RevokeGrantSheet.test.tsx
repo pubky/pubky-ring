@@ -659,6 +659,14 @@ describe('says that the access ends on all devices', () => {
 		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
 		await note();
 		expect(screen.getByText('grants.revokeEverywhere')).toBeVisible();
+		// Not on what Ring knew before that either, while it asks again.
+		const known = Promise.withResolvers<boolean>();
+		jest.mocked(knowsAllApps).mockReturnValue(known.promise);
+		await note('other');
+		await note();
+		expect(screen.queryByText('grants.revokeEverywhere')).toBeNull();
+		await act(async () => known.resolve(true));
+		expect(screen.getByText('grants.revokeEverywhere')).toBeVisible();
 	});
 
 	it('not while Ring cannot tell all permissions of the app', async () => {

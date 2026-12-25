@@ -639,8 +639,11 @@ export const importPubky = async ({
 		const saved = await saveImportedKey(pubky, secretKey, mnemonic, startEpoch);
 		if (saved.isErr()) return err(saved.error);
 		const name = nextDefaultPubkyName(getAllPubkysFromStore());
+		const known = getPubkyDataFromStore(pubky);
 		dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
 		ownPubky(pubky, secretKey, dispatch);
+		// Signing in looks who manages a pubky only when it is new here, and this one was another app's.
+		if (known?.sourceApp && known.signedUp) restoreDispatch(pubky, secretKey).catch(() => undefined);
 		connectImportedPubky(pubky, secretKey, dispatch);
 		return ok(pubky);
 	} catch (error) {

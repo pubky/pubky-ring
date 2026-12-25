@@ -2889,6 +2889,12 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(listBitkitSignerIds).toHaveBeenCalledWith('abc');
 	});
 
+	it('is not said to be the Bitkit on this phone while Ring cannot read what that signs with', async () => {
+		jest.mocked(listBitkitSignerIds).mockResolvedValue(undefined);
+		expect(await isLeft('bitkit.to')).toBe(false);
+		expect(await isLeft('shop.example')).toBe(true);
+	});
+
 	it('can be the Bitkit on this phone when another phone manages the pubky', async () => {
 		jest.mocked(listBitkitSignerIds).mockResolvedValue([own]);
 		expect(await isLeft('bitkit.to')).toBe(true);

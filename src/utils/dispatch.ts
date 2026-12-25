@@ -933,8 +933,9 @@ export const isLeftElsewhere = async (
 		listBitkitSignerIds(publicKey),
 	]);
 	// What the user hears doesn't fit the Bitkit on this phone when that is the one that manages the pubky, as
-	// it can be while the record can't be read.
-	const isBitkit = !record || bitkitSigners.some(id => id.toLowerCase() === record.signerId);
+	// it can be while the record, or what that Bitkit signs with, can't be read.
+	const isBitkit =
+		!record || !bitkitSigners || bitkitSigners.some(id => id.toLowerCase() === record.signerId);
 	const ownIds = isBitkit ? bitkits.map(({ appId }) => toZ32AppId(appId)) : [];
 	// The one that manages the pubky may have revoked the app already.
 	const isLeft = (appId: string): boolean =>

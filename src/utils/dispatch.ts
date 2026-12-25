@@ -319,6 +319,10 @@ const isTakeOverOpen = (pubky: string): boolean =>
 const isManagedElsewhere = (pubky: string): boolean =>
 	getPubkyDataFromStore(pubky)?.dispatchNotice === 'other' || isTakeOverOpen(pubky);
 
+/** Whether this Ring doesn't manage `pubky` as far as it knows: another one does, or its account is lost. */
+const isUnmanaged = (pubky: string): boolean =>
+	isManagedElsewhere(pubky) || getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
+
 /** Why no call can sign for `pubky` until the user acts. A take-over that is still to be finished says more. */
 const noteStopped = (pubky: string, notice: 'other' | 'lost'): void => {
 	if (!isTakeOverOpen(pubky)) setNotice(pubky, notice);
@@ -986,7 +990,7 @@ export const revokeDispatchApp = async (
 			// pubky neither can: the first run after a take-over does. Noted anew: a run that began before it
 			// was kept can have called it done.
 			noteRevoking(pubky, clientId, revoked.isErr());
-			if (revoked.isOk() && revoked.value && isManagedElsewhere(pubky)) {
+			if (revoked.isOk() && revoked.value && isUnmanaged(pubky)) {
 				// This Ring revoked at the Dispatch, so it manages the pubky: a take-over that had failed got through.
 				// The next run finds out the rest.
 				if (wasSigned) setNotice(pubky, 'retry');
@@ -1075,7 +1079,7 @@ export const isLeftElsewhere = async (
  * alone doesn't say so: another one may have taken over since.
  */
 const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
-	if (!isManagedElsewhere(pubky) && getPubkyDataFromStore(pubky)?.dispatchNotice !== 'lost') return;
+	if (!isUnmanaged(pubky)) return;
 	const { dir, key } = store;
 	const id = await dispatchInstallId(secretKey, dir, key);
 	if (id.isErr() || !id.value) return;

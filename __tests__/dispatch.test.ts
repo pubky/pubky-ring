@@ -1160,6 +1160,18 @@ describe('the signer ID of this install', () => {
 			});
 
 			it.each([
+				['go when it finished an interrupted start', ok({ state: 'signing' as const, reconnect: ['app'] }), undefined],
+				['stay while the account is lost', lost, 'lost'],
+			])('and a revocation that went through has the button %s', async (_, answer, dispatchNotice) => {
+				pubkyData = { dispatchNotice: 'lost' };
+				jest.mocked(dispatchRevokeApp).mockResolvedValueOnce(ok(true));
+				restore.mockResolvedValueOnce(answer);
+				expect((await revokeDispatchApp('to.bitkit', 'pk:abc', 'secret')).isOk()).toBe(true);
+				expect(pubkyData?.dispatchNotice).toBe(dispatchNotice);
+				expect(takeOverSigning).not.toHaveBeenCalled();
+			});
+
+			it.each([
 				['there is no signer here', undefined, 0],
 				['Ring cannot tell', id, 1],
 			])('but the button stays after a run while %s', async (_, here, asked) => {
@@ -1574,6 +1586,20 @@ describe('the periodic run', () => {
 		expect(await runIfDue()).toBe(true);
 		// Not due.
 		expect(await runIfDue()).toBe(false);
+	});
+
+	it('finds out the next time Ring is opened that a revocation was kept because the account is lost', async () => {
+		await runIfDue();
+		// What native answers then.
+		revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: the account is lost')));
+		await revokeNow();
+		resume.mockResolvedValue(ran('dispatch-refused/account-lost: x'));
+		expect(await runIfDue()).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBe('lost');
+		// And each time after that, also when the hour is over.
+		now += 2 * HOUR;
+		expect(await runIfDue()).toBe(true);
+		expect(await runIfDue()).toBe(true);
 	});
 
 	describe('for a list of apps that is shown', () => {

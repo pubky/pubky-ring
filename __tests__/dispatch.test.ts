@@ -3538,6 +3538,46 @@ describe('an app that whoever manages the pubky approved', () => {
 		});
 	});
 
+	describe('after a revocation that went through, but left it open who manages the pubky', () => {
+		const revokeShop = (): Promise<Result<boolean>> => {
+			revoke.mockResolvedValueOnce(ok(true));
+			return revokeDispatchApp('shop.example', 'pk:abc', 'secret');
+		};
+
+		it.each(['other', 'takeover-failed', 'lost'] as const)('waits 5 seconds at most for that (%s)', async dispatchNotice => {
+			pubkyData = { dispatchNotice };
+			nativeSays('signing');
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+			restore.mockReset();
+			restore.mockReturnValueOnce(answer.promise);
+			const results: boolean[] = [];
+			const revoked = revokeShop().then(result => results.push(result.isOk()));
+			await jest.advanceTimersByTimeAsync(4999);
+			const before = [...results];
+			await jest.advanceTimersByTimeAsync(1);
+			const after = [...results];
+			// Closed now, the next run asks again. After a take-over that failed, the next start does.
+			const during = pubkyData;
+			// It still counts when it comes.
+			answer.resolve(ok({ state: 'signing', reconnect: [] }));
+			await revoked;
+			await dispatchTurn('pk:abc');
+			expect([before, after]).toEqual([[], [true]]);
+			expect(during).toMatchObject({ dispatchNotice });
+			expect(during?.dispatchNoticeUnchecked).toBe(dispatchNotice === 'other' ? true : undefined);
+			expect(pubkyData).toMatchObject({ dispatchNotice: undefined, dispatchNoticeUnchecked: undefined });
+		});
+
+		it('has the next run ask when the ID of the signer here cannot be read', async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			nativeSays('signing');
+			installId.mockResolvedValue(err(new Error('signer store: busy')));
+			expect((await revokeShop()).isOk()).toBe(true);
+			expect(restore).not.toHaveBeenCalled();
+			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
+		});
+	});
+
 	it('is still known to be one after a take-over that failed before it began', async () => {
 		pubkyData = { dispatchNotice: 'other' };
 		read.mockResolvedValue(err('offline'));

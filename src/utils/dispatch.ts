@@ -23,7 +23,7 @@ import {
 } from '@synonymdev/react-native-pubky';
 import { LONG_TOAST_MS, SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
-import { readDispatchRecord, toZ32AppId, type DispatchRecord } from './dispatchRecord.ts';
+import { readDispatchRecord, toZ32AppId } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
@@ -951,6 +951,18 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	return ok(isThrough);
 };
 
+// How long the result of a revocation waits at most for each answer about who manages the pubky.
+const ANSWER_TIMEOUT_MS = 5000;
+
+/** What `answer` gives, or nothing if that takes too long. */
+const inTime = <T>(answer: Promise<T>): Promise<T | undefined> => {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const tooLong = new Promise<undefined>(resolve => {
+		timer = setTimeout(() => resolve(undefined), ANSWER_TIMEOUT_MS);
+	});
+	return Promise.race([answer, tooLong]).finally(() => clearTimeout(timer));
+};
+
 /** Revoke at the Dispatch the enrollments an approval on this device gave the app `clientId`. */
 export const revokeDispatchApp = async (
 	clientId: string,
@@ -1003,7 +1015,7 @@ export const revokeDispatchApp = async (
 				if (wasSigned) setNotice(pubky, 'retry');
 				// Native doesn't list an app that an interrupted take-over brought, although revoking it finishes that
 				// one, nor an app whose revocation was already kept. Who manages the pubky now tells these apart.
-				else await inTurn(pubky, () => noteTakenOver(pubky, secretKey, value)).catch(() => undefined);
+				else await inTime(inTurn(pubky, () => noteTakenOver(pubky, secretKey, value))).catch(() => undefined);
 			}
 			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteStopped(pubky, 'other');
 			else if (revoked.isErr() && isRingOutdated(revoked.error)) {
@@ -1015,18 +1027,6 @@ export const revokeDispatchApp = async (
 			return revoked;
 		})(),
 	);
-};
-
-// How long the result of a revocation waits for the pubky's record at most.
-const RECORD_TIMEOUT_MS = 5000;
-
-/** `readDispatchRecord`, but a record that takes too long can't be read. */
-const readRecordInTime = (publicKey: string): Promise<DispatchRecord | undefined> => {
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const tooLong = new Promise<undefined>(resolve => {
-		timer = setTimeout(() => resolve(undefined), RECORD_TIMEOUT_MS);
-	});
-	return Promise.race([readDispatchRecord(publicKey), tooLong]).finally(() => clearTimeout(timer));
 };
 
 /**
@@ -1051,7 +1051,7 @@ export const isLeftElsewhere = async (
 	const wasBusy = signerCalls.has(pubky);
 	const turns = signerTurns.get(pubky);
 	const [record, kept, bitkits, bitkitSigners] = await Promise.all([
-		readRecordInTime(publicKey),
+		inTime(readDispatchRecord(publicKey)),
 		readKeychainEntry({ key: installIdKey(pubky) }),
 		listBitkitApps(publicKey),
 		listBitkitSignerIds(publicKey),
@@ -1088,15 +1088,21 @@ export const isLeftElsewhere = async (
 const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
 	if (!isUnmanaged(pubky)) return;
 	const { dir, key } = store;
+	// Until there is an answer, the next run asks again. After a take-over that failed, the next start does.
+	const isOther = getPubkyDataFromStore(pubky)?.dispatchNotice === 'other';
+	if (isOther) setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
 	const id = await dispatchInstallId(secretKey, dir, key);
-	if (id.isErr() || !id.value) return;
-	const found = await dispatchRestore(secretKey, dir, key, id.value);
-	// The next run asks again. After a take-over that failed, the next start does.
-	if (found.isErr() && getPubkyDataFromStore(pubky)?.dispatchNotice === 'other')
-		setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
-	if (found.isErr() || found.value.state !== 'signing') return;
-	const isIdKept = await rememberInstallId(pubky, secretKey, store, true);
-	noteManaged(pubky, found.value.reconnect, isIdKept);
+	if (id.isErr()) return;
+	if (id.value) {
+		const found = await dispatchRestore(secretKey, dir, key, id.value);
+		if (found.isErr()) return;
+		if (found.value.state === 'signing') {
+			const isIdKept = await rememberInstallId(pubky, secretKey, store, true);
+			noteManaged(pubky, found.value.reconnect, isIdKept);
+			return;
+		}
+	}
+	if (isOther) setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: undefined });
 };
 
 /** Whether an approval or a revocation may still be kept that the user hasn't heard needs an update of Ring. */

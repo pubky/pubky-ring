@@ -2383,6 +2383,28 @@ describe('the periodic run', () => {
 			expect(shownTexts()).toEqual([takenText, takenText]);
 		});
 
+		it.each([
+			['at once when its hour was over', [dropped()], ['auth.dispatchNotReady']],
+			// That text can name a button that goes with the answer.
+			['only then for another reason', [dropped(), dropped(taken, 'b.example')], []],
+		])('while Ring still asks who manages the pubky, %s', async (_, ended, texts) => {
+			pubkyData = { dispatchNotice: 'lost' };
+			installId.mockResolvedValue(ok('0a'));
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+			restore.mockReturnValueOnce(answer.promise);
+			resume.mockResolvedValueOnce(ran(null, ...ended));
+			const run = runIfDue();
+			await new Promise(resolve => setImmediate(resolve));
+			await new Promise(resolve => setImmediate(resolve));
+			const shown = shownTexts();
+			answer.resolve(ok({ state: 'signing', reconnect: [] }));
+			await run;
+			jest.runAllTimers();
+			expect(restore).toHaveBeenCalledTimes(1);
+			expect(shown).toEqual(texts);
+			expect(shownTexts()).toHaveLength(ended.length);
+		});
+
 		it('also of one that ends for the same reason while that is on the screen', async () => {
 			resume
 				.mockResolvedValueOnce(ran(null, dropped(taken, 'a.example')))

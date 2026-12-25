@@ -1221,6 +1221,8 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<boole
 		const done = await runKept(pubky, secretKey, value);
 		if (done.isErr()) return done;
 		if (stopped) return err(stopped);
+		// The text of those whose hour was over doesn't depend on the answer.
+		if (Object.values(getPubkyDataFromStore(pubky)?.dispatchEnded ?? {}).every(reason => !reason)) tellEnded(pubky);
 		await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
 		return done;
 	};

@@ -9,7 +9,9 @@ import {
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
+	showResult,
 	tellEnded,
+	toastTime,
 	type ManageRequest,
 } from './dispatch.ts';
 import { readDispatchRecord } from './dispatchRecord.ts';
@@ -18,7 +20,6 @@ import { checkNetworkConnection } from './helpers.ts';
 import { getPubkySigningKey, truncatePubky } from './pubky.ts';
 import { listBitkitSignerIds } from './sharedPubky.ts';
 import { canManagePubkyGrantsFromStore, getAllPubkysFromStore, setPubkyDataInStore } from './store-helpers.ts';
-import { showToast } from './toast.ts';
 
 /**
  * Whether the Bitkit on this phone manages `pubky`: the pubky's record names the signer ID that
@@ -83,10 +84,12 @@ export const manageInRing = async (
 		sendKept(pubky, secretKey.value, dispatch).catch(() => undefined);
 	} catch (error) {
 		if (error instanceof DeviceAuthError && error.code === 'cancelled') return;
-		showToast({
+		const reason = error instanceof Error ? error : new Error(i18n.t('manageInRing.failed'));
+		showResult({
 			type: 'error',
 			title: i18n.t('common.error'),
-			description: error instanceof Error ? error.message : i18n.t('manageInRing.failed'),
+			description: reason.message,
+			...toastTime(reason),
 		});
 	} finally {
 		managing.delete(pubky);

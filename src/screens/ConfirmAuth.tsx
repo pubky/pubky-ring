@@ -4,7 +4,6 @@ import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
 import { err } from '@synonymdev/result';
-import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n';
@@ -39,6 +38,7 @@ import {
 	noteOutdatedShown,
 	OUTDATED_REVIEW,
 	reviewDispatchEnrollment,
+	showResult,
 	toastTime,
 	watchDispatchTurns,
 	type DispatchEnrollmentReview,
@@ -65,7 +65,7 @@ const checkReturned = async (
 ): Promise<void> => {
 	if (await opened) return;
 	const description = reason ? `${i18n.t(failed)} ${reason.message}` : i18n.t(failed);
-	showToast({ type: 'error', title: i18n.t('common.error'), description, ...toastTime(reason) });
+	showResult({ type: 'error', title: i18n.t('common.error'), description, ...toastTime(reason) });
 };
 
 /** The app that a request returns to: the scheme of its URL, for a website the origin. */
@@ -172,7 +172,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	);
 	const showFailure = useCallback(
 		(title: string, error: Error): void => {
-			showToast({ type: 'error', title, description: error.message, ...toastTime(error) });
+			showResult({ type: 'error', title, description: error.message, ...toastTime(error) });
 			noteOutdatedShown(pubky, error);
 		},
 		[pubky],
@@ -365,7 +365,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				// Delivery continues after dismissal. A QR request may have no error callback.
 				if (res.isOk()) {
 					if (xCallback?.xSuccess) await returnSuccess();
-					else showToast({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
+					else showResult({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
 				} else if (xCallback?.xError) {
 					await returnError(...errorForApp(res.error), res.error);
 				} else {
@@ -398,7 +398,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				error.message === 'Authentication request timed out'
 					? t('auth.timeoutError')
 					: error.message || t('confirmAuth.errorOccurred');
-			showToast({
+			showResult({
 				type: 'error',
 				title: t('common.error'),
 				description: errorMsg,

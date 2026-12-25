@@ -31,7 +31,7 @@ import { escapeGrantText } from './sessionDisplay.ts';
 import { getPubkyDisplayName } from './pubkyNames.ts';
 import { listBitkitApps, listBitkitSignerIds } from './sharedPubky.ts';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
-import { showToast } from './toast.ts';
+import { showToast, type TwoLineToastOptions } from './toast.ts';
 import type { DispatchNotice, GrantInfo } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
@@ -903,13 +903,18 @@ const whenFree = (show: () => void): void => {
 	else showIfSeen();
 };
 
+/** Show the result of what the user did, at once. What the runs say comes after it. */
+export const showResult = (toast: TwoLineToastOptions): void => {
+	showToast(toast);
+	holdMessages()(toast);
+};
+
 /** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */
 const tell = (pubky: string, description: string, time: { durationMs?: number } = {}): void => {
 	const data = getPubkyDataFromStore(pubky);
 	// Deleted meanwhile.
 	if (!data) return;
-	showToast({ type: 'error', title: getPubkyDisplayName(data), description, ...time });
-	holdMessages()(time);
+	showResult({ type: 'error', title: getPubkyDisplayName(data), description, ...time });
 };
 
 const isOutdatedReason = (reason: string): boolean => dispatchRefusal(reason) === 'update-required';

@@ -41,6 +41,7 @@ import {
 	resumeDispatchIfDue,
 	reviewDispatchEnrollment,
 	revokeDispatchApp,
+	showResult,
 	tellEnded,
 	watchDispatchTurns,
 	wipeDispatchStore,
@@ -2008,6 +2009,16 @@ describe('the periodic run', () => {
 		resume.mockResolvedValueOnce(third.answer);
 		await resumeDispatch('pk:due', 'secret');
 		expect(shownTexts()).toEqual([first.text, second.text, third.text]);
+	});
+
+	it('waits with what a run found until the result of what the user did had its time', async () => {
+		resume.mockResolvedValueOnce(ran(null, dropped(null)));
+		showResult({ type: 'error', title: 'common.error', description: 'refused', durationMs: 8000 });
+		await runIfDue();
+		jest.advanceTimersByTime(8499);
+		expect(shownTexts()).toEqual(['refused']);
+		jest.advanceTimersByTime(1);
+		expect(shownTexts()).toEqual(['refused', 'auth.dispatchNotReady']);
 	});
 
 	it('goes on with the next message when the pubky of one was deleted while it waited', async () => {

@@ -8,6 +8,7 @@ import {
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
+	showResult,
 	tellEnded,
 } from '../src/utils/dispatch';
 import {
@@ -21,7 +22,6 @@ import {
 import { checkNetworkConnection } from '../src/utils/helpers';
 import { getPubkySigningKey } from '../src/utils/pubky';
 import { listBitkitSignerIds } from '../src/utils/sharedPubky';
-import { showToast } from '../src/utils/toast';
 import type { ISetPubkyData } from '../src/types/pubky';
 
 let mockPubkys: Record<string, ISetPubkyData> = {};
@@ -48,7 +48,9 @@ jest.mock('../src/utils/dispatch', () => ({
 	restoreDispatch: jest.fn(),
 	resumeDispatch: jest.fn(),
 	resumeDispatchIfDue: jest.fn(),
+	showResult: jest.fn(),
 	tellEnded: jest.fn(),
+	toastTime: () => ({ durationMs: 8000 }),
 }));
 jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }));
 jest.mock('../src/utils/pubky', () => ({
@@ -63,7 +65,6 @@ jest.mock('../src/utils/store-helpers', () => ({
 		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], ...data } };
 	},
 }));
-jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 
 const read = jest.mocked(get);
 const connected = jest.mocked(checkNetworkConnection);
@@ -162,7 +163,7 @@ describe('manageInRing', () => {
 		await manageInRing('pk:abc', dispatch);
 		expect(restore).toHaveBeenCalledWith('pk:abc', 'secret', 'takeOver');
 		expect(mockPubkys['pk:abc'].manageInRingAsked).toBe(true);
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
 		expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
 			'pubky/addProcessing',
 			'pubky/removeProcessing',
@@ -184,7 +185,7 @@ describe('manageInRing', () => {
 		expect(load.mock.calls).toEqual([
 			[{ pubky: 'pk:abc', dispatch, forceReload: true }],
 		]);
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
 	});
 
 	it('only starts a lost account again when the button said so, whatever Ring finds out meanwhile', async () => {
@@ -208,10 +209,11 @@ describe('manageInRing', () => {
 	it('shows why it failed', async () => {
 		restore.mockResolvedValue(err(new Error('manageInRing.failed')));
 		await manageInRing('pk:abc', dispatch);
-		expect(showToast).toHaveBeenCalledWith({
+		expect(showResult).toHaveBeenCalledWith({
 			type: 'error',
 			title: 'common.error',
 			description: 'manageInRing.failed',
+			durationMs: 8000,
 		});
 		expect(resume).not.toHaveBeenCalled();
 		expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'pubky/removeProcessing' }));
@@ -221,7 +223,7 @@ describe('manageInRing', () => {
 		jest.mocked(requireDeviceAuthentication).mockRejectedValue(new DeviceAuthError('cancelled'));
 		await manageInRing('pk:abc', dispatch);
 		expect(restore).not.toHaveBeenCalled();
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
 	});
 });
 
@@ -336,7 +338,7 @@ describe('resumeAllDispatch', () => {
 			['first', getPubkySigningKey, false, 0],
 			['second', getPubkySigningKey, false, 0],
 		]);
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
 		expect(requireDeviceAuthentication).not.toHaveBeenCalled();
 	});
 
@@ -450,6 +452,6 @@ describe('resumeAllDispatch', () => {
 		await resumeAllDispatch(dispatch);
 		await resumeAllDispatch(dispatch);
 		expect(resumeIfDue).toHaveBeenCalledTimes(4);
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
 	});
 });

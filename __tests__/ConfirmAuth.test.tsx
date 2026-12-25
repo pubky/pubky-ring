@@ -35,6 +35,7 @@ import {
 	openDispatchStore,
 	resumeDispatch,
 	reviewDispatchEnrollment,
+	showResult,
 	watchDispatchTurns,
 	type DispatchEnrollmentReview,
 } from '../src/utils/dispatch';
@@ -113,6 +114,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
 	OUTDATED_REVIEW: jest.requireActual('../src/utils/dispatch.ts').OUTDATED_REVIEW,
 	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
+	showResult: jest.fn(jest.requireActual('../src/utils/dispatch.ts').showResult),
 	toastTime: jest.requireActual('../src/utils/dispatch.ts').toastTime,
 }));
 jest.mock('uuid', () => ({ v5: () => 'replacement-session' }));
@@ -319,7 +321,10 @@ describe('ConfirmAuth v14 integration', () => {
 	});
 
 	afterEach(() => {
+		// What a run says would take the place of any other toast at once.
+		expect(jest.mocked(showResult).mock.calls).toEqual(jest.mocked(showToast).mock.calls);
 		cleanup();
+		jest.runOnlyPendingTimers();
 		jest.clearAllTimers();
 		jest.useRealTimers();
 		jest.restoreAllMocks();

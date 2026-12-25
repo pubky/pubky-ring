@@ -560,7 +560,7 @@ export const wipeDispatchStore = (
 };
 
 /** The user knows that what is kept needs an update of Ring. Runs go on: it can be about one app only. */
-const noteOutdatedTold = (pubky: string): void => setPubkyDataInStore(pubky, { dispatchOutdatedTold: true });
+export const noteOutdatedTold = (pubky: string): void => setPubkyDataInStore(pubky, { dispatchOutdatedTold: true });
 
 /**
  * The user was shown why an approval failed with `error`: no run says again that Ring needs an update.
@@ -920,10 +920,10 @@ export const revokeDispatchApp = async (
 			// next run finds out the rest.
 			if (revoked.isOk() && revoked.value && isManagedElsewhere(pubky)) setNotice(pubky, 'retry');
 			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteElsewhere(pubky);
-			// The user hears it now, and no run says it again.
 			else if (revoked.isErr() && isRingOutdated(revoked.error)) {
 				noteTried(pubky);
-				noteOutdatedTold(pubky);
+				// The sheet says it, unless something else fails after this. A run does then.
+				setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now(), dispatchOutdatedTold: undefined });
 			} else if (revoked.isErr()) noteKept(pubky, revoked.error);
 			return revoked;
 		})(),

@@ -30,6 +30,7 @@ import {
 	isSignerBusy,
 	knownDispatchApps,
 	noteOutdatedShown,
+	noteOutdatedTold,
 	openDispatchStore,
 	restoreDispatch,
 	resumeDispatch,
@@ -1750,6 +1751,10 @@ describe('the periodic run', () => {
 			const res = await approveNow();
 			if (res.isErr()) noteOutdatedShown('pk:due', res.error);
 		};
+		const revokeShown = async (): Promise<void> => {
+			const res = await revokeDispatchApp('to.bitkit', 'pk:due', 'secret');
+			if (res.isErr() && isRingOutdated(res.error)) noteOutdatedTold('pk:due');
+		};
 		beforeEach(() => {
 			pubkyData = { name: 'Alice' };
 		});
@@ -1773,7 +1778,7 @@ describe('the periodic run', () => {
 
 		it.each([
 			['an approval', approve, approveShown],
-			['a revocation', revoke, revokeNow],
+			['a revocation', revoke, revokeShown],
 		])('says nothing more about %s that was kept once its sheet said so', async (_, native, ask) => {
 			native.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
 			await ask();
@@ -1818,10 +1823,36 @@ describe('the periodic run', () => {
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
 		});
 
+		it.each([
+			['the first try', [outdated]],
+			['a later one', [offline, outdated]],
+		])('still says it for a revocation when its sheet could not after %s', async (_, answers) => {
+			for (const answer of answers) {
+				revoke.mockResolvedValueOnce(answer);
+				await revokeNow();
+			}
+			resume.mockResolvedValue(outdated);
+			await runIfDue();
+			await runIfDue();
+			jest.runAllTimers();
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('says it for a revocation also when it did for one before', async () => {
+			for (const toasts of [[told], [told, told]]) {
+				revoke.mockResolvedValueOnce(outdated);
+				await revokeNow();
+				resume.mockResolvedValue(outdated);
+				await runIfDue();
+				jest.runAllTimers();
+				expect(jest.mocked(showToast).mock.calls).toEqual(toasts);
+			}
+		});
+
 		it('does not start again under an open approval once a revocation said so', async () => {
 			revoke.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
 			await revokeNow();
-			await revokeNow();
+			await revokeShown();
 			resume.mockResolvedValue(outdated);
 			const close = watchDispatchTurns('pk:due', jest.fn());
 			await runIfDue();

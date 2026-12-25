@@ -874,7 +874,7 @@ export const holdMessages = (): ((toast?: { durationMs?: number }, onSeen?: () =
 	return (toast, onSeen) => {
 		if (!toast) return release();
 		const own = shownToasts();
-		let wasCovered = false;
+		let wasCovered = AppState.currentState !== 'active';
 		// `inactive` counts, too: iOS has the other apps, its notifications or a question in front of Ring then. That
 		// can be short, but to read a message twice is better than never.
 		const subscription = AppState.addEventListener('change', state => {

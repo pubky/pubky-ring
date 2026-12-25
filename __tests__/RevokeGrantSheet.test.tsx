@@ -425,6 +425,77 @@ describe('an app with several rows', () => {
 		expect(knownDispatchApps).toHaveBeenCalledWith(expect.any(Array), 'user', withNewer);
 	});
 
+	it.each([
+		['during the prompt and until the Dispatch took it', [...rows, access('own', '/pub/:rw')], []],
+		['while its other grants went', rows, [access('own', '/pub/:rw')]],
+	])('loses also what it gave itself %s', async (_, once, later) => {
+		jest.mocked(revokeDispatchEnrollments).mockImplementation(async () => {
+			serverLists(once);
+			return ok('done');
+		});
+		jest.mocked(revokeAuthorizedGrant).mockImplementation(async ({ grantId }) => {
+			if (grantId === 'approved') serverLists([signedIn, ...once.slice(rows.length), ...later, ...others]);
+			if (grantId === 'own') serverLists([signedIn, ...others]);
+			return ok('revoked');
+		});
+		const store = await renderSheet(signedIn, rows);
+		await press();
+		expect(revokedIds()).toEqual(['approved', 'own', 'signed-in']);
+		expect(left(store)).toEqual(otherIds);
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+	});
+
+	it('loses what it gave itself also when its only row went meanwhile', async () => {
+		const unused = paykitOnlyGrant(app);
+		serverLists(others);
+		const store = await renderSheet(unused, [unused, ...others]);
+		jest.mocked(revokeDispatchEnrollments).mockImplementation(async () => {
+			serverLists([access('own', '/pub/:rw'), ...others]);
+			act(() => {
+				store.dispatch(removeAuthorizedGrant({ pubky: 'user', grantId: unused.grant_id }));
+			});
+			return ok('done');
+		});
+		jest.mocked(revokeAuthorizedGrant).mockImplementation(async ({ isCurrent }) => {
+			serverLists(others);
+			return isCurrent() ? ok('revoked') : err('changed');
+		});
+		await press();
+		expect(revokedIds()).toEqual(['own']);
+		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+	});
+
+	it('is not said to be out when Ring cannot look for that, and goes with a second tap', async () => {
+		jest.mocked(revokeAuthorizedGrant).mockImplementation(async () => {
+			jest.mocked(listAuthorizedGrants).mockResolvedValue(err('offline'));
+			return ok('revoked');
+		});
+		const store = await renderSheet(signedIn, rows);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('offline');
+		expect(left(store)).toEqual(['signed-in', ...otherIds]);
+		expect(showToast).not.toHaveBeenCalled();
+		serverLists([signedIn, ...others]);
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+		await press();
+		expect(revokedIds()).toEqual(['approved', 'signed-in']);
+		expect(left(store)).toEqual(otherIds);
+	});
+
+	it('is left to the user when it signs itself in again each time', async () => {
+		let count = 0;
+		jest.mocked(revokeAuthorizedGrant).mockImplementation(async () => {
+			serverLists([signedIn, access(`own-${++count}`, '/pub/:rw'), ...others]);
+			return ok('revoked');
+		});
+		const store = await renderSheet(signedIn, rows);
+		await press();
+		expect(revokedIds()).toEqual(['approved', 'own-1', 'own-2']);
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.listChanged');
+		expect(left(store)).toEqual(['signed-in', ...otherIds]);
+		expect(refreshAuthorizedGrants).toHaveBeenCalledWith(expect.objectContaining({ forceReload: true }));
+	});
+
 	it('loses the rest with a second tap when a failure stopped the first', async () => {
 		const newer = access('newer', '/pub/:r');
 		serverLists([...rows, newer]);
@@ -518,6 +589,19 @@ describe('several suites with the same client ID', () => {
 		await press();
 		expect(revokedIds()).toEqual([second.grant_id, parent.grant_id]);
 		expect(left(store)).toEqual([direct.grant_id]);
+	});
+
+	it('are asked about also when one turns up only after the Dispatch took the revocation', async () => {
+		serverLists(grants);
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['suite']));
+		jest.mocked(revokeDispatchEnrollments).mockImplementation(async () => {
+			serverLists(all);
+			return ok('done');
+		});
+		await renderSheet(parent, grants);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.listChanged');
+		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 	});
 });
 

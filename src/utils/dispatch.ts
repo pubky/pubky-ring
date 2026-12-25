@@ -1192,8 +1192,10 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	// through since: then the open one is most likely another.
 	if (!(isKept && data.dispatchKeptUntried) && [...turnWatchers.values()].includes(pubky)) return false;
 	if (isListShown) return !isWithin(SHORT_PAUSE_MS, ranAt);
-	// `retry`: that run went through, but the signer's new ID, for one, couldn't be saved.
-	const pauseMs = data.dispatchNotice === 'retry' ? SHORT_PAUSE_MS : HOUR_MS;
+	// `retry`: that run went through, but the signer's new ID, for one, couldn't be saved. With the others it
+	// couldn't find out whether this Ring manages the pubky now.
+	const isOpen = data.dispatchNotice === 'retry' || isUnmanaged(pubky);
+	const pauseMs = isOpen ? SHORT_PAUSE_MS : HOUR_MS;
 	// What was kept is tried each time, as an approval expires after an hour. A run that went through
 	// may have left it open.
 	return isKept || !isWithin(pauseMs, ranAt);
@@ -1203,7 +1205,7 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
  * `resumeDispatch` without the user asking for anything: at most once an hour after a run that went
  * through, unless an approval or a revocation was kept within the hour, and never a take-over.
  * Sooner while the list of the pubky's apps is shown (`isListShown`), as a run finds those that left,
- * and while the pubky's notice is `retry`.
+ * and while it is still open who manages the pubky.
  * A run that ended since there were `ended` counts, also when it failed.
  * `readKey` is called only when there may be something to do. Returns whether there was a run: also one
  * that failed may have dropped an app that left.

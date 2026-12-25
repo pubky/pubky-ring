@@ -1602,6 +1602,20 @@ describe('the periodic run', () => {
 		expect(await runIfDue()).toBe(true);
 	});
 
+	it('comes again after a short pause while Ring could not tell whether the lost account started again', async () => {
+		pubkyData = { dispatchNotice: 'lost' };
+		installId.mockResolvedValue(ok('f'.repeat(64)));
+		restore.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: offline')));
+		await runIfDue();
+		expect(pubkyData?.dispatchNotice).toBe('lost');
+		restore.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
+		now += 14_999;
+		expect(await runIfDue()).toBe(false);
+		now += 1;
+		expect(await runIfDue()).toBe(true);
+		expect(pubkyData?.dispatchNotice).toBeUndefined();
+	});
+
 	describe('for a list of apps that is shown', () => {
 		it('comes after a short pause, whatever was kept', async () => {
 			expect(await runForList()).toBe(true);

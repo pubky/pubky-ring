@@ -1,5 +1,5 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { err, ok, Result } from '@synonymdev/result';
 import i18n from '../i18n';
 import {
@@ -850,10 +850,16 @@ export const holdMessages = (): ((toast?: { durationMs?: number }) => void) => {
 	};
 };
 
-/** Call `show` once no message is on the screen. */
+/**
+ * Call `show` once no message is on the screen. Not while Ring is in the background, where an approval leaves it
+ * when it opens the app: nobody would see it, and what wasn't shown is said again when Ring is opened.
+ */
 const whenFree = (show: () => void): void => {
-	if (holders) held.push(show);
-	else show();
+	const showIfSeen = (): void => {
+		if (AppState.currentState !== 'background') show();
+	};
+	if (holders) held.push(showIfSeen);
+	else showIfSeen();
 };
 
 /** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */

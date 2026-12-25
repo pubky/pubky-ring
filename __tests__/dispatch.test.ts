@@ -1,4 +1,5 @@
 import * as RNFS from '@dr.pogodin/react-native-fs';
+import { AppState } from 'react-native';
 import {
 	dispatchAppEnrolled,
 	dispatchApproveRequest,
@@ -2019,6 +2020,23 @@ describe('the periodic run', () => {
 			tellEnded('pk:due');
 			jest.runAllTimers();
 			expect(showToast).toHaveBeenCalledTimes(2);
+		});
+
+		it.each([
+			['why an approval ended', ran(null, dropped(taken)), takenText],
+			['that Ring needs an update', ran('dispatch-refused/update-required: x', dropped()), 'auth.dispatchOutdated'],
+		])('only once the user can see it, as an approval opens its app: %s', async (_, answer, text) => {
+			resume.mockResolvedValueOnce(answer).mockResolvedValue(ran(answer.isOk() ? answer.value.due : null));
+			const { currentState } = AppState;
+			AppState.currentState = 'background';
+			await resumeDispatch('pk:due', 'secret');
+			jest.runAllTimers();
+			const before = shownTexts();
+			AppState.currentState = 'active';
+			await resumeDispatch('pk:due', 'secret');
+			jest.runAllTimers();
+			AppState.currentState = currentState;
+			expect([before, shownTexts()]).toEqual([[], [text]]);
 		});
 
 		it('goes on when that could not be saved', async () => {

@@ -246,7 +246,7 @@ const holdTurn = <T>(pubky: string, call: Promise<T>): Promise<T> => {
 	return call;
 };
 
-// When the last run that went through ended, for each pubky.
+// When the last run ended that went through, or found the account lost, for each pubky.
 const resumedAt = new Map<string, number>();
 
 const requireStore = async (pubky: string): Promise<Result<Store>> => {
@@ -1223,7 +1223,8 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<boole
 	if (resumed.isErr() && isRingOutdated(resumed.error)) noteOutdated(pubky);
 	// Only now is it noted who manages the pubky, which the texts are about.
 	tellEnded(pubky);
-	if (resumed.isOk() && resumed.value) resumedAt.set(pubky, Date.now());
+	// A lost account stays lost until the user acts, and no run has to find that out again at once.
+	if (resumed.isOk() ? resumed.value : isAccountLost(resumed.error)) resumedAt.set(pubky, Date.now());
 	return resumed;
 };
 
@@ -1283,8 +1284,9 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	const isOpen = data.dispatchNotice === 'retry' || isUnmanaged(pubky);
 	const pauseMs = isOpen ? SHORT_PAUSE_MS : HOUR_MS;
 	// What was kept is tried each time, as an approval expires after an hour. A run that went through
-	// may have left it open.
-	return isKept || !isWithin(pauseMs, ranAt);
+	// may have left it open. With a lost account none can go through.
+	const isTried = data.dispatchNotice === 'lost' && !data.dispatchKeptUntried;
+	return (isKept && !isTried) || !isWithin(pauseMs, ranAt);
 };
 
 /**

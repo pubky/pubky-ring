@@ -1647,9 +1647,15 @@ describe('the periodic run', () => {
 		resume.mockResolvedValue(ran('dispatch-refused/account-lost: x'));
 		expect(await runIfDue()).toBe(true);
 		expect(pubkyData?.dispatchNotice).toBe('lost');
-		// And each time after that, also when the hour is over.
+		// And after a pause each time after that, also when the hour is over.
+		expect(await runIfDue()).toBe(false);
+		now += 15_000;
+		expect(await runIfDue()).toBe(true);
 		now += 2 * HOUR;
 		expect(await runIfDue()).toBe(true);
+		// What is kept since then doesn't wait for it.
+		revoke.mockResolvedValueOnce(err(new Error('dispatch-pending/retry: the account is lost')));
+		await revokeNow();
 		expect(await runIfDue()).toBe(true);
 	});
 
@@ -1816,13 +1822,20 @@ describe('the periodic run', () => {
 		expect(resume).toHaveBeenCalledTimes(2);
 	});
 
-	it('goes on, each time, for a pubky whose account the Dispatch lost', async () => {
+	it('goes on, each time after a short pause, for a pubky whose account the Dispatch lost', async () => {
 		pubkyData = { dispatchNotice: 'lost' };
 		resume.mockResolvedValue(ran('dispatch-refused/account-lost: x'));
-		await runIfDue();
-		await runIfDue();
-		expect(resume).toHaveBeenCalledTimes(2);
+		for (const run of [runIfDue, runForList, runIfDue]) {
+			expect(await run()).toBe(true);
+			now += 14_999;
+			expect([await runIfDue(), await runForList()]).toEqual([false, false]);
+			now += 1;
+		}
+		expect(resume).toHaveBeenCalledTimes(3);
 		expect(takeOverSigning).not.toHaveBeenCalled();
+		// Without an answer, the next one comes at once.
+		resume.mockResolvedValue(ran('dispatch-pending/retry: offline'));
+		expect([await runIfDue(), await runIfDue()]).toEqual([true, true]);
 	});
 
 	it('comes again when the key could not be read', async () => {
@@ -3608,8 +3621,11 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(await isLeft('shop.example')).toBe(left);
 		expect(pubkyData?.dispatchNotice).toBe(left ? 'other' : 'lost');
 		const readKey = async (): Promise<Result<string>> => ok('secret');
-		const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 24 * 60 * 60 * 1000);
+		let days = 5;
+		const today = Date.now();
+		const clock = jest.spyOn(Date, 'now').mockImplementation(() => today + days * 24 * 60 * 60 * 1000);
 		for (let run = 0; run < 2; run += 1) {
+			days += 1;
 			expect(await resumeDispatchIfDue('pk:abc', readKey)).toBe(true);
 			// The pubky's page offers to set it up again.
 			expect(pubkyData?.dispatchNotice).toBe('lost');

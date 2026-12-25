@@ -291,6 +291,7 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): v
 	if (getPubkyDataFromStore(pubky)?.dispatchNotice === dispatchNotice) return;
 	setPubkyDataInStore(pubky, {
 		dispatchNotice,
+		dispatchNoticeUnchecked: undefined,
 		// Who has to connect again is up to the one that manages the pubky now.
 		...(dispatchNotice === 'other' ? { dispatchReconnect: undefined } : {}),
 	});
@@ -619,6 +620,12 @@ const noteKept = (pubky: string, error: Error, isApproval: boolean): void => {
 	});
 };
 
+/** No approval may be kept any more that the user has to hear about: it was sent, or they heard why it ended. */
+const forgetApproval = (pubky: string): void => {
+	if (getPubkyDataFromStore(pubky)?.dispatchApprovalKeptAt)
+		setPubkyDataInStore(pubky, { dispatchApprovalKeptAt: undefined });
+};
+
 /** A run tried what is kept. */
 const noteTried = (pubky: string): void => {
 	if (getPubkyDataFromStore(pubky)?.dispatchKeptUntried)
@@ -650,6 +657,8 @@ export const approveDispatchEnrollment = async (
 			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));
 		return err(dispatchError(res.error));
 	}
+	// Most likely the one that was kept, which the user tried again.
+	forgetApproval(pubky);
 	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
 	// may have finished a restore, and only asking again tells which apps have to connect again.
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
@@ -788,9 +797,9 @@ const isRevocationOpen = async (
 // How long a toast stays unless it says so itself, and what its animations take.
 const TOAST_MS = 4000;
 const TOAST_ANIMATIONS_MS = 500;
-// How many results are about to be shown, or are on the screen, and what the runs have to say after that.
+// How many messages are about to be shown, or are on the screen, and what the runs have to say after that.
 let holders = 0;
-const held: { show: () => void; time: { durationMs?: number } }[] = [];
+const held: (() => void)[] = [];
 
 /**
  * Have what the runs say wait for a result that the caller will show: a toast takes the place of the one
@@ -800,11 +809,8 @@ export const holdMessages = (): ((toast?: { durationMs?: number }) => void) => {
 	holders += 1;
 	const release = (): void => {
 		holders -= 1;
-		if (holders) return;
-		const next = held.shift();
-		next?.show();
-		// One after the other, each for its own time.
-		if (next && held.length) holdMessages()(next.time);
+		// One after the other: one that is shown holds the rest.
+		while (!holders && held.length) held.shift()?.();
 	};
 	return toast => {
 		if (toast) setTimeout(release, (toast.durationMs ?? TOAST_MS) + TOAST_ANIMATIONS_MS);
@@ -812,21 +818,26 @@ export const holdMessages = (): ((toast?: { durationMs?: number }) => void) => {
 	};
 };
 
+/** Call `show` once no message is on the screen. */
+const whenFree = (show: () => void): void => {
+	if (holders) held.push(show);
+	else show();
+};
+
 /** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */
 const tell = (pubky: string, description: string, time: { durationMs?: number } = {}): void => {
-	const show = (): void => {
-		const data = getPubkyDataFromStore(pubky);
-		// Deleted meanwhile.
-		if (data) showToast({ type: 'error', title: getPubkyDisplayName(data), description, ...time });
-	};
-	if (holders) held.push({ show, time });
-	else show();
+	const data = getPubkyDataFromStore(pubky);
+	// Deleted meanwhile.
+	if (!data) return;
+	showToast({ type: 'error', title: getPubkyDisplayName(data), description, ...time });
+	holdMessages()(time);
 };
 
 /** Say why an approval that was kept ended. Native says so only this once. */
 const tellEnded = (pubky: string, error: Error): void => {
+	forgetApproval(pubky);
 	const ended = dispatchError(error);
-	tell(pubky, ended.message, toastTime(ended));
+	whenFree(() => tell(pubky, ended.message, toastTime(ended)));
 };
 
 /**
@@ -839,6 +850,7 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	const done = await dispatchResume(secretKey, dir, key);
 	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') tellEnded(pubky, done.error);
 	if (done.isOk()) noteTried(pubky);
+	if (done.isOk() && done.value) forgetApproval(pubky);
 	if (done.isErr() || !revoking.length) return done;
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));
@@ -890,10 +902,15 @@ export const revokeDispatchApp = async (
 			// pubky neither can: the first run after a take-over does. Noted anew: a run that began before it
 			// was kept can have called it done.
 			noteRevoking(pubky, clientId, revoked.isErr());
+			// This Ring revoked the app itself, so it manages the pubky: a take-over that had failed got through. The
+			// next run finds out the rest.
+			if (revoked.isOk() && revoked.value && isManagedElsewhere(pubky)) setNotice(pubky, 'retry');
 			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteStopped(pubky, 'other');
 			// The user hears it now, and no run says it again.
-			else if (revoked.isErr() && isRingOutdated(revoked.error)) noteOutdatedTold(pubky);
-			else if (revoked.isErr()) noteKept(pubky, revoked.error, false);
+			else if (revoked.isErr() && isRingOutdated(revoked.error)) {
+				noteTried(pubky);
+				noteOutdatedTold(pubky);
+			} else if (revoked.isErr()) noteKept(pubky, revoked.error, false);
 			return revoked;
 		})(),
 	);
@@ -939,15 +956,16 @@ export const isLeftElsewhere = async (
 		listBitkitSignerIds(publicKey),
 	]);
 	// What the user hears doesn't fit the Bitkit on this phone when that is the one that manages the pubky, as
-	// it can be while the record can't be read.
-	const isBitkit = !record || bitkitSigners.some(id => id.toLowerCase() === record.signerId);
+	// it can be while the record, or what that Bitkit signs with, can't be read.
+	const isBitkit =
+		!record || !bitkitSigners || bitkitSigners.some(id => id.toLowerCase() === record.signerId);
 	const ownIds = isBitkit ? bitkits.map(({ appId }) => toZ32AppId(appId)) : [];
 	// The one that manages the pubky may have revoked the app already.
 	const isLeft = (appId: string): boolean =>
 		!ownIds.includes(appId) && (!record || record.appIds.includes(appId));
 	if (!appIds.some(isLeft)) return false;
 	if (record && kept.status === 'found' && kept.value === record.signerId) return false;
-	// Also after a take-over that failed. It may have got through all the same, but it didn't revoke the app, and
+	// Also after a take-over that failed. It may have got through all the same, but nothing revoked the app, and
 	// the pubky's page has the button that the user hears of until Ring knows.
 	if (isManagedElsewhere(pubky)) return true;
 	if (!record || kept.status === 'error') return false;
@@ -957,6 +975,7 @@ export const isLeftElsewhere = async (
 	if (isRunDue || wasBusy || signerTurns.get(pubky) !== turns) return false;
 	// The user can manage the pubky here instead, with the button on its page.
 	noteStopped(pubky, 'other');
+	setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
 	return true;
 };
 
@@ -992,9 +1011,12 @@ const isApprovalKept = (pubky: string): boolean =>
 const tellOutdated = (pubky: string): void => {
 	// While Ring isn't updated, no other run has to come before an approval that is open.
 	noteTried(pubky);
-	if (!isAnyUntold(pubky)) return;
-	noteOutdatedTold(pubky);
-	tell(pubky, i18n.t('auth.dispatchOutdated'));
+	// Noted only then: Ring may be closed while this waits.
+	whenFree(() => {
+		if (!isAnyUntold(pubky)) return;
+		noteOutdatedTold(pubky);
+		tell(pubky, i18n.t('auth.dispatchOutdated'));
+	});
 };
 
 /**
@@ -1007,21 +1029,16 @@ const tellRefused = (pubky: string, refused: Error, next: Result<number>): void 
 		tellOutdated(pubky);
 		return;
 	}
-	// Another approval ended, which `runKept` just said. A toast takes the place of the one before at once.
-	if (next.isErr() && dispatchRefusal(next.error) === 'label-taken') {
-		holdMessages()({ durationMs: LONG_TOAST_MS });
-		tellEnded(pubky, refused);
-		return;
-	}
-	// It failed before it could tell, and only a revocation was kept. A later run finds out.
-	const isRevocation = !!getPubkyDataFromStore(pubky)?.dispatchRevoking?.length && !isApprovalKept(pubky);
-	if (next.isErr() && isRevocation) return;
+	// With `label-taken` another approval ended, which `runKept` just said. With any other error the run failed
+	// before it could tell. When the user knows, or no approval may be kept, a later one finds out.
+	const isUnsure = next.isErr() && dispatchRefusal(next.error) !== 'label-taken';
+	if (isUnsure && (getPubkyDataFromStore(pubky)?.dispatchOutdatedTold || !isApprovalKept(pubky))) return;
 	tellEnded(pubky, refused);
 };
 
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<number>> => {
-	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
-	if (notice === 'retry' || notice === 'clock' || notice === 'failed') {
+	const { dispatchNotice: notice, dispatchNoticeUnchecked } = getPubkyDataFromStore(pubky) ?? {};
+	if (notice === 'retry' || notice === 'clock' || notice === 'failed' || dispatchNoticeUnchecked) {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) {
 			if (isRingOutdated(restored.error)) tellOutdated(pubky);
@@ -1034,9 +1051,9 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<numbe
 	const { value } = store;
 	const run = async (): Promise<Result<number>> => {
 		let done = await runKept(pubky, secretKey, value);
-		if (done.isErr() && isRingOutdated(done.error) && (isAnyUntold(pubky) || isApprovalKept(pubky))) {
+		if (done.isErr() && isRingOutdated(done.error)) {
 			const refused = done.error;
-			done = await runKept(pubky, secretKey, value);
+			if (isAnyUntold(pubky) || isApprovalKept(pubky)) done = await runKept(pubky, secretKey, value);
 			tellRefused(pubky, refused, done);
 		}
 		if (done.isOk()) await noteTakenOver(pubky, secretKey, value).catch(() => undefined);
@@ -1090,7 +1107,7 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	const data = getPubkyDataFromStore(pubky);
 	if (!data || refuseManagedPubky(pubky)) return false;
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
-	if (isManagedElsewhere(pubky)) return false;
+	if (isManagedElsewhere(pubky) && !data.dispatchNoticeUnchecked) return false;
 	const isKept = isWithin(HOUR_MS, data.dispatchKeptAt);
 	const ranAt = resumedAt.get(pubky);
 	// An open approval would have to wait for it. One that goes through has its own run after it, and one

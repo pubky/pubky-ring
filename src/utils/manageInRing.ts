@@ -25,7 +25,7 @@ import { showToast } from './toast.ts';
 const isManagedByBitkit = async (pubky: string): Promise<boolean> => {
 	const publicKey = toZ32Pubky(pubky);
 	const signerIds = await listBitkitSignerIds(publicKey);
-	if (signerIds.length === 0) return false;
+	if (!signerIds?.length) return false;
 	const record = await readDispatchRecord(publicKey);
 	return !!record && signerIds.some(id => id.toLowerCase() === record.signerId);
 };

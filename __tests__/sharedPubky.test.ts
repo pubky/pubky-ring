@@ -70,7 +70,7 @@ describe('getExternalSecretKey', () => {
 describe('listBitkitSignerIds', () => {
 	const signerIdsMock = NativeModules.SharedPubky.getBitkitSignerIds as jest.Mock;
 
-	it('lists what Bitkit shares, and nothing when it cannot be read', async () => {
+	it('lists what Bitkit shares, and tells when it cannot be read', async () => {
 		signerIdsMock.mockResolvedValueOnce(['ab'.repeat(16)]);
 		expect(await listBitkitSignerIds(PUBKY)).toEqual(['ab'.repeat(16)]);
 		expect(signerIdsMock).toHaveBeenCalledWith(PUBKY);
@@ -80,7 +80,7 @@ describe('listBitkitSignerIds', () => {
 		expect(await listBitkitSignerIds(PUBKY)).toEqual(['cd'.repeat(16)]);
 
 		signerIdsMock.mockRejectedValueOnce(new Error('Keychain error -25308'));
-		expect(await listBitkitSignerIds(PUBKY)).toEqual([]);
+		expect(await listBitkitSignerIds(PUBKY)).toBeUndefined();
 	});
 });
 

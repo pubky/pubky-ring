@@ -3,7 +3,8 @@ import Keychain from 'react-native-keychain';
 import * as NativePubky from '@synonymdev/react-native-pubky';
 import { ok } from '@synonymdev/result';
 import { store } from '../src/store';
-import { addPubky, resetPubkys } from '../src/store/slices/pubkysSlice';
+import { addPubky, resetPubkys, setPubkyData } from '../src/store/slices/pubkysSlice';
+import { restoreDispatch } from '../src/utils/dispatch';
 import { deletePubky, getPubkySecretKey, importPubky } from '../src/utils/pubky';
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
@@ -283,4 +284,17 @@ describe.each(['ios', 'android'] as const)('on %s', os => {
 		expect(unreadable.size).toBe(0);
 		expect(Object.keys(store.getState().pubky.pubkys)).toEqual([PUBKY]);
 	});
+});
+
+it.each([
+	['that was another app\'s until now', { sourceApp: 'to.bitkit', signedUp: true }, 1],
+	// Signing in looks then.
+	['that nobody signed in with yet', { sourceApp: 'to.bitkit', signedUp: false }, 0],
+	['that is its own already', { signedUp: true }, 0],
+])('looks who manages a pubky %s', async (_, data, looks) => {
+	list();
+	store.dispatch(setPubkyData({ pubky: PUBKY, data }));
+	expect((await importWith(PHRASE)).isOk()).toBe(true);
+	expect(store.getState().pubky.pubkys[PUBKY].sourceApp).toBeUndefined();
+	expect(jest.mocked(restoreDispatch).mock.calls).toEqual(Array(looks).fill([PUBKY, SECRET]));
 });

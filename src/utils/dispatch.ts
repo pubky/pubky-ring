@@ -356,12 +356,12 @@ const restore = async (
 	secretKey: string,
 	takeOver: TakeOver | undefined,
 ): Promise<Result<void>> => {
-	// The pubky's page offers to start a lost account until that worked. Ring never does it by itself.
+	// The pubky's page offers to start a lost account until that worked, or another one did. Ring never does it by
+	// itself.
 	const isLost = getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
-	const unsettled = isLost ? 'lost' : 'retry';
 	const notices = takeOver && (isLost ? LOST_NOTICES : TAKE_OVER_NOTICES[takeOver]);
 	const failed = (error: Error, notice: DispatchNotice): Result<void> => {
-		setNotice(pubky, notices?.failed ?? notice);
+		setNotice(pubky, notices?.failed ?? (isLost && notice !== 'other' ? 'lost' : notice));
 		return err(error);
 	};
 	// "Manage in Ring" isn't about an app.
@@ -377,7 +377,7 @@ const restore = async (
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		// Noted and saved before it starts: the app may be closed meanwhile. Any later call finishes it then,
 		// but only asking again (`retry`) tells which apps have to connect again.
-		setNotice(pubky, notices?.stopped ?? unsettled);
+		setNotice(pubky, notices?.stopped ?? (isLost ? 'lost' : 'retry'));
 		const saved = flushStore();
 		await (takeOver ? saved : saved.catch(() => undefined));
 		const remembered = takeOver ? undefined : await readKeychainEntry({ key: installIdKey(pubky) });
@@ -398,7 +398,7 @@ const restore = async (
 				return failed(new DispatchError('dispatch-refused/update-required', outdated), 'failed');
 			}
 			// The other texts are about a request to approve, and a take-over has none.
-			if (pending || takeOver) return failed(new Error(notReady), unsettled);
+			if (pending || takeOver) return failed(new Error(notReady), 'retry');
 			const another = isSignedElsewhere(restored.error);
 			if (another && isUnsure) return failed(new Error(notReady), 'retry');
 			if (isAccountLost(restored.error)) return failed(dispatchError(restored.error), 'lost');

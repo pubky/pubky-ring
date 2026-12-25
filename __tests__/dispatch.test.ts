@@ -1156,6 +1156,26 @@ describe('the signer ID of this install', () => {
 				expect(pubkyData?.dispatchNotice).toBe('lost');
 			});
 
+			it.each([
+				'dispatch-pending/retry: offline',
+				'dispatch-pending/clock: 2020',
+				'dispatch-refused/restore: x',
+				'dispatch-refused/account-lost: x',
+			])('stays offered when Ring looks by itself, as after an import, and gets %s', async failure => {
+				pubkyData = { dispatchNotice: 'lost' };
+				restore.mockResolvedValueOnce(err(new Error(failure)));
+				expect((await restoreDispatch('pk:abc', 'secret')).isErr()).toBe(true);
+				expect(pubkyData?.dispatchNotice).toBe('lost');
+			});
+
+			it('stays offered, too, when Ring cannot open its records for that', async () => {
+				pubkyData = { dispatchNotice: 'lost' };
+				readEntry.mockResolvedValue({ status: 'error', locked: true, error: new Error('locked') });
+				expect((await restoreDispatch('pk:abc', 'secret')).isErr()).toBe(true);
+				expect(restore).not.toHaveBeenCalled();
+				expect(pubkyData?.dispatchNotice).toBe('lost');
+			});
+
 			it('goes on with a take-over that was stopped, which says more', async () => {
 				pubkyData = { dispatchNotice: 'takeover-failed' };
 				approve.mockResolvedValueOnce(lost);
@@ -2895,6 +2915,37 @@ describe('an app that whoever manages the pubky approved', () => {
 		// Once is enough.
 		expect(restore).toHaveBeenCalledTimes(1);
 		expect(resume).toHaveBeenCalledTimes(runs);
+	});
+
+	it.each([
+		['knew before', 'lost', false, 0],
+		['finds only then', undefined, true, 1],
+	] as const)('is settled by the next run when the Dispatch lost the account, which Ring %s', async (...row) => {
+		const [, dispatchNotice, left, looks] = row;
+		const lost = err<never>(new Error('dispatch-refused/account-lost: x'));
+		readEntry.mockImplementation(async ({ key }: { key: string }) => ({
+			status: 'found',
+			value: key === 'dispatch-install-id:abc' ? own : 'a'.repeat(64),
+		}));
+		restore.mockReset();
+		restore.mockResolvedValue(lost);
+		resume.mockReset();
+		resume.mockResolvedValue(lost);
+		pubkyData = { dispatchNotice };
+		// The record still names another one.
+		expect(await isLeft('shop.example')).toBe(left);
+		expect(pubkyData?.dispatchNotice).toBe(left ? 'other' : 'lost');
+		const readKey = async (): Promise<Result<string>> => ok('secret');
+		const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 24 * 60 * 60 * 1000);
+		for (let run = 0; run < 2; run += 1) {
+			expect(await resumeDispatchIfDue('pk:abc', readKey)).toBe(true);
+			// The pubky's page offers to set it up again.
+			expect(pubkyData?.dispatchNotice).toBe('lost');
+			expect(await isLeft('shop.example')).toBe(false);
+		}
+		clock.mockRestore();
+		expect(restore).toHaveBeenCalledTimes(looks);
+		expect(takeOverSigning).not.toHaveBeenCalled();
 	});
 
 	it.each([

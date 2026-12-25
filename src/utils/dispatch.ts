@@ -1156,7 +1156,7 @@ const noteTakenOver = async (
 	const { dir, key } = store;
 	const id = await dispatchInstallId(secretKey, dir, key);
 	// No signer is here that could manage it.
-	if (id.isOk() && !id.value) return;
+	if (isSettled() || (id.isOk() && !id.value)) return;
 	// Until there is an answer. After a take-over that failed, the next start asks.
 	askAgain(pubky);
 	if (id.isErr()) return;

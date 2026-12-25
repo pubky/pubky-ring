@@ -3929,6 +3929,25 @@ describe('an app that whoever manages the pubky approved', () => {
 			expect(pubkyData?.dispatchReconnect).toBeUndefined();
 		});
 
+		it('asks nothing more when another call signed while the ID of the signer here took too long', async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			nativeSays('other');
+			// The first is for the revocation itself.
+			const id = Promise.withResolvers<Awaited<ReturnType<typeof dispatchInstallId>>>();
+			installId.mockResolvedValueOnce(ok(own)).mockReturnValueOnce(id.promise);
+			const revoked = revokeShop();
+			await jest.advanceTimersByTimeAsync(5000);
+			await revoked;
+			const next = restoreDispatch('pk:abc', 'secret');
+			await jest.advanceTimersByTimeAsync(25_000);
+			await next;
+			id.resolve(ok(own));
+			await new Promise(resolve => setImmediate(resolve));
+			expect(restore).toHaveBeenCalledTimes(1);
+			// The answer of that one stays.
+			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: undefined });
+		});
+
 		it('does not hold the next revocation longer than that either when it had to wait for its turn', async () => {
 			pubkyData = { dispatchNotice: 'other' };
 			nativeSays('signing');

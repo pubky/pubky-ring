@@ -1745,14 +1745,17 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 		])('unless the user %s', async (_, answer, left) => {
 			await revokeShop();
 			await run(ran('dispatch-pending/retry: offline'));
-			jest.mocked(flushStore).mockClear();
-			approve.mockImplementationOnce(async () => {
-				// Nothing that this approval gives the app may go, also when Ring is closed now.
-				expect(pubkyData?.dispatchRevokedApps).toEqual([]);
-				expect(flushStore).toHaveBeenCalledTimes(1);
-				return answer;
-			});
-			await approveShop();
+			const saved = Promise.withResolvers<undefined>();
+			jest.mocked(flushStore).mockReturnValueOnce(saved.promise);
+			approve.mockResolvedValueOnce(answer);
+			const approved = approveShop();
+			await new Promise(setImmediate);
+			// Nothing that this approval gives the app may go, also when Ring is closed right after it.
+			const before = [pubkyData?.dispatchRevokedApps, approve.mock.calls.length];
+			saved.resolve(undefined);
+			await approved;
+			expect(before).toEqual([[], 0]);
+			expect(approve).toHaveBeenCalledTimes(1);
 			expect(pubkyData?.dispatchRevokedApps).toEqual(left);
 		});
 

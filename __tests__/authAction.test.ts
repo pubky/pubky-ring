@@ -2,6 +2,7 @@ import { ok, err } from '@synonymdev/result';
 import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
 import { canSkipAuthReview, createConfirmAuthPayload, handleAuthAction } from '../src/utils/actions/authAction';
 import { beginAuthReview } from '../src/utils/authReview';
+import { showResult } from '../src/utils/dispatch';
 import { getAutoAuth } from '../src/store/selectors/settingsSelectors';
 import { initialState as settings } from '../src/store/shapes/settings';
 import { initialState as pubky } from '../src/store/shapes/pubky';
@@ -16,6 +17,11 @@ import type { RootState } from '../src/types';
 
 // React Native's export condition selects Immer's untransformed ESM build in Jest.
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
+
+jest.mock('../src/utils/dispatch.ts', () => ({
+	...jest.requireActual('../src/utils/dispatch.ts'),
+	showResult: jest.fn(),
+}));
 
 jest.mock('../src/utils/authorizedGrants.ts', () => ({
 	refreshAuthorizedGrants: jest.fn(),
@@ -442,6 +448,18 @@ describe('expected signer (spk)', () => {
 			authUrl: rawUrl,
 			isDeeplink: true,
 		});
+	});
+
+	it.each([
+		['success', ok('success')],
+		['error', err<string>('offline')],
+	])('has the messages of the signer wait for the result of Auto Auth: %s', async (type, result) => {
+		jest.mocked(getAutoAuthFromStore).mockReturnValue(true);
+		jest.mocked(performAuth).mockResolvedValueOnce(result);
+		jest.mocked(syncAuthorizedGrantsAfterAuth).mockResolvedValueOnce(undefined);
+		jest.mocked(publishPasskeyReadyHint).mockResolvedValueOnce(false);
+		await handleAuthAction(data, { pubky: USER, dispatch: jest.fn() });
+		expect(jest.mocked(showResult).mock.calls).toEqual([[expect.objectContaining({ type })]]);
 	});
 
 	it('never signs with another pubky, even with Auto Auth on', async () => {

@@ -928,8 +928,8 @@ export const revokeDispatchApp = async (
 			recording.add(revocationKey(pubky, clientId));
 			noteRevoking(pubky, clientId, true);
 			await flushStore().catch(() => undefined);
-			// Native also calls an app revoked when it only dropped a request of it that wasn't signed yet. It lists
-			// none of those, and another one can have approved that app.
+			// Native also calls an app revoked when it only dropped a request of it that wasn't signed yet, and
+			// another one can have approved that app. One that it lists was signed for.
 			const listed = isManagedElsewhere(pubky) && (await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key));
 			const wasSigned = listed && listed.isOk() && listed.value.includes(clientId);
 			// Without waiting for a call under way: native records it first, and that call grants the app
@@ -956,9 +956,14 @@ export const revokeDispatchApp = async (
 			// pubky neither can: the first run after a take-over does. Noted anew: a run that began before it
 			// was kept can have called it done.
 			noteRevoking(pubky, clientId, revoked.isErr());
-			// This Ring revoked at the Dispatch, so it manages the pubky: a take-over that had failed got through. The
-			// next run finds out the rest.
-			if (wasSigned && revoked.isOk() && revoked.value && isManagedElsewhere(pubky)) setNotice(pubky, 'retry');
+			if (revoked.isOk() && revoked.value && isManagedElsewhere(pubky)) {
+				// This Ring revoked at the Dispatch, so it manages the pubky: a take-over that had failed got through.
+				// The next run finds out the rest.
+				if (wasSigned) setNotice(pubky, 'retry');
+				// Native doesn't list an app that an interrupted take-over brought, although revoking it finishes that
+				// one, nor an app whose revocation was already kept. Who manages the pubky now tells these apart.
+				else await inTurn(pubky, () => noteTakenOver(pubky, secretKey, value)).catch(() => undefined);
+			}
 			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteStopped(pubky, 'other');
 			else if (revoked.isErr() && isRingOutdated(revoked.error)) {
 				noteTried(pubky);
@@ -1035,17 +1040,19 @@ export const isLeftElsewhere = async (
 };
 
 /**
- * A run that went through may have finished a take-over that had failed, or the start of a lost account:
- * this install manages `pubky` then, and its page needs no button for that. The signer's ID alone
- * doesn't say so: another one may have taken over since.
+ * A run or a revocation that went through may have finished a take-over that had failed, or the start of a
+ * lost account: this install manages `pubky` then, and its page needs no button for that. The signer's ID
+ * alone doesn't say so: another one may have taken over since.
  */
 const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
-	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
-	if (notice !== 'other' && notice !== 'lost') return;
+	if (!isManagedElsewhere(pubky) && getPubkyDataFromStore(pubky)?.dispatchNotice !== 'lost') return;
 	const { dir, key } = store;
 	const id = await dispatchInstallId(secretKey, dir, key);
 	if (id.isErr() || !id.value) return;
 	const found = await dispatchRestore(secretKey, dir, key, id.value);
+	// The next run asks again. After a take-over that failed, the next start does.
+	if (found.isErr() && getPubkyDataFromStore(pubky)?.dispatchNotice === 'other')
+		setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
 	if (found.isErr() || found.value.state !== 'signing') return;
 	const isIdKept = await rememberInstallId(pubky, secretKey, store, true);
 	noteManaged(pubky, found.value.reconnect, isIdKept);

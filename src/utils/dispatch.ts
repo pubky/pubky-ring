@@ -274,7 +274,8 @@ const rememberInstallId = async (
 };
 
 const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): void => {
-	if (getPubkyDataFromStore(pubky)?.dispatchNotice === dispatchNotice) return;
+	const data = getPubkyDataFromStore(pubky);
+	if (data?.dispatchNotice === dispatchNotice && !data?.dispatchNoticeUnchecked) return;
 	setPubkyDataInStore(pubky, {
 		dispatchNotice,
 		dispatchNoticeUnchecked: undefined,
@@ -291,6 +292,7 @@ const noteManaged = (pubky: string, reconnect: string[], isIdKept: boolean): voi
 	// Both at once: without the notice, no run asks for the names again.
 	setPubkyDataInStore(pubky, {
 		dispatchNotice: isIdKept ? undefined : 'retry',
+		dispatchNoticeUnchecked: undefined,
 		...(reconnect.length ? { dispatchReconnect: reconnect } : {}),
 	});
 	// A run before that couldn't send what was kept while another one managed it.
@@ -341,8 +343,17 @@ const restore = async (
 	takeOver: TakeOver | undefined,
 ): Promise<Result<void>> => {
 	const notices = takeOver && TAKE_OVER_NOTICES[takeOver];
+	/** Note that a try is under way, or that it left open who manages the pubky. */
+	const noteOpen = (notice: DispatchNotice): void => {
+		// Another one does as far as Ring knows, and only an answer changes that: the button on the pubky's page
+		// stays, and so does what the user hears of a revocation. The next run asks again.
+		if (!takeOver && getPubkyDataFromStore(pubky)?.dispatchNotice === 'other')
+			setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
+		else setNotice(pubky, notice);
+	};
 	const failed = (error: Error, notice: DispatchNotice): Result<void> => {
-		setNotice(pubky, notices?.failed ?? notice);
+		if (notice === 'other') setNotice(pubky, notices?.failed ?? notice);
+		else noteOpen(notices?.failed ?? notice);
 		return err(error);
 	};
 	// "Manage in Ring" isn't about an app.
@@ -357,8 +368,8 @@ const restore = async (
 	return inTurn(pubky, async (): Promise<Result<void>> => {
 		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
 		// Noted and saved before it starts: the app may be closed meanwhile. Any later call finishes it then,
-		// but only asking again (`retry`) tells which apps have to connect again.
-		setNotice(pubky, notices?.stopped ?? 'retry');
+		// but only asking again tells which apps have to connect again.
+		noteOpen(notices?.stopped ?? 'retry');
 		const saved = flushStore();
 		await (takeOver ? saved : saved.catch(() => undefined));
 		const remembered = takeOver ? undefined : await readKeychainEntry({ key: installIdKey(pubky) });

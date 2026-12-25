@@ -2751,6 +2751,106 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(resume).toHaveBeenCalledTimes(runs);
 	});
 
+	describe('keeps the button, and stays one for the next revocation, while the check', () => {
+		const readKey = async (): Promise<Result<string>> => ok('secret');
+		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+		const DAY = 24 * 60 * 60 * 1000;
+		let clock: jest.SpyInstance;
+		let days = 8;
+		beforeEach(async () => {
+			readEntry.mockImplementation(async ({ key }: { key: string }) => ({
+				status: 'found',
+				value: key === 'dispatch-install-id:abc' ? own : 'a'.repeat(64),
+			}));
+			installId.mockResolvedValue(ok(own));
+			restore.mockReset();
+			resume.mockReset();
+			resume.mockResolvedValue(ok(0));
+			// A run of an earlier test is long ago.
+			days += 2;
+			clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + days * DAY);
+			expect(await isLeft('shop.example')).toBe(true);
+		});
+		afterEach(() => clock.mockRestore());
+
+		it.each([
+			'dispatch-pending/retry: offline',
+			'dispatch-pending/clock: 2020',
+			'dispatch-refused/restore: x',
+			'dispatch-refused/update-required: x',
+		])('gets no answer: %s', async failure => {
+			restore.mockResolvedValue(err(new Error(failure)));
+			for (let run = 1; run < 3; run += 1) {
+				expect(await resumeDispatchIfDue('pk:abc', readKey)).toBe(true);
+				// It comes again with the next run.
+				expect(restore).toHaveBeenCalledTimes(run);
+				expect(pubkyData?.dispatchNotice).toBe('other');
+				expect(await isLeft('shop.example')).toBe(true);
+			}
+			restore.mockResolvedValue(ok({ state: 'signing', reconnect: [] }));
+			await resumeDispatchIfDue('pk:abc', readKey);
+			expect(pubkyData).toEqual({ dispatchNotice: undefined });
+			// Nothing is left to check.
+			clock.mockReturnValue(Date.now() + DAY);
+			await resumeDispatchIfDue('pk:abc', readKey);
+			expect(restore).toHaveBeenCalledTimes(3);
+		});
+
+		it('is still under way', async () => {
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+			restore.mockReturnValueOnce(answer.promise);
+			const run = resumeDispatchIfDue('pk:abc', readKey);
+			await settle();
+			const during = pubkyData;
+			const left = await isLeft('shop.example');
+			answer.resolve(ok({ state: 'none', reconnect: [] }));
+			await run;
+			expect(restore).toHaveBeenCalledTimes(1);
+			expect(left).toBe(true);
+			// Closed then, Ring asks again after the next start.
+			expect(during).toEqual({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
+			expect(pubkyData).toEqual({ dispatchNotice: undefined });
+		});
+
+		it('cannot open the records of Ring', async () => {
+			readEntry.mockResolvedValue({ status: 'error', locked: true, error: new Error('locked') });
+			expect((await restoreDispatch('pk:abc', 'secret')).isErr()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBe('other');
+		});
+
+		it('cannot tell whether that one was this Ring before', async () => {
+			keep({ status: 'error' });
+			const inStore = readEntry.getMockImplementation();
+			readEntry.mockImplementation(async (entry: { key: string }) =>
+				entry.key.startsWith('dispatch-install-id') ? inStore?.(entry) : { status: 'found', value: 'a'.repeat(64) },
+			);
+			restore.mockResolvedValue(ok({ state: 'other', reconnect: [] }));
+			await resumeDispatchIfDue('pk:abc', readKey);
+			expect(pubkyData).toEqual({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
+		});
+
+		it('fails after a revocation found out that another one does', async () => {
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+			restore.mockReturnValueOnce(answer.promise);
+			const run = resumeDispatchIfDue('pk:abc', readKey);
+			await settle();
+			revoke.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: x')));
+			await revokeDispatchApp('shop.example', 'pk:abc', 'secret');
+			answer.resolve(err(new Error('dispatch-pending/retry: offline')));
+			await run;
+			expect(pubkyData?.dispatchNotice).toBe('other');
+		});
+
+		it('is that of an approval, which gets no answer', async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			installId.mockResolvedValue(ok(undefined));
+			restore.mockResolvedValue(err(new Error('dispatch-pending/retry: offline')));
+			expect((await openDispatchStore('pk:abc', 'secret')).isErr()).toBe(true);
+			expect(pubkyData?.dispatchNotice).toBe('other');
+			expect(await isLeft('shop.example')).toBe(true);
+		});
+	});
+
 	it.each([
 		['the record', () => read.mockResolvedValue(err('offline'))],
 		['its own ID', () => keep({ status: 'error' })],

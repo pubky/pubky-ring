@@ -81,6 +81,7 @@ const record = (signerId: string): string => {
 		v: 1,
 		kind: 'pubky-dispatch.identity',
 		signer: base64Url(Buffer.from(signerId, 'hex')),
+		apps: [],
 		policy: { note: 'ñ' },
 	};
 	return JSON.stringify({ body: base64Url(Buffer.from(JSON.stringify(body))), sig: 'x' });

@@ -1039,13 +1039,17 @@ const noteOwnGrants = async (pubky: string, clientIds: string[], { dir, key }: S
 	// While it lists an unnamed app, native calls every app enrolled.
 	const anyUnnamed = await dispatchAppEnrolled(UNNAMED_APP, toZ32Pubky(pubky), dir, key);
 	if (anyUnnamed.isErr() || anyUnnamed.value) return;
+	let isAnyNoted = false;
 	for (const clientId of clientIds) {
 		// The Dispatch may have taken it already, in a run whose end Ring didn't see.
 		const enrolled = await dispatchAppEnrolled(clientId, toZ32Pubky(pubky), dir, key);
 		if (enrolled.isErr() || !enrolled.value || !isNoted(clientId)) continue;
 		const own = listed.value.grants.filter(grant => isDirect(grant) && grant.client_id === clientId);
 		noteRevokedApp(pubky, { clientId, grantIds: own.map(grant => grant.grant_id) });
+		isAnyNoted = true;
 	}
+	// Ring can be closed once the Dispatch took it. No later run notes them then.
+	if (isAnyNoted) await flushStore().catch(() => undefined);
 };
 
 /**

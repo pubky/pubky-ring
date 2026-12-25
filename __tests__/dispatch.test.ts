@@ -1620,6 +1620,20 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 			expect(list).toHaveBeenCalledTimes(1);
 		});
 
+		it('which is saved before the run, as Ring can be closed once the Dispatch took the revocation', async () => {
+			await revokeShop();
+			const saved = Promise.withResolvers<undefined>();
+			jest.mocked(flushStore).mockReturnValueOnce(saved.promise);
+			const sent = resumeDispatch('pk', 'secret');
+			await new Promise(setImmediate);
+			await new Promise(setImmediate);
+			const before = [pubkyData?.dispatchRevokedApps, resume.mock.calls.length];
+			saved.resolve(undefined);
+			await sent;
+			expect(before).toEqual([noted('own'), 0]);
+			expect(resume).toHaveBeenCalledTimes(1);
+		});
+
 		it('until the last run before the Dispatch takes it', async () => {
 			await revokeShop();
 			await run(ran('dispatch-pending/retry: offline'));

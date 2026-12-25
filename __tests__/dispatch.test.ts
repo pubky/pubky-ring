@@ -1370,6 +1370,14 @@ describe('the periodic run', () => {
 			expect(resume).toHaveBeenCalledTimes(2);
 		});
 
+		it('says so of one that went through since the list was asked for, and starts none', async () => {
+			const ended = endedDispatchRuns('pk:due');
+			await resumeDispatch('pk:due', 'secret');
+			expect(await resumeDispatchIfDue('pk:due', readKey, true, ended)).toBe(true);
+			expect(readKey).not.toHaveBeenCalled();
+			expect(resume).toHaveBeenCalledTimes(1);
+		});
+
 		it('counts for the hour, too', async () => {
 			await runForList();
 			now += HOUR - 1;

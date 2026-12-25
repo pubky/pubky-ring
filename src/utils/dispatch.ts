@@ -1073,10 +1073,11 @@ export const resumeDispatchIfDue = async (
 	isListShown = false,
 	ended = endedDispatchRuns(pubky),
 ): Promise<boolean> => {
-	if (!isResumeDue(pubky, isListShown)) return false;
-	// One that ended since counts, also when it failed: nothing is read or unlocked for another.
+	// One that ended since counts, also when it failed: nothing is read or unlocked for another. One that
+	// went through makes the next not due, but the caller has yet to hear of it.
 	const isEnded = (): boolean => endedDispatchRuns(pubky) !== ended;
 	if (isEnded()) return true;
+	if (!isResumeDue(pubky, isListShown)) return false;
 	const store = await getStore(false);
 	if (store.isErr() || !store.value) return false;
 	const secretKey = await readKey(pubky);

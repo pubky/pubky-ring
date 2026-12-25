@@ -121,7 +121,9 @@ export const loadShownApps = async (pubky: string, dispatch: Dispatch): Promise<
 	const listed = await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 	if (listed.isErr()) return;
 	const { apps } = await enrolledDispatchApps(pubky);
-	if (!apps.length || !(await resumeDispatchIfDue(pubky, getPubkySigningKey, true, ended))) return;
+	// None is left for a run to drop, unless one that ended meanwhile dropped the last: the list may have it.
+	if (!apps.length && endedDispatchRuns(pubky) === ended) return;
+	if (!(await resumeDispatchIfDue(pubky, getPubkySigningKey, true, ended))) return;
 	await showChangedApps(pubky, dispatch);
 };
 

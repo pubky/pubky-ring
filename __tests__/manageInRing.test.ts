@@ -260,6 +260,8 @@ describe('loadShownApps', () => {
 	const once = { pubky: 'pk:abc', dispatch, forceReload: true };
 	beforeEach(() => {
 		enrolled.mockResolvedValue({ apps: ['bitkit.to'], isComplete: true });
+		// An earlier test leaves an answer unused.
+		jest.mocked(endedDispatchRuns).mockReset();
 	});
 
 	it('loads the list, then has a run drop the apps that left and shows that', async () => {
@@ -276,6 +278,15 @@ describe('loadShownApps', () => {
 		await shown;
 		expect(showChanges.mock.calls).toEqual([['pk:abc', dispatch]]);
 		expect(load).toHaveBeenCalledTimes(1);
+	});
+
+	it('shows, too, that a run which ended while the list loaded dropped the only app', async () => {
+		jest.mocked(endedDispatchRuns).mockReturnValueOnce(3).mockReturnValueOnce(4);
+		enrolled.mockResolvedValue({ apps: [], isComplete: true });
+		resumeIfDue.mockResolvedValueOnce(true);
+		await loadShownApps('pk:abc', dispatch);
+		expect(resumeIfDue.mock.calls).toEqual([['pk:abc', getPubkySigningKey, true, 3]]);
+		expect(showChanges.mock.calls).toEqual([['pk:abc', dispatch]]);
 	});
 
 	it('looks for no change when no run is due', async () => {

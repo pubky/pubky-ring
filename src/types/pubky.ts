@@ -46,8 +46,8 @@ export interface Pubky {
 	dispatchNoticeUnchecked?: boolean;
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
-	// When that last was an approval, which expires after an hour.
-	dispatchApprovalKeptAt?: number;
+	// When the approvals were kept that may still be, by the client ID of their app. Each expires after an hour.
+	dispatchApprovalsKept?: { [clientId: string]: number };
 	// The user was told that what is kept needs an update of Ring. Not of what is kept after that.
 	dispatchOutdatedTold?: boolean;
 	// No run of the signer went through since then. One that did may have left it open all the same.

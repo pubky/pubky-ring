@@ -598,7 +598,7 @@ export const openDispatchStore = async (
 };
 
 /** Note what a later run can finish. None can tell whether an unconfirmed approval reached its app. */
-const noteKept = (pubky: string, error: Error, isApproval: boolean): void => {
+const noteKept = (pubky: string, error: Error, approvedApp?: string): void => {
 	const pending = dispatchPending(error);
 	if (!pending || pending === 'unconfirmed') return;
 	const now = Date.now();
@@ -606,14 +606,28 @@ const noteKept = (pubky: string, error: Error, isApproval: boolean): void => {
 		dispatchKeptAt: now,
 		dispatchKeptUntried: true,
 		dispatchOutdatedTold: undefined,
-		...(isApproval ? { dispatchApprovalKeptAt: now } : {}),
 	});
+	if (approvedApp === undefined) return;
+	const others = keptApprovals(pubky).filter(([clientId]) => clientId !== approvedApp);
+	noteApprovals(pubky, [...others, [approvedApp, now]]);
 };
 
-/** No approval may be kept any more that the user has to hear about: it was sent, or they heard why it ended. */
-const forgetApproval = (pubky: string): void => {
-	if (getPubkyDataFromStore(pubky)?.dispatchApprovalKeptAt)
-		setPubkyDataInStore(pubky, { dispatchApprovalKeptAt: undefined });
+/** The approvals that may still be kept, and when they were, the oldest first. */
+const keptApprovals = (pubky: string): [clientId: string, keptAt: number][] =>
+	Object.entries(getPubkyDataFromStore(pubky)?.dispatchApprovalsKept ?? {})
+		.filter(([, keptAt]) => isWithin(HOUR_MS, keptAt))
+		.sort(([, a], [, b]) => a - b);
+
+const noteApprovals = (pubky: string, kept: [clientId: string, keptAt: number][]): void =>
+	setPubkyDataInStore(pubky, { dispatchApprovalsKept: Object.fromEntries(kept) });
+
+/**
+ * So many approvals are not kept any more that the user has to hear about: they were sent, or the user heard
+ * why they ended. Native doesn't say which. The newest stay noted, as they can be kept the longest.
+ */
+const forgetApprovals = (pubky: string, count: number): void => {
+	const kept = keptApprovals(pubky);
+	if (count && kept.length) noteApprovals(pubky, kept.slice(count));
 };
 
 /** A run tried what is kept. */
@@ -641,14 +655,16 @@ export const approveDispatchEnrollment = async (
 		store,
 	);
 	if (res.isErr()) {
-		noteKept(pubky, res.error, true);
+		noteKept(pubky, res.error, review.clientId);
 		// Kept, but its runs wait until this Ring manages the pubky.
 		if (dispatchPending(res.error) === 'retry' && isManagedElsewhere(pubky))
 			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));
 		return err(dispatchError(res.error));
 	}
-	// Most likely the one that was kept, which the user tried again.
-	forgetApproval(pubky);
+	// It may have been kept, and the user tried it again.
+	const kept = keptApprovals(pubky);
+	const others = kept.filter(([clientId]) => clientId !== review.clientId);
+	if (others.length < kept.length) noteApprovals(pubky, others);
 	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
 	// may have finished a restore, and only asking again tells which apps have to connect again.
 	if (getPubkyDataFromStore(pubky)?.dispatchNotice === 'other') setNotice(pubky, 'retry');
@@ -824,7 +840,7 @@ const tell = (pubky: string, description: string): void => {
 
 /** Say why an approval that was kept ended. Native says so only this once. */
 const tellEnded = (pubky: string, error: Error): void => {
-	forgetApproval(pubky);
+	forgetApprovals(pubky, 1);
 	whenFree(() => tell(pubky, dispatchError(error).message));
 };
 
@@ -838,7 +854,7 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	const done = await dispatchResume(secretKey, dir, key);
 	if (done.isErr() && dispatchRefusal(done.error) === 'label-taken') tellEnded(pubky, done.error);
 	if (done.isOk()) noteTried(pubky);
-	if (done.isOk() && done.value) forgetApproval(pubky);
+	if (done.isOk()) forgetApprovals(pubky, done.value);
 	if (done.isErr() || !revoking.length) return done;
 	const listed = await dispatchEnrolledApps(toZ32Pubky(pubky), dir, key);
 	if (listed.isOk() && listed.value.some(isUnnamedApp)) revoking.forEach(id => noteRevoking(pubky, id, false));
@@ -898,7 +914,7 @@ export const revokeDispatchApp = async (
 			else if (revoked.isErr() && isRingOutdated(revoked.error)) {
 				noteTried(pubky);
 				noteOutdatedTold(pubky);
-			} else if (revoked.isErr()) noteKept(pubky, revoked.error, false);
+			} else if (revoked.isErr()) noteKept(pubky, revoked.error);
 			return revoked;
 		})(),
 	);
@@ -990,9 +1006,8 @@ const isAnyUntold = (pubky: string): boolean => {
 	return isWithin(HOUR_MS, dispatchKeptAt) || !!dispatchRevoking?.length;
 };
 
-/** Whether an approval may still be kept: it expires after an hour. */
-const isApprovalKept = (pubky: string): boolean =>
-	isWithin(HOUR_MS, getPubkyDataFromStore(pubky)?.dispatchApprovalKeptAt);
+/** Whether an approval may still be kept. */
+const isApprovalKept = (pubky: string): boolean => !!keptApprovals(pubky).length;
 
 /** Say that what was kept needs an update of Ring: only once, as every run fails until then. */
 const tellOutdated = (pubky: string): void => {

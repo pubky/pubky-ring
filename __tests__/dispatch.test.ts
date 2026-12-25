@@ -1431,8 +1431,10 @@ describe('the periodic run', () => {
 		expect(await runIfDue()).toBe(false);
 	});
 
-	const approveNow = (): Promise<Result<string>> =>
-		approveDispatchEnrollment('pubkyauth://x', 'pk:due', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
+	const approveNow = (clientId = 'shop.example'): Promise<Result<string>> => {
+		const shown = { clientId } as DispatchEnrollmentReview;
+		return approveDispatchEnrollment('pubkyauth://x', 'pk:due', 'secret', { dir: '/d', key: 'k' }, shown);
+	};
 	const revokeNow = (): Promise<unknown> => revokeDispatchApp('to.bitkit', 'pk:due', 'secret');
 
 	it.each([
@@ -1994,6 +1996,36 @@ describe('the periodic run', () => {
 			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(offline);
 			await runIfDue();
 			expect(showToast).not.toHaveBeenCalled();
+		});
+
+		it.each<[string, () => void, () => Promise<unknown>, string[]]>([
+			['a run sent the other', () => resume.mockResolvedValueOnce(ok(1)), runIfDue, []],
+			[
+				'the user approved the other again',
+				() => approve.mockResolvedValueOnce(ok('')),
+				() => approveNow('other.example'),
+				[],
+			],
+			[
+				'the user heard why the other ended',
+				() => resume.mockResolvedValueOnce(err(new Error('dispatch-refused/label-taken: x'))),
+				runIfDue,
+				['auth.dispatchRefused.label-taken {"app":"x"}'],
+			],
+		])('still says once that one of two approvals was refused after %s', async (_, answer, settle, before) => {
+			for (const clientId of ['shop.example', 'other.example', 'shop.example']) {
+				approve.mockResolvedValueOnce(offline);
+				await approveNow(clientId);
+			}
+			answer();
+			await settle();
+			jest.runAllTimers();
+			for (let run = 0; run < 3; run += 1) {
+				resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(offline);
+				await runIfDue();
+				jest.runAllTimers();
+			}
+			expect(shownTexts()).toEqual([...before, ended.description]);
 		});
 
 		it('says it when an approval was kept, too', async () => {

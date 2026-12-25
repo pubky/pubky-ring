@@ -20,6 +20,8 @@ import {
 	dispatchTurn,
 	endedDispatchRuns,
 	enrolledDispatchApps,
+	holdMessages,
+	isClockOff,
 	isDispatchAppEnrolled,
 	isLeftElsewhere,
 	isRevocationKept,
@@ -27,6 +29,7 @@ import {
 	isSignedElsewhere,
 	isSignerBusy,
 	knownDispatchApps,
+	noteOutdatedShown,
 	openDispatchStore,
 	restoreDispatch,
 	resumeDispatch,
@@ -1370,6 +1373,14 @@ describe('the periodic run', () => {
 			expect(resume).toHaveBeenCalledTimes(2);
 		});
 
+		it('says so of one that went through since the list was asked for, and starts none', async () => {
+			const ended = endedDispatchRuns('pk:due');
+			await resumeDispatch('pk:due', 'secret');
+			expect(await resumeDispatchIfDue('pk:due', readKey, true, ended)).toBe(true);
+			expect(readKey).not.toHaveBeenCalled();
+			expect(resume).toHaveBeenCalledTimes(1);
+		});
+
 		it('counts for the hour, too', async () => {
 			await runForList();
 			now += HOUR - 1;
@@ -1410,7 +1421,7 @@ describe('the periodic run', () => {
 		expect(await runIfDue()).toBe(false);
 	});
 
-	const approveNow = (): Promise<unknown> =>
+	const approveNow = (): Promise<Result<string>> =>
 		approveDispatchEnrollment('pubkyauth://x', 'pk:due', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 	const revokeNow = (): Promise<unknown> => revokeDispatchApp('to.bitkit', 'pk:due', 'secret');
 
@@ -1687,6 +1698,12 @@ describe('the periodic run', () => {
 		const offline = err<never>(new Error('dispatch-pending/retry: offline'));
 		const outdated = err<never>(new Error('dispatch-refused/update-required: x'));
 		const told = [{ type: 'error', title: 'Alice', description: 'auth.dispatchOutdated' }];
+		const ended = { type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' };
+		// As the sheet does, which shows it.
+		const approveShown = async (): Promise<void> => {
+			const res = await approveNow();
+			if (res.isErr()) noteOutdatedShown('pk:due', res.error);
+		};
 		beforeEach(() => {
 			pubkyData = { name: 'Alice' };
 		});
@@ -1708,7 +1725,7 @@ describe('the periodic run', () => {
 		});
 
 		it.each([
-			['an approval', approve, approveNow],
+			['an approval', approve, approveShown],
 			['a revocation', revoke, revokeNow],
 		])('says nothing more about %s that was kept once its sheet said so', async (_, native, ask) => {
 			native.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
@@ -1716,7 +1733,7 @@ describe('the periodic run', () => {
 			await ask();
 			resume.mockResolvedValue(outdated);
 			await runIfDue();
-			expect(resume).toHaveBeenCalledTimes(1);
+			await runIfDue();
 			expect(showToast).not.toHaveBeenCalled();
 		});
 
@@ -1724,7 +1741,8 @@ describe('the periodic run', () => {
 			approve.mockResolvedValueOnce(offline);
 			await approveNow();
 			restore.mockResolvedValue(outdated);
-			expect((await openDispatchStore('pk:due', 'secret')).isErr()).toBe(true);
+			const opened = await openDispatchStore('pk:due', 'secret');
+			if (opened.isErr()) noteOutdatedShown('pk:due', opened.error);
 			await runIfDue();
 			expect(restore).toHaveBeenCalledTimes(2);
 			expect(showToast).not.toHaveBeenCalled();
@@ -1734,11 +1752,36 @@ describe('the periodic run', () => {
 			revoke.mockResolvedValueOnce(offline);
 			await revokeNow();
 			approve.mockResolvedValueOnce(outdated);
-			await approveNow();
+			await approveShown();
 			resume.mockResolvedValue(outdated);
 			await runIfDue();
 			await runIfDue();
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('still says it when the sheet was closed before it could say so', async () => {
+			approve.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
+			await approveNow();
+			await approveNow();
+			restore.mockResolvedValueOnce(outdated);
+			expect((await openDispatchStore('pk:due', 'secret')).isErr()).toBe(true);
+			resume.mockResolvedValue(outdated);
+			await runIfDue();
+			await runIfDue();
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('goes on trying an approval that was kept when the sheet of another one said so', async () => {
+			await runIfDue();
+			approve.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
+			await approveNow();
+			await approveShown();
+			expect(await runIfDue()).toBe(true);
+			// Its app, too, was connected by a newer version.
+			resume.mockResolvedValueOnce(outdated);
+			expect(await runIfDue()).toBe(true);
+			expect(resume).toHaveBeenCalledTimes(4);
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
 		});
 
 		it('says so, too, when already the restore before it is', async () => {
@@ -1762,9 +1805,7 @@ describe('the periodic run', () => {
 			await runIfDue();
 			await runIfDue();
 			expect(resume).toHaveBeenCalledTimes(3);
-			expect(jest.mocked(showToast).mock.calls).toEqual([
-				[{ type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' }],
-			]);
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
 		});
 
 		it('says one after the other why two approvals ended', async () => {
@@ -1777,8 +1818,9 @@ describe('the periodic run', () => {
 			await runIfDue();
 			const texts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
 			const taken = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
+			jest.advanceTimersByTime(4499);
 			const first = texts();
-			jest.runAllTimers();
+			jest.advanceTimersByTime(1);
 			const all = texts();
 			jest.useRealTimers();
 			// A toast takes the place of the one before.
@@ -1815,6 +1857,16 @@ describe('the periodic run', () => {
 			await runIfDue();
 			await runIfDue();
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('says it when an approval was kept, too', async () => {
+			revoke.mockResolvedValueOnce(offline);
+			await revokeNow();
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(offline);
+			for (let run = 0; run < 3; run += 1) await runIfDue();
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
 		});
 	});
 
@@ -2260,6 +2312,36 @@ describe('a revocation during a run', () => {
 		]);
 	});
 
+	it('has what the runs say wait for the result of the sheet, and shows one after the other', async () => {
+		pubkyData = { name: 'Alice' };
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(err(new Error('dispatch-refused/update-required: x')));
+		const release = holdMessages();
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(err(new Error('dispatch-refused/label-taken: shop.example')));
+		expect((await revoked).isOk()).toBe(true);
+		await resumed;
+		const texts = (): string[] => jest.mocked(showToast).mock.calls.map(([toast]) => toast.description);
+		const taken = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
+		const other = holdMessages();
+		jest.useFakeTimers();
+		release({ durationMs: 8000 });
+		jest.advanceTimersByTime(8499);
+		const before = texts();
+		jest.advanceTimersByTime(1);
+		// Another sheet is still at work.
+		const during = texts();
+		other();
+		jest.advanceTimersByTime(4499);
+		const first = texts();
+		jest.advanceTimersByTime(1);
+		const all = texts();
+		jest.useRealTimers();
+		expect([before, during]).toEqual([[], []]);
+		expect(first).toEqual([taken]);
+		expect(all).toEqual([taken, 'auth.dispatchRefused.update-required']);
+	});
+
 	it('leaves nothing to try when the run that sent it goes through', async () => {
 		pubkyData = { dispatchKeptAt: Date.now(), dispatchKeptUntried: true };
 		revoke.mockResolvedValueOnce(busy);
@@ -2283,6 +2365,20 @@ describe('a revocation during a run', () => {
 		expect(pubkyData?.dispatchRevoking).toEqual(['to.bitkit']);
 		// The sheet says it.
 		expect(showToast).not.toHaveBeenCalled();
+		await resumed;
+	});
+
+	it('needs the right time on this phone when the run that should send it says so', async () => {
+		revoke.mockResolvedValueOnce(busy);
+		resume.mockResolvedValue(err(new Error('dispatch-pending/clock: x')));
+		enrolled.mockResolvedValue(ok(true));
+		const revoked = revokeDispatchApp('to.bitkit', 'pk', 'secret');
+		run.resolve(ok(0));
+		const result = await revoked;
+		expect(result.isErr() && isClockOff(result.error)).toBe(true);
+		// Kept for the next run all the same.
+		expect(pubkyData?.dispatchRevoking).toEqual(['to.bitkit']);
+		expect(pubkyData?.dispatchKeptAt).toEqual(expect.any(Number));
 		await resumed;
 	});
 

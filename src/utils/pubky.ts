@@ -1,5 +1,6 @@
 import { normalizeHomeserver } from './homeservers';
 import { HomeserverChangedError } from './homeserverChangedError';
+import { withClockText } from './clockError';
 import { NoAccountError, isNoAccountResponse } from './noAccountError';
 import { resolveHomeserver } from './resolveHomeserver';
 import { AppState, Platform } from 'react-native';
@@ -13,7 +14,7 @@ import {
 } from './deviceAuth';
 import {
 	signUp,
-	signIn,
+	signIn as nativeSignIn,
 	signOut,
 	getPublicKeyFromSecretKey,
 	getSignupToken as _getSignupToken,
@@ -119,11 +120,9 @@ const listGrants = (sessionSecret: string): Promise<Result<GrantInfo[]>> => {
 	return grantManagementBindings.listGrants(sessionSecret);
 };
 
-const revokeGrant = (sessionSecret: string, grantId: string): Promise<Result<string>> => {
-	if (!grantManagementBindings.revokeGrant) {
-		return Promise.resolve(err(grantManagementUnavailable('revokeGrant')));
-	}
-	return grantManagementBindings.revokeGrant(sessionSecret, grantId);
+const revokeGrant = async (sessionSecret: string, grantId: string): Promise<Result<string>> => {
+	if (!grantManagementBindings.revokeGrant) return err(grantManagementUnavailable('revokeGrant'));
+	return withClockText(await grantManagementBindings.revokeGrant(sessionSecret, grantId));
 };
 
 const omitLocalGrants = (grants: GrantInfo[], localGrantIds: string[]): GrantInfo[] => {
@@ -981,14 +980,17 @@ const isHomeserverResolutionMiss = (error: unknown): boolean => {
 
 const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
+const signIn = async (secretKey: string): Promise<Result<SessionInfo>> =>
+	withClockText(await nativeSignIn(secretKey, appApplicationId));
+
 // Cold Pkarr clients can transiently miss a published record before DHT/relays settle.
 // Retry read-only sign-in before failing (upstream: pubky/pubky-homeserver#907).
 const signInWithResolutionRetries = async (secretKey: string): Promise<Result<SessionInfo>> => {
-	let result = await signIn(secretKey, appApplicationId);
+	let result = await signIn(secretKey);
 	for (const waitMs of PKARR_RESOLVE_RETRY_DELAYS_MS) {
 		if (result.isOk() || !isHomeserverResolutionMiss(result.error)) break;
 		await delay(waitMs);
-		result = await signIn(secretKey, appApplicationId);
+		result = await signIn(secretKey);
 	}
 	return result;
 };
@@ -1023,7 +1025,7 @@ export const signInToHomeserver = async ({
 	}
 	let response: SessionInfo;
 	const signInRes = allowRepublish
-		? await signIn(secretKey, appApplicationId)
+		? await signIn(secretKey)
 		: await signInWithResolutionRetries(secretKey);
 	if (signInRes.isErr()) {
 		if (!allowRepublish) return err(signInRes.error);
@@ -1038,7 +1040,7 @@ export const signInToHomeserver = async ({
 			return err(getErrorMessage(signInRes.error, i18n.t('errors.signInFailed')));
 		}
 		// Attempt to signin now
-		const signInResTwo = await signIn(secretKey, appApplicationId);
+		const signInResTwo = await signIn(secretKey);
 		if (signInResTwo.isErr()) {
 			return err(getErrorMessage(signInResTwo.error, i18n.t('errors.signInFailed')));
 		}
@@ -1122,7 +1124,7 @@ export const signInToOtherHomeserver = async ({
 				return failWithRestore(new Error(getErrorMessage(publishRes.error, i18n.t('errors.signInFailed'))));
 			}
 		}
-		const signInRes = await signIn(secretKey, appApplicationId);
+		const signInRes = await signIn(secretKey);
 		if (signInRes.isErr()) {
 			const message = getErrorMessage(signInRes.error, i18n.t('errors.signInFailed'));
 			return failWithRestore(isNoAccountResponse(message) ? new NoAccountError(message) : new Error(message));

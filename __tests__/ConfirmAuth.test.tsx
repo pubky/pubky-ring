@@ -1,7 +1,7 @@
 import React from 'react';
 import { AppState, BackHandler, Dimensions, NativeModules, Platform, StyleSheet } from 'react-native';
 import { act, cleanup, cleanupAsync, fireEvent, render, screen, within } from '@testing-library/react-native';
-import { err, ok } from '@synonymdev/result';
+import { err, ok, type Result } from '@synonymdev/result';
 import { showToast } from '@synonymdev/react-native-toast';
 import {
 	auth,
@@ -30,6 +30,7 @@ import {
 	approveDispatchEnrollment,
 	DispatchError,
 	dispatchTurn,
+	noteOutdatedShown,
 	openDispatchStore,
 	resumeDispatch,
 	reviewDispatchEnrollment,
@@ -103,6 +104,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	reviewDispatchEnrollment: jest.fn(),
 	approveDispatchEnrollment: jest.fn(),
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
+	noteOutdatedShown: jest.fn(),
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
 	dispatchTurn: jest.fn(async () => undefined),
 	watchDispatchTurns: jest.fn(() => jest.fn()),
@@ -1002,6 +1004,29 @@ describe('ConfirmAuth v14 integration', () => {
 			await act(async () => answer.resolve(refusal));
 			expect(openXError).toHaveBeenCalledTimes(1);
 			expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', description: shown }));
+		});
+
+		it.each<[string, boolean, XCallbackParams | undefined, number]>([
+			['the approval', false, callbacks, 1],
+			['the approval', true, undefined, 1],
+			// Only the app hears why.
+			['the approval', true, callbacks, 0],
+			['the restore before it', false, callbacks, 1],
+			['the restore before it', true, undefined, 0],
+		])('notes why %s failed only when it shows that (closed: %s)', async (step, isClosed, xCallback, noted) => {
+			const refusal = new DispatchError('dispatch-refused/update-required', 'update Ring');
+			const answer = Promise.withResolvers<Result<never>>();
+			reviewed();
+			if (step === 'the approval') jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(answer.promise);
+			else jest.mocked(openDispatchStore).mockReturnValueOnce(answer.promise);
+			mountRequest(dispatchUrl, dispatchDetails, xCallback);
+			await act(async () => undefined);
+			await approve();
+			if (isClosed) await act(async () => mockDismissSheet?.());
+			await act(async () => answer.resolve(err(refusal)));
+			expect(jest.mocked(noteOutdatedShown).mock.calls).toEqual(Array(noted).fill(['test-pubky', refusal]));
+			const shown = jest.mocked(showToast).mock.calls.filter(([toast]) => toast.description === refusal.message);
+			expect(shown).toHaveLength(noted);
 		});
 
 		it('blocks approval while the request does not check out', async () => {

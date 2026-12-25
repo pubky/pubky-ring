@@ -261,15 +261,6 @@ const RevokeGrantSheet = ({
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
 			paykitState = revokedPaykit.value;
-			// Otherwise the rest of what the app has goes all the same.
-			if (found.own.every(isPaykitOnly)) {
-				if (paykitState === 'later') throw new Error(t('grants.revokeLaterPaykitOnly'));
-				if (paykitState === 'clock') throw new Error(t('auth.dispatchPending.clock'));
-				if (paykitState === 'outdated') {
-					noteOutdatedTold(pubky);
-					throw new Error(t('auth.dispatchOutdated'));
-				}
-			}
 			const end = async (item: GrantInfo): Promise<void> => {
 				const grantId = item.grant_id;
 				if (!isPaykitOnly(item)) {
@@ -286,6 +277,15 @@ const RevokeGrantSheet = ({
 				for (const item of others) await end(item);
 				others = endingGrants(await listNow(round === MAX_ROUNDS), grant).own.filter(isLeft);
 				listed.push(...others);
+			}
+			// Otherwise the rest of what the app has went all the same.
+			if (isPaykitOnly(grant) && !revoked.length) {
+				if (paykitState === 'later') throw new Error(t('grants.revokeLaterPaykitOnly'));
+				if (paykitState === 'clock') throw new Error(t('auth.dispatchPending.clock'));
+				if (paykitState === 'outdated') {
+					noteOutdatedTold(pubky);
+					throw new Error(t('auth.dispatchOutdated'));
+				}
 			}
 			await end(grant);
 			const gone = [...revoked, ...found.children.map(item => item.grant_id)];

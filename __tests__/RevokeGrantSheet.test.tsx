@@ -9,6 +9,7 @@ import {
 	paykitEnrolledApps,
 	revokeAuthorizedGrant,
 	revokeDispatchEnrollments,
+	type PaykitRevocation,
 } from '../src/utils/pubky';
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
 import {
@@ -1080,6 +1081,31 @@ describe('an app that never used its approval', () => {
 		expect(store.getState().authorizedGrants.byPubky.user.grants).toContainEqual(unused);
 		expect(showToast).not.toHaveBeenCalled();
 		expect(noteOutdatedTold).toHaveBeenCalledTimes(text === 'auth.dispatchOutdated' ? 1 : 0);
+	});
+
+	it.each<[string, PaykitRevocation, string]>([
+		['later', 'later', 'grants.revokeLater'],
+		['only with the right time', 'clock', 'auth.dispatchPending.clock'],
+		['only after an update of Ring', 'outdated', 'auth.dispatchOutdated'],
+	])('loses what it gave itself meanwhile, although its revocation can finish %s', async (_, state, text) => {
+		jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+		const store = await renderSheet(unused, [...grants, unused]);
+		jest.mocked(revokeDispatchEnrollments).mockImplementationOnce(async () => {
+			serverLists([...grants, { ...direct, grant_id: 'own', client_id: 'shop.example' }]);
+			return ok(state);
+		});
+		jest.mocked(revokeAuthorizedGrant).mockImplementation(async () => {
+			serverLists(grants);
+			return ok('revoked');
+		});
+		await press();
+		expect(revokedIds()).toEqual(['own']);
+		expect(left(store)).toEqual(grants.map(item => item.grant_id));
+		// The list behind shows what is left of it.
+		expect(refreshAuthorizedGrants).toHaveBeenCalledWith(expect.objectContaining({ forceReload: true }));
+		expect(showToast).toHaveBeenCalledWith(
+			expect.objectContaining({ title: 'grants.notFullyRevoked', description: text }),
+		);
 	});
 
 	it('stays when Ring cannot read its Paykit access', async () => {

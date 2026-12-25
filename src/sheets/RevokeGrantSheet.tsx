@@ -28,7 +28,7 @@ import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSel
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
-import { knownDispatchApps } from '../utils/dispatch.ts';
+import { isLeftElsewhere, knownDispatchApps } from '../utils/dispatch.ts';
 import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
 
 /** How long a toast with a text of four lines stays: twice as long as any other. */
@@ -260,6 +260,8 @@ const RevokeGrantSheet = ({
 				}
 				revoked.push(grantId);
 			}
+			if (paykitState === 'done' && (await isLeftElsewhere(clientIds, pubky, entry.grants)))
+				paykitState = 'elsewhere';
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
 			if (currentEntry().sessionId !== sessionId) throw new Error(t('grants.listChanged'));
 		} catch (error) {

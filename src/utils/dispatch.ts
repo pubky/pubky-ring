@@ -22,6 +22,7 @@ import {
 } from '@synonymdev/react-native-pubky';
 import { SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
+import { readDispatchRecord, toZ32AppId } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
@@ -830,6 +831,47 @@ export const revokeDispatchApp = async (
 			return revoked;
 		})(),
 	);
+};
+
+/**
+ * Whether one of the apps `clientIds` keeps its access at the Dispatch because another app or phone manages
+ * `pubky`: this Ring has no record of an app approved there, and can't revoke it. The `grants` tell the
+ * App IDs, as every approval grants the app its own record. False while Ring can't tell who manages it.
+ */
+export const isLeftElsewhere = async (
+	clientIds: string[],
+	pubky: string,
+	grants: GrantInfo[],
+): Promise<boolean> => {
+	const appIds = grantedDispatchApps(grants).filter(appId =>
+		clientIds.includes(dispatchAppOwner(grants, appId) ?? ''),
+	);
+	if (!appIds.length) return false;
+	const publicKey = toZ32Pubky(pubky);
+	const wasBusy = signerCalls.has(pubky);
+	const turns = signerTurns.get(pubky);
+	const [record, kept, bitkits] = await Promise.all([
+		readDispatchRecord(publicKey),
+		readKeychainEntry({ key: installIdKey(pubky) }),
+		listBitkitApps(publicKey),
+	]);
+	// What the user hears doesn't fit the Bitkit on this phone: it can be the one that manages the pubky.
+	const ownIds = bitkits.map(({ appId }) => toZ32AppId(appId));
+	// The one that manages the pubky may have revoked the app already.
+	const isLeft = (appId: string): boolean =>
+		!ownIds.includes(appId) && (!record || record.appIds.includes(appId));
+	if (!appIds.some(isLeft)) return false;
+	if (record && kept.status === 'found' && kept.value === record.signerId) return false;
+	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
+	if (notice === 'other') return true;
+	if (!record || kept.status === 'error') return false;
+	// Until its next run, this Ring may be the one that the record names. So it may after a call that signs,
+	// which can have taken the pubky over since the record was read.
+	const isRunDue = !!notice && !isTakeOverOpen(pubky);
+	if (isRunDue || wasBusy || signerTurns.get(pubky) !== turns) return false;
+	// The user can manage the pubky here instead, with the button on its page.
+	noteElsewhere(pubky);
+	return true;
 };
 
 /**

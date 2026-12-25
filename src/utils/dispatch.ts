@@ -949,8 +949,9 @@ export const holdWhileLeaving = (): void => {
 	const release = holdMessages();
 	let isLate = false;
 	const endIn = (state?: string | null): void => {
-		// Not while iOS asks whether Ring may open that app: Ring is `inactive` behind the question.
-		if (state !== 'background' && (!isLate || state === 'inactive')) return;
+		// Not while iOS asks whether Ring may open that app: Ring is `inactive` behind the question. Nor while Ring
+		// doesn't know yet whether it is in front.
+		if (state !== 'background' && (!isLate || state !== 'active')) return;
 		clearTimeout(timer);
 		subscription.remove();
 		leaving -= 1;
@@ -968,10 +969,11 @@ export const holdWhileLeaving = (): void => {
  * when it opens the app: nobody would see it, and what wasn't shown is said again when Ring is opened.
  */
 const whenFree = (show: () => void): void => {
-	// The user may be leaving Ring, or iOS asks something in front of it.
-	if (AppState.currentState === 'inactive' && !leaving) holdWhileLeaving();
+	// The user may be leaving Ring, iOS asks something in front of it, or Ring has only just started.
+	const state = AppState.currentState;
+	if (state !== 'active' && state !== 'background' && !leaving) holdWhileLeaving();
 	if (holders) held.push(() => whenFree(show));
-	else if (AppState.currentState !== 'background') show();
+	else if (state === 'active') show();
 };
 
 /** Show the result of what the user did, at once. What the runs say comes after it. */

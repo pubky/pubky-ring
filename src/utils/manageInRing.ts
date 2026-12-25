@@ -9,6 +9,7 @@ import {
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
+	tellEnded,
 } from './dispatch.ts';
 import { readDispatchRecord } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
@@ -132,6 +133,8 @@ export const loadShownApps = async (pubky: string, dispatch: Dispatch): Promise<
 let skippedOffline = false;
 
 const resumeAllDue = async (dispatch: Dispatch): Promise<void> => {
+	// What Ring was closed before it could say needs neither the network nor a run.
+	Object.keys(getAllPubkysFromStore()).forEach(pubky => tellEnded(pubky));
 	// The list that is shown starts a run, too: one that fails before the pubky's turn isn't tried again at once.
 	const pubkys = Object.keys(getAllPubkysFromStore()).map(pubky => ({ pubky, ended: endedDispatchRuns(pubky) }));
 	const options = { displayToastIfOnline: false, displayToastIfOffline: false };

@@ -8,6 +8,7 @@ import {
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
+	tellEnded,
 } from '../src/utils/dispatch';
 import {
 	findPubkyToAskAbout,
@@ -47,6 +48,7 @@ jest.mock('../src/utils/dispatch', () => ({
 	restoreDispatch: jest.fn(),
 	resumeDispatch: jest.fn(),
 	resumeDispatchIfDue: jest.fn(),
+	tellEnded: jest.fn(),
 }));
 jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }));
 jest.mock('../src/utils/pubky', () => ({
@@ -326,6 +328,16 @@ describe('resumeAllDispatch', () => {
 		]);
 		expect(showToast).not.toHaveBeenCalled();
 		expect(requireDeviceAuthentication).not.toHaveBeenCalled();
+	});
+
+	it('says first what it could not before Ring was closed, also offline and when no run is due', async () => {
+		connected.mockImplementationOnce(async () => {
+			expect(jest.mocked(tellEnded).mock.calls).toEqual([['first'], ['second']]);
+			return false;
+		});
+		await resumeAllDispatch(dispatch);
+		expect(connected).toHaveBeenCalledTimes(1);
+		expect(tellEnded).toHaveBeenCalledTimes(2);
 	});
 
 	it('counts a run of any pubky that ends since Ring was opened, before its turn', async () => {

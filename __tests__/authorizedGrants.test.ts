@@ -315,6 +315,28 @@ describe('what an app gave itself after the user revoked it', () => {
 		expect(forgetRevokedApp).toHaveBeenCalledTimes(1);
 	});
 
+	it.each<[string, () => void]>([
+		['while its access goes', () => revoke.mockImplementationOnce(async () => {
+			settle('first', 'later');
+			return ok('revoked');
+		})],
+		['while the list loads', () => jest.mocked(enrolledDispatchApps).mockImplementationOnce(async () => {
+			settle('later');
+			return { apps: [], isComplete: true };
+		})],
+	])('goes also when the user approved the app and revoked it again %s', async (_, change) => {
+		settle('first');
+		change();
+		revoke.mockResolvedValue(err('offline'));
+		// The list is from before that.
+		await load([first]);
+		expect(forgetRevokedApp).not.toHaveBeenCalled();
+		revoke.mockResolvedValue(ok('revoked'));
+		expect(await load([access('later')])).toEqual([]);
+		expect(revoke).toHaveBeenLastCalledWith(expect.objectContaining({ grantId: 'later' }));
+		expect(forgetRevokedApp).toHaveBeenCalledTimes(1);
+	});
+
 	it('is forgotten when a list from after that does not have it', async () => {
 		expect(await load(others)).toEqual(['child', 'longer', 'suite']);
 		expect(revoke).not.toHaveBeenCalled();

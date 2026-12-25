@@ -11,6 +11,7 @@ import {
 import { waitForSheetToClose } from '../sheets/sheetNavigation.tsx';
 import { listAuthorizedGrants, revokeAuthorizedGrant } from './pubky.ts';
 import type { AuthorizedGrants } from './pubky.ts';
+import type { RevokedApp } from '../types/pubky.ts';
 import { canManagePubkyGrantsFromStore, getAuthorizedGrantsEntryFromStore } from './store-helpers.ts';
 import { enrolledDispatchApps, forgetRevokedApp, settledRevocations } from './dispatch.ts';
 import { isPaykitOnly, paykitOnlyGrant, sortGrantsForDisplay } from './grantOrder.ts';
@@ -68,7 +69,9 @@ const listAuthorizedGrantsOnce = ({
 	return request;
 };
 
-const settledApps = (pubky: string): string[] => settledRevocations(pubky).map(({ clientId }) => clientId);
+/** Whether `apps` has `app` as it was noted then: the user can have approved and revoked it anew since. */
+const hasRevokedApp = (apps: RevokedApp[], { clientId, grantIds }: RevokedApp): boolean =>
+	apps.some(app => app.clientId === clientId && app.grantIds.join() === grantIds.join());
 
 /**
  * Revoke what revoked apps gave themselves before the Dispatch took that, and return the `grants` without it.
@@ -78,20 +81,20 @@ const settledApps = (pubky: string): string[] => settledRevocations(pubky).map((
 const endRevokedApps = async (
 	pubky: string,
 	{ grants, sessionId }: AuthorizedGrants,
-	settled: string[],
+	settled: RevokedApp[],
 ): Promise<AuthorizedGrants['grants']> => {
 	const ended: string[] = [];
-	for (const { clientId, grantIds } of settledRevocations(pubky)) {
+	for (const app of settledRevocations(pubky)) {
 		const isGone = (grantId: string): boolean =>
-			settled.includes(clientId) && !grants.some(grant => grant.grant_id === grantId);
-		const left = grantIds.filter(grantId => !isGone(grantId));
+			hasRevokedApp(settled, app) && !grants.some(grant => grant.grant_id === grantId);
+		const left = app.grantIds.filter(grantId => !isGone(grantId));
 		// The user can approve the app anew meanwhile.
-		const isCurrent = (): boolean => settledApps(pubky).includes(clientId);
+		const isCurrent = (): boolean => hasRevokedApp(settledRevocations(pubky), app);
 		for (const grantId of left) {
 			const revoked = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent }).catch(() => undefined);
 			if (revoked?.isOk()) ended.push(grantId);
 		}
-		if (left.every(grantId => ended.includes(grantId))) forgetRevokedApp(pubky, clientId);
+		if (isCurrent() && left.every(grantId => ended.includes(grantId))) forgetRevokedApp(pubky, app.clientId);
 	}
 	return grants.filter(grant => !ended.includes(grant.grant_id));
 };
@@ -112,7 +115,7 @@ export const refreshAuthorizedGrants = async ({
 	dispatch(loadAuthorizedGrantsStarted({ pubky, requestId }));
 
 	// Without a new request, the list can be from before that.
-	const settled = forceReload ? settledApps(pubky) : [];
+	const settled = forceReload ? settledRevocations(pubky) : [];
 	const result = await listAuthorizedGrantsOnce({ pubky, dispatch, forceReload });
 	if (result.isErr()) {
 		await enqueue(updates, pubky, async () => {

@@ -6,9 +6,14 @@ import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
 import {
 	endedDispatchRuns,
 	enrolledDispatchApps,
+	noteStopped,
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
+	showResult,
+	tellEnded,
+	toastTime,
+	type ManageRequest,
 } from './dispatch.ts';
 import { readDispatchRecord } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
@@ -16,7 +21,6 @@ import { checkNetworkConnection } from './helpers.ts';
 import { getPubkySigningKey, truncatePubky } from './pubky.ts';
 import { listBitkitSignerIds } from './sharedPubky.ts';
 import { canManagePubkyGrantsFromStore, getAllPubkysFromStore, setPubkyDataInStore } from './store-helpers.ts';
-import { showToast } from './toast.ts';
 
 /**
  * Whether the Bitkit on this phone manages `pubky`: the pubky's record names the signer ID that
@@ -43,7 +47,7 @@ export const findPubkyToAskAbout = async (): Promise<string | undefined> => {
 		// Deleted, or taken over from its page, meanwhile.
 		if (!canAskAbout(pubky)) continue;
 		// Its page offers the button from now on, whatever the answer.
-		setPubkyDataInStore(pubky, { dispatchNotice: 'other' });
+		noteStopped(pubky, 'other');
 		return pubky;
 	}
 	return undefined;
@@ -59,27 +63,35 @@ const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): P
 };
 
 /**
- * Have this Ring manage `pubky` instead of the app or phone that does now. Only ever called for the
- * user's own tap. A failure is shown, and the pubky's page keeps the button.
+ * Have this Ring manage `pubky` instead of the app or phone that does now, or only `start` its account again
+ * when the Dispatch lost it: the `request` is what the button said that the user tapped. Only ever called for
+ * their own tap. A failure is shown, and the pubky's page keeps a button.
  */
-export const manageInRing = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+export const manageInRing = async (
+	pubky: string,
+	dispatch: Dispatch,
+	request: ManageRequest = 'takeOver',
+): Promise<void> => {
 	if (managing.has(pubky)) return;
 	managing.add(pubky);
-	setPubkyDataInStore(pubky, { manageInRingAsked: true });
+	// The question whether Ring should manage it instead of Bitkit is settled then. A lost account has nothing to do with it.
+	if (request === 'takeOver') setPubkyDataInStore(pubky, { manageInRingAsked: true });
 	dispatch(addProcessing({ pubky }));
 	try {
 		await requireDeviceAuthentication(i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }));
 		const secretKey = await getPubkySigningKey(pubky);
 		if (secretKey.isErr()) throw secretKey.error;
-		const managed = await restoreDispatch(pubky, secretKey.value, true);
+		const managed = await restoreDispatch(pubky, secretKey.value, request);
 		if (managed.isErr()) throw managed.error;
 		sendKept(pubky, secretKey.value, dispatch).catch(() => undefined);
 	} catch (error) {
 		if (error instanceof DeviceAuthError && error.code === 'cancelled') return;
-		showToast({
+		const reason = error instanceof Error ? error : new Error(i18n.t('manageInRing.failed'));
+		showResult({
 			type: 'error',
 			title: i18n.t('common.error'),
-			description: error instanceof Error ? error.message : i18n.t('manageInRing.failed'),
+			description: reason.message,
+			...toastTime(reason),
 		});
 	} finally {
 		managing.delete(pubky);
@@ -131,6 +143,8 @@ export const loadShownApps = async (pubky: string, dispatch: Dispatch): Promise<
 let skippedOffline = false;
 
 const resumeAllDue = async (dispatch: Dispatch): Promise<void> => {
+	// What Ring was closed before it could say needs neither the network nor a run.
+	Object.keys(getAllPubkysFromStore()).forEach(pubky => tellEnded(pubky));
 	// The list that is shown starts a run, too: one that fails before the pubky's turn isn't tried again at once.
 	const pubkys = Object.keys(getAllPubkysFromStore()).map(pubky => ({ pubky, ended: endedDispatchRuns(pubky) }));
 	const options = { displayToastIfOnline: false, displayToastIfOffline: false };

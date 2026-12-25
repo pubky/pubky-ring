@@ -2,15 +2,20 @@ import React, { memo, useCallback, useState } from 'react';
 import { PixelRatio, StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { PubkyData } from '../../navigation/types.ts';
+import type { DispatchNotice } from '../../types/pubky.ts';
 import Button from '../Button.tsx';
 import { shareData } from '../../utils/helpers.ts';
 import { manageInRing } from '../../utils/manageInRing.ts';
 import { showSheet } from '../../sheets/sheetNavigation.tsx';
 import PubkyProfile from '../PubkyProfile.tsx';
 import { Scan, Share, Shield, Trash } from '../../icons/index.ts';
+import { TextSmM } from '../../theme/typography.ts';
 import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../../types';
 import { canPubkyAuthorize, isProcessing } from '../../store/selectors/pubkySelectors.ts';
+
+// Another app or phone manages the pubky, or the Dispatch lost its account: one call sets both right.
+const MANAGE_NOTICES: (DispatchNotice | undefined)[] = ['other', 'takeover-failed', 'lost'];
 
 interface PubkyDetailCardProps {
 	pubky: string;
@@ -48,12 +53,13 @@ export const PubkyDetailCard = memo(
 			}
 		}, [canAuthorize, onQRPress, pubky]);
 
-		const managedElsewhere =
-			!pubkyData.sourceApp &&
-			(pubkyData.dispatchNotice === 'other' || pubkyData.dispatchNotice === 'takeover-failed');
+		const canManage = !pubkyData.sourceApp && MANAGE_NOTICES.includes(pubkyData.dispatchNotice);
+		// This Ring may manage the pubky already, so the button says something else.
+		const isLost = pubkyData.dispatchNotice === 'lost';
 		const handleManagePress = useCallback(() => {
-			manageInRing(pubky, dispatch).then();
-		}, [dispatch, pubky]);
+			// Only the button that says so takes the pubky over from another app or phone.
+			manageInRing(pubky, dispatch, isLost ? 'start' : 'takeOver').then();
+		}, [dispatch, isLost, pubky]);
 
 		const buttonIcon = canAuthorize ? <Scan /> : undefined;
 		const buttonText = canAuthorize ? t('auth.authorize') : t('pubky.setup');
@@ -102,10 +108,11 @@ export const PubkyDetailCard = memo(
 						onPress={onDelete}
 					/>
 				</View>
-				{managedElsewhere && (
+				{canManage && isLost && <TextSmM style={styles.lostText}>{t('manageInRing.lost')}</TextSmM>}
+				{canManage && (
 					<Button
 						style={styles.manageButton}
-						text={t('manageInRing.action')}
+						text={t(isLost ? 'manageInRing.setUpAgain' : 'manageInRing.action')}
 						variant="dark"
 						loading={processing}
 						testID="PubkyDetailManageInRingButton"
@@ -128,6 +135,9 @@ const styles = StyleSheet.create({
 	},
 	actionButton: {
 		flex: 1,
+	},
+	lostText: {
+		marginTop: 24,
 	},
 	manageButton: {
 		marginTop: 12,

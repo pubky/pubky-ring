@@ -8,6 +8,8 @@ import {
 	restoreDispatch,
 	resumeDispatch,
 	resumeDispatchIfDue,
+	showResult,
+	tellEnded,
 } from '../src/utils/dispatch';
 import {
 	findPubkyToAskAbout,
@@ -20,8 +22,7 @@ import {
 import { checkNetworkConnection } from '../src/utils/helpers';
 import { getPubkySigningKey } from '../src/utils/pubky';
 import { listBitkitSignerIds } from '../src/utils/sharedPubky';
-import { showToast } from '../src/utils/toast';
-import type { ISetPubkyData } from '../src/types/pubky';
+import type { DispatchNotice, ISetPubkyData } from '../src/types/pubky';
 
 let mockPubkys: Record<string, ISetPubkyData> = {};
 
@@ -44,9 +45,16 @@ jest.mock('../src/utils/deviceAuth', () => ({
 jest.mock('../src/utils/dispatch', () => ({
 	endedDispatchRuns: jest.fn(),
 	enrolledDispatchApps: jest.fn(),
+	// Leaves it to a run to name what was kept.
+	noteStopped: (pubky: string, dispatchNotice: DispatchNotice) => {
+		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], dispatchNotice, dispatchNoticeUnchecked: true } };
+	},
 	restoreDispatch: jest.fn(),
 	resumeDispatch: jest.fn(),
 	resumeDispatchIfDue: jest.fn(),
+	showResult: jest.fn(),
+	tellEnded: jest.fn(),
+	toastTime: () => ({ durationMs: 8000 }),
 }));
 jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }));
 jest.mock('../src/utils/pubky', () => ({
@@ -61,7 +69,6 @@ jest.mock('../src/utils/store-helpers', () => ({
 		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], ...data } };
 	},
 }));
-jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
 
 const read = jest.mocked(get);
 const connected = jest.mocked(checkNetworkConnection);
@@ -95,7 +102,7 @@ beforeEach(() => {
 	jest.mocked(requireDeviceAuthentication).mockResolvedValue(false);
 	jest.mocked(getPubkySigningKey).mockResolvedValue(ok('secret'));
 	restore.mockResolvedValue(ok(undefined));
-	resume.mockResolvedValue(ok(0));
+	resume.mockResolvedValue(ok(true));
 	resumeIfDue.mockResolvedValue(false);
 	load.mockResolvedValue(ok({ grants: [], sessionId: 's' }));
 	showChanges.mockResolvedValue(undefined);
@@ -107,7 +114,7 @@ describe('findPubkyToAskAbout', () => {
 		expect(await findPubkyToAskAbout()).toBe('pk:abc');
 		expect(shared).toHaveBeenCalledWith('abc');
 		expect(read).toHaveBeenCalledWith('pubky://abc/pub/pubky-dispatch/v1/identity.json');
-		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'other' });
+		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
 	});
 
 	it('finds it when Bitkit shares its ID in capitals', async () => {
@@ -158,9 +165,9 @@ describe('findPubkyToAskAbout', () => {
 describe('manageInRing', () => {
 	it('takes the pubky over and never asks about it again', async () => {
 		await manageInRing('pk:abc', dispatch);
-		expect(restore).toHaveBeenCalledWith('pk:abc', 'secret', true);
+		expect(restore).toHaveBeenCalledWith('pk:abc', 'secret', 'takeOver');
 		expect(mockPubkys['pk:abc'].manageInRingAsked).toBe(true);
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
 		expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
 			'pubky/addProcessing',
 			'pubky/removeProcessing',
@@ -169,10 +176,10 @@ describe('manageInRing', () => {
 	});
 
 	it.each([
-		['goes through', ok(0)],
-		['fails', err<number>(new Error('dispatch-pending/retry: offline'))],
+		['goes through', ok(true)],
+		['fails', err<boolean>(new Error('dispatch-pending/retry: offline'))],
 	])('sends what was kept while another one managed it, and loads the apps again when that %s', async (_, sent) => {
-		const run = Promise.withResolvers<Result<number>>();
+		const run = Promise.withResolvers<Result<boolean>>();
 		resume.mockReturnValueOnce(run.promise);
 		await manageInRing('pk:abc', dispatch);
 		expect(resume.mock.calls).toEqual([['pk:abc', 'secret']]);
@@ -182,7 +189,19 @@ describe('manageInRing', () => {
 		expect(load.mock.calls).toEqual([
 			[{ pubky: 'pk:abc', dispatch, forceReload: true }],
 		]);
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
+	});
+
+	it('only starts a lost account again when the button said so, whatever Ring finds out meanwhile', async () => {
+		mockPubkys = { 'pk:abc': { dispatchNotice: 'lost' } };
+		jest.mocked(requireDeviceAuthentication).mockImplementationOnce(async () => {
+			mockPubkys = { 'pk:abc': { ...mockPubkys['pk:abc'], dispatchNotice: 'other' } };
+			return true;
+		});
+		await manageInRing('pk:abc', dispatch, 'start');
+		expect(restore.mock.calls).toEqual([['pk:abc', 'secret', 'start']]);
+		// Nobody asked yet whether Ring should manage it instead of Bitkit.
+		expect(await findPubkyToAskAbout()).toBe('pk:abc');
 	});
 
 	it('ignores a second tap while the first one goes on', async () => {
@@ -196,10 +215,11 @@ describe('manageInRing', () => {
 	it('shows why it failed', async () => {
 		restore.mockResolvedValue(err(new Error('manageInRing.failed')));
 		await manageInRing('pk:abc', dispatch);
-		expect(showToast).toHaveBeenCalledWith({
+		expect(showResult).toHaveBeenCalledWith({
 			type: 'error',
 			title: 'common.error',
 			description: 'manageInRing.failed',
+			durationMs: 8000,
 		});
 		expect(resume).not.toHaveBeenCalled();
 		expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'pubky/removeProcessing' }));
@@ -209,7 +229,7 @@ describe('manageInRing', () => {
 		jest.mocked(requireDeviceAuthentication).mockRejectedValue(new DeviceAuthError('cancelled'));
 		await manageInRing('pk:abc', dispatch);
 		expect(restore).not.toHaveBeenCalled();
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
 	});
 });
 
@@ -226,11 +246,11 @@ it('leaves a stopped take-over for the next start while the phone is offline', a
 });
 
 it.each([
-	['went through', ok(0)],
-	['failed', err<number>(new Error('dispatch-pending/retry: offline'))],
+	['went through', ok(true)],
+	['failed', err<boolean>(new Error('dispatch-pending/retry: offline'))],
 ])('shows in the list what a take-over changed that %s at the start', async (_, result) => {
 	mockPubkys = { fine: {}, stopped: { dispatchNotice: 'takeover-failed' } };
-	const run = Promise.withResolvers<Result<number>>();
+	const run = Promise.withResolvers<Result<boolean>>();
 	resume.mockReturnValueOnce(run.promise);
 	const finished = finishManageInRing(dispatch);
 	await new Promise(resolve => setImmediate(resolve));
@@ -246,6 +266,8 @@ it('goes on at the start only with what the user asked for', async () => {
 		stopped: { dispatchNotice: 'takeover-failed' },
 		fine: {},
 		next: { dispatchNotice: 'takeover-failed' },
+		// The Dispatch lost its account: only another tap starts it again.
+		lost: { dispatchNotice: 'lost' },
 	};
 	resume.mockRejectedValueOnce(new Error('no store'));
 	await finishManageInRing(dispatch);
@@ -322,8 +344,18 @@ describe('resumeAllDispatch', () => {
 			['first', getPubkySigningKey, false, 0],
 			['second', getPubkySigningKey, false, 0],
 		]);
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
 		expect(requireDeviceAuthentication).not.toHaveBeenCalled();
+	});
+
+	it('says first what it could not before Ring was closed, also offline and when no run is due', async () => {
+		connected.mockImplementationOnce(async () => {
+			expect(jest.mocked(tellEnded).mock.calls).toEqual([['first'], ['second']]);
+			return false;
+		});
+		await resumeAllDispatch(dispatch);
+		expect(connected).toHaveBeenCalledTimes(1);
+		expect(tellEnded).toHaveBeenCalledTimes(2);
 	});
 
 	it('counts a run of any pubky that ends since Ring was opened, before its turn', async () => {
@@ -426,6 +458,6 @@ describe('resumeAllDispatch', () => {
 		await resumeAllDispatch(dispatch);
 		await resumeAllDispatch(dispatch);
 		expect(resumeIfDue).toHaveBeenCalledTimes(4);
-		expect(showToast).not.toHaveBeenCalled();
+		expect(showResult).not.toHaveBeenCalled();
 	});
 });

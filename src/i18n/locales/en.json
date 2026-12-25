@@ -129,7 +129,8 @@
 			"managed-by-app": "Bitkit manages this pubky. Approve this request in Bitkit.",
 			"other-signer": "Another app or phone manages this pubky. To approve here, open the pubky in Ring and tap “Manage this pubky in Ring”.",
 			"label-taken": "A different app is already connected under this name: {{app}}. Disconnect it in Authorized Apps, then sign in from the service again.",
-			"label-taken-unknown": "A different app is already connected under this name. Disconnect it in Authorized Apps, then sign in from the service again."
+			"label-taken-unknown": "A different app is already connected under this name. Disconnect it in Authorized Apps, then sign in from the service again.",
+			"account-lost": "The server for this pubky’s apps lost data. Open the pubky and tap “Set up again”, then try again."
 		},
 		"dispatchReturnFailed": "Ring couldn’t open the requesting app. Open it to check your sign-in.",
 		"dispatchCancelFailed": "Ring couldn’t open the requesting app. Open it to cancel the pending sign-in.",
@@ -540,6 +541,8 @@
 		"confirm": "Manage in Ring",
 		"later": "Not now",
 		"action": "Manage this pubky in Ring",
+		"lost": "The server for this pubky’s apps lost data. Set it up again to keep using them. Your connected apps stay connected.",
+		"setUpAgain": "Set up again",
 		"failed": "Ring couldn’t finish this right now. Please try again."
 	},
 	"deviceAuth": {

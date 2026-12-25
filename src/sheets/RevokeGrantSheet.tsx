@@ -25,14 +25,12 @@ import { useDispatch, useSelector, useStore } from 'react-redux';
 import type { RootState } from '../types';
 import type { GrantInfo } from '../types/pubky.ts';
 import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSelectors';
+import { LONG_TOAST_MS } from '../utils/constants.ts';
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import { holdMessages, isLeftElsewhere, knownDispatchApps, noteOutdatedTold } from '../utils/dispatch.ts';
 import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
-
-/** How long a toast with a text of four lines stays: twice as long as any other. */
-const LONG_TEXT_MS = 8000;
 
 /**
  * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that keep Paykit
@@ -296,13 +294,13 @@ const RevokeGrantSheet = ({
 				type: 'error',
 				title: t('grants.notFullyRevoked'),
 				description: t('grants.revokeLater'),
-				durationMs: LONG_TEXT_MS,
+				durationMs: LONG_TOAST_MS,
 			},
 			elsewhere: {
 				type: 'error',
 				title: t('grants.notFullyRevoked'),
 				description: t('grants.revokeElsewhere'),
-				durationMs: LONG_TEXT_MS,
+				durationMs: LONG_TOAST_MS,
 			},
 			clock: {
 				type: 'error',

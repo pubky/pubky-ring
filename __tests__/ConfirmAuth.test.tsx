@@ -25,15 +25,17 @@ import { beginAuthReview } from '../src/utils/authReview';
 import { defaultPubkyState } from '../src/store/shapes/pubky';
 import type { AuthCapability } from '../src/utils/authCapabilities';
 import type { XCallbackParams } from '../src/utils/inputParser';
-import { checkNetworkConnection } from '../src/utils/helpers';
+import { checkNetworkConnection, sleep } from '../src/utils/helpers';
 import {
 	approveDispatchEnrollment,
 	DispatchError,
 	dispatchTurn,
+	holdWhileLeaving,
 	noteOutdatedShown,
 	openDispatchStore,
 	resumeDispatch,
 	reviewDispatchEnrollment,
+	showResult,
 	watchDispatchTurns,
 	type DispatchEnrollmentReview,
 } from '../src/utils/dispatch';
@@ -106,10 +108,14 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	openDispatchStore: jest.fn(async () => ({ isErr: () => false, isOk: () => true, value: { dir: '/d', key: 'k' } })),
 	noteOutdatedShown: jest.fn(),
 	resumeDispatch: jest.fn(async () => ({ isOk: () => true })),
+	holdWhileLeaving: jest.fn(),
 	dispatchTurn: jest.fn(async () => undefined),
 	watchDispatchTurns: jest.fn(() => jest.fn()),
 	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
+	OUTDATED_REVIEW: jest.requireActual('../src/utils/dispatch.ts').OUTDATED_REVIEW,
 	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
+	showResult: jest.fn(jest.requireActual('../src/utils/dispatch.ts').showResult),
+	toastTime: jest.requireActual('../src/utils/dispatch.ts').toastTime,
 }));
 jest.mock('uuid', () => ({ v5: () => 'replacement-session' }));
 
@@ -315,7 +321,10 @@ describe('ConfirmAuth v14 integration', () => {
 	});
 
 	afterEach(() => {
+		// What a run says would take the place of any other toast at once.
+		expect(jest.mocked(showResult).mock.calls).toEqual(jest.mocked(showToast).mock.calls);
 		cleanup();
+		jest.runOnlyPendingTimers();
 		jest.clearAllTimers();
 		jest.useRealTimers();
 		jest.restoreAllMocks();
@@ -539,6 +548,19 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(openXSuccess).toHaveBeenCalledTimes(1);
 			expect(openXCancel).not.toHaveBeenCalled();
 			expect(openXError).not.toHaveBeenCalled();
+		});
+
+		it('has what the runs say wait from before the sheet closes until the app is opened', async () => {
+			reviewed();
+			jest.mocked(approveDispatchEnrollment).mockResolvedValueOnce(ok('success'));
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			const steps = [resumeDispatch, holdWhileLeaving, sleep, hideSheet, openXSuccess];
+			const order = steps.map(step => jest.mocked(step).mock.invocationCallOrder.at(-1) ?? 0);
+			expect(order).toEqual([...order].sort((a, b) => a - b));
+			expect(resumeDispatch).toHaveBeenCalledTimes(1);
+			expect(holdWhileLeaving).toHaveBeenCalledTimes(1);
 		});
 
 		it('shows a request from a QR code that was approved already as authorized', async () => {
@@ -1004,6 +1026,44 @@ describe('ConfirmAuth v14 integration', () => {
 			await act(async () => answer.resolve(refusal));
 			expect(openXError).toHaveBeenCalledTimes(1);
 			expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', description: shown }));
+		});
+
+		it.each([
+			['other-signer', { durationMs: 8000 }],
+			['first-account-present', { durationMs: 8000 }],
+			['first-enrollment-changed', { durationMs: 8000 }],
+			['label-taken', { durationMs: 8000 }],
+			['account-lost', { durationMs: 8000 }],
+			['expired', {}],
+		])('has the message stay as long as its text needs: %s', async (code, time) => {
+			reviewed();
+			jest
+				.mocked(approveDispatchEnrollment)
+				.mockResolvedValueOnce(err(new DispatchError(`dispatch-refused/${code}`, 'why')));
+			// The message then says that, too, and takes the place of the first one.
+			jest.mocked(openXError).mockResolvedValueOnce(false);
+			mountRequest(dispatchUrl, dispatchDetails, callbacks);
+			await act(async () => undefined);
+			await approve();
+			const message = { type: 'error', title: 'common.error', ...time };
+			expect(jest.mocked(showToast).mock.calls).toEqual([
+				[{ ...message, description: 'why' }],
+				[{ ...message, description: 'auth.dispatchReturnFailed why' }],
+			]);
+		});
+
+		it('has a long message stay longer also once the sheet was closed', async () => {
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof approveDispatchEnrollment>>>();
+			reviewed();
+			jest.mocked(approveDispatchEnrollment).mockReturnValueOnce(answer.promise);
+			mountRequest(dispatchUrl, dispatchDetails);
+			await act(async () => undefined);
+			await approve();
+			await act(async () => mockDismissSheet?.());
+			await act(async () => answer.resolve(err(new DispatchError('dispatch-refused/other-signer', 'why'))));
+			expect(jest.mocked(showToast).mock.calls).toEqual([
+				[{ type: 'error', title: 'auth.parentDeliveryFailed', description: 'why', durationMs: 8000 }],
+			]);
 		});
 
 		it.each<[string, boolean, XCallbackParams | undefined, number]>([

@@ -19,13 +19,14 @@ export interface GrantInfo extends Omit<NativeGrantInfo, 'kind'> {
 /**
  * What is open with a pubky's Dispatch signer. `other`: another app or phone manages the pubky.
  * `takeover-failed`: the user wanted this Ring to manage it, and that failed or was interrupted.
- * Ring tries it once more at its next start, then it is `other` again. `retry`, `clock` and
+ * Ring tries it once more at its next start, then it is `other` again. `lost`: the Dispatch lost the
+ * pubky's account for good, and only the user has it started again. `retry`, `clock` and
  * `failed`: this Ring couldn't set its signer up again, or was closed while it did or during that
  * second try. Also `retry` when it did, but couldn't keep the signer's new ID. At the next sign-in or
  * approval, or when it is opened and a run is due, it finds out whether it manages the pubky, and which
  * apps have to connect again.
  */
-export type DispatchNotice = 'other' | 'takeover-failed' | 'retry' | 'clock' | 'failed';
+export type DispatchNotice = 'other' | 'takeover-failed' | 'lost' | 'retry' | 'clock' | 'failed';
 
 export interface Pubky {
 	name: string;
@@ -42,15 +43,18 @@ export interface Pubky {
 	sourceApp?: string;
 	dispatchNotice?: DispatchNotice;
 	// That notice (`other`) has yet to be checked: it is only what the pubky's record said, whose signature
-	// Ring doesn't check, or Ring asked again and has no answer. The next run asks.
+	// Ring doesn't check, or Ring asked again and has no answer, or no run named yet what ended with that. The
+	// next run asks.
 	dispatchNoticeUnchecked?: boolean;
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
-	// When the approvals were kept that may still be, by the client ID of their app. Each expires after an hour.
-	dispatchApprovalsKept?: { [clientId: string]: number };
+	// Why approvals ended that were kept, by the App ID, until the user was told: native's code and the app it
+	// names, or nothing when the user only has to try again. Several apps can have the same client ID.
+	dispatchEnded?: { [appId: string]: string };
 	// The user was told that what is kept needs an update of Ring. Not of what is kept after that.
 	dispatchOutdatedTold?: boolean;
-	// No run of the signer went through since then. One that did may have left it open all the same.
+	// No run of the signer went through since then, or found that none can. One that did may have left it open
+	// all the same.
 	dispatchKeptUntried?: boolean;
 	// Client IDs of the apps whose Paykit revocation may be open: the Dispatch hasn't said yet that it
 	// took it. Authorized Apps lists them until it did.

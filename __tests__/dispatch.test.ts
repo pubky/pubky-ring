@@ -1868,6 +1868,37 @@ describe('the periodic run', () => {
 			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
 		});
 
+		it('says nothing more while the user knows and the next try gets no answer', async () => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(outdated);
+			await runIfDue();
+			for (let run = 0; run < 3; run += 1) {
+				resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(offline);
+				await runIfDue();
+				jest.runAllTimers();
+			}
+			expect(resume).toHaveBeenCalledTimes(8);
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('says only once that an approval was refused while the next try gets no answer', async () => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			for (let run = 0; run < 3; run += 1) {
+				resume.mockResolvedValueOnce(outdated).mockResolvedValueOnce(offline);
+				await runIfDue();
+				jest.runAllTimers();
+			}
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
+			// It is the pubky that Ring can't manage any more.
+			resume.mockResolvedValue(outdated);
+			await runIfDue();
+			await runIfDue();
+			jest.runAllTimers();
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended], told]);
+		});
+
 		it('says one after the other why two approvals ended', async () => {
 			approve.mockResolvedValueOnce(offline);
 			await approveNow();

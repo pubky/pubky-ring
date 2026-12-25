@@ -598,6 +598,12 @@ const noteKept = (pubky: string, error: Error, isApproval: boolean): void => {
 	});
 };
 
+/** No approval may be kept any more that the user has to hear about: it was sent, or they heard why it ended. */
+const forgetApproval = (pubky: string): void => {
+	if (getPubkyDataFromStore(pubky)?.dispatchApprovalKeptAt)
+		setPubkyDataInStore(pubky, { dispatchApprovalKeptAt: undefined });
+};
+
 /** A run tried what is kept. */
 const noteTried = (pubky: string): void => {
 	if (getPubkyDataFromStore(pubky)?.dispatchKeptUntried)
@@ -803,8 +809,10 @@ const tell = (pubky: string, description: string): void => {
 };
 
 /** Say why an approval that was kept ended. Native says so only this once. */
-const tellEnded = (pubky: string, error: Error): void =>
+const tellEnded = (pubky: string, error: Error): void => {
+	forgetApproval(pubky);
 	whenFree(() => tell(pubky, dispatchError(error).message));
+};
 
 /**
  * Finish what is kept for `pubky`. A run that goes through has sent the revocations kept before it.
@@ -987,10 +995,9 @@ const tellRefused = (pubky: string, refused: Error, next: Result<number>): void 
 		return;
 	}
 	// With `label-taken` another approval ended, which `runKept` just said. With any other error the run failed
-	// before it could tell. When only a revocation was kept, a later one finds out.
+	// before it could tell. When the user knows, or no approval may be kept, a later one finds out.
 	const isUnsure = next.isErr() && dispatchRefusal(next.error) !== 'label-taken';
-	const isRevocation = !!getPubkyDataFromStore(pubky)?.dispatchRevoking?.length && !isApprovalKept(pubky);
-	if (isUnsure && isRevocation) return;
+	if (isUnsure && (getPubkyDataFromStore(pubky)?.dispatchOutdatedTold || !isApprovalKept(pubky))) return;
 	tellEnded(pubky, refused);
 };
 

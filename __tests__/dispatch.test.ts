@@ -2393,7 +2393,11 @@ describe('the periodic run', () => {
 			};
 			await resumeDispatch('pk:due', 'secret');
 			jest.advanceTimersByTime(500);
-			states.forEach(enter);
+			for (const state of states) {
+				enter(state);
+				// As the app does when it was in the background. On Android its time is over only after this.
+				if (state === 'active' && states.includes('background')) tellEnded('pk:due');
+			}
 			// Its time is over, and Ring is opened again at the latest now.
 			jest.advanceTimersByTime(8000);
 			enter('active');

@@ -1684,6 +1684,7 @@ describe('the periodic run', () => {
 		const offline = err<never>(new Error('dispatch-pending/retry: offline'));
 		const outdated = err<never>(new Error('dispatch-refused/update-required: x'));
 		const told = [{ type: 'error', title: 'Alice', description: 'auth.dispatchOutdated' }];
+		const ended = { type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' };
 		beforeEach(() => {
 			pubkyData = { name: 'Alice' };
 		});
@@ -1713,7 +1714,7 @@ describe('the periodic run', () => {
 			await ask();
 			resume.mockResolvedValue(outdated);
 			await runIfDue();
-			expect(resume).toHaveBeenCalledTimes(1);
+			await runIfDue();
 			expect(showToast).not.toHaveBeenCalled();
 		});
 
@@ -1738,6 +1739,19 @@ describe('the periodic run', () => {
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
 		});
 
+		it('goes on trying an approval that was kept when the sheet of another one said so', async () => {
+			await runIfDue();
+			approve.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
+			await approveNow();
+			await approveNow();
+			expect(await runIfDue()).toBe(true);
+			// Its app, too, was connected by a newer version.
+			resume.mockResolvedValueOnce(outdated);
+			expect(await runIfDue()).toBe(true);
+			expect(resume).toHaveBeenCalledTimes(4);
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
+		});
+
 		it('says so, too, when already the restore before it is', async () => {
 			approve.mockResolvedValueOnce(offline);
 			await approveNow();
@@ -1759,9 +1773,7 @@ describe('the periodic run', () => {
 			await runIfDue();
 			await runIfDue();
 			expect(resume).toHaveBeenCalledTimes(3);
-			expect(jest.mocked(showToast).mock.calls).toEqual([
-				[{ type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' }],
-			]);
+			expect(jest.mocked(showToast).mock.calls).toEqual([[ended]]);
 		});
 
 		it('says one after the other why two approvals ended', async () => {

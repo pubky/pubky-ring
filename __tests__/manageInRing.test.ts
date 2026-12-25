@@ -195,11 +195,13 @@ describe('manageInRing', () => {
 	it('only starts a lost account again when the button said so, whatever Ring finds out meanwhile', async () => {
 		mockPubkys = { 'pk:abc': { dispatchNotice: 'lost' } };
 		jest.mocked(requireDeviceAuthentication).mockImplementationOnce(async () => {
-			mockPubkys = { 'pk:abc': { dispatchNotice: 'other' } };
+			mockPubkys = { 'pk:abc': { ...mockPubkys['pk:abc'], dispatchNotice: 'other' } };
 			return true;
 		});
 		await manageInRing('pk:abc', dispatch, 'start');
 		expect(restore.mock.calls).toEqual([['pk:abc', 'secret', 'start']]);
+		// Nobody asked yet whether Ring should manage it instead of Bitkit.
+		expect(await findPubkyToAskAbout()).toBe('pk:abc');
 	});
 
 	it('ignores a second tap while the first one goes on', async () => {

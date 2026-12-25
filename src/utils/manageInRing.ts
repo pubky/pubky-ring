@@ -74,7 +74,8 @@ export const manageInRing = async (
 ): Promise<void> => {
 	if (managing.has(pubky)) return;
 	managing.add(pubky);
-	setPubkyDataInStore(pubky, { manageInRingAsked: true });
+	// The question whether Ring should manage it instead of Bitkit is settled then. A lost account has nothing to do with it.
+	if (request === 'takeOver') setPubkyDataInStore(pubky, { manageInRingAsked: true });
 	dispatch(addProcessing({ pubky }));
 	try {
 		await requireDeviceAuthentication(i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }));

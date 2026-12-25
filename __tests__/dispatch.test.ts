@@ -3731,17 +3731,79 @@ describe('an app that whoever manages the pubky approved', () => {
 			// It still counts when it comes.
 			answer.resolve(ok({ state: 'signing', reconnect: [] }));
 			await revoked;
-			await dispatchTurn('pk:abc');
+			await new Promise(resolve => setImmediate(resolve));
 			expect([before, after]).toEqual([[], [true]]);
 			expect(during).toMatchObject({ dispatchNotice });
 			expect(during?.dispatchNoticeUnchecked).toBe(dispatchNotice === 'other' ? true : undefined);
 			expect(pubkyData).toMatchObject({ dispatchNotice: undefined, dispatchNoticeUnchecked: undefined });
 		});
 
-		it('has the next run ask when the ID of the signer here cannot be read', async () => {
+		it('does not hold the next revocation longer than that, nor count when the answer comes after it', async () => {
 			pubkyData = { dispatchNotice: 'other' };
 			nativeSays('signing');
-			installId.mockResolvedValue(err(new Error('signer store: busy')));
+			const answer = Promise.withResolvers<Awaited<ReturnType<typeof dispatchRestore>>>();
+			restore.mockReset();
+			restore.mockReturnValueOnce(answer.promise);
+			const first = revokeShop();
+			await jest.advanceTimersByTimeAsync(5000);
+			expect((await first).isOk()).toBe(true);
+			// Native is still at it.
+			const busy = err<never>(new Error('dispatch-pending/retry: busy'));
+			enrolled.mockResolvedValue(ok(true));
+			revoke.mockResolvedValueOnce(busy);
+			resume.mockReset();
+			resume.mockResolvedValue(busy);
+			let second: Result<boolean> | undefined;
+			revokeDispatchApp('next.example', 'pk:abc', 'secret').then(result => {
+				second = result;
+			});
+			await jest.advanceTimersByTimeAsync(5000);
+			const inTime = second;
+			// Nor may a wipe start before native is done.
+			const wipeKeys = jest.fn(async () => ok(undefined));
+			const wiped = wipeDispatchStore(wipeKeys);
+			await jest.advanceTimersByTimeAsync(5000);
+			const wipes = wipeKeys.mock.calls.length;
+			answer.resolve(ok({ state: 'signing', reconnect: [] }));
+			await wiped;
+			expect(inTime?.isErr() && isRevocationKept(inTime.error)).toBe(true);
+			expect([wipes, wipeKeys.mock.calls.length]).toEqual([0, 1]);
+			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
+		});
+
+		it('leaves it to the next run when what is before it takes too long', async () => {
+			pubkyData = { dispatchNotice: 'other' };
+			nativeSays('signing');
+			resume.mockReset();
+			resume.mockResolvedValue(ran());
+			const before = Promise.withResolvers<Awaited<ReturnType<typeof dispatchResume>>>();
+			resume.mockReturnValueOnce(before.promise);
+			const run = resumeDispatch('pk:abc', 'secret');
+			await jest.advanceTimersByTimeAsync(0);
+			const revoked = revokeShop();
+			await jest.advanceTimersByTimeAsync(5000);
+			expect((await revoked).isOk()).toBe(true);
+			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
+			before.resolve(err(new Error('dispatch-pending/retry: offline')));
+			await run;
+			await dispatchTurn('pk:abc');
+			expect(restore).not.toHaveBeenCalled();
+		});
+
+		it.each(['other', 'confirm'])('has the page offer to take over an account that another one started again (%s)', async state => {
+			pubkyData = { dispatchNotice: 'lost' };
+			nativeSays(state);
+			expect((await revokeShop()).isOk()).toBe(true);
+			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: undefined });
+		});
+
+		it.each([
+			['cannot be read', err(new Error('signer store: busy'))],
+			['is missing', ok(undefined)],
+		])('has the next run ask when the ID of the signer here %s', async (_, id) => {
+			pubkyData = { dispatchNotice: 'other', dispatchNoticeUnchecked: true };
+			nativeSays('signing');
+			installId.mockResolvedValue(id);
 			expect((await revokeShop()).isOk()).toBe(true);
 			expect(restore).not.toHaveBeenCalled();
 			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });

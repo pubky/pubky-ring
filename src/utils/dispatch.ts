@@ -323,6 +323,12 @@ const isTakeOverOpen = (pubky: string): boolean =>
 const isManagedElsewhere = (pubky: string): boolean =>
 	getPubkyDataFromStore(pubky)?.dispatchNotice === 'other' || isTakeOverOpen(pubky);
 
+/** Have the next run ask whether another one manages `pubky`, as Ring thinks. */
+const askAgain = (pubky: string): void => {
+	if (getPubkyDataFromStore(pubky)?.dispatchNotice === 'other')
+		setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
+};
+
 /** Whether this Ring doesn't manage `pubky` as far as it knows: another one does, or its account is lost. */
 const isUnmanaged = (pubky: string): boolean =>
 	isManagedElsewhere(pubky) || getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
@@ -378,7 +384,7 @@ const restore = async (
 		if (notices) setNotice(pubky, notices[step]);
 		// Another one does as far as Ring knows, and only an answer changes that: the button on the pubky's page
 		// stays, and so does what the user hears of a revocation. The next run asks again.
-		else if (noted === 'other') setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
+		else if (noted === 'other') askAgain(pubky);
 		// The page offers to start a lost account until that worked, or another one did.
 		else if (noted !== 'lost') setNotice(pubky, notice);
 	};
@@ -1051,7 +1057,7 @@ export const revokeDispatchApp = async (
 				if (wasSigned) setNotice(pubky, 'retry');
 				// Native doesn't list an app that an interrupted take-over brought, although revoking it finishes that
 				// one, nor an app whose revocation was already kept. Who manages the pubky now tells these apart.
-				else await inTime(inTurn(pubky, () => noteTakenOver(pubky, secretKey, value))).catch(() => undefined);
+				else await noteTakenOverInTime(pubky, secretKey, value);
 			}
 			if (revoked.isErr() && isSignedElsewhere(revoked.error)) noteStopped(pubky, 'other');
 			else if (revoked.isErr() && isRingOutdated(revoked.error)) {
@@ -1112,33 +1118,53 @@ export const isLeftElsewhere = async (
 	if (isRunDue || wasBusy || signerTurns.get(pubky) !== turns) return false;
 	// The user can manage the pubky here instead, with the button on its page.
 	noteStopped(pubky, 'other');
-	setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
+	askAgain(pubky);
 	return true;
 };
 
 /**
  * A run or a revocation that went through may have finished a take-over that had failed, or the start of a
  * lost account: this install manages `pubky` then, and its page needs no button for that. The signer's ID
- * alone doesn't say so: another one may have taken over since.
+ * alone doesn't say so: another one may have taken over since. An answer that `isOld` doesn't count.
  */
-const noteTakenOver = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
+const noteTakenOver = async (
+	pubky: string,
+	secretKey: string,
+	store: Store,
+	isOld = (): boolean => false,
+): Promise<void> => {
 	if (!isUnmanaged(pubky)) return;
 	const { dir, key } = store;
-	// Until there is an answer, the next run asks again. After a take-over that failed, the next start does.
-	const isOther = getPubkyDataFromStore(pubky)?.dispatchNotice === 'other';
-	if (isOther) setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
 	const id = await dispatchInstallId(secretKey, dir, key);
+	// No signer is here that could manage it.
+	if (id.isOk() && !id.value) return;
+	// Until there is an answer. After a take-over that failed, the next start asks.
+	askAgain(pubky);
 	if (id.isErr()) return;
-	if (id.value) {
-		const found = await dispatchRestore(secretKey, dir, key, id.value);
-		if (found.isErr()) return;
-		if (found.value.state === 'signing') {
-			const isIdKept = await rememberInstallId(pubky, secretKey, store, true);
-			noteManaged(pubky, found.value.reconnect, isIdKept);
-			return;
-		}
-	}
-	if (isOther) setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: undefined });
+	const found = await dispatchRestore(secretKey, dir, key, id.value);
+	if (found.isErr() || isOld() || !isUnmanaged(pubky)) return;
+	const { state, reconnect } = found.value;
+	if (state === 'signing') noteManaged(pubky, reconnect, await rememberInstallId(pubky, secretKey, store, true));
+	// With `none` this install never managed it, which says nothing new.
+	else if (state !== 'none' || isManagedElsewhere(pubky)) noteStopped(pubky, 'other');
+};
+
+/**
+ * `noteTakenOver` after a revocation, whose result waits for it 5 seconds at most. So does what comes after it:
+ * a slow answer must not hold the next revocation. It still counts later, unless another call that signs came.
+ */
+const noteTakenOverInTime = async (pubky: string, secretKey: string, store: Store): Promise<void> => {
+	// Also when Ring is closed before that has its turn, or it never gets one.
+	askAgain(pubky);
+	let isLate = false;
+	const isOld = (): boolean => isLate && signerTurns.get(pubky) !== turns;
+	const check = inTurn(pubky, async () => {
+		// Native goes on after that, and a wipe waits for it.
+		if (!isLate) await inTime(track(noteTakenOver(pubky, secretKey, store, isOld)));
+	});
+	const turns = signerTurns.get(pubky);
+	await inTime(check).catch(() => undefined);
+	isLate = true;
 };
 
 /** Whether an approval or a revocation may still be kept that the user hasn't heard needs an update of Ring. */

@@ -406,9 +406,14 @@ const restore = async (
 				const outdated = i18n.t('auth.dispatchOutdated');
 				return failed(new DispatchError('dispatch-refused/update-required', outdated), 'failed');
 			}
+			const another = isSignedElsewhere(restored.error);
+			// Another one was faster to start the lost account, and manages the pubky now.
+			if (isLost && takeOver && another) {
+				setNotice(pubky, 'other');
+				return err(notReady);
+			}
 			// The other texts are about a request to approve, and a take-over has none.
 			if (pending || takeOver) return failed(new Error(notReady), 'retry');
-			const another = isSignedElsewhere(restored.error);
 			if (another && isUnsure) return failed(new Error(notReady), 'retry');
 			if (isAccountLost(restored.error)) return failed(dispatchError(restored.error), 'lost');
 			return failed(dispatchError(restored.error), another ? 'other' : 'failed');

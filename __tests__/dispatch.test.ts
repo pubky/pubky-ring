@@ -1165,6 +1165,15 @@ describe('the signer ID of this install', () => {
 				expect(pubkyData?.dispatchNotice).toBe('other');
 			});
 
+			it('also when that one was faster than what the user started here', async () => {
+				pubkyData = { dispatchNotice: 'lost' };
+				takeOverSigning.mockResolvedValueOnce(err(new Error('dispatch-refused/other-signer: x')));
+				const started = await restoreDispatch('pk:abc', 'secret', true);
+				expect(started.isErr() && started.error.message).toBe('manageInRing.failed');
+				// The page has the button to take it over.
+				expect(pubkyData?.dispatchNotice).toBe('other');
+			});
+
 			it('and that no app was ever connected at it needs no button', async () => {
 				pubkyData = { dispatchNotice: 'lost' };
 				takeOverSigning.mockResolvedValueOnce(ok({ state: 'none', reconnect: [] }));

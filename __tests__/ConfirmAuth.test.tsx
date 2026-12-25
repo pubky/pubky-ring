@@ -109,6 +109,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	dispatchTurn: jest.fn(async () => undefined),
 	watchDispatchTurns: jest.fn(() => jest.fn()),
 	DispatchError: jest.requireActual('../src/utils/dispatch.ts').DispatchError,
+	OUTDATED_REVIEW: jest.requireActual('../src/utils/dispatch.ts').OUTDATED_REVIEW,
 	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
 	toastTime: jest.requireActual('../src/utils/dispatch.ts').toastTime,
 }));

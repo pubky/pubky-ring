@@ -48,7 +48,7 @@ export interface Pubky {
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
 	// Why approvals ended that were kept, by the App ID, until the user was told: native's code and the app it
-	// names, or nothing when the approval's hour was over. Several apps can have the same client ID.
+	// names, or nothing when the user only has to try again. Several apps can have the same client ID.
 	dispatchEnded?: { [appId: string]: string };
 	// The user was told that what is kept needs an update of Ring. Not of what is kept after that.
 	dispatchOutdatedTold?: boolean;

@@ -1972,6 +1972,11 @@ describe('the periodic run', () => {
 			[taken, offline, takenText, { durationMs: 8000 }, undefined],
 			[taken, 'dispatch-refused/other-signer: x', takenText, { durationMs: 8000 }, 'other'],
 			['dispatch-refused/no-dispatch: x', null, 'auth.dispatchRefused.any', {}, undefined],
+			// No longer as the user confirmed it: the app's certificate was renewed, or the pubky is at another Dispatch.
+			['dispatch-refused/request: x', null, 'auth.dispatchNotReady', {}, undefined],
+			['dispatch-refused/origin: x', null, 'auth.dispatchNotReady', {}, undefined],
+			// The signer only has more to do than one run does.
+			['dispatch-refused/request: x', offline, 'auth.dispatchNotReady', {}, undefined],
 		])('and says why: %s, while the signer answers %s', async (error, due, description, time, notice) => {
 			pubkyData = { name: 'Alice' };
 			resume.mockResolvedValueOnce(ran(due, dropped(error === 'x' ? null : error))).mockResolvedValue(ran(due));

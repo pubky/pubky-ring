@@ -36,6 +36,7 @@ import {
 	DispatchError,
 	isDispatchEnrollmentUrl,
 	noteOutdatedShown,
+	OUTDATED_REVIEW,
 	reviewDispatchEnrollment,
 	toastTime,
 	watchDispatchTurns,
@@ -46,8 +47,6 @@ const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 const LINK_ARRIVAL_MS = 1000;
 // A timer that is later than this was held up while Ring was suspended.
 const LATE_TIMER_MS = 100;
-/** How the signer refuses what is no longer as the review showed it. */
-const OUTDATED_REVIEW = ['dispatch-refused/request', 'dispatch-refused/origin'];
 
 /** The code and the text of a failure for the app that asked. */
 const errorForApp = (error: Error): [code: string, message: string] =>

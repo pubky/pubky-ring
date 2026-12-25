@@ -65,6 +65,9 @@ const LONG_REFUSALS = [...OTHER_SIGNER, 'label-taken', 'account-lost'].map(code 
 export const toastTime = (error?: Error): { durationMs?: number } =>
 	error instanceof DispatchError && LONG_REFUSALS.includes(error.code) ? { durationMs: LONG_TOAST_MS } : {};
 
+/** How the signer refuses what is no longer as the review showed it: the user can approve it anew. */
+export const OUTDATED_REVIEW = ['dispatch-refused/request', 'dispatch-refused/origin'];
+
 /** Whether a newer version wrote the records that signing needs. Only an update of Ring helps then. */
 export const isRingOutdated = (error: Error): boolean =>
 	dispatchRefusal(error) === 'update-required' ||
@@ -643,7 +646,10 @@ const noteEnded = async (pubky: string, { approvals, due }: DispatchResumed): Pr
 		// Without its own, the signer stopped for all of them. Otherwise the approval's hour was over.
 		const reason = error ?? due ?? '';
 		const refusal = dispatchRefusal(reason);
-		return [appId, refusal ? `dispatch-refused/${refusal}: ${dispatchLabelHolder(reason) ?? ''}` : ''];
+		const code = `dispatch-refused/${refusal}`;
+		// The user signs in from the app again, as after that hour: no review is open that could be shown anew.
+		const isOver = !refusal || OUTDATED_REVIEW.includes(code);
+		return [appId, isOver ? '' : `${code}: ${dispatchLabelHolder(reason) ?? ''}`];
 	});
 	setPubkyDataInStore(pubky, {
 		dispatchEnded: { ...getPubkyDataFromStore(pubky)?.dispatchEnded, ...Object.fromEntries(reasons) },

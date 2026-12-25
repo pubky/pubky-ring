@@ -95,7 +95,11 @@ jest.mock('../src/utils/store-helpers', () => ({
 	getPubkyDataFromStore: jest.fn(),
 	setPubkyDataInStore: jest.fn(),
 }));
-jest.mock('../src/utils/toast', () => ({ showToast: jest.fn() }));
+jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
+jest.mock('../src/utils/toast', () => {
+	const toast = jest.requireActual('../src/utils/toast.ts');
+	return { ...toast, showToast: jest.fn(toast.showToast) };
+});
 jest.mock('../src/i18n', () => ({
 	__esModule: true,
 	default: { t: (key: string, options?: object) => (options ? key + ' ' + JSON.stringify(options) : key) },
@@ -2311,6 +2315,48 @@ describe('the periodic run', () => {
 			expect(shown).toEqual([...states.map(() => []), [takenText]]);
 		});
 
+		it.each([
+			['why an approval ended', ran(null, dropped(taken)), takenText],
+			['that Ring needs an update', ran('dispatch-refused/update-required: x', dropped()), 'auth.dispatchOutdated'],
+		])('again when something else took its place before it had its time: %s', async (_, answer, text) => {
+			resume.mockResolvedValueOnce(answer).mockResolvedValue(ran(answer.isOk() ? answer.value.due : null));
+			await resumeDispatch('pk:due', 'secret');
+			jest.advanceTimersByTime(2000);
+			showResult({ type: 'error', title: 'common.error', description: 'refused', durationMs: 8000 });
+			jest.advanceTimersByTime(8499);
+			const before = shownTexts();
+			await resumeDispatch('pk:due', 'secret');
+			jest.runAllTimers();
+			await resumeDispatch('pk:due', 'secret');
+			jest.runAllTimers();
+			expect(before).toEqual([text, 'refused']);
+			expect(shownTexts()).toEqual([text, 'refused', text]);
+		});
+
+		it('again when Ring was left before that had its time', async () => {
+			resume.mockResolvedValueOnce(ran(null, dropped(taken)));
+			await runIfDue();
+			const { currentState } = AppState;
+			AppState.currentState = 'background';
+			jest.runAllTimers();
+			AppState.currentState = currentState;
+			tellEnded('pk:due');
+			jest.runAllTimers();
+			tellEnded('pk:due');
+			expect(shownTexts()).toEqual([takenText, takenText]);
+		});
+
+		it('also of one that ends for the same reason while that is on the screen', async () => {
+			resume
+				.mockResolvedValueOnce(ran(null, dropped(taken, 'a.example')))
+				.mockResolvedValueOnce(ran(null, dropped(taken, 'b.example')));
+			await resumeDispatch('pk:due', 'secret');
+			jest.advanceTimersByTime(8000);
+			await resumeDispatch('pk:due', 'secret');
+			jest.runAllTimers();
+			expect(shownTexts()).toEqual([takenText, takenText]);
+		});
+
 		it('goes on when that could not be saved', async () => {
 			jest.mocked(flushStore).mockRejectedValueOnce(new Error('disk full'));
 			resume.mockResolvedValueOnce(ran(null, dropped(taken)));
@@ -2576,9 +2622,9 @@ describe('the periodic run', () => {
 			expect(pubkyData?.dispatchOutdatedTold).toBeUndefined();
 			expect(Object.values(pubkyData?.dispatchEnded ?? {})).toEqual(['dispatch-refused/update-required: ']);
 			release();
+			jest.runAllTimers();
 			expect(pubkyData?.dispatchOutdatedTold).toBe(true);
 			expect(pubkyData?.dispatchEnded).toEqual({});
-			jest.runAllTimers();
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
 		});
 

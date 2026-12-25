@@ -31,7 +31,7 @@ import { escapeGrantText } from './sessionDisplay.ts';
 import { getPubkyDisplayName } from './pubkyNames.ts';
 import { listBitkitApps, listBitkitSignerIds } from './sharedPubky.ts';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
-import { showToast, type TwoLineToastOptions } from './toast.ts';
+import { showToast, shownToasts, type TwoLineToastOptions } from './toast.ts';
 import type { DispatchNotice, GrantInfo } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
@@ -857,18 +857,26 @@ const held: (() => void)[] = [];
 
 /**
  * Have what the runs say wait for a result that the caller will show: a toast takes the place of the one
- * before at once. Returns what to call when it is shown, with the toast if it is one.
+ * before at once. Returns what to call when it is shown, with the toast if it is one. `onSeen` is called once
+ * that had its time: not when another one took its place, or the user left Ring.
  */
-export const holdMessages = (): ((toast?: { durationMs?: number }) => void) => {
+export const holdMessages = (): ((toast?: { durationMs?: number }, onSeen?: () => void) => void) => {
 	holders += 1;
 	const release = (): void => {
 		holders -= 1;
 		// One after the other: one that is shown holds the rest.
 		while (!holders && held.length) held.shift()?.();
 	};
-	return toast => {
-		if (toast) setTimeout(release, (toast.durationMs ?? TOAST_MS) + TOAST_ANIMATIONS_MS);
-		else release();
+	return (toast, onSeen) => {
+		if (!toast) return release();
+		const own = shownToasts();
+		setTimeout(
+			() => {
+				if (shownToasts() === own && AppState.currentState !== 'background') onSeen?.();
+				release();
+			},
+			(toast.durationMs ?? TOAST_MS) + TOAST_ANIMATIONS_MS,
+		);
 	};
 };
 
@@ -908,17 +916,20 @@ const whenFree = (show: () => void): void => {
 };
 
 /** Show the result of what the user did, at once. What the runs say comes after it. */
-export const showResult = (toast: TwoLineToastOptions): void => {
+export const showResult = (toast: TwoLineToastOptions, onSeen?: () => void): void => {
 	showToast(toast);
-	holdMessages()(toast);
+	holdMessages()(toast, onSeen);
 };
 
-/** Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. */
-const tell = (pubky: string, description: string, time: { durationMs?: number } = {}): void => {
+/**
+ * Show a message about `pubky` from a run, which can be of any pubky: no sheet says which one it is. Until
+ * `onSeen` it isn't said, and Ring says it again.
+ */
+const tell = (pubky: string, { message }: Error, time: { durationMs?: number }, onSeen: () => void): void => {
 	const data = getPubkyDataFromStore(pubky);
 	// Deleted meanwhile.
 	if (!data) return;
-	showResult({ type: 'error', title: getPubkyDisplayName(data), description, ...time });
+	showResult({ type: 'error', title: getPubkyDisplayName(data), description: message, ...time }, onSeen);
 };
 
 const isOutdatedReason = (reason: string): boolean => dispatchRefusal(reason) === 'update-required';
@@ -940,13 +951,16 @@ const whyEnded = (pubky: string, reason: string): Error => {
  */
 export const tellEnded = (pubky: string): void =>
 	whenFree(() => {
-		const [reason] = Object.values(getPubkyDataFromStore(pubky)?.dispatchEnded ?? {});
-		if (reason === undefined) return;
-		const why = whyEnded(pubky, reason);
+		const ended = Object.entries(getPubkyDataFromStore(pubky)?.dispatchEnded ?? {});
+		const [first] = ended;
+		if (!first) return;
+		const why = whyEnded(pubky, first[1]);
 		// The text doesn't name the app that asked: once is enough for all that it is true of.
-		forgetEnded(pubky, (_, other) => whyEnded(pubky, other).message === why.message);
-		noteOutdatedShown(pubky, why);
-		tell(pubky, why.message, toastTime(why));
+		const said = ended.filter(([, reason]) => whyEnded(pubky, reason).message === why.message);
+		tell(pubky, why, toastTime(why), () => {
+			forgetEnded(pubky, (appId, reason) => said.some(([id, other]) => id === appId && other === reason));
+			noteOutdatedShown(pubky, why);
+		});
 		tellEnded(pubky);
 	});
 
@@ -1138,16 +1152,21 @@ const isAnyUntold = (pubky: string): boolean => {
 };
 
 /** Say that what was kept needs an update of Ring: only once, as every run fails until then. */
-const tellOutdated = (pubky: string): void => {
-	// While Ring isn't updated, no other run has to come before an approval that is open.
-	noteTried(pubky);
-	// Noted only then: Ring may be closed while this waits.
+const tellOutdated = (pubky: string): void =>
 	whenFree(() => {
 		if (!isAnyUntold(pubky)) return;
-		noteOutdatedTold(pubky);
-		forgetEnded(pubky, (_, reason) => isOutdatedReason(reason));
-		tell(pubky, i18n.t('auth.dispatchOutdated'));
+		tell(pubky, new Error(i18n.t('auth.dispatchOutdated')), {}, () => {
+			noteOutdatedTold(pubky);
+			forgetEnded(pubky, (_, reason) => isOutdatedReason(reason));
+		});
+		tellOutdated(pubky);
 	});
+
+/** A run found that what is kept needs an update of Ring. */
+const noteOutdated = (pubky: string): void => {
+	// While Ring isn't updated, no other run has to come before an approval that is open.
+	noteTried(pubky);
+	tellOutdated(pubky);
 };
 
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<boolean>> => {
@@ -1156,7 +1175,7 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<boole
 	if (notice === 'retry' || notice === 'clock' || notice === 'failed' || dispatchNoticeUnchecked) {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) {
-			if (isRingOutdated(restored.error)) tellOutdated(pubky);
+			if (isRingOutdated(restored.error)) noteOutdated(pubky);
 			// These two are answers, and only a run names the approvals that ended with that.
 			if (!isSignedElsewhere(restored.error) && !isAccountLost(restored.error)) return err(restored.error);
 			stopped = restored.error;
@@ -1175,7 +1194,7 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<boole
 	};
 	const resumed = await signing(run, pubky, secretKey, value);
 	// First, as it is also why the approvals ended then.
-	if (resumed.isErr() && isRingOutdated(resumed.error)) tellOutdated(pubky);
+	if (resumed.isErr() && isRingOutdated(resumed.error)) noteOutdated(pubky);
 	// Only now is it noted who manages the pubky, which the texts are about.
 	tellEnded(pubky);
 	if (resumed.isOk() && resumed.value) resumedAt.set(pubky, Date.now());

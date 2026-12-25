@@ -28,6 +28,7 @@ import {
 	isSignedElsewhere,
 	isSignerBusy,
 	knownDispatchApps,
+	noteOutdatedShown,
 	openDispatchStore,
 	restoreDispatch,
 	resumeDispatch,
@@ -1408,7 +1409,7 @@ describe('the periodic run', () => {
 		expect(await runIfDue()).toBe(false);
 	});
 
-	const approveNow = (): Promise<unknown> =>
+	const approveNow = (): Promise<Result<string>> =>
 		approveDispatchEnrollment('pubkyauth://x', 'pk:due', 'secret', { dir: '/d', key: 'k' }, {} as DispatchEnrollmentReview);
 	const revokeNow = (): Promise<unknown> => revokeDispatchApp('to.bitkit', 'pk:due', 'secret');
 
@@ -1686,6 +1687,11 @@ describe('the periodic run', () => {
 		const outdated = err<never>(new Error('dispatch-refused/update-required: x'));
 		const told = [{ type: 'error', title: 'Alice', description: 'auth.dispatchOutdated' }];
 		const ended = { type: 'error', title: 'Alice', description: 'auth.dispatchRefused.update-required' };
+		// As the sheet does, which shows it.
+		const approveShown = async (): Promise<void> => {
+			const res = await approveNow();
+			if (res.isErr()) noteOutdatedShown('pk:due', res.error);
+		};
 		beforeEach(() => {
 			pubkyData = { name: 'Alice' };
 		});
@@ -1707,7 +1713,7 @@ describe('the periodic run', () => {
 		});
 
 		it.each([
-			['an approval', approve, approveNow],
+			['an approval', approve, approveShown],
 			['a revocation', revoke, revokeNow],
 		])('says nothing more about %s that was kept once its sheet said so', async (_, native, ask) => {
 			native.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
@@ -1723,7 +1729,8 @@ describe('the periodic run', () => {
 			approve.mockResolvedValueOnce(offline);
 			await approveNow();
 			restore.mockResolvedValue(outdated);
-			expect((await openDispatchStore('pk:due', 'secret')).isErr()).toBe(true);
+			const opened = await openDispatchStore('pk:due', 'secret');
+			if (opened.isErr()) noteOutdatedShown('pk:due', opened.error);
 			await runIfDue();
 			expect(restore).toHaveBeenCalledTimes(2);
 			expect(showToast).not.toHaveBeenCalled();
@@ -1733,7 +1740,19 @@ describe('the periodic run', () => {
 			revoke.mockResolvedValueOnce(offline);
 			await revokeNow();
 			approve.mockResolvedValueOnce(outdated);
+			await approveShown();
+			resume.mockResolvedValue(outdated);
+			await runIfDue();
+			await runIfDue();
+			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it('still says it when the sheet was closed before it could say so', async () => {
+			approve.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
 			await approveNow();
+			await approveNow();
+			restore.mockResolvedValueOnce(outdated);
+			expect((await openDispatchStore('pk:due', 'secret')).isErr()).toBe(true);
 			resume.mockResolvedValue(outdated);
 			await runIfDue();
 			await runIfDue();
@@ -1744,7 +1763,7 @@ describe('the periodic run', () => {
 			await runIfDue();
 			approve.mockResolvedValueOnce(offline).mockResolvedValueOnce(outdated);
 			await approveNow();
-			await approveNow();
+			await approveShown();
 			expect(await runIfDue()).toBe(true);
 			// Its app, too, was connected by a newer version.
 			resume.mockResolvedValueOnce(outdated);

@@ -551,10 +551,10 @@ export const wipeDispatchStore = (
 const noteOutdatedTold = (pubky: string): void => setPubkyDataInStore(pubky, { dispatchOutdatedTold: true });
 
 /**
- * An approval's sheet says why it failed with `error`: no run says again that Ring needs an update.
- * Except for a revocation that is kept, as the sheet isn't about that.
+ * The user was shown why an approval failed with `error`: no run says again that Ring needs an update.
+ * Except for a revocation that is kept, as that isn't about it.
  */
-const noteOutdatedShown = (pubky: string, error: Error): void => {
+export const noteOutdatedShown = (pubky: string, error: Error): void => {
 	if (isRingOutdated(error) && !getPubkyDataFromStore(pubky)?.dispatchRevoking?.length)
 		noteOutdatedTold(pubky);
 };
@@ -582,9 +582,7 @@ export const openDispatchStore = async (
 	if (id.isErr() || id.value) return store;
 	if (restores.has(pubky) || signerCalls.has(pubky)) await waitForSigner?.();
 	const restored = await restoreDispatch(pubky, secretKey);
-	if (restored.isOk()) return store;
-	noteOutdatedShown(pubky, restored.error);
-	return err(restored.error);
+	return restored.isOk() ? store : err(restored.error);
 };
 
 /** Note what a later run can finish. None can tell whether an unconfirmed approval reached its app. */
@@ -626,7 +624,6 @@ export const approveDispatchEnrollment = async (
 	);
 	if (res.isErr()) {
 		noteKept(pubky, res.error, true);
-		noteOutdatedShown(pubky, res.error);
 		// Kept, but its runs wait until this Ring manages the pubky.
 		if (dispatchPending(res.error) === 'retry' && isManagedElsewhere(pubky))
 			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));

@@ -35,6 +35,7 @@ import DispatchEnrollmentCard from '../components/DispatchEnrollmentCard.tsx';
 import {
 	DispatchError,
 	isDispatchEnrollmentUrl,
+	noteOutdatedShown,
 	reviewDispatchEnrollment,
 	watchDispatchTurns,
 	type DispatchEnrollmentReview,
@@ -167,6 +168,13 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			else await opened;
 		},
 		[isDispatchEnrollment, xCallback],
+	);
+	const showFailure = useCallback(
+		(title: string, error: Error): void => {
+			showToast({ type: 'error', title, description: error.message });
+			noteOutdatedShown(pubky, error);
+		},
+		[pubky],
 	);
 	const showSuccess = useCallback((): void => {
 		request.current.finished = true;
@@ -358,17 +366,13 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				} else if (xCallback?.xError) {
 					await returnError(...errorForApp(res.error), res.error.message);
 				} else {
-					showToast({ type: 'error', title: t('auth.parentDeliveryFailed'), description: res.error.message });
+					showFailure(t('auth.parentDeliveryFailed'), res.error);
 				}
 				return;
 			}
 			if (res.isErr()) {
 				if (res.error instanceof DeviceAuthError && res.error.code === 'cancelled') return;
-				showToast({
-					type: 'error',
-					title: t('common.error'),
-					description: res.error.message,
-				});
+				showFailure(t('common.error'), res.error);
 				if (res.error instanceof DispatchError && OUTDATED_REVIEW.includes(res.error.code)) {
 					// The signer may have renewed the app's certificate since the review, or the pubky may be at
 					// another Dispatch: show it as it is now. The app hears how that ends, not of this refusal.
@@ -425,6 +429,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		leaveAfterSuccess,
 		returnError,
 		returnSuccess,
+		showFailure,
 		showSuccess,
 		pubky,
 		t,

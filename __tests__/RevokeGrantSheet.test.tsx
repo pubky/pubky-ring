@@ -847,6 +847,36 @@ describe('after native revoked an app that only has a grant for data here', () =
 		expect(jest.mocked(showToast).mock.calls).toEqual([[expect.objectContaining({ title })]]);
 	});
 
+	it('still says so when the user tries again, but only once', async () => {
+		signed.mockResolvedValue([]);
+		jest.mocked(readDispatchRecord).mockResolvedValue(elsewhere);
+		jest.mocked(listAuthorizedGrants)
+			.mockResolvedValueOnce(ok({ grants, sessionId: 'session' }))
+			.mockResolvedValueOnce(err('offline'));
+		await renderSheet(direct);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('offline');
+		// The request is gone, so native no longer calls the app enrolled.
+		jest.mocked(paykitEnrolledApps).mockResolvedValue(ok([]));
+		await press();
+		expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'grants.notFullyRevoked' }));
+		screen.unmount();
+		await renderSheet(direct);
+		await press();
+		expect(showToast).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'grants.revoked' }));
+	});
+
+	it('says so also when Ring cannot name the app that is enrolled', async () => {
+		signed.mockResolvedValue([]);
+		jest.mocked(knownDispatchApps).mockResolvedValue([]);
+		jest.mocked(readDispatchRecord).mockResolvedValue(elsewhere);
+		await renderSheet(direct);
+		await press();
+		expect(jest.mocked(showToast).mock.calls).toEqual([
+			[expect.objectContaining({ title: 'grants.notFullyRevoked' })],
+		]);
+	});
+
 	it('says that access is revoked once a revocation that was kept goes through', async () => {
 		// Native doesn't list the app while that is kept, and its row has nothing but Paykit.
 		signed.mockResolvedValue([]);

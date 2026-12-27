@@ -99,6 +99,20 @@ const endRevokedApps = async (
 	return grants.filter(grant => !ended.includes(grant.grant_id));
 };
 
+// These say what the user can do. Any other error is a technical one, as of the network or the Keychain.
+const LIST_ERRORS = [
+	'homeservers.signInRequired',
+	'homeservers.accountChanged',
+	'pubkyErrors.homeserverNotFound',
+] as const;
+
+/** What the list says when it can't be loaded. */
+const listError = ({ message }: Error): string => {
+	if (LIST_ERRORS.some(key => i18n.t(key) === message)) return message;
+	console.warn('Failed to load the authorized apps:', message);
+	return i18n.t('grants.paykitUnavailable');
+};
+
 export const refreshAuthorizedGrants = async ({
 	pubky,
 	dispatch,
@@ -125,7 +139,7 @@ export const refreshAuthorizedGrants = async ({
 				loadAuthorizedGrantsFailed({
 					pubky,
 					requestId,
-					error: result.error.message,
+					error: listError(result.error),
 					enrolled: apps,
 				}),
 			);

@@ -143,7 +143,9 @@ describe('refreshAuthorizedGrants', () => {
 	});
 
 	it('records a refresh failure without replacing the cached list', async () => {
-		listAuthorizedGrantsMock.mockResolvedValue(err('Offline'));
+		const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const reason = 'Pkarr: the DHT did not answer';
+		listAuthorizedGrantsMock.mockResolvedValue(err(reason));
 		const dispatch = jest.fn();
 
 		const result = await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch });
@@ -152,11 +154,25 @@ describe('refreshAuthorizedGrants', () => {
 		expect(loadAuthorizedGrantsFailed).toHaveBeenCalledWith({
 			pubky: 'user-pubky',
 			requestId: expect.any(Number),
-			error: 'Offline',
+			// What the network says is for the log.
+			error: 'grants.paykitUnavailable',
 			enrolled: [],
 		});
+		expect(warn).toHaveBeenCalledWith(expect.any(String), reason);
 		expect(dispatch).toHaveBeenCalledTimes(2);
+		warn.mockRestore();
 	});
+
+	it.each(['homeservers.signInRequired', 'homeservers.accountChanged', 'pubkyErrors.homeserverNotFound'])(
+		'keeps a text that says what the user can do: %s',
+		async text => {
+			listAuthorizedGrantsMock.mockResolvedValue(err(text));
+
+			await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+
+			expect(loadAuthorizedGrantsFailed).toHaveBeenCalledWith(expect.objectContaining({ error: text }));
+		},
+	);
 
 	it('names the apps approved on this device also when the Homeserver cannot list any', async () => {
 		listAuthorizedGrantsMock.mockResolvedValue(err('Offline'));
@@ -165,7 +181,7 @@ describe('refreshAuthorizedGrants', () => {
 		await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
 
 		expect(loadAuthorizedGrantsFailed).toHaveBeenCalledWith(
-			expect.objectContaining({ error: 'Offline', enrolled: ['shop.example'] }),
+			expect.objectContaining({ error: 'grants.paykitUnavailable', enrolled: ['shop.example'] }),
 		);
 	});
 

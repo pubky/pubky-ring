@@ -163,16 +163,18 @@ describe('refreshAuthorizedGrants', () => {
 		warn.mockRestore();
 	});
 
-	it.each(['homeservers.signInRequired', 'homeservers.accountChanged', 'pubkyErrors.homeserverNotFound'])(
-		'keeps a text that says what the user can do: %s',
-		async text => {
-			listAuthorizedGrantsMock.mockResolvedValue(err(text));
+	it.each([
+		'homeservers.signInRequired',
+		'homeservers.accountChanged',
+		'pubkyErrors.homeserverNotFound',
+		'auth.dispatchPending.clock',
+	])('keeps a text that says what the user can do: %s', async text => {
+		listAuthorizedGrantsMock.mockResolvedValue(err(text));
 
-			await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+		await refreshAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
 
-			expect(loadAuthorizedGrantsFailed).toHaveBeenCalledWith(expect.objectContaining({ error: text }));
-		},
-	);
+		expect(loadAuthorizedGrantsFailed).toHaveBeenCalledWith(expect.objectContaining({ error: text }));
+	});
 
 	it('names the apps approved on this device also when the Homeserver cannot list any', async () => {
 		listAuthorizedGrantsMock.mockResolvedValue(err('Offline'));

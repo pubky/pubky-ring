@@ -5,6 +5,7 @@ const GRANT_LIST_ERRORS = [
 	'homeservers.signInRequired',
 	'homeservers.accountChanged',
 	'pubkyErrors.homeserverNotFound',
+	'auth.dispatchPending.clock',
 ] as const;
 
 /** What the user reads when the authorized apps can't be loaded: `fallback` for a technical error, which is logged. */

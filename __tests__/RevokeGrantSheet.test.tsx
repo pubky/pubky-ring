@@ -1108,16 +1108,18 @@ describe('when the Homeserver cannot list the grants', () => {
 		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 	});
 
-	it.each(['homeservers.signInRequired', 'homeservers.accountChanged', 'pubkyErrors.homeserverNotFound'])(
-		'keeps a text that says what the user can do: %s',
-		async text => {
-			jest.mocked(listAuthorizedGrants).mockResolvedValue(err(text));
-			await renderSheet(direct);
-			await press();
-			expect(screen.getByRole('alert')).toHaveTextContent(text);
-			expect(warn).not.toHaveBeenCalled();
-		},
-	);
+	it.each([
+		'homeservers.signInRequired',
+		'homeservers.accountChanged',
+		'pubkyErrors.homeserverNotFound',
+		'auth.dispatchPending.clock',
+	])('keeps a text that says what the user can do: %s', async text => {
+		jest.mocked(listAuthorizedGrants).mockResolvedValue(err(text));
+		await renderSheet(direct);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent(text);
+		expect(warn).not.toHaveBeenCalled();
+	});
 });
 
 it('goes on without asking again when only the app being removed enrolled since', async () => {

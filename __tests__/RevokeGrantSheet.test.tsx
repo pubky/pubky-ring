@@ -210,7 +210,8 @@ it.each([
 
 it('shows affected children and keeps retry and cancel outside a long failure message', async () => {
 	const message = 'x'.repeat(4096);
-	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(err(message)).mockResolvedValueOnce(ok('revoked'));
+	jest.mocked(revokeDispatchEnrollments).mockResolvedValueOnce(err(message));
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
 	const store = await renderSheet();
 	expect(screen.getByText('chat')).toBeVisible();
 	expect(screen.getByText('photos\\u{2029}app')).toBeVisible();
@@ -331,7 +332,7 @@ describe('an app that connected again', () => {
 			.mockResolvedValueOnce(ok('revoked'));
 		const store = await renderSheet(newest, rows);
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-		expect(screen.getByText('offline')).toBeVisible();
+		expect(screen.getByText('grants.revokeFailed. grants.revokeTryAgain')).toBeVisible();
 		expect(left(store)).toEqual(['newest', 'direct']);
 		jest.mocked(listAuthorizedGrants).mockResolvedValue(
 			ok({ grants: [newest, direct], sessionId: 'session' }),
@@ -351,7 +352,7 @@ describe('an app that connected again', () => {
 			.mockResolvedValueOnce(err('offline'))
 			.mockResolvedValueOnce(ok('revoked'));
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-		expect(screen.getByText('offline')).toBeVisible();
+		expect(screen.getByText('grants.revokeFailed. grants.revokeTryAgain')).toBeVisible();
 		// The answer to a request from before the revocation still changes nothing.
 		act(() => {
 			store.dispatch(
@@ -490,7 +491,7 @@ describe('an app with several rows', () => {
 		});
 		const store = await renderSheet(signedIn, rows);
 		await press();
-		expect(screen.getByRole('alert')).toHaveTextContent('offline');
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
 		expect(left(store)).toEqual(['signed-in', ...otherIds]);
 		expect(showToast).not.toHaveBeenCalled();
 		serverLists([signedIn, ...others]);
@@ -523,7 +524,7 @@ describe('an app with several rows', () => {
 			.mockResolvedValue(ok('revoked'));
 		const store = await renderSheet(signedIn, rows);
 		await press();
-		expect(screen.getByRole('alert')).toHaveTextContent('offline');
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
 		expect(left(store)).toEqual(['signed-in', ...otherIds]);
 		expect(showToast).not.toHaveBeenCalled();
 		serverLists([signedIn, newer, ...others]);
@@ -744,14 +745,19 @@ it('leaves it to a run to say that Ring needs an update when the user hears of a
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(err('offline'));
 	await renderSheet(direct);
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(screen.getByRole('alert')).toHaveTextContent('offline');
+	expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
 	expect(noteOutdatedTold).not.toHaveBeenCalled();
 });
 
 it.each<[string, Awaited<ReturnType<typeof revokeAuthorizedGrant>>, boolean, object | undefined]>([
 	['it is revoked', ok('revoked'), false, { type: 'success' }],
 	['it is not, which the sheet says', err('offline'), false, undefined],
-	['it is not, and the sheet was closed', err('offline'), true, { type: 'error', description: 'offline' }],
+	[
+		'it is not, and the sheet was closed',
+		err('offline'),
+		true,
+		{ type: 'error', description: 'grants.revokeTryAgain' },
+	],
 ])('has the messages of runs wait until its own when %s', async (_, answer, isClosed, toast) => {
 	const answered = Promise.withResolvers<typeof answer>();
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok(['independent']));
@@ -855,7 +861,7 @@ describe('after native revoked an app that only has a grant for data here', () =
 			.mockResolvedValueOnce(err('offline'));
 		await renderSheet(direct);
 		await press();
-		expect(screen.getByRole('alert')).toHaveTextContent('offline');
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
 		// The request is gone, so native no longer calls the app enrolled.
 		jest.mocked(paykitEnrolledApps).mockResolvedValue(ok([]));
 		await press();
@@ -1073,13 +1079,87 @@ it('asks again when an app of the suite has Paykit and got its own access meanwh
 	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 });
 
-it('revokes nothing when the Homeserver cannot list the grants', async () => {
-	jest.mocked(listAuthorizedGrants).mockResolvedValue(err('offline'));
-	await renderSheet(direct);
-	await press();
-	expect(screen.getByRole('alert')).toHaveTextContent('offline');
-	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
-	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+describe('when the Homeserver cannot list the grants', () => {
+	const reason = 'Pkarr: the DHT did not answer';
+	let warn: jest.SpyInstance;
+	beforeEach(() => {
+		warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+	});
+	afterEach(() => warn.mockRestore());
+
+	it('revokes nothing and asks for another try, with the technical reason only in the log', async () => {
+		jest.mocked(listAuthorizedGrants).mockResolvedValue(err(reason));
+		await renderSheet(direct);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
+		expect(screen.getByText('common.retry')).toBeVisible();
+		expect(warn).toHaveBeenCalledWith(expect.any(String), reason);
+		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	});
+
+	it('asks for that in a toast when the sheet was closed meanwhile', async () => {
+		const listed = Promise.withResolvers<Awaited<ReturnType<typeof listAuthorizedGrants>>>();
+		jest.mocked(listAuthorizedGrants).mockReturnValueOnce(listed.promise);
+		await renderSheet(direct);
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton'));
+		});
+		screen.unmount();
+		await act(async () => listed.resolve(err(reason)));
+		expect(jest.mocked(showToast).mock.calls).toEqual([
+			[{ type: 'error', title: 'grants.revokeFailed', description: 'grants.revokeTryAgain' }],
+		]);
+		expect(warn).toHaveBeenCalledWith(expect.any(String), reason);
+		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		'homeservers.signInRequired',
+		'homeservers.accountChanged',
+		'pubkyErrors.homeserverNotFound',
+		'auth.dispatchPending.clock',
+	])('keeps a text that says what the user can do: %s', async text => {
+		jest.mocked(listAuthorizedGrants).mockResolvedValue(err(text));
+		await renderSheet(direct);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent(text);
+		expect(warn).not.toHaveBeenCalled();
+	});
+});
+
+describe('when the Homeserver cannot revoke the grant after it listed them', () => {
+	const reason = 'Request failed: error sending request for url';
+	let warn: jest.SpyInstance;
+	beforeEach(() => {
+		warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+	});
+	afterEach(() => warn.mockRestore());
+
+	it('keeps it and asks for another try, with the technical reason only in the log', async () => {
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(err(reason));
+		const store = await renderSheet(direct);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
+		expect(warn).toHaveBeenCalledWith(expect.any(String), reason);
+		expect(left(store)).toContain(direct.grant_id);
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+		await act(async () => fireEvent.press(screen.getByText('common.retry')));
+		expect(left(store)).not.toContain(direct.grant_id);
+	});
+
+	it.each([
+		'homeservers.accountChanged',
+		'pubkyErrors.homeserverNotFound',
+		'auth.dispatchPending.clock',
+		'grants.listChanged',
+	])('keeps a text that says what the user can do: %s', async text => {
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(err(text));
+		await renderSheet(direct);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent(text);
+		expect(warn).not.toHaveBeenCalled();
+	});
 });
 
 it('goes on without asking again when only the app being removed enrolled since', async () => {
@@ -1401,7 +1481,7 @@ describe('closed while a revocation runs', () => {
 		expect(showToast).toHaveBeenCalledWith({
 			type: 'error',
 			title: 'grants.revokeFailed',
-			description: 'offline',
+			description: 'grants.revokeTryAgain',
 		});
 	});
 

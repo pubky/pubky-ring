@@ -14,6 +14,7 @@ import type { AuthorizedGrants } from './pubky.ts';
 import type { RevokedApp } from '../types/pubky.ts';
 import { canManagePubkyGrantsFromStore, getAuthorizedGrantsEntryFromStore } from './store-helpers.ts';
 import { enrolledDispatchApps, forgetRevokedApp, settledRevocations } from './dispatch.ts';
+import { getGrantError } from './grantError.ts';
 import { isPaykitOnly, paykitOnlyGrant, sortGrantsForDisplay } from './grantOrder.ts';
 import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 
@@ -125,7 +126,11 @@ export const refreshAuthorizedGrants = async ({
 				loadAuthorizedGrantsFailed({
 					pubky,
 					requestId,
-					error: result.error.message,
+					error: getGrantError(
+						result.error,
+						'Failed to load the authorized apps',
+						i18n.t('grants.paykitUnavailable'),
+					),
 					enrolled: apps,
 				}),
 			);

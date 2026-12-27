@@ -141,6 +141,13 @@ export const refuseManagedPubky = (pubky: string): DispatchError | undefined =>
 		? new DispatchError('dispatch-refused/managed-by-app', i18n.t('auth.dispatchRefused.managed-by-app'))
 		: undefined;
 
+/**
+ * Why nothing here signs for `pubky`, if so: it was deleted or wiped, or its key is another app's. That app signs
+ * for it until Ring has the key itself.
+ */
+const refuseSigning = (pubky: string): Error | undefined =>
+	getPubkyDataFromStore(pubky) ? refuseManagedPubky(pubky) : new Error(i18n.t('auth.dispatchRefused.any'));
+
 // The Dispatch signer keeps its records in an encrypted store on this device. Its key lives in
 // device-only keychain storage, so the store is useless anywhere else: keep both out of backups
 // (Android backups are off; the native module excludes the iOS folder).
@@ -379,9 +386,10 @@ const signing = <T>(
 	store: Store,
 ): Promise<Result<T>> =>
 	inTurn(pubky, async (): Promise<Result<T>> => {
-		// Deleted, or wiped, while this waited.
-		if (!getPubkyDataFromStore(pubky) || store.key === wipedKey)
-			return err(i18n.t('auth.dispatchRefused.any'));
+		const refused = refuseSigning(pubky);
+		if (refused) return err(refused);
+		// Wiped while this waited.
+		if (store.key === wipedKey) return err(i18n.t('auth.dispatchRefused.any'));
 		const result = await call();
 		if (result.isErr() && isSignedElsewhere(result.error)) noteStopped(pubky, 'other');
 		else if (result.isErr() && isAccountLost(result.error)) noteStopped(pubky, 'lost');
@@ -430,14 +438,15 @@ const restore = async (
 	// The buttons on the pubky's page aren't about an app.
 	const notReady = i18n.t(isStart || takeOver === 'asked' ? 'manageInRing.failed' : 'auth.dispatchNotReady');
 	const store = await requireStore(pubky);
-	// Deleted, or wiped, while this waited.
-	if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
+	const refused = refuseSigning(pubky);
+	if (refused) return err(refused);
 	if (store.isErr()) return failed(store.error, 'failed');
 	const { dir, key } = store.value;
 	// Open while it waits: if the app is closed meanwhile, the next start goes on with it.
 	if (takeOver) setNotice(pubky, 'takeover-failed');
 	return inTurn(pubky, async (): Promise<Result<void>> => {
-		if (!getPubkyDataFromStore(pubky)) return err(i18n.t('auth.dispatchRefused.any'));
+		const refusedNow = refuseSigning(pubky);
+		if (refusedNow) return err(refusedNow);
 		// Noted and saved before it starts: the app may be closed meanwhile. Any later call finishes it then,
 		// but only asking again tells which apps have to connect again.
 		noteOpen('stopped', 'retry');
@@ -662,6 +671,8 @@ export const openDispatchStore = async (
 	secretKey: string,
 	waitForSigner?: () => Promise<void>,
 ): Promise<Result<DispatchStore>> => {
+	const managed = refuseManagedPubky(pubky);
+	if (managed) return err(managed);
 	// Waits for a restore under way too.
 	const taken = await finishTakeOver(pubky, secretKey);
 	if (taken.isErr()) return err(taken.error);
@@ -1152,6 +1163,8 @@ export const revokeDispatchApp = async (
 	pubky: string,
 	secretKey: string,
 ): Promise<Result<boolean>> => {
+	const managed = refuseManagedPubky(pubky);
+	if (managed) return err(managed);
 	const store = await getStore(false);
 	if (store.isErr()) return err(store.error);
 	if (!store.value) return ok(false);

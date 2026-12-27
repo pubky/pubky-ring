@@ -5055,3 +5055,48 @@ describe('wipe', () => {
 		expect(keys).not.toHaveBeenCalled();
 	});
 });
+
+describe('a pubky made in Bitkit, whose key Ring only reads from there', () => {
+	const store = { dir: '/d', key: 'k' };
+	const made: ISetPubkyData = { sourceApp: 'to.bitkit', dispatchNotice: 'takeover-failed' };
+	const calls: [string, () => Promise<Result<unknown>>][] = [
+		['a sign-in', () => restoreDispatch('pk:made', 'secret')],
+		['a take-over', () => restoreDispatch('pk:made', 'secret', 'takeOver')],
+		['the start of a lost account', () => restoreDispatch('pk:made', 'secret', 'start')],
+		['a run', () => resumeDispatch('pk:made', 'secret')],
+		['opening the store for an approval', () => openDispatchStore('pk:made', 'secret')],
+		[
+			'an approval',
+			() => approveDispatchEnrollment('pubkyauth://x', 'pk:made', 'secret', store, {} as DispatchEnrollmentReview),
+		],
+		['a revocation', () => revokeDispatchApp('shop.example', 'pk:made', 'secret')],
+	];
+	const signs = [approve, resume, restore, revoke, takeOverSigning];
+	beforeEach(() => {
+		signs.forEach(call => call.mockReset());
+		readEntry.mockReset().mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+		jest.mocked(RNFS.exists).mockResolvedValue(true);
+	});
+
+	it.each(calls)('is never signed for by %s', async (_, call) => {
+		pubkyData = made;
+		await call();
+		signs.forEach(signing => expect(signing).not.toHaveBeenCalled());
+		expect(pubkyData).toEqual(made);
+	});
+
+	// A revocation doesn't wait, and a run takes the result of the one before.
+	const waits = calls.filter(([name]) => !['a revocation', 'a run'].includes(name));
+	it.each(waits)('nor by %s that waited while it became one', async (_, call) => {
+		const before = Promise.withResolvers<Result<DispatchResumed>>();
+		resume.mockReturnValueOnce(before.promise);
+		const running = resumeDispatch('pk:made', 'secret');
+		await new Promise(resolve => setImmediate(resolve));
+		const waiting = call();
+		await new Promise(resolve => setImmediate(resolve));
+		pubkyData = { sourceApp: 'to.bitkit' };
+		before.resolve(ran());
+		await Promise.all([running, waiting]);
+		signs.forEach(signing => expect(signing).toHaveBeenCalledTimes(signing === resume ? 1 : 0));
+	});
+});

@@ -4,7 +4,6 @@ import { useFocusEffect } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
 import { err } from '@synonymdev/result';
-import { showToast } from '../utils/toast';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n';
@@ -34,9 +33,13 @@ import { publishPasskeyReadyHint } from '../passkey/readyHint.ts';
 import DispatchEnrollmentCard from '../components/DispatchEnrollmentCard.tsx';
 import {
 	DispatchError,
+	holdWhileLeaving,
 	isDispatchEnrollmentUrl,
 	noteOutdatedShown,
+	OUTDATED_REVIEW,
 	reviewDispatchEnrollment,
+	showResult,
+	toastTime,
 	watchDispatchTurns,
 	type DispatchEnrollmentReview,
 } from '../utils/dispatch.ts';
@@ -45,8 +48,6 @@ const CONFIRM_AUTH_TIMEOUT_MS = 60000;
 const LINK_ARRIVAL_MS = 1000;
 // A timer that is later than this was held up while Ring was suspended.
 const LATE_TIMER_MS = 100;
-/** How the signer refuses what is no longer as the review showed it. */
-const OUTDATED_REVIEW = ['dispatch-refused/request', 'dispatch-refused/origin'];
 
 /** The code and the text of a failure for the app that asked. */
 const errorForApp = (error: Error): [code: string, message: string] =>
@@ -60,11 +61,11 @@ const errorForApp = (error: Error): [code: string, message: string] =>
 const checkReturned = async (
 	opened: Promise<boolean>,
 	failed: 'auth.dispatchReturnFailed' | 'auth.dispatchCancelFailed',
-	reason?: string,
+	reason?: Error,
 ): Promise<void> => {
 	if (await opened) return;
-	const description = reason ? `${i18n.t(failed)} ${reason}` : i18n.t(failed);
-	showToast({ type: 'error', title: i18n.t('common.error'), description });
+	const description = reason ? `${i18n.t(failed)} ${reason.message}` : i18n.t(failed);
+	showResult({ type: 'error', title: i18n.t('common.error'), description, ...toastTime(reason) });
 };
 
 /** The app that a request returns to: the scheme of its URL, for a website the origin. */
@@ -162,7 +163,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		else await opened;
 	}, [isDispatchEnrollment, xCallback]);
 	const returnError = useCallback(
-		async (code: string, message: string, reason: string): Promise<void> => {
+		async (code: string, message: string, reason: Error): Promise<void> => {
 			const opened = openXError(xCallback, code, message);
 			if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed', reason);
 			else await opened;
@@ -171,7 +172,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	);
 	const showFailure = useCallback(
 		(title: string, error: Error): void => {
-			showToast({ type: 'error', title, description: error.message });
+			showResult({ type: 'error', title, description: error.message, ...toastTime(error) });
 			noteOutdatedShown(pubky, error);
 		},
 		[pubky],
@@ -183,6 +184,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const leaveAfterSuccess = useCallback(
 		async (signal: AbortSignal): Promise<void> => {
 			if (!xCallback?.xSuccess) return;
+			// The approval has started a run, which can end meanwhile.
+			holdWhileLeaving();
 			await sleep(AUTH_SUCCESS_FADE_DURATION + 300);
 			if (!signal.aborted) handleClose();
 			await returnSuccess();
@@ -362,9 +365,9 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				// Delivery continues after dismissal. A QR request may have no error callback.
 				if (res.isOk()) {
 					if (xCallback?.xSuccess) await returnSuccess();
-					else showToast({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
+					else showResult({ type: 'success', title: t('auth.authorizedTitle'), description: t('auth.parentDelivered') });
 				} else if (xCallback?.xError) {
-					await returnError(...errorForApp(res.error), res.error.message);
+					await returnError(...errorForApp(res.error), res.error);
 				} else {
 					showFailure(t('auth.parentDeliveryFailed'), res.error);
 				}
@@ -382,7 +385,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 					return;
 				}
 				if (!(res.error instanceof DeviceAuthError))
-					await returnError(...errorForApp(res.error), res.error.message);
+					await returnError(...errorForApp(res.error), res.error);
 				return;
 			}
 			showSuccess();
@@ -395,7 +398,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				error.message === 'Authentication request timed out'
 					? t('auth.timeoutError')
 					: error.message || t('confirmAuth.errorOccurred');
-			showToast({
+			showResult({
 				type: 'error',
 				title: t('common.error'),
 				description: errorMsg,
@@ -403,7 +406,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				durationMs: 20000,
 			});
 			console.error('Auth error:', error);
-			await returnError('AUTH_ERROR', errorMsg, errorMsg);
+			await returnError('AUTH_ERROR', errorMsg, new Error(errorMsg));
 		} finally {
 			request.current.authorizing = false;
 			if (activeAuth.current === controller) activeAuth.current = null;

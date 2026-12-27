@@ -1,11 +1,13 @@
 import { Linking } from 'react-native';
+import { holdWhileLeaving } from './dispatch.ts';
 import type { XCallbackParams } from './inputParser';
 
 /**
  * Safely opens a URL via Linking, catching errors from unregistered schemes.
- * False when it couldn't be opened.
+ * False when it couldn't be opened. What the runs say waits until Ring has left.
  */
 const safeOpenURL = async (url: string): Promise<boolean> => {
+	holdWhileLeaving();
 	try {
 		await Linking.openURL(url);
 		return true;

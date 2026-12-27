@@ -129,7 +129,8 @@
 			"managed-by-app": "Bitkit gestiona este pubky. Aprueba esta solicitud en Bitkit.",
 			"other-signer": "Otra app u otro teléfono gestiona este pubky. Para aprobar aquí, abre el pubky en Ring y toca «Gestionar este pubky en Ring».",
 			"label-taken": "Ya hay otra app conectada con este nombre: {{app}}. Desconéctala en Aplicaciones autorizadas y vuelve a iniciar sesión desde el servicio.",
-			"label-taken-unknown": "Ya hay otra app conectada con este nombre. Desconéctala en Aplicaciones autorizadas y vuelve a iniciar sesión desde el servicio."
+			"label-taken-unknown": "Ya hay otra app conectada con este nombre. Desconéctala en Aplicaciones autorizadas y vuelve a iniciar sesión desde el servicio.",
+			"account-lost": "El servidor que usan las apps de este pubky perdió datos. Abre el pubky, toca «Configurar de nuevo» y vuelve a intentarlo."
 		},
 		"dispatchReturnFailed": "Ring no pudo abrir la app que hizo la solicitud. Ábrela para comprobar tu inicio de sesión.",
 		"dispatchCancelFailed": "Ring no pudo abrir la app que hizo la solicitud. Ábrela para cancelar el inicio de sesión pendiente.",
@@ -541,6 +542,8 @@
 		"confirm": "Gestionar en Ring",
 		"later": "Ahora no",
 		"action": "Gestionar este pubky en Ring",
+		"lost": "El servidor que usan las apps de este pubky perdió datos. Configúralo de nuevo para seguir usándolas. Tus apps conectadas seguirán conectadas.",
+		"setUpAgain": "Configurar de nuevo",
 		"failed": "Ring no pudo terminar esto ahora. Inténtalo de nuevo."
 	},
 	"deviceAuth": {

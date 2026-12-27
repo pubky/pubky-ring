@@ -1,6 +1,8 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { ThemeProvider } from 'styled-components/native';
 import { PubkyDetailCard } from '../src/components/PubkyDetail/PubkyDetailCard';
+import { darkTheme } from '../src/theme';
 import { manageInRing } from '../src/utils/manageInRing';
 import { EBackupPreference, type DispatchNotice } from '../src/types/pubky';
 
@@ -34,24 +36,26 @@ const BUTTON = 'PubkyDetailManageInRingButton';
 const renderCard = (data: { dispatchNotice?: DispatchNotice; sourceApp?: string }): Promise<unknown> =>
 	Promise.resolve(
 		render(
-			<PubkyDetailCard
-				pubky="pk:abc"
-				pubkyData={{
-					pubky: 'pk:abc',
-					name: 'Anna',
-					homeserver: '',
-					signedUp: true,
-					signupToken: '',
-					image: '',
-					sessions: [],
-					backupPreference: EBackupPreference.unknown,
-					isBackedUp: false,
-					...data,
-				}}
-				onQRPress={async () => undefined}
-				onDelete={() => undefined}
-				onBackup={() => undefined}
-			/>,
+			<ThemeProvider theme={darkTheme}>
+				<PubkyDetailCard
+					pubky="pk:abc"
+					pubkyData={{
+						pubky: 'pk:abc',
+						name: 'Anna',
+						homeserver: '',
+						signedUp: true,
+						signupToken: '',
+						image: '',
+						sessions: [],
+						backupPreference: EBackupPreference.unknown,
+						isBackedUp: false,
+						...data,
+					}}
+					onQRPress={async () => undefined}
+					onDelete={() => undefined}
+					onBackup={() => undefined}
+				/>
+			</ThemeProvider>,
 		),
 	);
 
@@ -60,16 +64,29 @@ describe('PubkyDetailCard', () => {
 		'offers to manage the pubky in Ring after %s',
 		async dispatchNotice => {
 			await renderCard({ dispatchNotice });
-			fireEvent.press(screen.getByTestId(BUTTON));
-			expect(screen.getByText('manageInRing.action')).toBeTruthy();
-			expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch');
+			expect(screen.queryByText('manageInRing.lost')).toBeNull();
+			fireEvent.press(screen.getByText('manageInRing.action'));
+			expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch', 'takeOver');
 		},
 	);
+
+	it('says that the Dispatch lost the account, and offers to set it up again', async () => {
+		await renderCard({ dispatchNotice: 'lost' });
+		// At any text size: nothing cuts it off.
+		expect(screen.getByText('manageInRing.lost').props.numberOfLines).toBeUndefined();
+		// Ring manages the pubky already.
+		expect(screen.queryByText('manageInRing.action')).toBeNull();
+		fireEvent.press(screen.getByText('manageInRing.setUpAgain'));
+		expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch', 'start');
+	});
 
 	it('has no such button for a pubky Ring manages or one made in Bitkit', async () => {
 		await renderCard({});
 		expect(screen.queryByTestId(BUTTON)).toBeNull();
 		await renderCard({ dispatchNotice: 'other', sourceApp: 'to.bitkit' });
 		expect(screen.queryByTestId(BUTTON)).toBeNull();
+		await renderCard({ dispatchNotice: 'lost', sourceApp: 'to.bitkit' });
+		expect(screen.queryByTestId(BUTTON)).toBeNull();
+		expect(screen.queryByText('manageInRing.lost')).toBeNull();
 	});
 });

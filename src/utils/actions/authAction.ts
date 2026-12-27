@@ -22,7 +22,7 @@ import type { ConfirmAuthPayload } from '../../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../authorizedGrants.ts';
 import { publishPasskeyReadyHint } from '../../passkey/readyHint.ts';
 import { beginAuthReview } from '../authReview';
-import { isDispatchEnrollmentUrl, isReservedClientId } from '../dispatch.ts';
+import { isDispatchEnrollmentUrl, isReservedClientId, showResult } from '../dispatch.ts';
 
 export type AuthActionData = {
 	action: InputAction.Auth;
@@ -199,7 +199,7 @@ const handleAutoAuth = async ({
 			currentCount: getAuthorizedGrantCountFromStore(pubky),
 			isGrantAuth,
 		}).then();
-		showToast({
+		showResult({
 			type: 'success',
 			title: i18n.t('common.success'),
 			description: i18n.t('auth.authorized', { pubky }),
@@ -207,7 +207,7 @@ const handleAutoAuth = async ({
 		await openXSuccess(xCallback);
 	} else {
 		const errorMessage = getErrorMessage(res.error, i18n.t('errors.authorizationFailed'));
-		showToast({
+		showResult({
 			type: 'error',
 			title: i18n.t('common.error'),
 			description: errorMessage,

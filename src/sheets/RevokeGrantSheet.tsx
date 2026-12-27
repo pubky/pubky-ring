@@ -28,6 +28,7 @@ import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSel
 import { getPubky } from '../store/selectors/pubkySelectors.ts';
 import { LONG_TOAST_MS } from '../utils/constants.ts';
 import { getErrorMessage } from '../utils/errorHandler';
+import { getGrantListError } from '../utils/grantListError.ts';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import {
@@ -247,7 +248,7 @@ const RevokeGrantSheet = ({
 			// What the app has is read from the Homeserver, as the list on screen can have missed some of it.
 			const listNow = async (isLastRound = false): Promise<GrantInfo[]> => {
 				const server = await listAuthorizedGrants({ pubky, dispatch });
-				if (server.isErr()) throw server.error;
+				if (server.isErr()) throw new Error(getGrantListError(server.error, t('grants.revokeTryAgain')));
 				const { grants } = server.value;
 				const now = endingGrants(grants, grant);
 				// Nor may other apps lose their access with a suite that the sheet didn't show.

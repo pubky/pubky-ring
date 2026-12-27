@@ -490,7 +490,7 @@ describe('an app with several rows', () => {
 		});
 		const store = await renderSheet(signedIn, rows);
 		await press();
-		expect(screen.getByRole('alert')).toHaveTextContent('offline');
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
 		expect(left(store)).toEqual(['signed-in', ...otherIds]);
 		expect(showToast).not.toHaveBeenCalled();
 		serverLists([signedIn, ...others]);
@@ -855,7 +855,7 @@ describe('after native revoked an app that only has a grant for data here', () =
 			.mockResolvedValueOnce(err('offline'));
 		await renderSheet(direct);
 		await press();
-		expect(screen.getByRole('alert')).toHaveTextContent('offline');
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
 		// The request is gone, so native no longer calls the app enrolled.
 		jest.mocked(paykitEnrolledApps).mockResolvedValue(ok([]));
 		await press();
@@ -1073,13 +1073,51 @@ it('asks again when an app of the suite has Paykit and got its own access meanwh
 	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 });
 
-it('revokes nothing when the Homeserver cannot list the grants', async () => {
-	jest.mocked(listAuthorizedGrants).mockResolvedValue(err('offline'));
-	await renderSheet(direct);
-	await press();
-	expect(screen.getByRole('alert')).toHaveTextContent('offline');
-	expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
-	expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+describe('when the Homeserver cannot list the grants', () => {
+	const reason = 'Pkarr: the DHT did not answer';
+	let warn: jest.SpyInstance;
+	beforeEach(() => {
+		warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+	});
+	afterEach(() => warn.mockRestore());
+
+	it('revokes nothing and asks for another try, with the technical reason only in the log', async () => {
+		jest.mocked(listAuthorizedGrants).mockResolvedValue(err(reason));
+		await renderSheet(direct);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeFailed. grants.revokeTryAgain');
+		expect(screen.getByText('common.retry')).toBeVisible();
+		expect(warn).toHaveBeenCalledWith(expect.any(String), reason);
+		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	});
+
+	it('asks for that in a toast when the sheet was closed meanwhile', async () => {
+		const listed = Promise.withResolvers<Awaited<ReturnType<typeof listAuthorizedGrants>>>();
+		jest.mocked(listAuthorizedGrants).mockReturnValueOnce(listed.promise);
+		await renderSheet(direct);
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton'));
+		});
+		screen.unmount();
+		await act(async () => listed.resolve(err(reason)));
+		expect(jest.mocked(showToast).mock.calls).toEqual([
+			[{ type: 'error', title: 'grants.revokeFailed', description: 'grants.revokeTryAgain' }],
+		]);
+		expect(warn).toHaveBeenCalledWith(expect.any(String), reason);
+		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	});
+
+	it.each(['homeservers.signInRequired', 'homeservers.accountChanged', 'pubkyErrors.homeserverNotFound'])(
+		'keeps a text that says what the user can do: %s',
+		async text => {
+			jest.mocked(listAuthorizedGrants).mockResolvedValue(err(text));
+			await renderSheet(direct);
+			await press();
+			expect(screen.getByRole('alert')).toHaveTextContent(text);
+			expect(warn).not.toHaveBeenCalled();
+		},
+	);
 });
 
 it('goes on without asking again when only the app being removed enrolled since', async () => {

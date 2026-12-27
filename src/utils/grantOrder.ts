@@ -67,6 +67,23 @@ export const sameAppGrants = (grants: GrantInfo[], grant: GrantInfo): GrantInfo[
 			)
 		: [grant];
 
+/** The grants that end when the user revokes one: the app's `own`, and those of the apps in its suite. */
+export type EndingGrants = { own: GrantInfo[]; children: GrantInfo[] };
+
+/**
+ * What ends when the user revokes `grant`: all that its app has, also what has a row of its own or came
+ * from a suite, with `grant` last, and what a suite among that gave to other apps. An app is its whole
+ * client ID, nothing shorter.
+ */
+export const endingGrants = (grants: GrantInfo[], grant: GrantInfo): EndingGrants => {
+	const isOwn = (other: GrantInfo): boolean => other.client_id === grant.client_id;
+	const own = [...grants.filter(other => isOwn(other) && other.grant_id !== grant.grant_id), grant];
+	const suites = own.filter(({ kind }) => kind === 'parent').map(({ grant_id }) => grant_id);
+	const isInSuite = ({ kind, parent_id }: GrantInfo): boolean =>
+		kind === 'child' && !!parent_id && suites.includes(parent_id);
+	return { own, children: grants.filter(other => isInSuite(other) && !isOwn(other)) };
+};
+
 /** The grants that have no row of their own: the first of their app stands for them. */
 export const repeatedGrants = (grants: GrantInfo[]): GrantInfo[] =>
 	grants.filter(grant => sameAppGrants(grants, grant)[0] !== grant);

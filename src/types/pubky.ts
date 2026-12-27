@@ -28,6 +28,8 @@ export interface GrantInfo extends Omit<NativeGrantInfo, 'kind'> {
  */
 export type DispatchNotice = 'other' | 'takeover-failed' | 'lost' | 'retry' | 'clock' | 'failed';
 
+export type RevokedApp = { clientId: string; grantIds: string[] };
+
 export interface Pubky {
 	name: string;
 	homeserver: string;
@@ -46,6 +48,8 @@ export interface Pubky {
 	// Ring doesn't check, or Ring asked again and has no answer, or no run named yet what ended with that. The
 	// next run asks.
 	dispatchNoticeUnchecked?: boolean;
+	// Whether it isn't native's answer: the pubky's record said so, or taking the pubky over failed.
+	dispatchNoticeUnsure?: boolean;
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
 	// Why approvals ended that were kept, by the App ID, until the user was told: native's code and the app it
@@ -59,6 +63,10 @@ export interface Pubky {
 	// Client IDs of the apps whose Paykit revocation may be open: the Dispatch hasn't said yet that it
 	// took it. Authorized Apps lists them until it did.
 	dispatchRevoking?: string[];
+	// The apps the user revoked while the Dispatch has yet to take it. Until then an app that has the pubky's key
+	// can sign itself in again: these are the grants that Ring found before its last try. They go, too, unless
+	// the user approves the app anew.
+	dispatchRevokedApps?: RevokedApp[];
 	// Client IDs of the apps that lost their Paykit access when the signer was set up again.
 	dispatchReconnect?: string[];
 	// The user was asked whether Ring should manage the pubky instead of Bitkit. Ring asks once.

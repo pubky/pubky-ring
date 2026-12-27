@@ -2,7 +2,6 @@ import { err, ok, type Result } from '@synonymdev/result';
 import * as ReactNativePubky from '@synonymdev/react-native-pubky';
 import { getSessionSecret, resetSessionSecret, setSessionSecret } from '../src/utils/keychain.ts';
 import { getPubkyDataFromStore } from '../src/utils/store-helpers.ts';
-import { isSignerBusy } from '../src/utils/dispatch.ts';
 import { listAuthorizedGrants, revokeAuthorizedGrant } from '../src/utils/pubky.ts';
 import { PRODUCTION_HOMESERVER, STAGING_HOMESERVER } from '../src/utils/constants';
 
@@ -15,9 +14,10 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	signIn: jest.fn(),
 }));
 
+const mockIsSignerBusy = jest.fn();
 jest.mock('../src/utils/dispatch.ts', () => ({
 	...jest.requireActual('../src/utils/dispatch.ts'),
-	isSignerBusy: jest.fn(),
+	isSignerBusy: (pubky: string) => mockIsSignerBusy(pubky),
 }));
 
 jest.mock('uuid', () => ({
@@ -113,7 +113,7 @@ describe('grant management', () => {
 		setSessionSecretMock.mockResolvedValue(ok('replacement-grant-secret'));
 		mockRevalidateSession.mockResolvedValue(ok({ grant_id: 'current-ring-grant' }));
 		mockRevokeGrant.mockResolvedValue(ok('Grant revoked'));
-		jest.mocked(isSignerBusy).mockReturnValue(false);
+		mockIsSignerBusy.mockReturnValue(false);
 	});
 
 	describe('a sign-in of the Dispatch signer', () => {
@@ -138,10 +138,10 @@ describe('grant management', () => {
 		});
 
 		it('is not ended while this Ring signs, however long that takes', async () => {
-			jest.mocked(isSignerBusy).mockReturnValue(true);
+			mockIsSignerBusy.mockReturnValue(true);
 			mockListGrants.mockResolvedValue(ok([leftBehind]));
 			expect(await list()).toEqual([]);
-			expect(isSignerBusy).toHaveBeenCalledWith('user-pubky');
+			expect(mockIsSignerBusy).toHaveBeenCalledWith('user-pubky');
 			expect(mockRevokeGrant).not.toHaveBeenCalled();
 		});
 

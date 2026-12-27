@@ -192,6 +192,7 @@
 		"revoke": "Revocar acceso de la aplicación",
 		"revokeAction": "Revocar",
 		"revokeConfirm": "¿Seguro que quiere revocar esta autorización?",
+		"revokeEverywhere": "Revocar retira el acceso de esta app a este pubky en todos tus dispositivos.",
 		"revokePaykit": "Revocar también retira el permiso para usar tu pubky a {{apps}}.",
 		"revoked": "Acceso revocado",
 		"revokedDescription": "Esta autorización ya no puede acceder a su Pubky.",

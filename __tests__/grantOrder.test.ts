@@ -1,4 +1,10 @@
-import { groupGrantsByParent, sameAppGrants, sortGrantsForDisplay } from '../src/utils/grantOrder.ts';
+import {
+	endingGrants,
+	groupGrantsByParent,
+	paykitOnlyGrant,
+	sameAppGrants,
+	sortGrantsForDisplay,
+} from '../src/utils/grantOrder.ts';
 import { getAuthorizedAppCount } from '../src/store/selectors/authorizedGrantsSelectors.ts';
 import type { GrantInfo } from '../src/types/pubky.ts';
 import type { RootState } from '../src/types';
@@ -109,5 +115,44 @@ describe('an app that connects again', () => {
 
 		expect(rows(grants)).toEqual(['b', 'a']);
 		expect(ids(sameAppGrants(grants, grants[0]))).toEqual(['a']);
+	});
+});
+
+describe('what ends when the user revokes a grant', () => {
+	const data = { ...grant('data', 'bitkit.to', 1), capabilities: '/pub/:rw,/priv/:rw' };
+	const approved = { ...grant('approved', 'bitkit.to', 2), kind: 'direct' as const };
+	const suite = { ...grant('suite', 'bitkit.to', 3), kind: 'parent' as const };
+	const child = (id: string, client_id: string, parent_id: string): GrantInfo => ({
+		...{ ...grant(id, client_id, 4), kind: 'child', parent_id },
+	});
+	const others = [
+		grant('longer', 'bitkit.to.example', 1),
+		grant('shorter', 'bitkit.t', 1),
+		grant('staging', 'staging.bitkit.to', 1),
+		grant('capitals', 'Bitkit.to', 1),
+		child('lent', 'shop.example', 'other-suite'),
+		grant('shop', 'shop.example', 1),
+	];
+	const ending = (grants: GrantInfo[], shown: GrantInfo): string[][] => {
+		const { own, children } = endingGrants(grants, shown);
+		return [ids(own), ids(children)];
+	};
+
+	it('is all that its app has, the shown one last, and nothing of an app with a similar client ID', () => {
+		const fromSuite = child('from-suite', 'bitkit.to', 'other-suite');
+		const unused = paykitOnlyGrant('bitkit.to');
+		const all = [data, ...others, approved, fromSuite, unused];
+		expect(ending(all, data)).toEqual([['approved', 'from-suite', 'paykit:bitkit.to', 'data'], []]);
+		expect(ending(all, fromSuite)).toEqual([['data', 'approved', 'paykit:bitkit.to', 'from-suite'], []]);
+	});
+
+	it('takes the apps of its suite along, but not what they have of their own', () => {
+		const all = [data, suite, child('a', 'shop.example', 'suite'), child('b', 'bitkit.to', 'suite'), ...others];
+		expect(ending(all, suite)).toEqual([['data', 'b', 'suite'], ['a']]);
+		expect(ending(all, data)).toEqual([['suite', 'b', 'data'], ['a']]);
+	});
+
+	it('is the shown one also when the list lost it', () => {
+		expect(ending(others, data)).toEqual([['data'], []]);
 	});
 });

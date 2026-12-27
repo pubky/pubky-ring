@@ -26,13 +26,14 @@ import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { readDispatchRecord, toZ32AppId } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
-import { dispatchAppOwner, grantedDispatchApps } from './grantOrder.ts';
+import { dispatchAppOwner, grantedDispatchApps, isDirect } from './grantOrder.ts';
+import { listAuthorizedGrants } from './pubky.ts';
 import { escapeGrantText } from './sessionDisplay.ts';
 import { getPubkyDisplayName } from './pubkyNames.ts';
 import { listBitkitApps, listBitkitSignerIds } from './sharedPubky.ts';
-import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
+import { flushStore, getDispatch, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import { showToast, shownToasts, type TwoLineToastOptions } from './toast.ts';
-import type { DispatchNotice, GrantInfo } from '../types/pubky.ts';
+import type { DispatchNotice, GrantInfo, RevokedApp } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
@@ -288,16 +289,30 @@ const rememberInstallId = async (
 	}
 };
 
-const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined): void => {
+/** Note who manages `pubky`, or why that is open. Another one is certain only as native's answer (`isAnswer`). */
+const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined, isAnswer = true): void => {
 	const data = getPubkyDataFromStore(pubky);
-	// While another one manages the pubky no run is due, but only a run names the approvals that ended with that.
-	const dispatchNoticeUnchecked = (dispatchNotice === 'other' && data?.dispatchKeptUntried) || undefined;
-	if (data?.dispatchNotice === dispatchNotice && data?.dispatchNoticeUnchecked === dispatchNoticeUnchecked) return;
+	const isOther = dispatchNotice === 'other';
+	// Who has to connect again, and who may, is up to the one that manages the pubky now. Without an answer that
+	// can still be this Ring, and then the apps that the user revoked have to stay out.
+	const dispatchRevokedApps = isOther && isAnswer ? undefined : data?.dispatchRevokedApps;
+	// While another one manages the pubky no run is due, but only a run names the approvals that ended with that,
+	// or finds out whether the revoked apps are still up to this Ring.
+	const isRunDue = isOther && (data?.dispatchKeptUntried || !!dispatchRevokedApps?.length);
+	const dispatchNoticeUnchecked = isRunDue || undefined;
+	const dispatchNoticeUnsure = !isAnswer || undefined;
+	const isSame =
+		data?.dispatchNotice === dispatchNotice &&
+		data?.dispatchNoticeUnchecked === dispatchNoticeUnchecked &&
+		data?.dispatchNoticeUnsure === dispatchNoticeUnsure &&
+		data?.dispatchRevokedApps === dispatchRevokedApps;
+	if (isSame) return;
 	setPubkyDataInStore(pubky, {
 		dispatchNotice,
 		dispatchNoticeUnchecked,
-		// Who has to connect again is up to the one that manages the pubky now.
-		...(dispatchNotice === 'other' ? { dispatchReconnect: undefined } : {}),
+		dispatchNoticeUnsure,
+		dispatchRevokedApps,
+		...(isOther ? { dispatchReconnect: undefined } : {}),
 	});
 };
 
@@ -310,6 +325,7 @@ const noteManaged = (pubky: string, reconnect: string[], isIdKept: boolean): voi
 	setPubkyDataInStore(pubky, {
 		dispatchNotice: isIdKept ? undefined : 'retry',
 		dispatchNoticeUnchecked: undefined,
+		dispatchNoticeUnsure: undefined,
 		...(reconnect.length ? { dispatchReconnect: reconnect } : {}),
 	});
 	// A run before that couldn't send what was kept while another one managed it.
@@ -323,6 +339,16 @@ const isTakeOverOpen = (pubky: string): boolean =>
 const isManagedElsewhere = (pubky: string): boolean =>
 	getPubkyDataFromStore(pubky)?.dispatchNotice === 'other' || isTakeOverOpen(pubky);
 
+/** Whether no run is due for `pubky`, as another one manages it, or the user goes on with a take-over. */
+const isUpToAnother = (pubky: string): boolean =>
+	isManagedElsewhere(pubky) && !getPubkyDataFromStore(pubky)?.dispatchNoticeUnchecked;
+
+/** Whether another one manages `pubky` by native's answer, and no run has yet to ask again. */
+const isSurelyAnothers = (pubky: string): boolean => {
+	const { dispatchNotice, dispatchNoticeUnchecked, dispatchNoticeUnsure } = getPubkyDataFromStore(pubky) ?? {};
+	return dispatchNotice === 'other' && !dispatchNoticeUnchecked && !dispatchNoticeUnsure;
+};
+
 /** Have the next run ask whether another one manages `pubky`, as Ring thinks. */
 const askAgain = (pubky: string): void => {
 	if (getPubkyDataFromStore(pubky)?.dispatchNotice === 'other')
@@ -333,9 +359,12 @@ const askAgain = (pubky: string): void => {
 const isUnmanaged = (pubky: string): boolean =>
 	isManagedElsewhere(pubky) || getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
 
-/** Why no call can sign for `pubky` until the user acts. A take-over that is still to be finished says more. */
-export const noteStopped = (pubky: string, notice: 'other' | 'lost'): void => {
-	if (!isTakeOverOpen(pubky)) setNotice(pubky, notice);
+/**
+ * Why no call can sign for `pubky` until the user acts. A take-over that is still to be finished says more. What
+ * only the pubky's record says is no answer (`isAnswer`).
+ */
+export const noteStopped = (pubky: string, notice: 'other' | 'lost', isAnswer = true): void => {
+	if (!isTakeOverOpen(pubky)) setNotice(pubky, notice, isAnswer);
 };
 
 /** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
@@ -381,7 +410,7 @@ const restore = async (
 	/** Note that a try was `stopped`, as while it is under way, or `failed`: it left open who manages the pubky. */
 	const noteOpen = (step: 'stopped' | 'failed', notice: DispatchNotice): void => {
 		const noted = getPubkyDataFromStore(pubky)?.dispatchNotice;
-		if (notices) setNotice(pubky, notices[step]);
+		if (notices) setNotice(pubky, notices[step], false);
 		// Another one does as far as Ring knows, and only an answer changes that: the button on the pubky's page
 		// stays, and so does what the user hears of a revocation. The next run asks again.
 		else if (noted === 'other') askAgain(pubky);
@@ -702,6 +731,10 @@ export const approveDispatchEnrollment = async (
 	store: DispatchStore,
 	review: DispatchEnrollmentReview,
 ): Promise<Result<string>> => {
+	const isOpen = getPubkyDataFromStore(pubky)?.dispatchRevoking?.includes(review.clientId);
+	const revoked = await allowRevokedApp(pubky, review.clientId);
+	// While another one does by native's answer, no app is noted.
+	const wasElsewhere = isManagedElsewhere(pubky);
 	const res = await signing(
 		() => dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review),
 		pubky,
@@ -712,6 +745,10 @@ export const approveDispatchEnrollment = async (
 	forgetEnded(pubky, appId => appId === review.appId);
 	if (res.isErr()) {
 		noteKept(pubky, res.error);
+		// Native refuses an app whose revocation is still open before it signs. After any other failure, the app
+		// may still have got something.
+		const isAnswered = !wasElsewhere && isManagedElsewhere(pubky);
+		if (revoked && isOpen && refusalIn(res.error) === 'request' && !isAnswered) noteRevokedApp(pubky, revoked);
 		// Kept, but its runs wait until this Ring manages the pubky.
 		if (dispatchPending(res.error) === 'retry' && isManagedElsewhere(pubky))
 			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));
@@ -762,6 +799,26 @@ export const knownDispatchApps = async (
 	return clientIds.filter(clientId => known.includes(clientId) || owners.includes(clientId));
 };
 
+/**
+ * Those of the `clientIds` that native lists, by their client ID or as the `grants` tell. It lists only apps
+ * that an approval was signed for, so revoking one goes to the Dispatch. An app that only has a request which
+ * isn't signed yet also counts as enrolled. Native then just drops that, and another one can have approved the app.
+ */
+export const signedDispatchApps = async (
+	clientIds: string[],
+	pubky: string,
+	grants: GrantInfo[],
+): Promise<string[]> => {
+	const store = await getStore(false);
+	if (store.isErr() || !store.value) return [];
+	const { dir, key } = store.value;
+	const listed = await track(dispatchEnrolledApps(toZ32Pubky(pubky), dir, key));
+	if (listed.isErr()) return [];
+	const unnamed = listed.value.filter(isUnnamedApp).map(app => app.slice(UNNAMED_APP.length));
+	const owners = unnamed.map(app => dispatchAppOwner(grants, app));
+	return clientIds.filter(clientId => listed.value.includes(clientId) || owners.includes(clientId));
+};
+
 // Revocations noted that native may not have recorded yet, so a run can't have sent them.
 const recording = new Set<string>();
 const revocationKey = (pubky: string, clientId: string): string => `${pubky}\n${clientId}`;
@@ -773,6 +830,41 @@ const noteRevoking = (pubky: string, clientId: string, isOpen: boolean): void =>
 	setPubkyDataInStore(pubky, {
 		dispatchRevoking: isOpen ? [...noted, clientId] : noted.filter(id => id !== clientId),
 	});
+};
+
+const revokedApp = (pubky: string, clientId: string): RevokedApp | undefined =>
+	getPubkyDataFromStore(pubky)?.dispatchRevokedApps?.find(app => app.clientId === clientId);
+
+const noteRevokedApp = (pubky: string, app: RevokedApp): void => {
+	const others = (getPubkyDataFromStore(pubky)?.dispatchRevokedApps ?? []).filter(
+		({ clientId }) => clientId !== app.clientId,
+	);
+	setPubkyDataInStore(pubky, { dispatchRevokedApps: [...others, app] });
+};
+
+/** The app `clientId` has nothing left that it gave itself, or the user lets it in again. */
+export const forgetRevokedApp = (pubky: string, clientId: string): void => {
+	if (!revokedApp(pubky, clientId)) return;
+	const { dispatchRevokedApps } = getPubkyDataFromStore(pubky);
+	setPubkyDataInStore(pubky, { dispatchRevokedApps: dispatchRevokedApps?.filter(app => app.clientId !== clientId) });
+};
+
+/**
+ * The user lets the app `clientId` in again: what it gets from now on stays. Saved before anything is signed,
+ * as Ring can be closed right after that. Returns what was noted of it.
+ */
+export const allowRevokedApp = async (pubky: string, clientId: string): Promise<RevokedApp | undefined> => {
+	const app = revokedApp(pubky, clientId);
+	if (!app) return undefined;
+	forgetRevokedApp(pubky, clientId);
+	await flushStore().catch(() => undefined);
+	return app;
+};
+
+/** The apps the user revoked before the Dispatch took it, as it has by now, with what they gave themselves. */
+export const settledRevocations = (pubky: string): RevokedApp[] => {
+	const { dispatchRevokedApps = [], dispatchRevoking = [] } = getPubkyDataFromStore(pubky) ?? {};
+	return dispatchRevokedApps.filter(({ clientId }) => !dispatchRevoking.includes(clientId));
 };
 
 /**
@@ -984,6 +1076,33 @@ export const tellEnded = (pubky: string): void =>
 	});
 
 /**
+ * Note what the apps `clientIds` gave themselves since the user revoked them, right before a run sends that. A
+ * grant that isn't there yet can also be one that the user gives an app on another phone, or with a passkey, and
+ * the clocks of two phones don't tell these apart. So it stays, and Authorized Apps shows it.
+ */
+const noteOwnGrants = async (pubky: string, clientIds: string[], { dir, key }: Store): Promise<void> => {
+	const isNoted = (clientId: string): boolean => !!revokedApp(pubky, clientId);
+	if (!clientIds.some(isNoted)) return;
+	const listing = listAuthorizedGrants({ pubky, dispatch: getDispatch() }).catch(() => undefined);
+	const listed = await inTime(listing);
+	if (!listed?.isOk()) return;
+	// While it lists an unnamed app, native calls every app enrolled.
+	const anyUnnamed = await dispatchAppEnrolled(UNNAMED_APP, toZ32Pubky(pubky), dir, key);
+	if (anyUnnamed.isErr() || anyUnnamed.value) return;
+	let isAnyNoted = false;
+	for (const clientId of clientIds) {
+		// The Dispatch may have taken it already, in a run whose end Ring didn't see.
+		const enrolled = await dispatchAppEnrolled(clientId, toZ32Pubky(pubky), dir, key);
+		if (enrolled.isErr() || !enrolled.value || !isNoted(clientId)) continue;
+		const own = listed.value.grants.filter(grant => isDirect(grant) && grant.client_id === clientId);
+		noteRevokedApp(pubky, { clientId, grantIds: own.map(grant => grant.grant_id) });
+		isAnyNoted = true;
+	}
+	// Ring can be closed once the Dispatch took it. No later run notes them then.
+	if (isAnyNoted) await flushStore().catch(() => undefined);
+};
+
+/**
  * Finish what is kept for `pubky`. Without an error the signer's own work is done, and the revocations kept
  * before it are sent. Native says so itself when asked for the app, except while it calls every app enrolled.
  * Returns whether the approvals are done, too: one that has to wait needs another run.
@@ -991,6 +1110,7 @@ export const tellEnded = (pubky: string): void =>
 const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): Promise<Result<boolean>> => {
 	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
 	const revoking = noted.filter(id => !recording.has(revocationKey(pubky, id)));
+	await noteOwnGrants(pubky, revoking, { dir, key });
 	const resumed = await dispatchResume(secretKey, dir, key);
 	if (resumed.isErr()) return err(resumed.error);
 	const { approvals, due } = resumed.value;
@@ -1039,6 +1159,13 @@ export const revokeDispatchApp = async (
 			// can't be saved here still counts.
 			recording.add(revocationKey(pubky, clientId));
 			noteRevoking(pubky, clientId, true);
+			// Only here: the user can approve the app anew while this goes on, which takes it out again.
+			const wasNoted = !!revokedApp(pubky, clientId);
+			if (!isSurelyAnothers(pubky)) {
+				if (!wasNoted) noteRevokedApp(pubky, { clientId, grantIds: [] });
+				// Whether the app is up to this Ring.
+				askAgain(pubky);
+			}
 			await flushStore().catch(() => undefined);
 			// Native also calls an app revoked when it only dropped a request of it that wasn't signed yet, and
 			// another one can have approved that app. One that it lists was signed for.
@@ -1083,10 +1210,37 @@ export const revokeDispatchApp = async (
 				// The sheet says it, unless something else fails after this. A run does then.
 				setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now(), dispatchOutdatedTold: undefined });
 			} else if (revoked.isErr()) noteKept(pubky, revoked.error);
+			// An earlier try that was kept stays so when this one fails. When another one manages the pubky, the app
+			// can have been approved there.
+			const isLate =
+				revoked.isErr() && !isSignedElsewhere(revoked.error) && (wasNoted || isRevocationKept(revoked.error));
+			if (!isLate) forgetRevokedApp(pubky, clientId);
 			tellEnded(pubky);
 			return revoked;
 		})(),
 	);
+};
+
+/**
+ * Whether revoking an app of `pubky` by its client ID ends its access at the Dispatch on every device. This
+ * Ring then manages the pubky, as its public record says now, and knows the client ID of every app there. One
+ * that managed the pubky before Ring did can be known only by its App ID, and nothing says which app it is.
+ */
+export const knowsAllApps = async (pubky: string): Promise<boolean> => {
+	const store = await getStore(false);
+	if (store.isErr() || !store.value || getPubkyDataFromStore(pubky)?.dispatchNotice) return false;
+	const { value } = store;
+	const publicKey = toZ32Pubky(pubky);
+	const [record, kept, listed] = await Promise.all([
+		inTime(readDispatchRecord(publicKey)),
+		readKeychainEntry({ key: installIdKey(pubky) }),
+		// This can find out the name of one.
+		track(listEnrolled(publicKey, value)),
+	]);
+	if (!record || kept.status !== 'found' || kept.value !== record.signerId || listed.isErr()) return false;
+	// Native also says so while a restore is unfinished, which can yet bring one.
+	const anyUnnamed = await track(dispatchAppEnrolled(UNNAMED_APP, publicKey, value.dir, value.key));
+	return anyUnnamed.isOk() && !anyUnnamed.value && !getPubkyDataFromStore(pubky)?.dispatchNotice;
 };
 
 /**
@@ -1096,13 +1250,16 @@ export const revokeDispatchApp = async (
  * Undefined only when none does, or just the Bitkit on this phone, which manages the pubky itself. The grants
  * tell the App IDs, as every approval grants the app its own record. An app that another grant still connects
  * there doesn't count. Nor do those with the client IDs `known`, unless another one may manage the pubky: native
- * revoked them, or keeps them for a grant that the user was told of.
+ * revoked them at the Dispatch, or keeps them for a grant that the user was told of. Of one of the others native
+ * may have only `dropped` a request that wasn't signed. Another one can have approved that app, without a grant
+ * that tells its App ID.
  */
 export const leftAtDispatch = async (
 	revoked: string[],
 	pubky: string,
 	grants: GrantInfo[],
 	known: string[],
+	dropped = false,
 ): Promise<'elsewhere' | 'unknown' | undefined> => {
 	const isRevoked = (grant: GrantInfo): boolean => revoked.includes(grant.grant_id);
 	const appIds = grantedDispatchApps(grants.filter(isRevoked)).filter(appId => {
@@ -1110,7 +1267,7 @@ export const leftAtDispatch = async (
 		const own = grants.filter(grant => grant.client_id === owner);
 		return own.some(isRevoked) && !dispatchAppOwner(own.filter(grant => !isRevoked(grant)), appId);
 	});
-	if (!appIds.length) return undefined;
+	if (!appIds.length && !dropped) return undefined;
 	const publicKey = toZ32Pubky(pubky);
 	const wasBusy = signerCalls.has(pubky);
 	const turns = signerTurns.get(pubky);
@@ -1120,20 +1277,24 @@ export const leftAtDispatch = async (
 		listBitkitApps(publicKey),
 		listBitkitSignerIds(publicKey),
 	]);
+	const isOwn = !!record && kept.status === 'found' && kept.value === record.signerId;
+	// An app in the record that no grant tells can be the one whose request native dropped. Not while this Ring
+	// manages the pubky, as nobody else approves an app then.
+	const hasUntold = !record || record.appIds.some(appId => !dispatchAppOwner(grants, appId));
+	const none = dropped && hasUntold && (!isOwn || isUnmanaged(pubky)) ? 'unknown' : undefined;
 	// The one that manages the pubky may have revoked the app already.
 	const left = appIds.filter(appId => !record || record.appIds.includes(appId));
-	if (!left.length) return undefined;
-	const isOwn = !!record && kept.status === 'found' && kept.value === record.signerId;
+	if (!left.length) return none;
 	// The record can be older than what native did, or can't be read. That counts unless another one may manage
 	// the pubky.
 	const isKnown = left.every(appId => known.includes(dispatchAppOwner(grants, appId) ?? ''));
-	if (isKnown && (isOwn || (!record && !isUnmanaged(pubky)))) return undefined;
+	if (isKnown && (isOwn || (!record && !isUnmanaged(pubky)))) return none;
 	// What the user hears of another app or phone doesn't fit the Bitkit on this phone when that is the one that
 	// manages the pubky, as it can be while the record, or what that Bitkit signs with, can't be read.
 	const isSure = !!record && !!bitkitSigners;
 	const isBitkit = !isSure || bitkitSigners.some(id => id.toLowerCase() === record.signerId);
 	const ownIds = isBitkit ? bitkits.map(({ appId }) => toZ32AppId(appId)) : [];
-	if (left.every(appId => ownIds.includes(appId))) return isSure ? undefined : 'unknown';
+	if (left.every(appId => ownIds.includes(appId))) return isSure ? none : 'unknown';
 	// Also after a take-over that failed. It may have got through all the same, but nothing revoked the app, and
 	// the pubky's page has the button that the user hears of until Ring knows.
 	if (!isOwn && isManagedElsewhere(pubky)) return 'elsewhere';
@@ -1143,7 +1304,7 @@ export const leftAtDispatch = async (
 	if (isOwn || !record || kept.status === 'error' || isOpen) return 'unknown';
 	// The user can manage the pubky here instead, with the button on its page. Until its next run, this Ring may
 	// be the one that the record names. That run asks, and the button goes then.
-	noteStopped(pubky, 'other');
+	noteStopped(pubky, 'other', false);
 	askAgain(pubky);
 	return 'elsewhere';
 };
@@ -1176,7 +1337,7 @@ const noteTakenOver = async (
 		if (!isSettled()) noteManaged(pubky, reconnect, isIdKept);
 	}
 	// With `none` this install never managed it, which says nothing new.
-	else if (state !== 'none' || isManagedElsewhere(pubky)) noteStopped(pubky, 'other');
+	else if (state !== 'none' || isManagedElsewhere(pubky)) noteStopped(pubky, 'other', state !== 'none');
 };
 
 /**
@@ -1312,7 +1473,7 @@ const isResumeDue = (pubky: string, isListShown: boolean): boolean => {
 	const data = getPubkyDataFromStore(pubky);
 	if (!data || refuseManagedPubky(pubky)) return false;
 	// Another app or phone manages it, or a take-over is open: only the user, or the start, goes on.
-	if (isManagedElsewhere(pubky) && !data.dispatchNoticeUnchecked) return false;
+	if (isUpToAnother(pubky)) return false;
 	const isKept = isWithin(HOUR_MS, data.dispatchKeptAt);
 	const ranAt = resumedAt.get(pubky);
 	// An open approval would have to wait for it. One that goes through has its own run after it, and one

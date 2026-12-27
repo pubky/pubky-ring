@@ -38,6 +38,7 @@ describe('pubky persistence', () => {
 					backupPreference: EBackupPreference.encryptedFile,
 					isBackedUp: true,
 					dispatchRevoking: ['shop.example'],
+					dispatchRevokedApps: [{ clientId: 'shop.example', grantIds: ['own'] }],
 				},
 			},
 		};
@@ -63,6 +64,7 @@ describe('pubky persistence', () => {
 					backupPreference: EBackupPreference.encryptedFile,
 					isBackedUp: true,
 					dispatchRevoking: ['shop.example'],
+					dispatchRevokedApps: [{ clientId: 'shop.example', grantIds: ['own'] }],
 				},
 			},
 		});

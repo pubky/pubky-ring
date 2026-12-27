@@ -75,10 +75,7 @@ jest.mock('../src/utils/keychain', () => ({
 		const { ok: resultOk } = require('@synonymdev/result');
 		return resultOk(true);
 	}),
-	savePubkySecrets: jest.fn(async () => {
-		const { ok: resultOk } = require('@synonymdev/result');
-		return resultOk(undefined);
-	}),
+	savePubkySecrets: jest.fn(async ({ confirm }) => confirm()),
 	resetPubkyKeychainData: jest.fn(async () => {
 		const { ok: resultOk } = require('@synonymdev/result');
 		return resultOk(true);
@@ -916,7 +913,7 @@ describe('saving an imported key', () => {
 
 	it('is done only once the keychain write is verified', async () => {
 		const { promise, resolve } = deferred<unknown>();
-		save.mockReturnValueOnce(promise);
+		save.mockImplementationOnce(({ confirm }) => promise.then(confirm));
 		const dispatch = jest.fn();
 		const done = jest.fn();
 		const importing = importKey(dispatch).then(done);

@@ -761,11 +761,13 @@ export const getPubkyKeychainData = (pubky: string): Promise<Result<IKeychainDat
 
 /**
  * Removes all keychain entries for a pubky (split secret, split mnemonic, and any legacy record)
- * and prunes its per-identity native passkey state.
+ * and prunes its per-identity native passkey state. It can have to wait for a save whose key is to stay,
+ * so `isDue` is asked right before anything goes.
  */
-export const resetPubkyKeychainData = (pubky: string): Promise<Result<boolean>> => {
+export const resetPubkyKeychainData = (pubky: string, isDue = (): boolean => true): Promise<Result<boolean>> => {
 	inFlightPubkyMigrations.delete(pubky);
 	return withPubkyKeychainLock(pubky, async () => {
+		if (!isDue()) return ok(false);
 		const results = await Promise.all([
 			resetKeychainValue({ key: getPubkySecretKeyName(pubky), scope: 'passkey' }),
 			resetKeychainValue({ key: getPubkyMnemonicKeyName(pubky), scope: 'private' }),

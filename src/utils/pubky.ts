@@ -69,7 +69,7 @@ import {
 	setPubkyDataInStore,
 } from './store-helpers.ts';
 import { EBackupPreference, GrantInfo, IKeychainData, PubkySession, TProfile } from '../types/pubky.ts';
-import type { SessionToClear, TPubkys } from '../types/pubky.ts';
+import type { Pubky, SessionToClear, TPubkys } from '../types/pubky.ts';
 import {
 	DEFAULT_HOMESERVER,
 	PRODUCTION_APP_HOST,
@@ -607,25 +607,29 @@ const connectImportedPubky = async (
 };
 
 /**
- * Save a key to the keychain and wait until it reads back, and until `confirm` is done, if given. A failure
- * leaves Ring as it was.
+ * Save a key to the keychain and wait until it reads back, and until `confirm` is done, which lists the pubky
+ * as Ring's own. Nothing else touches the key in between. A failure leaves Ring as it was.
  */
 const saveImportedKey = async (
 	pubky: string,
 	secretKey: string,
 	mnemonic: string,
 	startEpoch: number,
-	confirm?: () => Promise<Result<void>>,
+	confirm: () => Promise<Result<void>>,
 ): Promise<Result<void>> => {
 	const failed = i18n.t('pubkyErrors.failedToSaveToKeychain');
+	const isWiped = (): boolean => isKeychainWipeActiveOrCompleted(startEpoch);
 	// Wiped since the import began.
-	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
-	const isListed = !!getPubkyDataFromStore(pubky);
-	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic, isListed, confirm }).catch(
-		(error: unknown) => err<void>(error instanceof Error ? error.message : failed),
-	);
+	if (isWiped()) return err(failed);
+	const saved = await savePubkySecrets({
+		pubky,
+		secretKey,
+		mnemonic,
+		isListed: !!getPubkyDataFromStore(pubky),
+		confirm: async () => (isWiped() ? err(failed) : confirm()),
+	}).catch((error: unknown) => err<void>(error instanceof Error ? error.message : failed));
 	// The wipe took the key with it.
-	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
+	if (isWiped()) return err(failed);
 	if (saved.isErr()) {
 		console.error('Failed to save keychain value', saved.error);
 		return err(failed);
@@ -657,12 +661,16 @@ export const importPubky = async ({
 		const backupPreference = mnemonic ? EBackupPreference.recoveryPhrase : EBackupPreference.encryptedFile;
 		const matches = await checkMnemonic(mnemonic, secretKey, pubky);
 		if (matches.isErr()) return err(matches.error);
-		const saved = await saveImportedKey(pubky, secretKey, mnemonic, startEpoch);
+		let known: Pubky | undefined;
+		const saved = await saveImportedKey(pubky, secretKey, mnemonic, startEpoch, async () => {
+			const name = nextDefaultPubkyName(getAllPubkysFromStore());
+			known = getPubkyDataFromStore(pubky);
+			dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
+			dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
+			return ok(undefined);
+		});
 		if (saved.isErr()) return err(saved.error);
-		const name = nextDefaultPubkyName(getAllPubkysFromStore());
-		const known = getPubkyDataFromStore(pubky);
-		dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
-		ownPubky(pubky, secretKey, dispatch);
+		publishOwnedPubky(pubky, secretKey);
 		// Signing in looks who manages a pubky only when it is new here, and this one was another app's.
 		if (known?.sourceApp && known.signedUp) restoreDispatch(pubky, secretKey).catch(() => undefined);
 		connectImportedPubky(pubky, secretKey, dispatch);
@@ -732,8 +740,8 @@ export const ownExternalPubky = async (
 	let isNamed = false;
 	const own = async (): Promise<Result<void>> => {
 		const data = getPubkyDataFromStore(pubky);
-		// Removed, imported or wiped meanwhile.
-		if (data?.sourceApp !== sourceApp || isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
+		// Removed or imported meanwhile, or about to be removed.
+		if (data?.sourceApp !== sourceApp || removing.has(pubky)) return err(failed);
 		isNamed = !isDefaultPubkyName(data.name, true);
 		setPubkyDataInStore(pubky, {
 			sourceApp: undefined,
@@ -853,19 +861,36 @@ export const savePubky = async ({
 	}
 };
 
+// The references that are being removed: Ring doesn't make one its own any more then.
+const removing = new Set<string>();
+
 /**
  * The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear.
- * With a copy of the key that is left when Ring was closed before the pubky became its own.
+ * With a copy of the key that is left when Ring was closed before the pubky became its own. That goes first, so
+ * a failure keeps the reference and the removal can be repeated. One that an import made Ring's own by then stays.
  */
-const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<void> => {
-	dispatch(removePubky(pubky));
-	await Promise.all([clearSessionsOf(pubky, dispatch), resetPubkyKeychainData(pubky)]);
+const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<Result<boolean>> => {
+	const isReference = (): boolean => !!getPubkyDataFromStore(pubky)?.sourceApp;
+	removing.add(pubky);
+	try {
+		const cleared = await resetPubkyKeychainData(pubky, isReference);
+		if (cleared.isErr() || !isReference()) return cleared;
+		dispatch(removePubky(pubky));
+		await clearSessionsOf(pubky, dispatch);
+		return cleared;
+	} finally {
+		removing.delete(pubky);
+	}
 };
 
 export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Result<string>> => {
 	try {
 		if (getPubkyDataFromStore(pubky)?.sourceApp) {
-			await removeExternalPubky(pubky, dispatch);
+			const removed = await removeExternalPubky(pubky, dispatch);
+			if (removed.isErr()) {
+				console.error('Failed to remove the key of a pubky from another app:', removed.error);
+				return err(i18n.t('pubkyErrors.errorDeletingPubky'));
+			}
 			return ok(pubky);
 		}
 		// The shared record goes first, so a failure keeps the pubky and the delete can be retried.
@@ -942,7 +967,9 @@ export const pruneMissingExternalPubkys = async (pubkys: TPubkys, dispatch: Disp
 	if (missing.length === 0) {
 		return;
 	}
-	await Promise.all(missing.map(([pubky]) => removeExternalPubky(pubky, dispatch)));
+	const removed = await Promise.all(missing.map(([pubky]) => removeExternalPubky(pubky, dispatch)));
+	// One that couldn't go yet is tried again the next time.
+	if (!removed.some(result => result.isOk() && result.value)) return;
 	showToast({
 		type: 'info',
 		title: i18n.t('sharedPubky.sourceLostTitle'),

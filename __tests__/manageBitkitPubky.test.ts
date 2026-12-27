@@ -9,6 +9,7 @@ const RING = 'cd'.repeat(16);
 /** The IDs that they sign with. An app has a new one when it takes the pubky back. */
 const mockSignerIds = { ring: RING, bitkit: 'ab'.repeat(16), 'bitkit again': 'ef'.repeat(16) };
 const KEY_ENTRY = `pubky-secret:${PUBKY}`;
+const PHRASE = 'one two three four five six seven eight nine ten eleven twelve';
 
 const newPhone = () => ({
 	/** What Ring's store saved. */
@@ -16,6 +17,8 @@ const newPhone = () => ({
 	/** How often writing it still fails. */
 	storeFailures: 0,
 	keychain: new Map<string, string>(),
+	/** Whether the keychain can't remove anything now. */
+	isKeychainStuck: false,
 	/** The key that each Bitkit on the phone shares. */
 	bitkits: new Map([['to.bitkit', SECRET]]),
 	/** The keys that Ring shares. */
@@ -100,6 +103,7 @@ const mockNativePubky = () => {
 	return {
 		getPublicKeyFromSecretKey: async (secret: string) =>
 			ok({ public_key: secret === SECRET ? PUBKY : 'another-pubky' }),
+		mnemonicPhraseToKeypair: async () => ok({ secret_key: SECRET, public_key: PUBKY }),
 		generateSecretKey: async () => ok({ secret_key: 'e'.repeat(64) }),
 		getHomeserver: () => whileOpen(() => (mockPhone.isOnline ? ok(mockPhone.homeserver) : err('offline'))),
 		signIn: () =>
@@ -187,6 +191,7 @@ jest.mock('react-native-keychain', () => {
 			),
 			resetGenericPassword: jest.fn(({ service }: { service: string }) =>
 				whileOpen(() => {
+					if (mockPhone.isKeychainStuck) throw new Error('Keychain is not available');
 					mockPhone.keychain.delete(service);
 					return true;
 				}),
@@ -257,6 +262,7 @@ const openRing = async () => {
 			await manage.manageInRing(PUBKY, dispatch);
 			await settle();
 		},
+		import: () => pubkys.importPubky({ secretKey: SECRET, mnemonic: PHRASE, dispatch }),
 		prune: (snapshot = all()) => pubkys.pruneMissingExternalPubkys(snapshot, dispatch),
 		remove: () => pubkys.deletePubky(PUBKY, dispatch),
 		rename: (name: string) => helpers.setPubkyDataInStore(PUBKY, { name }),
@@ -526,6 +532,24 @@ describe('Ring is closed', () => {
 		expect(mockPhone.keychain.has(KEY_ENTRY)).toBe(false);
 	});
 
+	it('before that is saved: the pubky stays until the copy of the key can be removed', async () => {
+		await closeAt('save');
+		const before = ring.pubky();
+		mockPhone.isKeychainStuck = true;
+		expect((await ring.remove()).isErr()).toBe(true);
+		expect(ring.pubky()).toEqual(before);
+		mockPhone.bitkits.clear();
+		await ring.prune();
+		expect(ring.pubky()).toEqual(before);
+		expect(shownTexts()).toEqual([]);
+
+		mockPhone.isKeychainStuck = false;
+		await ring.prune();
+		expect(ring.pubky()).toBeUndefined();
+		expect(mockPhone.keychain.has(KEY_ENTRY)).toBe(false);
+		expect(shownTexts()).toEqual(['sharedPubky.sourceLostDescription']);
+	});
+
 	it.each<Step>(['store', 'sign'])('after that is saved (%s): the next start goes on, also without Bitkit', async step => {
 		await closeAt(step);
 		expect(ring.pubky()?.sourceApp).toBeUndefined();
@@ -612,6 +636,32 @@ describe('Bitkit is removed from the phone', () => {
 	});
 });
 
+describe('the user imports the pubky with its recovery phrase', () => {
+	it.each<[string, (at: OpenRing) => Promise<unknown>]>([
+		[
+			'Ring removes it because Bitkit is gone',
+			at => {
+				mockPhone.bitkits.clear();
+				return at.prune();
+			},
+		],
+		['the user removes it', at => at.remove()],
+	])('while %s: it is there with its key and phrase', async (_, remove) => {
+		mockAt.save = () => {
+			// It has to wait until the import is saved.
+			remove(ring);
+			return settle();
+		};
+		expect((await ring.import()).isOk()).toBe(true);
+		await settle();
+		expect(ring.pubky()).toBeDefined();
+		expect(ring.pubky()?.sourceApp).toBeUndefined();
+		expect(mockPhone.keychain.get(KEY_ENTRY)).toBe(SECRET);
+		expect(mockPhone.keychain.get(`pubky-mnemonic:${PUBKY}`)).toBe(PHRASE);
+		expect(shownTexts()).toEqual([]);
+	});
+});
+
 describe.each<[string, (at: OpenRing) => Promise<unknown>]>([
 	['the user removes the pubky', at => at.remove()],
 	['the user wipes Ring', at => at.wipe()],
@@ -631,7 +681,10 @@ describe.each<[string, (at: OpenRing) => Promise<unknown>]>([
 		expect(saved()).toBeUndefined();
 		expect([...mockPhone.keychain.keys()].filter(key => key.includes(PUBKY) && !key.startsWith('dispatch-'))).toEqual([]);
 		expect(mockPhone.shared.size).toBe(0);
-		// The take-over follows at once when it is saved.
-		if (step !== 'store' && step !== 'sign') expect(mockCalls.takeOver).not.toHaveBeenCalled();
+		// The take-over follows at once when it is saved, and what the Dispatch heard by then stays, as for every
+		// pubky that is removed while Ring manages it.
+		const isStarted = step === 'store' || step === 'sign';
+		expect(mockCalls.takeOver).toHaveBeenCalledTimes(isStarted ? 1 : 0);
+		expect(mockPhone.signer).toBe(isStarted ? 'ring' : 'bitkit');
 	});
 });

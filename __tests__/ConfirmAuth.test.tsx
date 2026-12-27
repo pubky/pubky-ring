@@ -1082,7 +1082,9 @@ describe('ConfirmAuth v14 integration', () => {
 				jest.mocked(openDispatchStore).mockResolvedValueOnce(err(new DispatchError(code, 'why')));
 				mountRequest(dispatchUrl, dispatchDetails, callbacks);
 				await act(async () => jest.advanceTimersByTime(50000));
+				const countdown = screen.getByTestId('AuthHeaderProgress');
 				await approve();
+				expect(screen.getByTestId('AuthHeaderProgress')).not.toBe(countdown);
 				await act(async () => jest.advanceTimersByTime(59000));
 				expect(screen.getByText('why')).toBeVisible();
 				expect(openXError).not.toHaveBeenCalled();

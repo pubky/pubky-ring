@@ -647,18 +647,45 @@ describe('the user imports the pubky with its recovery phrase', () => {
 		],
 		['the user removes it', at => at.remove()],
 	])('while %s: it is there with its key and phrase', async (_, remove) => {
+		let removal: Promise<unknown> | undefined;
 		mockAt.save = () => {
 			// It has to wait until the import is saved.
-			remove(ring);
+			removal = remove(ring);
 			return settle();
 		};
 		expect((await ring.import()).isOk()).toBe(true);
+		await removal;
 		await settle();
 		expect(ring.pubky()).toBeDefined();
 		expect(ring.pubky()?.sourceApp).toBeUndefined();
 		expect(mockPhone.keychain.get(KEY_ENTRY)).toBe(SECRET);
 		expect(mockPhone.keychain.get(`pubky-mnemonic:${PUBKY}`)).toBe(PHRASE);
 		expect(shownTexts()).toEqual([]);
+	});
+
+	it('and closes Ring at once: it is still there without Bitkit', async () => {
+		expect((await ring.import()).isOk()).toBe(true);
+		closeRing();
+		mockPhone.bitkits.clear();
+		ring = await openRing();
+		await ring.prune();
+		await ring.start();
+		expect(ring.pubky()).toBeDefined();
+		expect(ring.pubky()?.sourceApp).toBeUndefined();
+		expect(mockPhone.keychain.get(KEY_ENTRY)).toBe(SECRET);
+		expect(mockPhone.keychain.get(`pubky-mnemonic:${PUBKY}`)).toBe(PHRASE);
+		expect(shownTexts()).toEqual([]);
+	});
+
+	it('while that cannot be saved: it is there all the same', async () => {
+		mockAt.save = () => (mockPhone.storeFailures = 1);
+		expect((await ring.import()).isOk()).toBe(true);
+		expect(ring.pubky()?.sourceApp).toBeUndefined();
+		expect(mockPhone.keychain.get(KEY_ENTRY)).toBe(SECRET);
+		mockAt = {};
+		await ring.save();
+		expect(saved()).toBeDefined();
+		expect(saved()?.sourceApp).toBeUndefined();
 	});
 });
 
@@ -667,6 +694,8 @@ describe.each<[string, (at: OpenRing) => Promise<unknown>]>([
 	['the user wipes Ring', at => at.wipe()],
 ])('%s', (_, remove) => {
 	it.each<Step>(['authenticate', 'read', 'save', 'store', 'sign'])('meanwhile (%s): Ring keeps nothing of it', async step => {
+		const save = jest.fn();
+		mockAt.save = save;
 		mockAt[step] = () => {
 			// No tap comes between saving the store and what follows at once.
 			if (step === 'store') return setImmediate(() => remove(ring));
@@ -681,6 +710,8 @@ describe.each<[string, (at: OpenRing) => Promise<unknown>]>([
 		expect(saved()).toBeUndefined();
 		expect([...mockPhone.keychain.keys()].filter(key => key.includes(PUBKY) && !key.startsWith('dispatch-'))).toEqual([]);
 		expect(mockPhone.shared.size).toBe(0);
+		// Not even for a moment.
+		if (step === 'authenticate' || step === 'read') expect(save).not.toHaveBeenCalled();
 		// The take-over follows at once when it is saved, and what the Dispatch heard by then stays, as for every
 		// pubky that is removed while Ring manages it.
 		const isStarted = step === 'store' || step === 'sign';

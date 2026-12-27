@@ -667,6 +667,8 @@ export const importPubky = async ({
 			known = getPubkyDataFromStore(pubky);
 			dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
 			dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
+			// Ring clears the key of a pubky that is still another app's at its next start, once that app is gone.
+			if (known?.sourceApp) await flushStore().catch(() => undefined);
 			return ok(undefined);
 		});
 		if (saved.isErr()) return err(saved.error);
@@ -737,11 +739,16 @@ export const ownExternalPubky = async (
 	const shared = await getExternalSecretKey(pubky, sourceApp);
 	if (shared.isErr()) return err(failed);
 	const { value: secretKey } = shared;
+	/** The reference, unless it was removed or imported meanwhile, or is about to be removed. */
+	const reference = (): Pubky | undefined => {
+		const data = getPubkyDataFromStore(pubky);
+		return data?.sourceApp === sourceApp && !removing.has(pubky) ? data : undefined;
+	};
+	if (!reference()) return err(failed);
 	let isNamed = false;
 	const own = async (): Promise<Result<void>> => {
-		const data = getPubkyDataFromStore(pubky);
-		// Removed or imported meanwhile, or about to be removed.
-		if (data?.sourceApp !== sourceApp || removing.has(pubky)) return err(failed);
+		const data = reference();
+		if (!data) return err(failed);
 		isNamed = !isDefaultPubkyName(data.name, true);
 		setPubkyDataInStore(pubky, {
 			sourceApp: undefined,

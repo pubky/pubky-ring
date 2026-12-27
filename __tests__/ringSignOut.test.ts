@@ -54,6 +54,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 	getPubkyDataFromStore: jest.fn(),
 	getAllPubkysFromStore: jest.fn(() => ({})),
 	getSessionsToClearFromStore: jest.fn(() => []),
+	flushStore: jest.fn(async () => undefined),
 }));
 jest.mock('../src/utils/sharedPubky', () => ({ publishOwnedPubky: jest.fn() }));
 jest.mock('../src/utils/dispatch', () => ({

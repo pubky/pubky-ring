@@ -1236,13 +1236,16 @@ export const knowsAllApps = async (pubky: string): Promise<boolean> => {
  * Undefined only when none does, or just the Bitkit on this phone, which manages the pubky itself. The grants
  * tell the App IDs, as every approval grants the app its own record. An app that another grant still connects
  * there doesn't count. Nor do those with the client IDs `known`, unless another one may manage the pubky: native
- * revoked them at the Dispatch, or keeps them for a grant that the user was told of.
+ * revoked them at the Dispatch, or keeps them for a grant that the user was told of. Of one of the others native
+ * may have only `dropped` a request that wasn't signed. Another one can have approved that app, without a grant
+ * that tells its App ID.
  */
 export const leftAtDispatch = async (
 	revoked: string[],
 	pubky: string,
 	grants: GrantInfo[],
 	known: string[],
+	dropped = false,
 ): Promise<'elsewhere' | 'unknown' | undefined> => {
 	const isRevoked = (grant: GrantInfo): boolean => revoked.includes(grant.grant_id);
 	const appIds = grantedDispatchApps(grants.filter(isRevoked)).filter(appId => {
@@ -1250,7 +1253,7 @@ export const leftAtDispatch = async (
 		const own = grants.filter(grant => grant.client_id === owner);
 		return own.some(isRevoked) && !dispatchAppOwner(own.filter(grant => !isRevoked(grant)), appId);
 	});
-	if (!appIds.length) return undefined;
+	if (!appIds.length && !dropped) return undefined;
 	const publicKey = toZ32Pubky(pubky);
 	const wasBusy = signerCalls.has(pubky);
 	const turns = signerTurns.get(pubky);
@@ -1260,20 +1263,24 @@ export const leftAtDispatch = async (
 		listBitkitApps(publicKey),
 		listBitkitSignerIds(publicKey),
 	]);
+	const isOwn = !!record && kept.status === 'found' && kept.value === record.signerId;
+	// An app in the record that no grant tells can be the one whose request native dropped. Not while this Ring
+	// manages the pubky, as nobody else approves an app then.
+	const hasUntold = !record || record.appIds.some(appId => !dispatchAppOwner(grants, appId));
+	const none = dropped && hasUntold && (!isOwn || isUnmanaged(pubky)) ? 'unknown' : undefined;
 	// The one that manages the pubky may have revoked the app already.
 	const left = appIds.filter(appId => !record || record.appIds.includes(appId));
-	if (!left.length) return undefined;
-	const isOwn = !!record && kept.status === 'found' && kept.value === record.signerId;
+	if (!left.length) return none;
 	// The record can be older than what native did, or can't be read. That counts unless another one may manage
 	// the pubky.
 	const isKnown = left.every(appId => known.includes(dispatchAppOwner(grants, appId) ?? ''));
-	if (isKnown && (isOwn || (!record && !isUnmanaged(pubky)))) return undefined;
+	if (isKnown && (isOwn || (!record && !isUnmanaged(pubky)))) return none;
 	// What the user hears of another app or phone doesn't fit the Bitkit on this phone when that is the one that
 	// manages the pubky, as it can be while the record, or what that Bitkit signs with, can't be read.
 	const isSure = !!record && !!bitkitSigners;
 	const isBitkit = !isSure || bitkitSigners.some(id => id.toLowerCase() === record.signerId);
 	const ownIds = isBitkit ? bitkits.map(({ appId }) => toZ32AppId(appId)) : [];
-	if (left.every(appId => ownIds.includes(appId))) return isSure ? undefined : 'unknown';
+	if (left.every(appId => ownIds.includes(appId))) return isSure ? none : 'unknown';
 	// Also after a take-over that failed. It may have got through all the same, but nothing revoked the app, and
 	// the pubky's page has the button that the user hears of until Ring knows.
 	if (!isOwn && isManagedElsewhere(pubky)) return 'elsewhere';

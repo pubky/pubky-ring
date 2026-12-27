@@ -27,6 +27,7 @@ import reducer, {
 	type AuthorizedGrantsEntry,
 } from '../src/store/slices/authorizedGrantsSlice';
 import type { DispatchNotice, GrantInfo } from '../src/types/pubky';
+import { readDispatchRecord } from '../src/utils/dispatchRecord';
 import { paykitOnlyGrant } from '../src/utils/grantOrder';
 import { hideSheet } from '../src/sheets/sheetNavigation';
 import { showToast } from '../src/utils/toast';
@@ -82,6 +83,14 @@ jest.mock('../src/utils/pubky.ts', () => ({
 	revokeAuthorizedGrant: jest.fn(),
 	revokeDispatchEnrollments: jest.fn(),
 }));
+// What the real `leftAtDispatch` reads.
+jest.mock('../src/utils/dispatchRecord.ts', () => ({ readDispatchRecord: jest.fn() }));
+jest.mock('../src/utils/keychain.ts', () => ({ readKeychainEntry: async () => ({ status: 'not_found' }) }));
+jest.mock('../src/utils/sharedPubky.ts', () => ({
+	listBitkitApps: async () => [],
+	listBitkitSignerIds: async () => [],
+}));
+jest.mock('../src/utils/store-helpers.ts', () => ({ getPubkyDataFromStore: () => ({}) }));
 jest.mock('../src/i18n', () => ({ t: (key: string) => key }));
 jest.mock('react-i18next', () => ({
 	useTranslation: () => ({
@@ -772,7 +781,7 @@ it('says that whoever manages the pubky has to revoke an app that only they can,
 	});
 	const store = await renderSheet();
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(leftAtDispatch).toHaveBeenCalledWith(['parent', 'child', 'sibling'], 'user', grants, []);
+	expect(leftAtDispatch).toHaveBeenCalledWith(['parent', 'child', 'sibling'], 'user', grants, [], false);
 	expect(store.getState().authorizedGrants.byPubky.user.grants).toEqual([direct]);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
 	expect(jest.mocked(showToast).mock.calls).toEqual([
@@ -810,25 +819,44 @@ it('does not say that access is revoked when Ring cannot tell whether some of it
 	]);
 });
 
-it.each([
-	['only dropped an approval that was not signed', async () => []],
-	['did not say whether it was signed', async () => Promise.reject(new Error('busy'))],
-])('does not say that access is revoked after native %s', async (_, signed) => {
-	// Native calls the app enrolled then, too. Another one can have approved it, and the record can't be read.
-	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
-	jest.mocked(signedDispatchApps).mockImplementation(async () => {
-		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
-		return signed();
+describe('after native revoked an app that only has a grant for data here', () => {
+	const signed = jest.mocked(signedDispatchApps);
+	const elsewhere = { signerId: 'cd'.repeat(16), appIds: ['y'.repeat(26)] };
+	beforeEach(() => {
+		// Native calls it enrolled also when it only has a request that wasn't signed.
+		jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+		jest.mocked(leftAtDispatch).mockImplementation(jest.requireActual('../src/utils/dispatch.ts').leftAtDispatch);
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
 	});
-	jest.mocked(leftAtDispatch).mockImplementation(async (_revoked, _pubky, _grants, known) =>
-		known.includes('independent') ? undefined : 'unknown',
-	);
-	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
-	await renderSheet(direct);
-	await press();
-	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: ['independent'] }));
-	expect(showToast).toHaveBeenCalledTimes(1);
-	expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'grants.notFullyRevoked' }));
+
+	it.each([
+		['only dropped a request that was not signed', async () => [], elsewhere, 'grants.notFullyRevoked'],
+		['did so, and the record cannot be read', async () => [], undefined, 'grants.notFullyRevoked'],
+		['did not say what it did', () => Promise.reject(new Error('busy')), elsewhere, 'grants.notFullyRevoked'],
+		['had signed for it', async (ids: string[]) => ids, elsewhere, 'grants.revoked'],
+	])('says whether another one can have approved it: native %s', async (_, answer, record, title) => {
+		signed.mockImplementation(answer);
+		jest.mocked(readDispatchRecord).mockResolvedValue(record);
+		await renderSheet(direct);
+		await press();
+		// Native lists an app only until it is revoked.
+		const [[askedAt], [revokedAt]] = [signed, jest.mocked(revokeDispatchEnrollments)].map(
+			call => call.mock.invocationCallOrder,
+		);
+		expect(askedAt).toBeLessThan(revokedAt);
+		expect(jest.mocked(showToast).mock.calls).toEqual([[expect.objectContaining({ title })]]);
+	});
+
+	it('says that access is revoked once a revocation that was kept goes through', async () => {
+		// Native doesn't list the app while that is kept, and its row has nothing but Paykit.
+		signed.mockResolvedValue([]);
+		jest.mocked(readDispatchRecord).mockResolvedValue(undefined);
+		const row = paykitOnlyGrant('independent');
+		serverLists([parent]);
+		await renderSheet(row, [parent, row]);
+		await press();
+		expect(jest.mocked(showToast).mock.calls).toEqual([[expect.objectContaining({ title: 'grants.revoked' })]]);
+	});
 });
 
 it('says so also when another grant of the app is only for data', async () => {
@@ -840,7 +868,7 @@ it('says so also when another grant of the app is only for data', async () => {
 	);
 	const store = await renderSheet(app, [app, direct]);
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(leftAtDispatch).toHaveBeenCalledWith(['direct', 'app'], 'user', [app, direct], []);
+	expect(leftAtDispatch).toHaveBeenCalledWith(['direct', 'app'], 'user', [app, direct], [], false);
 	expect(left(store)).toEqual([]);
 	expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'grants.revokeElsewhere' }));
 });

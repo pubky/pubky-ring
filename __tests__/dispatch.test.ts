@@ -4388,6 +4388,49 @@ describe('an app that whoever manages the pubky approved', () => {
 		});
 	});
 
+	describe('and whose request here was not signed, so only its grant for data went', () => {
+		const leftOfPlain = (): ReturnType<typeof leftAtDispatch> =>
+			leftAtDispatch(['plain1'], 'pk:abc', grants, [], true);
+		// No grant tells whose it is.
+		const untold = 'y'.repeat(26);
+
+		it('can keep its access when the record has an app that no grant tells, or cannot be read', async () => {
+			read.mockResolvedValue(identity(another, [shopId, bitkitId, untold]));
+			expect(await leftOfPlain()).toBe('unknown');
+			read.mockResolvedValue(err('offline'));
+			expect(await leftOfPlain()).toBe('unknown');
+			expect(pubkyData).toEqual({});
+		});
+
+		it('has none when the grants tell all apps that the record has', async () => {
+			expect(await leftOfPlain()).toBeUndefined();
+		});
+
+		it('can keep it also when the other app that went is the Bitkit on this phone, which manages the pubky', async () => {
+			jest.mocked(listBitkitSignerIds).mockResolvedValue([another]);
+			const both = ['plain1', 'bitkit.to1'];
+			expect(await leftAtDispatch(both, 'pk:abc', grants, [], true)).toBeUndefined();
+			read.mockResolvedValue(identity(another, [bitkitId, untold]));
+			expect(await leftAtDispatch(both, 'pk:abc', grants, [], true)).toBe('unknown');
+		});
+
+		it('has none while this Ring manages the pubky, unless another one may by now', async () => {
+			keep({ status: 'found', value: own });
+			read.mockResolvedValue(identity(own, [shopId, bitkitId, untold]));
+			expect(await leftOfPlain()).toBeUndefined();
+			pubkyData = { dispatchNotice: 'other' };
+			expect(await leftOfPlain()).toBe('unknown');
+		});
+
+		it('can keep it also when another app that went is known to be gone', async () => {
+			pubkyData = {};
+			read.mockResolvedValue(err('offline'));
+			const both = ['plain1', 'shop.example1'];
+			expect(await leftAtDispatch(both, 'pk:abc', grants, ['shop.example'], true)).toBe('unknown');
+			expect(await leftAtDispatch(both, 'pk:abc', grants, ['shop.example'])).toBeUndefined();
+		});
+	});
+
 	it('is one only until this Ring has revoked it while that manages the pubky', async () => {
 		keep({ status: 'found', value: own });
 		read.mockResolvedValue(identity(own));

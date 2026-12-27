@@ -299,7 +299,9 @@ const RevokeGrantSheet = ({
 			const gone = [...revoked, ...found.children.map(item => item.grant_id)];
 			if (paykitState === 'done') {
 				const known = [...signed, ...(foundPaykit.sharedNamed ?? [])];
-				paykitState = (await leftAtDispatch(gone, pubky, listed, known)) ?? 'done';
+				// A row with nothing but Paykit is of an app that an approval was signed for.
+				const dropped = !isPaykitOnly(grant) && hasOther(foundPaykit.named, signed);
+				paykitState = (await leftAtDispatch(gone, pubky, listed, known, dropped)) ?? 'done';
 			}
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
 			if (!isSameSession()) throw new Error(t('grants.listChanged'));

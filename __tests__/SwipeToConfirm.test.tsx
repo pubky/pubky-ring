@@ -66,6 +66,22 @@ it('does not authorize from a tap or a partial swipe', async () => {
 	expect(onConfirm).not.toHaveBeenCalled();
 });
 
+it('goes by where the finger is lifted when a slow phone reported no move there', async () => {
+	const onConfirm = jest.fn(async () => undefined);
+	renderSwipe(onConfirm);
+	const release = (translationX: number) =>
+		fireGestureHandler(getByGestureTestId('swipe-Pan'), [
+			{ state: State.BEGAN, translationX: 0 },
+			{ state: State.ACTIVE, translationX: 0 },
+			{ state: State.ACTIVE, translationX: 120 },
+			{ state: State.END, translationX },
+		]);
+	await act(async () => release(100));
+	expect(onConfirm).not.toHaveBeenCalled();
+	await act(async () => release(240));
+	expect(onConfirm).toHaveBeenCalledTimes(1);
+});
+
 it('does not authorize a canceled gesture even past the threshold', async () => {
 	const onConfirm = jest.fn(async () => undefined);
 	renderSwipe(onConfirm);

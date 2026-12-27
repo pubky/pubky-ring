@@ -4417,6 +4417,114 @@ describe('an app that whoever manages the pubky approved', () => {
 		},
 	);
 
+	describe('while an app that was revoked before has yet to go', () => {
+		const earlier = { clientId: 'earlier.example', grantIds: ['own'] };
+		const offline = err(new Error('dispatch-pending/retry: offline'));
+		beforeEach(() => {
+			readEntry.mockImplementation(async ({ key }: { key: string }) => ({
+				status: 'found',
+				value: key === 'dispatch-install-id:abc' ? own : 'a'.repeat(64),
+			}));
+			installId.mockResolvedValue(ok(own));
+			enrolled.mockResolvedValue(ok(false));
+			jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok([]));
+			resume.mockReset().mockResolvedValue(ran());
+			revoke.mockReset().mockResolvedValue(offline);
+			pubkyData = { dispatchRevokedApps: [earlier], dispatchRevoking: ['earlier.example'] };
+		});
+
+		it.each(
+			([undefined, 'retry', 'clock', 'failed'] as const).flatMap(notice => [
+				[notice, 'signing', [earlier]] as const,
+				[notice, 'other', undefined] as const,
+			]),
+		)('leaves that to native, not to the record of the pubky (%s, %s)', async (dispatchNotice, state, left) => {
+			pubkyData = { ...pubkyData, dispatchNotice };
+			expect(await leftOf('shop.example')).toBe('elsewhere');
+			expect(pubkyData).toMatchObject({
+				dispatchNotice: 'other',
+				dispatchNoticeUnchecked: true,
+				dispatchRevokedApps: [earlier],
+			});
+			restore.mockResolvedValue(ok({ state, reconnect: [] }));
+			await resumeDispatch('pk:abc', 'secret');
+			expect(pubkyData?.dispatchNotice).toBe(state === 'other' ? 'other' : undefined);
+			expect(pubkyData?.dispatchRevokedApps).toEqual(left);
+		});
+
+		it('leaves it to native also when an approval is still kept', async () => {
+			pubkyData = { ...pubkyData, dispatchKeptUntried: true };
+			await leftOf('shop.example');
+			expect(pubkyData?.dispatchRevokedApps).toEqual([earlier]);
+			noteStopped('pk:abc', 'other');
+			expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
+			expect(pubkyData?.dispatchRevokedApps).toBeUndefined();
+		});
+
+		it('has the next run ask when only the record says so', async () => {
+			noteStopped('pk:abc', 'other', false);
+			expect(pubkyData).toMatchObject({ dispatchNoticeUnchecked: true, dispatchRevokedApps: [earlier] });
+			pubkyData = {};
+			noteStopped('pk:abc', 'other', false);
+			expect(pubkyData).toEqual({ dispatchNotice: 'other' });
+		});
+
+		it('notes the next ones as well until then, and keeps those that are tried again', async () => {
+			await leftOf('shop.example');
+			for (const app of ['next.example', 'earlier.example']) await revokeDispatchApp(app, 'pk:abc', 'secret');
+			const noted = [{ clientId: 'next.example', grantIds: [] }, earlier];
+			expect(pubkyData?.dispatchRevokedApps).toEqual(expect.arrayContaining(noted));
+			expect(pubkyData?.dispatchRevokedApps).toHaveLength(2);
+			revoke.mockResolvedValue(err(new Error('dispatch-refused/other-signer: x')));
+			await revokeDispatchApp('next.example', 'pk:abc', 'secret');
+			expect(pubkyData?.dispatchRevokedApps).toBeUndefined();
+		});
+
+		it('notes it again when native refuses to approve it anew', async () => {
+			await leftOf('shop.example');
+			approve.mockResolvedValueOnce(err(new Error('dispatch-refused/request: revoking')));
+			const store = { dir: '/docs/dispatch-signer', key: 'a'.repeat(64) };
+			const shown = { clientId: 'earlier.example' } as DispatchEnrollmentReview;
+			await approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, shown);
+			expect(pubkyData?.dispatchRevokedApps).toEqual([earlier]);
+		});
+
+		it.each([
+			// This install never managed the pubky, which doesn't say that another one does.
+			['none', [earlier]],
+			['other', undefined],
+		] as const)('leaves it to what native finds after another revocation went through (%s)', async (state, left) => {
+			await leftOf('shop.example');
+			revoke.mockResolvedValue(ok(true));
+			restore.mockResolvedValue(ok({ state, reconnect: [] }));
+			await revokeDispatchApp('next.example', 'pk:abc', 'secret');
+			expect(pubkyData?.dispatchNotice).toBe('other');
+			expect(pubkyData?.dispatchRevokedApps).toEqual(left);
+		});
+
+		it('leaves it to the one that manages the pubky once native says so while a take-over is open', async () => {
+			pubkyData = { ...pubkyData, dispatchNotice: 'takeover-failed' };
+			revoke.mockResolvedValue(err(new Error('dispatch-refused/other-signer: x')));
+			await revokeDispatchApp('earlier.example', 'pk:abc', 'secret');
+			expect(pubkyData).toMatchObject({ dispatchNotice: 'takeover-failed', dispatchRevokedApps: [] });
+		});
+
+		it('leaves it to native also after a take-over failed twice', async () => {
+			await leftOf('shop.example');
+			takeOverSigning.mockReset().mockResolvedValue(offline);
+			await restoreDispatch('pk:abc', 'secret', 'takeOver');
+			expect(pubkyData).toMatchObject({ dispatchNotice: 'takeover-failed', dispatchRevokedApps: [earlier] });
+			await revokeDispatchApp('earlier.example', 'pk:abc', 'secret');
+			await resumeDispatch('pk:abc', 'secret');
+			expect(takeOverSigning).toHaveBeenCalledTimes(2);
+			expect(pubkyData).toMatchObject({
+				dispatchNotice: 'other',
+				dispatchNoticeUnchecked: true,
+				dispatchRevokedApps: [earlier],
+			});
+		});
+	});
+
 	it('is not said to be gone or managed by another one while the account is lost', async () => {
 		pubkyData = { dispatchNotice: 'lost' };
 		expect(await leftOf('shop.example')).toBe('unknown');

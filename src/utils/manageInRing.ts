@@ -49,7 +49,7 @@ export const findPubkyToAskAbout = async (): Promise<string | undefined> => {
 		if (!canAskAbout(pubky)) continue;
 		// Its page offers the button from now on, whatever the answer. Not when something is noted already: a run may
 		// still have to ask who manages the pubky, and this record doesn't settle that.
-		if (!getAllPubkysFromStore()[pubky]?.dispatchNotice) noteStopped(pubky, 'other');
+		if (!getAllPubkysFromStore()[pubky]?.dispatchNotice) noteStopped(pubky, 'other', false);
 		return pubky;
 	}
 	return undefined;

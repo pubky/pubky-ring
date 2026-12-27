@@ -46,9 +46,11 @@ jest.mock('../src/utils/deviceAuth', () => ({
 jest.mock('../src/utils/dispatch', () => ({
 	endedDispatchRuns: jest.fn(),
 	enrolledDispatchApps: jest.fn(),
-	// An answer about who manages the pubky, except that it leaves it to a run to name what was kept.
-	noteStopped: (pubky: string, dispatchNotice: DispatchNotice) => {
-		const dispatchNoticeUnchecked = mockPubkys[pubky].dispatchKeptUntried;
+	// An answer about who manages the pubky, except that it leaves it to a run to name what was kept, and to ask
+	// native when it was none (`isAnswer`) and revoked apps have yet to go.
+	noteStopped: (pubky: string, dispatchNotice: DispatchNotice, isAnswer = true) => {
+		const { dispatchKeptUntried, dispatchRevokedApps } = mockPubkys[pubky];
+		const dispatchNoticeUnchecked = dispatchKeptUntried || (!isAnswer && !!dispatchRevokedApps) || undefined;
 		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], dispatchNotice, dispatchNoticeUnchecked } };
 	},
 	restoreDispatch: jest.fn(),
@@ -124,6 +126,17 @@ describe('findPubkyToAskAbout', () => {
 		mockPubkys = { 'pk:abc': { dispatchKeptUntried: true } };
 		await findPubkyToAskAbout();
 		expect(mockPubkys['pk:abc']).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: true });
+	});
+
+	it('has a run ask native while a revoked app has yet to go', async () => {
+		const dispatchRevokedApps = [{ clientId: 'shop.example', grantIds: ['own'] }];
+		mockPubkys = { 'pk:abc': { dispatchRevokedApps } };
+		await findPubkyToAskAbout();
+		expect(mockPubkys['pk:abc']).toEqual({
+			dispatchNotice: 'other',
+			dispatchNoticeUnchecked: true,
+			dispatchRevokedApps,
+		});
 	});
 
 	it('has a run still ask who manages the pubky when one was to: the record alone does not settle that', async () => {

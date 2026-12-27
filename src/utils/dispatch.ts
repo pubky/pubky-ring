@@ -66,9 +66,13 @@ export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.include
 const isAccountLost = (error: Error): boolean => refusalIn(error) === 'account-lost';
 
 const LONG_REFUSALS = [...OTHER_SIGNER, 'label-taken', 'account-lost'].map(code => `dispatch-refused/${code}`);
+/** Whether `error` is a refusal with a long text: it names what the user has to tap in Ring first. */
+export const isLongRefusal = (error?: Error): error is DispatchError =>
+	error instanceof DispatchError && LONG_REFUSALS.includes(error.code);
+
 /** How long a toast with the message of `error` stays: longer for the refusals with a long text. */
 export const toastTime = (error?: Error): { durationMs?: number } =>
-	error instanceof DispatchError && LONG_REFUSALS.includes(error.code) ? { durationMs: LONG_TOAST_MS } : {};
+	isLongRefusal(error) ? { durationMs: LONG_TOAST_MS } : {};
 
 /** How the signer refuses what is no longer as the review showed it: the user can approve it anew. */
 export const OUTDATED_REVIEW = ['dispatch-refused/request', 'dispatch-refused/origin'];

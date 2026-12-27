@@ -35,6 +35,7 @@ import {
 	DispatchError,
 	holdWhileLeaving,
 	isDispatchEnrollmentUrl,
+	isLongRefusal,
 	noteOutdatedShown,
 	OUTDATED_REVIEW,
 	reviewDispatchEnrollment,
@@ -120,9 +121,10 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const [dispatchReview, setDispatchReview] = useState<DispatchEnrollmentReview>();
 	const [dispatchFailure, setDispatchFailure] = useState<Error>();
 	const [reviewRound, setReviewRound] = useState(0);
-	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent'>('idle');
-	const authorizing = progress !== 'idle';
+	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent' | 'refused'>('idle');
 	const sendingParent = progress === 'sendingParent';
+	const authorizing = progress === 'authorizing' || sendingParent;
+	const approvalRefused = progress === 'refused';
 	const [isAuthorized, setIsAuthorized] = useState(false);
 	const [encryptionApproved, setEncryptionApproved] = useState(!isParentGrant);
 	const request = useRef<{
@@ -132,6 +134,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		/** What the sheet shows may have changed while the approval was under way. */
 		reviewDue?: boolean;
 		refusal?: DispatchError;
+		/** The refusal is of the approval: no other review takes its place. */
+		approvalRefused?: boolean;
 	}>({ authorizing: false, finished: false, parentSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
 	const [isLatestReview] = useState(watchAuthReview);
@@ -196,7 +200,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	useEffect(() => {
 		if (!isDispatchEnrollment) return;
 		let active = true;
-		const isOpen = (): boolean => active && !request.current.authorizing && !request.current.finished;
+		const isOpen = (): boolean =>
+			active && !request.current.authorizing && !request.current.finished && !request.current.approvalRefused;
 		const refuse = (error: Error): void => {
 			if (!isOpen()) return;
 			if (error instanceof DispatchError) request.current.refusal = error;
@@ -321,9 +326,10 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				else expire();
 			}, CONFIRM_AUTH_TIMEOUT_MS);
 		};
+		// Anew once the approval was refused: that leaves the user the whole time to read why.
 		expireAfterDeadline(isLatestReview);
 		return () => clearTimeout(timeout);
-	}, [handleDeny, isAuthorized, isLatestReview, sendingParent]);
+	}, [approvalRefused, handleDeny, isAuthorized, isLatestReview, sendingParent]);
 
 	const handleAuth = useCallback(async () => {
 		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked) return;
@@ -376,6 +382,17 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			if (res.isErr()) {
 				if (res.error instanceof DeviceAuthError && res.error.code === 'cancelled') return;
 				showFailure(t('common.error'), res.error);
+				if (xCallback?.xError && isLongRefusal(res.error)) {
+					// The text names what to tap in Ring, but the app opens in front of Ring once it has its answer. So
+					// the text stays in the sheet, too, and the app hears of it when the sheet is closed.
+					request.current.parentSubmitted = false;
+					request.current.reviewDue = false;
+					request.current.approvalRefused = true;
+					request.current.refusal = res.error;
+					setDispatchFailure(res.error);
+					setDispatchReview(undefined);
+					return;
+				}
 				if (res.error instanceof DispatchError && OUTDATED_REVIEW.includes(res.error.code)) {
 					// The signer may have renewed the app's certificate since the review, or the pubky may be at
 					// another Dispatch: show it as it is now. The app hears how that ends, not of this refusal.
@@ -411,7 +428,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			request.current.authorizing = false;
 			if (activeAuth.current === controller) activeAuth.current = null;
 			if (!request.current.finished) {
-				setProgress('idle');
+				setProgress(request.current.approvalRefused ? 'refused' : 'idle');
 				if (request.current.reviewDue && !request.current.parentSubmitted) setReviewRound(count => count + 1);
 			}
 		}
@@ -456,7 +473,12 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			onBackPress={showDetails ? onDetailsBack : undefined}
 			headerRight={
 				!isAuthorized && !sendingParent ? (
-					<CircularProgressBar duration={CONFIRM_AUTH_TIMEOUT_MS} size={24} drain />
+					<CircularProgressBar
+						key={approvalRefused ? 'refused' : 'request'}
+						duration={CONFIRM_AUTH_TIMEOUT_MS}
+						size={24}
+						drain
+					/>
 				) : undefined
 			}
 		>

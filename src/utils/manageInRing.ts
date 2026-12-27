@@ -20,7 +20,7 @@ import {
 import { readDispatchRecord } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { checkNetworkConnection } from './helpers.ts';
-import { getPubkySigningKey, truncatePubky } from './pubky.ts';
+import { getPubkySigningKey, ownExternalPubky, truncatePubky } from './pubky.ts';
 import { listBitkitSignerIds } from './sharedPubky.ts';
 import { canManagePubkyGrantsFromStore, getAllPubkysFromStore, setPubkyDataInStore } from './store-helpers.ts';
 
@@ -36,21 +36,22 @@ const isManagedByBitkit = async (pubky: string): Promise<boolean> => {
 	return !!record && signerIds.some(id => id.toLowerCase() === record.signerId);
 };
 
-/** Only Ring's own pubkys: one made in Bitkit stays with Bitkit. */
 const canAskAbout = (pubky: string): boolean => {
 	const data = getAllPubkysFromStore()[pubky];
-	return !!data && !data.sourceApp && !data.manageInRingAsked;
+	return !!data && !data.manageInRingAsked;
 };
 
-/** A pubky of Ring that Bitkit manages and the user wasn't asked about yet. */
+/** A pubky that Bitkit manages, made there or in Ring, and the user wasn't asked about yet. */
 export const findPubkyToAskAbout = async (): Promise<string | undefined> => {
 	for (const pubky of Object.keys(getAllPubkysFromStore())) {
 		if (!canAskAbout(pubky) || !(await isManagedByBitkit(pubky))) continue;
 		// Deleted, or taken over from its page, meanwhile.
 		if (!canAskAbout(pubky)) continue;
 		// Its page offers the button from now on, whatever the answer. Not when something is noted already: a run may
-		// still have to ask who manages the pubky, and this record doesn't settle that.
-		if (!getAllPubkysFromStore()[pubky]?.dispatchNotice) noteStopped(pubky, 'other', false);
+		// still have to ask who manages the pubky, and this record doesn't settle that. One made in Bitkit has the
+		// button anyway.
+		const { dispatchNotice, sourceApp } = getAllPubkysFromStore()[pubky];
+		if (!dispatchNotice && !sourceApp) noteStopped(pubky, 'other', false);
 		return pubky;
 	}
 	return undefined;
@@ -65,10 +66,15 @@ const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): P
 	if (canManagePubkyGrantsFromStore(pubky)) await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 };
 
+/** The app that `pubky` was made in, while Ring only uses it from there. */
+const sourceAppOf = (pubky: string): string | undefined => getAllPubkysFromStore()[pubky]?.sourceApp;
+
 /**
  * Have this Ring manage `pubky` instead of the app or phone that does now, or only `start` its account again
  * when the Dispatch lost it: the `request` is what the button said that the user tapped. Only ever called for
  * their own tap. A failure is shown, and the pubky's page keeps a button.
+ *
+ * One made in Bitkit becomes Ring's own first. Until then nothing about it changes.
  */
 export const manageInRing = async (
 	pubky: string,
@@ -78,16 +84,19 @@ export const manageInRing = async (
 	if (managing.has(pubky)) return;
 	managing.add(pubky);
 	// The question whether Ring should manage it instead of Bitkit is settled then. A lost account has nothing to do with it.
-	if (request === 'takeOver') setPubkyDataInStore(pubky, { manageInRingAsked: true });
+	if (request === 'takeOver' && !sourceAppOf(pubky)) setPubkyDataInStore(pubky, { manageInRingAsked: true });
 	dispatch(addProcessing({ pubky }));
 	const signer = request === 'takeOver' ? signerNow(pubky) : undefined;
 	try {
 		await requireDeviceAuthentication(i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }));
 		// Going on after an interruption takes the place of nobody else.
 		const dispatchTakeOverFrom = await signer;
-		const secretKey = await getPubkySigningKey(pubky);
+		const sourceApp = sourceAppOf(pubky);
+		const secretKey = await (sourceApp
+			? ownExternalPubky(pubky, sourceApp, dispatchTakeOverFrom, dispatch)
+			: getPubkySigningKey(pubky));
 		if (secretKey.isErr()) throw secretKey.error;
-		if (signer) setPubkyDataInStore(pubky, { dispatchTakeOverFrom });
+		if (signer && !sourceApp) setPubkyDataInStore(pubky, { dispatchTakeOverFrom });
 		const managed = await restoreDispatch(pubky, secretKey.value, request);
 		if (managed.isErr()) throw managed.error;
 		sendKept(pubky, secretKey.value, dispatch).catch(() => undefined);
@@ -112,7 +121,7 @@ export const manageInRing = async (
  */
 export const finishManageInRing = async (dispatch: Dispatch): Promise<void> => {
 	const stopped = Object.entries(getAllPubkysFromStore())
-		.filter(([, { dispatchNotice }]) => dispatchNotice === 'takeover-failed')
+		.filter(([, { dispatchNotice, sourceApp }]) => dispatchNotice === 'takeover-failed' && !sourceApp)
 		.map(([pubky]) => pubky);
 	if (!stopped.length) return;
 	if (!(await checkNetworkConnection({ displayToastIfOnline: false, displayToastIfOffline: false }))) return;

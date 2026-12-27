@@ -14,7 +14,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../../types';
 import { canPubkyAuthorize, isProcessing } from '../../store/selectors/pubkySelectors.ts';
 
-// Another app or phone manages the pubky, or the Dispatch lost its account: one call sets both right.
+// Another app or phone manages a pubky of Ring, or the Dispatch lost its account: one call sets both right.
 const MANAGE_NOTICES: (DispatchNotice | undefined)[] = ['other', 'takeover-failed', 'lost'];
 
 interface PubkyDetailCardProps {
@@ -53,9 +53,11 @@ export const PubkyDetailCard = memo(
 			}
 		}, [canAuthorize, onQRPress, pubky]);
 
-		const canManage = !pubkyData.sourceApp && MANAGE_NOTICES.includes(pubkyData.dispatchNotice);
+		// The app that a pubky was made in manages it, whatever is noted.
+		const isExternal = !!pubkyData.sourceApp;
+		const canManage = isExternal || MANAGE_NOTICES.includes(pubkyData.dispatchNotice);
 		// This Ring may manage the pubky already, so the button says something else.
-		const isLost = pubkyData.dispatchNotice === 'lost';
+		const isLost = !isExternal && pubkyData.dispatchNotice === 'lost';
 		const handleManagePress = useCallback(() => {
 			// Only the button that says so takes the pubky over from another app or phone.
 			manageInRing(pubky, dispatch, isLost ? 'start' : 'takeOver').then();

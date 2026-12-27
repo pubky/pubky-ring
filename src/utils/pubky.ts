@@ -41,7 +41,6 @@ import {
 	listStoredSessionIds,
 	resetPubkySessionSecrets,
 } from './keychain';
-import { prunePasskeyIdentity } from '../passkey/native';
 import { Dispatch } from 'redux';
 import {
 	addProcessing,
@@ -62,7 +61,13 @@ import { defaultProfile, defaultPubkyState } from '../store/shapes/pubky';
 import { checkNetworkConnection } from './helpers.ts';
 import { showToast } from './toast';
 import { getErrorMessage } from './errorHandler.ts';
-import { getAllPubkysFromStore, getPubkyDataFromStore, getSessionsToClearFromStore } from './store-helpers.ts';
+import {
+	flushStore,
+	getAllPubkysFromStore,
+	getPubkyDataFromStore,
+	getSessionsToClearFromStore,
+	setPubkyDataInStore,
+} from './store-helpers.ts';
 import { EBackupPreference, GrantInfo, IKeychainData, PubkySession, TProfile } from '../types/pubky.ts';
 import type { SessionToClear, TPubkys } from '../types/pubky.ts';
 import {
@@ -101,7 +106,12 @@ import {
 	unpublishOwnedPubky,
 } from './sharedPubky.ts';
 import i18n from '../i18n';
-import { nextDefaultPubkyName, nextExternalPubkyName, usableProfileName } from './pubkyNames.ts';
+import {
+	isDefaultPubkyName,
+	nextDefaultPubkyName,
+	nextExternalPubkyName,
+	usableProfileName,
+} from './pubkyNames.ts';
 
 type GrantManagementBindings = {
 	listGrants?: (sessionSecret: string) => Promise<Result<GrantInfo[]>>;
@@ -551,9 +561,14 @@ const lookupHomeserver = async (pubky: string): Promise<string> => {
 
 /**
  * Find the homeserver of a pubky just imported, sign in there and take its profile name, in the
- * background. A failure leaves the key imported: Setup can retry.
+ * background. A failure leaves the key imported: Setup can retry. `keepName` when the user gave it one.
  */
-const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: Dispatch): Promise<void> => {
+const connectImportedPubky = async (
+	pubky: string,
+	secretKey: string,
+	dispatch: Dispatch,
+	keepName = false,
+): Promise<void> => {
 	const importedName = getPubkyDataFromStore(pubky)?.name;
 	dispatch(addProcessing({ pubky }));
 	try {
@@ -573,7 +588,7 @@ const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: 
 			return lookup.value;
 		});
 		// If they're using Synonym's default or staging homeserver, fetch the profile name and set it accordingly.
-		if (homeserver !== PRODUCTION_HOMESERVER && homeserver !== STAGING_HOMESERVER) return;
+		if (keepName || (homeserver !== PRODUCTION_HOMESERVER && homeserver !== STAGING_HOMESERVER)) return;
 		const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;
 		const profileInfo = await getProfileInfo(pubky, app);
 		// Keep the allocated default unless the profile name is usable and does not reuse another key's number.
@@ -591,19 +606,23 @@ const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: 
 	}
 };
 
-/** Save a key to the keychain and wait until it reads back. A failure leaves Ring as it was. */
+/**
+ * Save a key to the keychain and wait until it reads back, and until `confirm` is done, if given. A failure
+ * leaves Ring as it was.
+ */
 const saveImportedKey = async (
 	pubky: string,
 	secretKey: string,
 	mnemonic: string,
 	startEpoch: number,
+	confirm?: () => Promise<Result<void>>,
 ): Promise<Result<void>> => {
 	const failed = i18n.t('pubkyErrors.failedToSaveToKeychain');
 	// Wiped since the import began.
 	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
 	const isListed = !!getPubkyDataFromStore(pubky);
-	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic, isListed }).catch((error: unknown) =>
-		err<void>(error instanceof Error ? error.message : failed),
+	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic, isListed, confirm }).catch(
+		(error: unknown) => err<void>(error instanceof Error ? error.message : failed),
 	);
 	// The wipe took the key with it.
 	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
@@ -689,6 +708,57 @@ export const adoptExternalPubky = async ({
 			},
 		}),
 	);
+};
+
+/**
+ * Make `pubky`, which Ring only uses so far, its own, for the user who asked to have it managed here. Returns the
+ * key, for the take-over at the Dispatch that has to follow: it is noted as open.
+ *
+ * One write to the store does it, once the keychain holds a copy of the key that `sourceApp` shares. Whatever
+ * fails or stops before that is saved leaves the pubky with that app. From then on Ring needs nothing of it.
+ * `signer` is the ID of the signer that manages the pubky so far, if known.
+ */
+export const ownExternalPubky = async (
+	pubky: string,
+	sourceApp: string,
+	signer: string | undefined,
+	dispatch: Dispatch,
+): Promise<Result<string>> => {
+	const failed = i18n.t('manageInRing.failed');
+	const startEpoch = getKeychainWipeEpoch();
+	const shared = await getExternalSecretKey(pubky, sourceApp);
+	if (shared.isErr()) return err(failed);
+	const { value: secretKey } = shared;
+	let isNamed = false;
+	const own = async (): Promise<Result<void>> => {
+		const data = getPubkyDataFromStore(pubky);
+		// Removed, imported or wiped meanwhile.
+		if (data?.sourceApp !== sourceApp || isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
+		isNamed = !isDefaultPubkyName(data.name, true);
+		setPubkyDataInStore(pubky, {
+			sourceApp: undefined,
+			dispatchNotice: 'takeover-failed',
+			dispatchTakeOverFrom: signer,
+			manageInRingAsked: true,
+			// Nobody has a backup of this copy, and Ring doesn't know the recovery phrase.
+			backupPreference: EBackupPreference.encryptedFile,
+			isBackedUp: false,
+		});
+		try {
+			await flushStore();
+			return ok(undefined);
+		} catch {
+			const unset = { dispatchNotice: undefined, dispatchTakeOverFrom: undefined, manageInRingAsked: undefined };
+			setPubkyDataInStore(pubky, { ...unset, ...data });
+			await flushStore().catch(() => undefined);
+			return err(failed);
+		}
+	};
+	const saved = await saveImportedKey(pubky, secretKey, '', startEpoch, own);
+	if (saved.isErr()) return err(failed);
+	publishOwnedPubky(pubky, secretKey);
+	connectImportedPubky(pubky, secretKey, dispatch, isNamed);
+	return ok(secretKey);
 };
 
 /** Whether the recovery phrase, if there is one, makes the key. */
@@ -783,10 +853,13 @@ export const savePubky = async ({
 	}
 };
 
-/** The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear. */
+/**
+ * The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear.
+ * With a copy of the key that is left when Ring was closed before the pubky became its own.
+ */
 const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<void> => {
 	dispatch(removePubky(pubky));
-	await Promise.all([clearSessionsOf(pubky, dispatch), prunePasskeyIdentity(pubky)]);
+	await Promise.all([clearSessionsOf(pubky, dispatch), resetPubkyKeychainData(pubky)]);
 };
 
 export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Result<string>> => {

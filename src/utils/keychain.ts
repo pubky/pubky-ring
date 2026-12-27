@@ -532,17 +532,21 @@ export const migrateAllPubkyKeychainEntries = async (
  * verifying each write by read-back before cleaning up any legacy entry.
  * A save that fails keeps what was stored before and takes back what it added.
  * `isListed`: whether the user could delete the pubky first when its entries can't be read.
+ * `confirm`: called once they are saved. Nothing else changes them until it is done, so it must not use them. When
+ * it fails, the save does.
  */
 export const savePubkySecrets = ({
 	pubky,
 	secretKey,
 	mnemonic = '',
 	isListed = true,
+	confirm = async () => ok(undefined),
 }: {
 	pubky: string;
 	secretKey: string;
 	mnemonic?: string;
 	isListed?: boolean;
+	confirm?: () => Promise<Result<void>>;
 }): Promise<Result<void>> => {
 	if (!secretKey) {
 		return Promise.resolve(err(i18n.t('keychain.failedToSetValue')));
@@ -558,16 +562,20 @@ export const savePubkySecrets = ({
 		const olderEntry = { key: pubky, scope: 'private' } as const;
 		const stored = await Promise.all([secretEntry, mnemonicEntry, olderEntry].map(readKeychainEntry));
 		const written = await writePubkySecrets({ pubky, secretKey, mnemonic, isListed, stored });
-		const saved = written.isOk() ? await removeOlderRecord(pubky, secretKey) : written;
-		if (saved.isOk()) return saved;
+		let saved = written.isOk() ? await removeOlderRecord(pubky, secretKey) : written;
 
 		const [, , older] = stored;
-		if (written.isOk() && older.status !== 'not_found') {
+		if (written.isOk() && saved.isErr() && older.status !== 'not_found') {
 			const left = await readKeychainEntry(olderEntry);
 			const isAsBefore = left.status === 'found' && older.status === 'found' && left.value === older.value;
 			// The new entries can be the only ones now that hold what was in there. They have all of it, so
 			// the pubky is saved, whatever is left of the older record.
-			if (!isAsBefore) return written;
+			if (!isAsBefore) saved = written;
+		}
+		if (saved.isOk()) {
+			saved = await confirm();
+			// What an older record held is only in the new entries now.
+			if (saved.isOk() || older.status !== 'not_found') return saved;
 		}
 		const added = [secretEntry, mnemonicEntry].filter((_, index) => stored[index].status === 'not_found');
 		const cleared = await Promise.all(added.map(resetKeychainValue));

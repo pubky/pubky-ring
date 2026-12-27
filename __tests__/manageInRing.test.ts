@@ -22,7 +22,7 @@ import {
 	resumeSkippedDispatch,
 } from '../src/utils/manageInRing';
 import { checkNetworkConnection } from '../src/utils/helpers';
-import { getPubkySigningKey } from '../src/utils/pubky';
+import { getPubkySigningKey, ownExternalPubky } from '../src/utils/pubky';
 import { listBitkitSignerIds } from '../src/utils/sharedPubky';
 import type { DispatchNotice, ISetPubkyData } from '../src/types/pubky';
 
@@ -66,6 +66,7 @@ jest.mock('../src/utils/dispatch', () => ({
 jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }));
 jest.mock('../src/utils/pubky', () => ({
 	getPubkySigningKey: jest.fn(),
+	ownExternalPubky: jest.fn(),
 	truncatePubky: (pubky: string) => pubky,
 }));
 jest.mock('../src/utils/sharedPubky', () => ({ listBitkitSignerIds: jest.fn() }));
@@ -80,6 +81,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 const read = jest.mocked(get);
 const connected = jest.mocked(checkNetworkConnection);
 const shared = jest.mocked(listBitkitSignerIds);
+const own = jest.mocked(ownExternalPubky);
 const restore = jest.mocked(restoreDispatch);
 const resume = jest.mocked(resumeDispatch);
 const resumeIfDue = jest.mocked(resumeDispatchIfDue);
@@ -109,6 +111,7 @@ beforeEach(() => {
 	jest.mocked(requireDeviceAuthentication).mockResolvedValue(false);
 	jest.mocked(getPubkySigningKey).mockResolvedValue(ok('secret'));
 	jest.mocked(signerNow).mockResolvedValue(BITKIT);
+	own.mockResolvedValue(ok('copy'));
 	restore.mockResolvedValue(ok(undefined));
 	resume.mockResolvedValue(ok(true));
 	resumeIfDue.mockResolvedValue(false);
@@ -188,10 +191,16 @@ describe('findPubkyToAskAbout', () => {
 		expect(mockPubkys).toEqual(pubkys);
 	});
 
-	it('skips a pubky made in Bitkit and one asked about before', async () => {
+	it('finds one made in Bitkit, too, whose page has the button anyway', async () => {
+		mockPubkys = { made: { sourceApp: 'to.bitkit' } };
+		expect(await findPubkyToAskAbout()).toBe('made');
+		expect(mockPubkys).toEqual({ made: { sourceApp: 'to.bitkit' } });
+	});
+
+	it('skips one asked about before, also one made in Bitkit', async () => {
 		mockPubkys = {
-			made: { sourceApp: 'to.bitkit' },
 			asked: { manageInRingAsked: true },
+			made: { sourceApp: 'to.bitkit', manageInRingAsked: true },
 			next: {},
 		};
 		expect(await findPubkyToAskAbout()).toBe('next');
@@ -272,6 +281,44 @@ describe('manageInRing', () => {
 		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'lost' });
 	});
 
+	describe('for a pubky made in Bitkit', () => {
+		beforeEach(() => {
+			mockPubkys = { 'pk:abc': { sourceApp: 'to.bitkit' } };
+		});
+
+		it('has the pubky become Ring\'s own first, and signs with that key', async () => {
+			await manageInRing('pk:abc', dispatch);
+			expect(own.mock.calls).toEqual([['pk:abc', 'to.bitkit', BITKIT, dispatch]]);
+			expect(getPubkySigningKey).not.toHaveBeenCalled();
+			expect(restore.mock.calls).toEqual([['pk:abc', 'copy', 'takeOver']]);
+		});
+
+		it('leaves it as it was when that fails', async () => {
+			own.mockResolvedValueOnce(err(new Error('manageInRing.failed')));
+			await manageInRing('pk:abc', dispatch);
+			expect(restore).not.toHaveBeenCalled();
+			expect(mockPubkys['pk:abc']).toEqual({ sourceApp: 'to.bitkit' });
+			expect(showResult).toHaveBeenCalledTimes(1);
+		});
+
+		it('leaves it as it was when the user cancels the device authentication', async () => {
+			jest.mocked(requireDeviceAuthentication).mockRejectedValueOnce(new DeviceAuthError('cancelled'));
+			await manageInRing('pk:abc', dispatch);
+			expect(own).not.toHaveBeenCalled();
+			expect(mockPubkys['pk:abc']).toEqual({ sourceApp: 'to.bitkit' });
+		});
+
+		it('takes the key that Ring has when the user imported it meanwhile', async () => {
+			jest.mocked(requireDeviceAuthentication).mockImplementationOnce(async () => {
+				mockPubkys = { 'pk:abc': {} };
+				return true;
+			});
+			await manageInRing('pk:abc', dispatch);
+			expect(own).not.toHaveBeenCalled();
+			expect(restore.mock.calls).toEqual([['pk:abc', 'secret', 'takeOver']]);
+		});
+	});
+
 	it('ignores a second tap while the first one goes on', async () => {
 		await Promise.all([manageInRing('pk:abc', dispatch), manageInRing('pk:abc', dispatch)]);
 		expect(requireDeviceAuthentication).toHaveBeenCalledTimes(1);
@@ -336,6 +383,8 @@ it('goes on at the start only with what the user asked for', async () => {
 		next: { dispatchNotice: 'takeover-failed' },
 		// The Dispatch lost its account: only another tap starts it again.
 		lost: { dispatchNotice: 'lost' },
+		// Bitkit signs for it, whatever is noted.
+		made: { dispatchNotice: 'takeover-failed', sourceApp: 'to.bitkit' },
 	};
 	resume.mockRejectedValueOnce(new Error('no store'));
 	await finishManageInRing(dispatch);

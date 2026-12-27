@@ -156,7 +156,7 @@ describe('deletePubky', () => {
 		expect(resetGenericPasswordMock).not.toHaveBeenCalled();
 	});
 
-	it('only removes the reference to an adopted pubky', async () => {
+	it('removes the reference to an adopted pubky, and a copy of its key that was left here', async () => {
 		(getPubkyDataFromStore as jest.Mock).mockReturnValue({ sourceApp: 'to.bitkit' });
 		const dispatch = jest.fn();
 
@@ -164,8 +164,15 @@ describe('deletePubky', () => {
 		await new Promise(setImmediate);
 
 		expect(dispatch).toHaveBeenCalledWith({ type: 'pubky/removePubky', payload: EXTERNAL_PUBKY });
-		expect(resetGenericPasswordMock).not.toHaveBeenCalled();
+		expect(resetGenericPasswordMock).toHaveBeenCalledWith({
+			service: `pubky-secret:${EXTERNAL_PUBKY}`,
+			accessGroup: 'app.pubkyring.passkey',
+		});
+		// What the other app shares is its own.
 		expect(unpublishOwnedPubky).not.toHaveBeenCalled();
+		expect(resetGenericPasswordMock).not.toHaveBeenCalledWith(
+			expect.objectContaining({ service: SHARED_PUBKY_SERVICE }),
+		);
 	});
 });
 

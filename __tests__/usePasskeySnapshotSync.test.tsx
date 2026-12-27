@@ -157,6 +157,19 @@ describe('usePasskeySnapshotSync', () => {
 		});
 	});
 
+	it('writes a new snapshot once a pubky of another app has become one of Ring', async () => {
+		const pubky = Object.values(mockState.pubky.pubkys)[0] as { sourceApp?: string };
+		pubky.sourceApp = 'to.bitkit';
+		const { rerender } = render(<Harness />);
+		await waitFor(() => expect(writePasskeySnapshot).toHaveBeenCalledTimes(1));
+		expect(jest.mocked(writePasskeySnapshot).mock.calls[0][0]).toContain('to.bitkit');
+
+		delete pubky.sourceApp;
+		rerender(<Harness />);
+		await waitFor(() => expect(writePasskeySnapshot).toHaveBeenCalledTimes(2));
+		expect(jest.mocked(writePasskeySnapshot).mock.calls[1][0]).not.toContain('to.bitkit');
+	});
+
 	it('does not subscribe to AppState foreground checks on Android', async () => {
 		Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
 

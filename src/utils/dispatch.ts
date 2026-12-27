@@ -506,6 +506,8 @@ const restore = async (
 		}
 		// With `none` there is no account yet that an ID could find.
 		noteManaged(pubky, reconnect, isIdKept || !isSigning);
+		// Nobody managed it. When Bitkit still sets up an account for it, that is a question of its own.
+		if (takeOver && !isSigning) setPubkyDataInStore(pubky, { manageInRingAsked: undefined });
 		return ok(undefined);
 	});
 };

@@ -1090,23 +1090,27 @@ export const revokeDispatchApp = async (
 };
 
 /**
- * Whether an app whose grants were revoked, those of the `grants` with the IDs `revoked`, keeps its access at
- * the Dispatch because another app or phone manages `pubky`: this Ring has no record of an app approved
- * there, and can't revoke it. The grants tell the App IDs, as every approval grants the app its own record.
- * An app that another grant still connects there doesn't count. False while Ring can't tell who manages it.
+ * What is left at the Dispatch of the apps whose grants were revoked, those of the `grants` with the IDs
+ * `revoked`. `elsewhere`: another app or phone manages `pubky`, so this Ring has no record of an app approved
+ * there, and can't revoke it. `unknown`: Ring can't tell whether an app keeps its access, or who can revoke it.
+ * Undefined only when none does, or just the Bitkit on this phone, which manages the pubky itself. The grants
+ * tell the App IDs, as every approval grants the app its own record. An app that another grant still connects
+ * there doesn't count. Nor do those with the client IDs `known`, unless another one may manage the pubky: native
+ * revoked them, or keeps them for a grant that the user was told of.
  */
-export const isLeftElsewhere = async (
+export const leftAtDispatch = async (
 	revoked: string[],
 	pubky: string,
 	grants: GrantInfo[],
-): Promise<boolean> => {
+	known: string[],
+): Promise<'elsewhere' | 'unknown' | undefined> => {
 	const isRevoked = (grant: GrantInfo): boolean => revoked.includes(grant.grant_id);
 	const appIds = grantedDispatchApps(grants.filter(isRevoked)).filter(appId => {
 		const owner = dispatchAppOwner(grants, appId);
 		const own = grants.filter(grant => grant.client_id === owner);
 		return own.some(isRevoked) && !dispatchAppOwner(own.filter(grant => !isRevoked(grant)), appId);
 	});
-	if (!appIds.length) return false;
+	if (!appIds.length) return undefined;
 	const publicKey = toZ32Pubky(pubky);
 	const wasBusy = signerCalls.has(pubky);
 	const turns = signerTurns.get(pubky);
@@ -1116,28 +1120,32 @@ export const isLeftElsewhere = async (
 		listBitkitApps(publicKey),
 		listBitkitSignerIds(publicKey),
 	]);
-	// What the user hears doesn't fit the Bitkit on this phone when that is the one that manages the pubky, as
-	// it can be while the record, or what that Bitkit signs with, can't be read.
-	const isBitkit =
-		!record || !bitkitSigners || bitkitSigners.some(id => id.toLowerCase() === record.signerId);
-	const ownIds = isBitkit ? bitkits.map(({ appId }) => toZ32AppId(appId)) : [];
 	// The one that manages the pubky may have revoked the app already.
-	const isLeft = (appId: string): boolean =>
-		!ownIds.includes(appId) && (!record || record.appIds.includes(appId));
-	if (!appIds.some(isLeft)) return false;
-	if (record && kept.status === 'found' && kept.value === record.signerId) return false;
+	const left = appIds.filter(appId => !record || record.appIds.includes(appId));
+	if (!left.length) return undefined;
+	const isOwn = !!record && kept.status === 'found' && kept.value === record.signerId;
+	// The record can be older than what native did, or can't be read. That counts unless another one may manage
+	// the pubky.
+	const isKnown = left.every(appId => known.includes(dispatchAppOwner(grants, appId) ?? ''));
+	if (isKnown && (isOwn || (!record && !isUnmanaged(pubky)))) return undefined;
+	// What the user hears of another app or phone doesn't fit the Bitkit on this phone when that is the one that
+	// manages the pubky, as it can be while the record, or what that Bitkit signs with, can't be read.
+	const isSure = !!record && !!bitkitSigners;
+	const isBitkit = !isSure || bitkitSigners.some(id => id.toLowerCase() === record.signerId);
+	const ownIds = isBitkit ? bitkits.map(({ appId }) => toZ32AppId(appId)) : [];
+	if (left.every(appId => ownIds.includes(appId))) return isSure ? undefined : 'unknown';
 	// Also after a take-over that failed. It may have got through all the same, but nothing revoked the app, and
 	// the pubky's page has the button that the user hears of until Ring knows.
-	if (isManagedElsewhere(pubky)) return true;
-	if (!record || kept.status === 'error') return false;
-	// Until its next run, this Ring may be the one that the record names. So it may after a call that signs,
-	// which can have taken the pubky over since the record was read.
-	const isRunDue = !!getPubkyDataFromStore(pubky)?.dispatchNotice;
-	if (isRunDue || wasBusy || signerTurns.get(pubky) !== turns) return false;
-	// The user can manage the pubky here instead, with the button on its page.
+	if (!isOwn && isManagedElsewhere(pubky)) return 'elsewhere';
+	// Who manages the pubky is open also while its account is lost, and after a call that signs, which can have
+	// taken the pubky over since the record was read.
+	const isOpen = isUnmanaged(pubky) || wasBusy || signerTurns.get(pubky) !== turns;
+	if (isOwn || !record || kept.status === 'error' || isOpen) return 'unknown';
+	// The user can manage the pubky here instead, with the button on its page. Until its next run, this Ring may
+	// be the one that the record names. That run asks, and the button goes then.
 	noteStopped(pubky, 'other');
 	askAgain(pubky);
-	return true;
+	return 'elsewhere';
 };
 
 /**

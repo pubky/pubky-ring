@@ -29,7 +29,7 @@ import { LONG_TOAST_MS } from '../utils/constants.ts';
 import { getErrorMessage } from '../utils/errorHandler';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
-import { holdMessages, isLeftElsewhere, knownDispatchApps, noteOutdatedTold } from '../utils/dispatch.ts';
+import { holdMessages, knownDispatchApps, leftAtDispatch, noteOutdatedTold } from '../utils/dispatch.ts';
 import { isPaykitOnly, sameAppGrants } from '../utils/grantOrder.ts';
 
 /**
@@ -94,6 +94,9 @@ const saysOtherwise = (now: PaykitCheck, shown: PaykitCheck, isOnlyPaykit: boole
 		hasOther(shown.sharedNamed, now.sharedNamed)
 	);
 };
+
+/** What the user hears of the Paykit access: also that Ring can't tell whether some of it is left. */
+type PaykitOutcome = PaykitRevocation | 'unknown';
 
 // The apps whose revocation is under way. It goes on when its sheet closes, so opening that again starts
 // no second. Nor does another grant with the same client ID: each would leave Paykit to the other.
@@ -209,7 +212,7 @@ const RevokeGrantSheet = ({
 			grantIds(currentEntry(), [...others, ...revoked]) === grantIds(entry, [...others, ...revoked]);
 		const removeRevoked = (): void =>
 			revoked.forEach(grantId => dispatch(removeAuthorizedGrant({ pubky, grantId })));
-		let paykitState: PaykitRevocation = 'later';
+		let paykitState: PaykitOutcome = 'later';
 		setIsRevoking(true);
 		setFailure('');
 		try {
@@ -264,8 +267,10 @@ const RevokeGrantSheet = ({
 				revoked.push(grantId);
 			}
 			const gone = [...going, ...children.map(child => child.grant_id)];
-			if (paykitState === 'done' && (await isLeftElsewhere(gone, pubky, entry.grants)))
-				paykitState = 'elsewhere';
+			if (paykitState === 'done') {
+				const known = [...(found.named ?? []), ...(found.sharedNamed ?? [])];
+				paykitState = (await leftAtDispatch(gone, pubky, entry.grants, known)) ?? 'done';
+			}
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
 			if (currentEntry().sessionId !== sessionId) throw new Error(t('grants.listChanged'));
 		} catch (error) {
@@ -288,7 +293,7 @@ const RevokeGrantSheet = ({
 		removeRevoked();
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
-		const told: Record<PaykitRevocation, TwoLineToastOptions> = {
+		const told: Record<PaykitOutcome, TwoLineToastOptions> = {
 			done: { type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') },
 			later: {
 				type: 'error',
@@ -300,6 +305,12 @@ const RevokeGrantSheet = ({
 				type: 'error',
 				title: t('grants.notFullyRevoked'),
 				description: t('grants.revokeElsewhere'),
+				durationMs: LONG_TOAST_MS,
+			},
+			unknown: {
+				type: 'error',
+				title: t('grants.notFullyRevoked'),
+				description: t('grants.revokePaykitUnknown'),
 				durationMs: LONG_TOAST_MS,
 			},
 			clock: {

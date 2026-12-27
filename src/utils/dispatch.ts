@@ -769,6 +769,26 @@ export const knownDispatchApps = async (
 	return clientIds.filter(clientId => known.includes(clientId) || owners.includes(clientId));
 };
 
+/**
+ * Those of the `clientIds` that native lists, by their client ID or as the `grants` tell. It lists only apps
+ * that an approval was signed for, so revoking one goes to the Dispatch. An app that only has a request which
+ * isn't signed yet also counts as enrolled. Native then just drops that, and another one can have approved the app.
+ */
+export const signedDispatchApps = async (
+	clientIds: string[],
+	pubky: string,
+	grants: GrantInfo[],
+): Promise<string[]> => {
+	const store = await getStore(false);
+	if (store.isErr() || !store.value) return [];
+	const { dir, key } = store.value;
+	const listed = await track(dispatchEnrolledApps(toZ32Pubky(pubky), dir, key));
+	if (listed.isErr()) return [];
+	const unnamed = listed.value.filter(isUnnamedApp).map(app => app.slice(UNNAMED_APP.length));
+	const owners = unnamed.map(app => dispatchAppOwner(grants, app));
+	return clientIds.filter(clientId => listed.value.includes(clientId) || owners.includes(clientId));
+};
+
 // Revocations noted that native may not have recorded yet, so a run can't have sent them.
 const recording = new Set<string>();
 const revocationKey = (pubky: string, clientId: string): string => `${pubky}\n${clientId}`;
@@ -1195,7 +1215,7 @@ export const knowsAllApps = async (pubky: string): Promise<boolean> => {
  * Undefined only when none does, or just the Bitkit on this phone, which manages the pubky itself. The grants
  * tell the App IDs, as every approval grants the app its own record. An app that another grant still connects
  * there doesn't count. Nor do those with the client IDs `known`, unless another one may manage the pubky: native
- * revoked them, or keeps them for a grant that the user was told of.
+ * revoked them at the Dispatch, or keeps them for a grant that the user was told of.
  */
 export const leftAtDispatch = async (
 	revoked: string[],

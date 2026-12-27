@@ -47,6 +47,7 @@ import {
 	revokeDispatchApp,
 	settledRevocations,
 	showResult,
+	signedDispatchApps,
 	tellEnded,
 	watchDispatchTurns,
 	wipeDispatchStore,
@@ -4346,6 +4347,45 @@ describe('an app that whoever manages the pubky approved', () => {
 		expect(await leftOf('shop.example')).toBe('unknown');
 		pubkyData = { dispatchNotice: 'other' };
 		expect(await leftOf('shop.example')).toBe('elsewhere');
+	});
+
+	describe('and that this Ring calls enrolled', () => {
+		const signedOf = (...listed: string[]): Promise<string[]> => {
+			jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(listed));
+			return signedDispatchApps(['shop.example'], 'pk:abc', grants);
+		};
+		beforeEach(() => {
+			readEntry.mockResolvedValue({ status: 'found', value: 'a'.repeat(64) });
+			enrolled.mockResolvedValue(ok(true));
+			read.mockResolvedValue(err('offline'));
+		});
+
+		it.each([undefined, 'retry', 'clock', 'failed'] as const)(
+			'can keep its access when only a request that was not signed went (%s)',
+			async dispatchNotice => {
+				pubkyData = { dispatchNotice };
+				known = await signedOf();
+				expect(await leftOf('shop.example')).toBe('unknown');
+			},
+		);
+
+		it('has lost it when an approval was signed for it here', async () => {
+			for (const name of ['shop.example', `dispatch-app:${shopId}`]) {
+				known = await signedOf(name);
+				expect(known).toEqual(['shop.example']);
+				expect(await leftOf('shop.example')).toBeUndefined();
+			}
+			expect(await signedOf('plain', `dispatch-app:${bitkitId}`)).toEqual([]);
+		});
+
+		it('is not known to be signed while Ring cannot read that', async () => {
+			jest.mocked(dispatchEnrolledApps).mockResolvedValue(err(new Error('signer store: busy')));
+			expect(await signedDispatchApps(['shop.example'], 'pk:abc', grants)).toEqual([]);
+			readEntry.mockResolvedValue({ status: 'not_found' });
+			expect(await signedOf('shop.example')).toEqual([]);
+			readEntry.mockResolvedValue({ status: 'error' });
+			expect(await signedOf('shop.example')).toEqual([]);
+		});
 	});
 
 	it('is one only until this Ring has revoked it while that manages the pubky', async () => {

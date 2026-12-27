@@ -36,6 +36,7 @@ import {
 	knowsAllApps,
 	leftAtDispatch,
 	noteOutdatedTold,
+	signedDispatchApps,
 } from '../utils/dispatch.ts';
 import { endingGrants, isDirect, isPaykitOnly, type EndingGrants } from '../utils/grantOrder.ts';
 
@@ -262,6 +263,8 @@ const RevokeGrantSheet = ({
 			}
 			// Paykit is all the sheet showed of this app: without it that would stay.
 			if (!enrolled && isPaykitOnly(grant)) throw new Error(t('grants.revokeTryAgain'));
+			// Native lists them only until they are revoked.
+			const signed = await signedDispatchApps(foundPaykit.named ?? [], pubky, listed).catch(() => []);
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			const revokedPaykit = await revokeDispatchEnrollments({ pubky, clientIds: enrolled ?? [], isCurrent });
 			if (revokedPaykit.isErr()) throw revokedPaykit.error;
@@ -295,7 +298,7 @@ const RevokeGrantSheet = ({
 			await end(grant);
 			const gone = [...revoked, ...found.children.map(item => item.grant_id)];
 			if (paykitState === 'done') {
-				const known = [...(foundPaykit.named ?? []), ...(foundPaykit.sharedNamed ?? [])];
+				const known = [...signed, ...(foundPaykit.sharedNamed ?? [])];
 				paykitState = (await leftAtDispatch(gone, pubky, listed, known)) ?? 'done';
 			}
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.

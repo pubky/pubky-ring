@@ -18,6 +18,7 @@ import {
 	knowsAllApps,
 	leftAtDispatch,
 	noteOutdatedTold,
+	signedDispatchApps,
 } from '../src/utils/dispatch';
 import reducer, {
 	loadAuthorizedGrantsStarted,
@@ -73,6 +74,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	knowsAllApps: jest.fn(),
 	leftAtDispatch: jest.fn(),
 	noteOutdatedTold: jest.fn(),
+	signedDispatchApps: jest.fn(),
 }));
 jest.mock('../src/utils/pubky.ts', () => ({
 	listAuthorizedGrants: jest.fn(),
@@ -107,6 +109,7 @@ beforeEach(() => {
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok([]));
 	jest.mocked(knownDispatchApps).mockImplementation(async ids => ids);
 	jest.mocked(leftAtDispatch).mockResolvedValue(undefined);
+	jest.mocked(signedDispatchApps).mockImplementation(async ids => ids);
 	jest.mocked(knowsAllApps).mockResolvedValue(true);
 	jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants, sessionId: 'session' }));
 });
@@ -805,6 +808,27 @@ it('does not say that access is revoked when Ring cannot tell whether some of it
 			},
 		],
 	]);
+});
+
+it.each([
+	['only dropped an approval that was not signed', async () => []],
+	['did not say whether it was signed', async () => Promise.reject(new Error('busy'))],
+])('does not say that access is revoked after native %s', async (_, signed) => {
+	// Native calls the app enrolled then, too. Another one can have approved it, and the record can't be read.
+	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+	jest.mocked(signedDispatchApps).mockImplementation(async () => {
+		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+		return signed();
+	});
+	jest.mocked(leftAtDispatch).mockImplementation(async (_revoked, _pubky, _grants, known) =>
+		known.includes('independent') ? undefined : 'unknown',
+	);
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+	await renderSheet(direct);
+	await press();
+	expect(revokeDispatchEnrollments).toHaveBeenCalledWith(expect.objectContaining({ clientIds: ['independent'] }));
+	expect(showToast).toHaveBeenCalledTimes(1);
+	expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'grants.notFullyRevoked' }));
 });
 
 it('says so also when another grant of the app is only for data', async () => {

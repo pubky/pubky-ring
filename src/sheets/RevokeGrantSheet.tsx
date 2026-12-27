@@ -32,9 +32,9 @@ import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slic
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import {
 	holdMessages,
-	isLeftElsewhere,
 	knownDispatchApps,
 	knowsAllApps,
+	leftAtDispatch,
 	noteOutdatedTold,
 } from '../utils/dispatch.ts';
 import { endingGrants, isDirect, isPaykitOnly, type EndingGrants } from '../utils/grantOrder.ts';
@@ -102,6 +102,9 @@ const saysOtherwise = (now: PaykitCheck, shown: PaykitCheck, isOnlyPaykit: boole
 		hasOther(shown.sharedNamed, now.sharedNamed)
 	);
 };
+
+/** What the user hears of the Paykit access: also that Ring can't tell whether some of it is left. */
+type PaykitOutcome = PaykitRevocation | 'unknown';
 
 // The apps whose revocation is under way. It goes on when its sheet closes, so opening that again starts
 // no second. Nor does another row of the app, as the first takes that, too.
@@ -227,7 +230,7 @@ const RevokeGrantSheet = ({
 			(!isPaykitOnly(grant) || currentEntry().grants.some(item => item.grant_id === grant.grant_id));
 		const removeRevoked = (): void =>
 			revoked.forEach(grantId => dispatch(removeAuthorizedGrant({ pubky, grantId })));
-		let paykitState: PaykitRevocation = 'later';
+		let paykitState: PaykitOutcome = 'later';
 		setIsRevoking(true);
 		setFailure('');
 		try {
@@ -291,8 +294,10 @@ const RevokeGrantSheet = ({
 			}
 			await end(grant);
 			const gone = [...revoked, ...found.children.map(item => item.grant_id)];
-			if (paykitState === 'done' && (await isLeftElsewhere(gone, pubky, listed)))
-				paykitState = 'elsewhere';
+			if (paykitState === 'done') {
+				const known = [...(foundPaykit.named ?? []), ...(foundPaykit.sharedNamed ?? [])];
+				paykitState = (await leftAtDispatch(gone, pubky, listed, known)) ?? 'done';
+			}
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
 			if (!isSameSession()) throw new Error(t('grants.listChanged'));
 		} catch (error) {
@@ -315,7 +320,7 @@ const RevokeGrantSheet = ({
 		removeRevoked();
 		refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 		if (navigation.isFocused()) navigation.pop(2);
-		const told: Record<PaykitRevocation, TwoLineToastOptions> = {
+		const told: Record<PaykitOutcome, TwoLineToastOptions> = {
 			done: { type: 'success', title: t('grants.revoked'), description: t('grants.revokedDescription') },
 			later: {
 				type: 'error',
@@ -327,6 +332,12 @@ const RevokeGrantSheet = ({
 				type: 'error',
 				title: t('grants.notFullyRevoked'),
 				description: t('grants.revokeElsewhere'),
+				durationMs: LONG_TOAST_MS,
+			},
+			unknown: {
+				type: 'error',
+				title: t('grants.notFullyRevoked'),
+				description: t('grants.revokePaykitUnknown'),
 				durationMs: LONG_TOAST_MS,
 			},
 			clock: {

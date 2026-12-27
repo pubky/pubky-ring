@@ -14,9 +14,9 @@ import {
 import { refreshAuthorizedGrants } from '../src/utils/authorizedGrants';
 import {
 	holdMessages,
-	isLeftElsewhere,
 	knownDispatchApps,
 	knowsAllApps,
+	leftAtDispatch,
 	noteOutdatedTold,
 } from '../src/utils/dispatch';
 import reducer, {
@@ -69,9 +69,9 @@ jest.mock('../src/utils/authorizedGrants.ts', () => ({ refreshAuthorizedGrants: 
 const mockRelease = jest.fn();
 jest.mock('../src/utils/dispatch.ts', () => ({
 	holdMessages: jest.fn(() => mockRelease),
-	isLeftElsewhere: jest.fn(),
 	knownDispatchApps: jest.fn(),
 	knowsAllApps: jest.fn(),
+	leftAtDispatch: jest.fn(),
 	noteOutdatedTold: jest.fn(),
 }));
 jest.mock('../src/utils/pubky.ts', () => ({
@@ -106,7 +106,7 @@ beforeEach(() => {
 	jest.mocked(revokeDispatchEnrollments).mockResolvedValue(ok('done'));
 	jest.mocked(paykitEnrolledApps).mockResolvedValue(ok([]));
 	jest.mocked(knownDispatchApps).mockImplementation(async ids => ids);
-	jest.mocked(isLeftElsewhere).mockResolvedValue(false);
+	jest.mocked(leftAtDispatch).mockResolvedValue(undefined);
 	jest.mocked(knowsAllApps).mockResolvedValue(true);
 	jest.mocked(listAuthorizedGrants).mockResolvedValue(ok({ grants, sessionId: 'session' }));
 });
@@ -763,13 +763,13 @@ it.each<[string, Awaited<ReturnType<typeof revokeAuthorizedGrant>>, boolean, obj
 
 it('says that whoever manages the pubky has to revoke an app that only they can, after ending its access here', async () => {
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
-	jest.mocked(isLeftElsewhere).mockImplementationOnce(async () => {
+	jest.mocked(leftAtDispatch).mockImplementationOnce(async () => {
 		expect(revokeAuthorizedGrant).toHaveBeenCalledWith(expect.objectContaining({ grantId: 'parent' }));
-		return true;
+		return 'elsewhere';
 	});
 	const store = await renderSheet();
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(isLeftElsewhere).toHaveBeenCalledWith(['parent', 'child', 'sibling'], 'user', grants);
+	expect(leftAtDispatch).toHaveBeenCalledWith(['parent', 'child', 'sibling'], 'user', grants, []);
 	expect(store.getState().authorizedGrants.byPubky.user.grants).toEqual([direct]);
 	expect(mockNavigation.pop).toHaveBeenCalledWith(2);
 	expect(jest.mocked(showToast).mock.calls).toEqual([
@@ -784,14 +784,39 @@ it('says that whoever manages the pubky has to revoke an app that only they can,
 	]);
 });
 
+it('does not say that access is revoked when Ring cannot tell whether some of it is left', async () => {
+	// Native knows two of the four, one of them for a grant that stays.
+	const stays = { ...direct, grant_id: 'chat-direct', client_id: 'chat' };
+	jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+	jest.mocked(knownDispatchApps).mockImplementation(async ids => ids.filter(id => ['chat', 'suite'].includes(id)));
+	serverLists([...grants, stays]);
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+	jest.mocked(leftAtDispatch).mockResolvedValueOnce('unknown');
+	await renderSheet(parent, [...grants, stays]);
+	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
+	expect(jest.mocked(leftAtDispatch).mock.calls[0][3]).toEqual(['suite', 'chat']);
+	expect(jest.mocked(showToast).mock.calls).toEqual([
+		[
+			{
+				type: 'error',
+				title: 'grants.notFullyRevoked',
+				description: 'grants.revokePaykitUnknown',
+				durationMs: 8000,
+			},
+		],
+	]);
+});
+
 it('says so also when another grant of the app is only for data', async () => {
 	const app = { ...direct, grant_id: 'app', capabilities: '/pub/:rw,/pub/pubky-dispatch/v1/apps/a.json:rw' };
 	serverLists([app, direct]);
 	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
-	jest.mocked(isLeftElsewhere).mockImplementationOnce(async revoked => revoked.includes('app'));
+	jest.mocked(leftAtDispatch).mockImplementationOnce(async revoked =>
+		revoked.includes('app') ? 'elsewhere' : undefined,
+	);
 	const store = await renderSheet(app, [app, direct]);
 	await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
-	expect(isLeftElsewhere).toHaveBeenCalledWith(['direct', 'app'], 'user', [app, direct]);
+	expect(leftAtDispatch).toHaveBeenCalledWith(['direct', 'app'], 'user', [app, direct], []);
 	expect(left(store)).toEqual([]);
 	expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ description: 'grants.revokeElsewhere' }));
 });

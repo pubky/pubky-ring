@@ -93,6 +93,9 @@ final class PasskeyConsentModel: ObservableObject {
 /// to authorise, in Ring's dark theme. There is no success state: the assertion goes back at once.
 struct PasskeyConsentView: View {
   static let consentTimeout: TimeInterval = 60
+  /// Between the scrolling details and the footer, so that the edge of the next card doesn't show
+  /// right at the pubky.
+  private static let detailsGap: CGFloat = 16
 
   @ObservedObject var model: PasskeyConsentModel
   let onApprove: () -> Void
@@ -276,6 +279,7 @@ struct PasskeyConsentView: View {
           text: t(authorising ? "auth.authorizing" : "auth.swipeToAuthorize", [:]), loading: authorising,
           onConfirm: onApprove)
       }
+      .padding(.top, view == .details ? Self.detailsGap : 0)
       .padding(.bottom, 12)
     }
   }
@@ -324,7 +328,7 @@ struct PasskeyConsentView: View {
         details
       }
     }
-    .padding(.bottom, 24)
+    .padding(.bottom, view == .details ? 24 - Self.detailsGap : 24)
   }
 
   private var details: some View {

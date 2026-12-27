@@ -300,14 +300,17 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined, is
 	// or finds out whether the revoked apps are still up to this Ring.
 	const isRunDue = isOther && (data?.dispatchKeptUntried || !!dispatchRevokedApps?.length);
 	const dispatchNoticeUnchecked = isRunDue || undefined;
+	const dispatchNoticeUnsure = !isAnswer || undefined;
 	const isSame =
 		data?.dispatchNotice === dispatchNotice &&
 		data?.dispatchNoticeUnchecked === dispatchNoticeUnchecked &&
+		data?.dispatchNoticeUnsure === dispatchNoticeUnsure &&
 		data?.dispatchRevokedApps === dispatchRevokedApps;
 	if (isSame) return;
 	setPubkyDataInStore(pubky, {
 		dispatchNotice,
 		dispatchNoticeUnchecked,
+		dispatchNoticeUnsure,
 		dispatchRevokedApps,
 		...(isOther ? { dispatchReconnect: undefined } : {}),
 	});
@@ -322,6 +325,7 @@ const noteManaged = (pubky: string, reconnect: string[], isIdKept: boolean): voi
 	setPubkyDataInStore(pubky, {
 		dispatchNotice: isIdKept ? undefined : 'retry',
 		dispatchNoticeUnchecked: undefined,
+		dispatchNoticeUnsure: undefined,
 		...(reconnect.length ? { dispatchReconnect: reconnect } : {}),
 	});
 	// A run before that couldn't send what was kept while another one managed it.
@@ -338,6 +342,12 @@ const isManagedElsewhere = (pubky: string): boolean =>
 /** Whether no run is due for `pubky`, as another one manages it, or the user goes on with a take-over. */
 const isUpToAnother = (pubky: string): boolean =>
 	isManagedElsewhere(pubky) && !getPubkyDataFromStore(pubky)?.dispatchNoticeUnchecked;
+
+/** Whether another one manages `pubky` by native's answer, and no run has yet to ask again. */
+const isSurelyAnothers = (pubky: string): boolean => {
+	const { dispatchNotice, dispatchNoticeUnchecked, dispatchNoticeUnsure } = getPubkyDataFromStore(pubky) ?? {};
+	return dispatchNotice === 'other' && !dispatchNoticeUnchecked && !dispatchNoticeUnsure;
+};
 
 /** Have the next run ask whether another one manages `pubky`, as Ring thinks. */
 const askAgain = (pubky: string): void => {
@@ -1151,7 +1161,11 @@ export const revokeDispatchApp = async (
 			noteRevoking(pubky, clientId, true);
 			// Only here: the user can approve the app anew while this goes on, which takes it out again.
 			const wasNoted = !!revokedApp(pubky, clientId);
-			if (!wasNoted && !isUpToAnother(pubky)) noteRevokedApp(pubky, { clientId, grantIds: [] });
+			if (!isSurelyAnothers(pubky)) {
+				if (!wasNoted) noteRevokedApp(pubky, { clientId, grantIds: [] });
+				// Whether the app is up to this Ring.
+				askAgain(pubky);
+			}
 			await flushStore().catch(() => undefined);
 			// Native also calls an app revoked when it only dropped a request of it that wasn't signed yet, and
 			// another one can have approved that app. One that it lists was signed for.

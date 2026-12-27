@@ -48,6 +48,8 @@ export interface Pubky {
 	// Ring doesn't check, or Ring asked again and has no answer, or no run named yet what ended with that. The
 	// next run asks.
 	dispatchNoticeUnchecked?: boolean;
+	// Whether it isn't native's answer: the pubky's record said so, or taking the pubky over failed.
+	dispatchNoticeUnsure?: boolean;
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
 	// Why approvals ended that were kept, by the App ID, until the user was told: native's code and the app it

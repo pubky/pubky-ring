@@ -862,6 +862,8 @@ export const pruneMissingExternalPubkys = async (pubkys: TPubkys, dispatch: Disp
 	const missing = Object.entries(pubkys).filter(
 		([pubky, { sourceApp }]) =>
 			sourceApp &&
+			// Ring can have made it its own while it read the list.
+			getPubkyDataFromStore(pubky)?.sourceApp === sourceApp &&
 			!externalRes.value.some(record => record.pubky === pubky && record.sourceApp === sourceApp),
 	);
 	if (missing.length === 0) {

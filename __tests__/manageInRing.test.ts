@@ -10,6 +10,7 @@ import {
 	resumeDispatchIfDue,
 	settledRevocations,
 	showResult,
+	signerNow,
 	tellEnded,
 } from '../src/utils/dispatch';
 import {
@@ -58,6 +59,7 @@ jest.mock('../src/utils/dispatch', () => ({
 	resumeDispatchIfDue: jest.fn(),
 	settledRevocations: jest.fn(() => []),
 	showResult: jest.fn(),
+	signerNow: jest.fn(),
 	tellEnded: jest.fn(),
 	toastTime: () => ({ durationMs: 8000 }),
 }));
@@ -106,6 +108,7 @@ beforeEach(() => {
 	read.mockResolvedValue(ok(record(BITKIT)));
 	jest.mocked(requireDeviceAuthentication).mockResolvedValue(false);
 	jest.mocked(getPubkySigningKey).mockResolvedValue(ok('secret'));
+	jest.mocked(signerNow).mockResolvedValue(BITKIT);
 	restore.mockResolvedValue(ok(undefined));
 	resume.mockResolvedValue(ok(true));
 	resumeIfDue.mockResolvedValue(false);
@@ -236,6 +239,37 @@ describe('manageInRing', () => {
 		expect(restore.mock.calls).toEqual([['pk:abc', 'secret', 'start']]);
 		// Nobody asked yet whether Ring should manage it instead of Bitkit.
 		expect(await findPubkyToAskAbout()).toBe('pk:abc');
+	});
+
+	it('notes whose place it takes, should it have to go on later', async () => {
+		restore.mockImplementationOnce(async () => {
+			expect(mockPubkys['pk:abc'].dispatchTakeOverFrom).toBe(BITKIT);
+			return ok(undefined);
+		});
+		await manageInRing('pk:abc', dispatch);
+		expect(restore).toHaveBeenCalledTimes(1);
+		expect(showResult).not.toHaveBeenCalled();
+
+		// That one is another one now, or can't be read.
+		jest.mocked(signerNow).mockResolvedValue(undefined);
+		await manageInRing('pk:abc', dispatch);
+		expect(mockPubkys['pk:abc'].dispatchTakeOverFrom).toBeUndefined();
+	});
+
+	it('asks for that when the user taps, before the device authentication', async () => {
+		jest.mocked(requireDeviceAuthentication).mockImplementationOnce(async () => {
+			expect(signerNow).toHaveBeenCalledWith('pk:abc');
+			return true;
+		});
+		await manageInRing('pk:abc', dispatch);
+		expect(restore).toHaveBeenCalledTimes(1);
+	});
+
+	it('takes nobody\'s place to start a lost account again', async () => {
+		mockPubkys = { 'pk:abc': { dispatchNotice: 'lost' } };
+		await manageInRing('pk:abc', dispatch, 'start');
+		expect(signerNow).not.toHaveBeenCalled();
+		expect(mockPubkys['pk:abc']).toEqual({ dispatchNotice: 'lost' });
 	});
 
 	it('ignores a second tap while the first one goes on', async () => {

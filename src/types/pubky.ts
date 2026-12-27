@@ -50,6 +50,9 @@ export interface Pubky {
 	dispatchNoticeUnchecked?: boolean;
 	// Whether it isn't native's answer: the pubky's record said so, or taking the pubky over failed.
 	dispatchNoticeUnsure?: boolean;
+	// The ID, in hex, of the signer that managed the pubky when the user last asked for this Ring to do so, if that
+	// was known. Ring goes on with that after an interruption only in place of this one.
+	dispatchTakeOverFrom?: string;
 	// When an approval or a revocation was last kept for a later run of the signer.
 	dispatchKeptAt?: number;
 	// Why approvals ended that were kept, by the App ID, until the user was told: native's code and the app it

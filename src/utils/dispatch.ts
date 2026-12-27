@@ -397,7 +397,10 @@ const signing = <T>(
 		return result;
 	});
 
-/** The take-over the user asked for, or the one more try after it was stopped. */
+/**
+ * The take-over the user asked for, or the one more try after it was stopped. That one takes the place of nobody
+ * but the signer there was when they asked: they may have chosen another one since.
+ */
 type TakeOver = 'asked' | 'again';
 /**
  * What the user asked for on the pubky's page: that this Ring takes the pubky over from another app or phone,
@@ -405,7 +408,8 @@ type TakeOver = 'asked' | 'again';
  */
 export type ManageRequest = 'takeOver' | 'start';
 // What stays noted of a take-over that closing the app stops, and of one that fails. After the second
-// try only the user goes on: Ring just finds out whether it manages the pubky by then (`retry`).
+// try only the user goes on: Ring just finds out whether it manages the pubky by then (`retry`). A second
+// try that couldn't even find out who does doesn't count.
 const TAKE_OVER_NOTICES: Record<TakeOver, { stopped: DispatchNotice; failed: DispatchNotice }> = {
 	asked: { stopped: 'takeover-failed', failed: 'takeover-failed' },
 	again: { stopped: 'retry', failed: 'other' },
@@ -442,6 +446,7 @@ const restore = async (
 	if (refused) return err(refused);
 	if (store.isErr()) return failed(store.error, 'failed');
 	const { dir, key } = store.value;
+	const isAgain = takeOver === 'again';
 	// Open while it waits: if the app is closed meanwhile, the next start goes on with it.
 	if (takeOver) setNotice(pubky, 'takeover-failed');
 	return inTurn(pubky, async (): Promise<Result<void>> => {
@@ -457,15 +462,23 @@ const restore = async (
 		// that seems to be another one may have been this one.
 		const isUnsure = remembered?.status === 'error';
 		const id = remembered?.status === 'found' ? remembered.value : undefined;
+		const replaced = isAgain ? getPubkyDataFromStore(pubky)?.dispatchTakeOverFrom : id;
 		// The user's tap starts a lost account again, but never in place of another one that was faster.
-		const restored = takeOver
-			? await dispatchTakeOverSigning(secretKey, dir, key)
-			: await dispatchRestore(secretKey, dir, key, id, undefined, isStart);
+		const restored =
+			takeOver === 'asked'
+				? await dispatchTakeOverSigning(secretKey, dir, key)
+				: await dispatchRestore(secretKey, dir, key, replaced, undefined, isStart || isAgain);
 		const isSigning = restored.isOk() && restored.value.state === 'signing';
 		const isIdKept = await rememberInstallId(pubky, secretKey, store.value, isSigning);
 		if (restored.isErr()) {
 			const pending = dispatchPending(restored.error);
-			if (isClockOff(restored.error)) return failed(new Error(i18n.t('auth.dispatchPending.clock')), 'clock');
+			const clockOff = isClockOff(restored.error) ? i18n.t('auth.dispatchPending.clock') : undefined;
+			if (isAgain && pending) {
+				// Who manages the pubky now couldn't be found out: that one more try is still to come.
+				setNotice(pubky, 'takeover-failed', false);
+				return err(clockOff ?? notReady);
+			}
+			if (clockOff) return failed(new Error(clockOff), 'clock');
 			if (request && isRingOutdated(restored.error)) {
 				const outdated = i18n.t('auth.dispatchOutdated');
 				return failed(new DispatchError('dispatch-refused/update-required', outdated), 'failed');
@@ -1324,6 +1337,16 @@ export const leftAtDispatch = async (
 	noteStopped(pubky, 'other', false);
 	askAgain(pubky);
 	return 'elsewhere';
+};
+
+/**
+ * The ID, in hex, of the signer that manages `pubky`, as far as Ring can tell in time: the pubky's record names it.
+ * While that can't be read, it is the one that the Bitkit on this phone shares.
+ */
+export const signerNow = async (pubky: string): Promise<string | undefined> => {
+	const publicKey = toZ32Pubky(pubky);
+	const record = await inTime(readDispatchRecord(publicKey));
+	return record?.signerId ?? (await listBitkitSignerIds(publicKey))?.[0]?.toLowerCase();
 };
 
 /**

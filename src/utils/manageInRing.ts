@@ -12,6 +12,7 @@ import {
 	resumeDispatchIfDue,
 	settledRevocations,
 	showResult,
+	signerNow,
 	tellEnded,
 	toastTime,
 	type ManageRequest,
@@ -79,10 +80,14 @@ export const manageInRing = async (
 	// The question whether Ring should manage it instead of Bitkit is settled then. A lost account has nothing to do with it.
 	if (request === 'takeOver') setPubkyDataInStore(pubky, { manageInRingAsked: true });
 	dispatch(addProcessing({ pubky }));
+	const signer = request === 'takeOver' ? signerNow(pubky) : undefined;
 	try {
 		await requireDeviceAuthentication(i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }));
+		// Going on after an interruption takes the place of nobody else.
+		const dispatchTakeOverFrom = await signer;
 		const secretKey = await getPubkySigningKey(pubky);
 		if (secretKey.isErr()) throw secretKey.error;
+		if (signer) setPubkyDataInStore(pubky, { dispatchTakeOverFrom });
 		const managed = await restoreDispatch(pubky, secretKey.value, request);
 		if (managed.isErr()) throw managed.error;
 		sendKept(pubky, secretKey.value, dispatch).catch(() => undefined);

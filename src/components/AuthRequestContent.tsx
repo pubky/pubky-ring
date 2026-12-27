@@ -184,6 +184,10 @@ const AuthRequestContent = ({
 		</View>
 	);
 
+	const contentStyle = [
+		styles.scrollContent,
+		view === 'details' && !parentKeySharing && styles.detailsContent,
+	];
 	const bodyProps = { testID: `${testIDPrefix}DetailsScrollView`, onAccessibilityEscape: onEscape };
 	// In a draggable sheet the basic view does not scroll, so a drag anywhere on it closes the
 	// sheet; the details scroll alongside the drag, which only moves the sheet from the top.
@@ -193,7 +197,7 @@ const AuthRequestContent = ({
 				key={view}
 				{...bodyProps}
 				style={styles.scroll}
-				contentContainerStyle={styles.scrollContent}
+				contentContainerStyle={contentStyle}
 			>
 				{children}
 			</ScrollView>
@@ -202,7 +206,7 @@ const AuthRequestContent = ({
 				key={view}
 				{...bodyProps}
 				style={styles.scroll}
-				contentContainerStyle={styles.scrollContent}
+				contentContainerStyle={contentStyle}
 				simultaneousWith={sheetDrag.gesture}
 				overScrollMode="never"
 				bounces={false}
@@ -218,7 +222,13 @@ const AuthRequestContent = ({
 		);
 
 	const footer = (
-		<View style={[styles.footer, parentKeySharing && styles.keySharingFooter]}>
+		<View
+			style={[
+				styles.footer,
+				view === 'details' && styles.detailsFooter,
+				parentKeySharing && styles.keySharingFooter,
+			]}
+		>
 			{parentKeySharing && !scrollActions && encryptionToggle}
 			{!isAuthorized &&
 				(view === 'details' ? (
@@ -390,7 +400,7 @@ const styles = StyleSheet.create({
 	parentCards: { gap: 16 },
 	keySharingNotice: { gap: 8 },
 	keySharingHeader: { paddingBottom: 16 },
-	keySharingFooter: { gap: 16, paddingTop: 16 },
+	keySharingFooter: { gap: 16 },
 	permissionHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
 	permissionList: { gap: 8 },
 	permissions: { flexDirection: 'row', gap: 12 },
@@ -402,6 +412,10 @@ const styles = StyleSheet.create({
 	shield: { width: '100%', height: '100%' },
 	shieldIdentity: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
 	footer: { gap: 24, paddingBottom: 12 },
+	// The details scroll: without this gap the edge of the next card shows right at the pubky.
+	detailsFooter: { paddingTop: 16 },
+	// With the gap above the footer, the end of the list is 24 from the pubky.
+	detailsContent: { paddingBottom: 8 },
 });
 
 export default memo(AuthRequestContent);

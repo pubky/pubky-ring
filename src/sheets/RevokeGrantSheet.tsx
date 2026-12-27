@@ -28,7 +28,7 @@ import { getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSel
 import { getPubky } from '../store/selectors/pubkySelectors.ts';
 import { LONG_TOAST_MS } from '../utils/constants.ts';
 import { getErrorMessage } from '../utils/errorHandler';
-import { getGrantListError } from '../utils/grantListError.ts';
+import { getGrantError } from '../utils/grantError.ts';
 import { removeAuthorizedGrant, type AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import {
@@ -245,10 +245,12 @@ const RevokeGrantSheet = ({
 			// An app this device enrolled in Paykit loses its payment permissions first: its
 			// Dispatch certificate stays valid after the Homeserver grant goes.
 			if (!isCurrent() || !paykit) throw new Error(t('grants.listChanged'));
+			const failed = (error: Error, what: string): Error =>
+				new Error(getGrantError(error, what, t('grants.revokeTryAgain')));
 			// What the app has is read from the Homeserver, as the list on screen can have missed some of it.
 			const listNow = async (isLastRound = false): Promise<GrantInfo[]> => {
 				const server = await listAuthorizedGrants({ pubky, dispatch });
-				if (server.isErr()) throw new Error(getGrantListError(server.error, t('grants.revokeTryAgain')));
+				if (server.isErr()) throw failed(server.error, 'Failed to load the authorized apps');
 				const { grants } = server.value;
 				const now = endingGrants(grants, grant);
 				// Nor may other apps lose their access with a suite that the sheet didn't show.
@@ -285,7 +287,7 @@ const RevokeGrantSheet = ({
 				const grantId = item.grant_id;
 				if (!isPaykitOnly(item)) {
 					const result = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent: isSameSession });
-					if (result.isErr()) throw result.error;
+					if (result.isErr()) throw failed(result.error, 'Failed to revoke an authorized app');
 				}
 				revoked.push(grantId);
 			};

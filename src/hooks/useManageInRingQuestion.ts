@@ -8,6 +8,8 @@ import { getAllPubkys, getDeepLink } from '../store/selectors/pubkySelectors.ts'
 import {
 	findPubkyToAskAbout,
 	hasUntoldReconnects,
+	holdAlert,
+	isAlertOpen,
 	manageInRing,
 	tellReconnects,
 } from '../utils/manageInRing.ts';
@@ -30,39 +32,49 @@ export const useManageInRingQuestion = (): void => {
 	const ask = useCallback(async (): Promise<void> => {
 		if (asking.current) return;
 		asking.current = true;
-		const answer = (action?: () => void) => (): void => {
+		const done = (): void => {
 			asking.current = false;
-			action?.();
 		};
-		if (hasUntold && navigation.isFocused() && tellReconnects(answer())) return;
+		const tell = (): boolean => navigation.isFocused() && tellReconnects(done);
+		if (hasUntold && tell()) return;
 		const pubky = await findPubkyToAskAbout().catch(() => undefined);
-		// Never over a request another app sent meanwhile. The next time Ring opens will do.
+		// There can be something to say only since then.
+		if (tell()) return;
+		// Never over a request another app sent meanwhile, or another alert. The next time Ring opens will do.
 		const isFree = (): boolean =>
-			navigation.isFocused() && AppState.currentState === 'active' && !getDeepLink(getStore());
-		if (!pubky || !isFree()) {
-			asking.current = false;
-			return;
-		}
+			navigation.isFocused() &&
+			AppState.currentState === 'active' &&
+			!getDeepLink(getStore()) &&
+			!isAlertOpen();
+		if (!pubky || !isFree()) return done();
 		// Asked once it is shown, and saved before that: Ring may be closed without an answer. The pubky's
 		// page has the button, whatever becomes of the question.
 		setPubkyDataInStore(pubky, { manageInRingAsked: true });
 		await flushStore().catch(() => undefined);
 		// Deleted meanwhile, or no longer the time to ask.
 		const data = getPubkyDataFromStore(pubky);
+		const isTold = tell();
 		if (!data || !isFree()) {
 			if (data) setPubkyDataInStore(pubky, { manageInRingAsked: false });
-			asking.current = false;
+			if (!isTold) done();
 			return;
 		}
+		const close = holdAlert(done);
 		Alert.alert(
 			getPubkyDisplayName(data),
 			t('manageInRing.question'),
 			[
-				{ text: t('manageInRing.later'), style: 'cancel', onPress: answer() },
-				{ text: t('manageInRing.confirm'), onPress: answer(() => manageInRing(pubky, dispatch)) },
+				{ text: t('manageInRing.later'), style: 'cancel', onPress: close },
+				{
+					text: t('manageInRing.confirm'),
+					onPress: () => {
+						close();
+						manageInRing(pubky, dispatch);
+					},
+				},
 			],
 			// Android, when another alert takes its place.
-			{ onDismiss: answer() },
+			{ onDismiss: close },
 		);
 	}, [dispatch, hasUntold, navigation, t]);
 

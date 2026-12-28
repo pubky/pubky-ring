@@ -1,9 +1,12 @@
+import type { EffectCallback } from 'react';
+import { act, renderHook } from '@testing-library/react-native';
 import { Alert, AppState, type AppStateStatus } from 'react-native';
 import { get } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
 import { createInstance } from 'i18next';
 import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
+import { useManageInRingQuestion } from '../src/hooks/useManageInRingQuestion';
 import { DeviceAuthError, requireDeviceAuthentication } from '../src/utils/deviceAuth';
 import { refreshAuthorizedGrants, showChangedApps } from '../src/utils/authorizedGrants';
 import {
@@ -35,14 +38,29 @@ import type { DispatchNotice, ISetPubkyData } from '../src/types/pubky';
 let mockPubkys: Record<string, ISetPubkyData> = {};
 let mockDeepLink = '';
 let mockSheetOpen = false;
+let mockOpenHome: () => void = () => undefined;
 
+jest.mock('@react-navigation/native', () => ({
+	useFocusEffect: (effect: EffectCallback) => {
+		mockOpenHome = effect;
+	},
+	useNavigation: () => ({ isFocused: () => true }),
+}));
+jest.mock('react-redux', () => ({
+	useDispatch: () => jest.fn(),
+	useSelector: (select: (state: unknown) => unknown) => select({}),
+}));
+jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@synonymdev/react-native-pubky', () => ({ get: jest.fn() }));
 jest.mock('../src/i18n', () => ({
 	__esModule: true,
 	default: { t: (key: string, options?: { apps?: string }) => (options?.apps ? `${key}: ${options.apps}` : key) },
 }));
 jest.mock('../src/sheets/sheetNavigation', () => ({ isSheetOpen: () => mockSheetOpen }));
-jest.mock('../src/store/selectors/pubkySelectors', () => ({ getDeepLink: () => mockDeepLink }));
+jest.mock('../src/store/selectors/pubkySelectors', () => ({
+	getAllPubkys: () => mockPubkys,
+	getDeepLink: () => mockDeepLink,
+}));
 jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addProcessing: (payload: unknown) => ({ type: 'pubky/addProcessing', payload }),
 	removeProcessing: (payload: unknown) => ({ type: 'pubky/removeProcessing', payload }),
@@ -89,6 +107,7 @@ jest.mock('../src/utils/store-helpers', () => ({
 	canManagePubkyGrantsFromStore: () => true,
 	flushStore: jest.fn(async () => undefined),
 	getAllPubkysFromStore: () => mockPubkys,
+	getPubkyDataFromStore: (pubky: string) => mockPubkys[pubky],
 	getStore: () => ({}),
 	setPubkyDataInStore: (pubky: string, data: ISetPubkyData) => {
 		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], ...data } };
@@ -654,6 +673,143 @@ describe('tellReconnects', () => {
 		expect(textOf('es', 'Bitkit')).toBe(
 			'Ring no pudo mantener conectada esta app: Bitkit. Tendrás que conectarla de nuevo.',
 		);
+	});
+});
+
+describe('one alert at a time', () => {
+	const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+	const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+	const losing = ok({ lost: ['shop.example'], survey: 's' });
+	const untold: ISetPubkyData = { dispatchReconnect: ['to.bitkit'], dispatchReconnectUntold: true };
+	const QUESTION = 'manageInRing.losesApps: shop.example';
+	const NOTICE = 'manageInRing.reconnect: to.bitkit';
+	const ABOUT_BITKIT = 'manageInRing.question';
+	const shown = (): unknown[] => alert.mock.calls.map(([, message]) => message);
+	/** Tap the first button, which changes nothing. */
+	const close = async (at = alert.mock.calls.length - 1): Promise<void> => {
+		alert.mock.calls[at]?.[2]?.[0].onPress?.();
+		await settle();
+	};
+	const openHome = async (): Promise<void> => {
+		renderHook(() => useManageInRingQuestion());
+		await act(async () => {
+			mockOpenHome();
+			await settle();
+		});
+	};
+	/** Tap the button on the page of a pubky, up to the question. */
+	const ask = async (request?: 'start'): Promise<void> => {
+		restore.mockResolvedValueOnce(losing);
+		manageInRing('pk:tapped', dispatch, request);
+		await settle();
+	};
+	beforeEach(() => {
+		mockPubkys = { 'pk:tapped': { manageInRingAsked: true }, 'pk:bitkit': {}, 'pk:lost': { manageInRingAsked: true } };
+		mockDeepLink = '';
+		mockSheetOpen = false;
+		AppState.currentState = 'active';
+	});
+	afterEach(async () => {
+		for (let at = 0; at < alert.mock.calls.length; at++) await close(at);
+		restore.mockReset();
+	});
+
+	it.each<[string, 'start' | undefined, string, () => unknown]>([
+		['the notice', undefined, NOTICE, () => tellReconnects()],
+		['the notice', 'start', NOTICE, () => tellReconnects()],
+		['the question about Bitkit', undefined, ABOUT_BITKIT, openHome],
+	])('leaves %s to be read: a question that comes then is a failure (%s)', async (_, request, open, show) => {
+		if (open === NOTICE) mockPubkys = { ...mockPubkys, 'pk:lost': { ...mockPubkys['pk:lost'], ...untold } };
+		await show();
+		expect(shown()).toEqual([open]);
+		await ask(request);
+		expect(shown()).toEqual([open]);
+		expect(jest.mocked(showResult).mock.calls).toEqual([
+			[{ type: 'error', title: 'common.error', description: 'manageInRing.failed', durationMs: 8000 }],
+		]);
+		expect(restore.mock.calls.map(([, , , confirmed]) => confirmed)).toEqual([undefined]);
+
+		await close();
+		await ask(request);
+		expect(shown()).toEqual([open, QUESTION]);
+	});
+
+	it('also when the question would come anew after a yes', async () => {
+		await ask();
+		mockPubkys = { ...mockPubkys, 'pk:lost': untold };
+		restore.mockImplementationOnce(async () => {
+			expect(tellReconnects()).toBe(true);
+			return losing;
+		});
+		alert.mock.lastCall?.[2]?.[1].onPress?.();
+		await settle();
+		expect(shown()).toEqual([QUESTION, NOTICE]);
+		expect(showResult).toHaveBeenCalledTimes(1);
+		expect(restore).toHaveBeenCalledTimes(2);
+	});
+
+	it.each<[string, () => Promise<void>]>([
+		['is open already', async () => {
+			await ask();
+			await openHome();
+		}],
+		['comes while that is saved', async () => {
+			jest.mocked(flushStore).mockImplementationOnce(() => ask());
+			await openHome();
+		}],
+	])('has the question about Bitkit wait for the next time when the other one %s', async (_, meet) => {
+		await meet();
+		expect(shown()).toEqual([QUESTION]);
+		expect(mockPubkys['pk:bitkit'].manageInRingAsked).toBeFalsy();
+		await close();
+		expect(shown()).toEqual([QUESTION]);
+		await openHome();
+		expect(shown()).toEqual([QUESTION, ABOUT_BITKIT]);
+		expect(mockPubkys['pk:bitkit'].manageInRingAsked).toBe(true);
+	});
+
+	it('has the notice wait for the question about Bitkit', async () => {
+		await openHome();
+		mockPubkys = { ...mockPubkys, 'pk:lost': untold };
+		expect(tellReconnects()).toBe(false);
+		await close();
+		expect(tellReconnects()).toBe(true);
+		expect(shown()).toEqual([ABOUT_BITKIT, NOTICE]);
+	});
+
+	it.each<[string, (finish: () => void) => void]>([
+		['looks for a pubky to ask about', finish => {
+			read.mockImplementationOnce(async () => {
+				finish();
+				return ok(record(BITKIT));
+			});
+		}],
+		['notes that it asks', finish => {
+			jest.mocked(flushStore).mockImplementationOnce(async () => finish());
+		}],
+	])('says first what the start of a lost account brings while Ring %s', async (_, during) => {
+		during(() => (mockPubkys = { ...mockPubkys, 'pk:lost': { ...mockPubkys['pk:lost'], ...untold } }));
+		await openHome();
+		expect(shown()).toEqual([NOTICE]);
+		expect(mockPubkys['pk:bitkit'].manageInRingAsked).toBeFalsy();
+		await close();
+		await openHome();
+		expect(shown()).toEqual([NOTICE, ABOUT_BITKIT]);
+	});
+
+	it('counts an alert as closed once, whatever else closes it later', async () => {
+		mockPubkys = { 'pk:abc': untold, 'pk:next': untold, 'pk:last': untold };
+		const onClose = jest.fn();
+		tellReconnects(onClose);
+		await close(0);
+		expect(tellReconnects()).toBe(true);
+		await close(0);
+		alert.mock.calls[0]?.[3]?.onDismiss?.();
+		expect(onClose).toHaveBeenCalledTimes(1);
+		// The second one is still open.
+		expect(tellReconnects()).toBe(false);
+		await close(1);
+		expect(tellReconnects()).toBe(true);
 	});
 });
 

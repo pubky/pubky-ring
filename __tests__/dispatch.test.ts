@@ -1603,6 +1603,41 @@ describe('the signer ID of this install', () => {
 					expect(untold()).toEqual([]);
 				});
 
+				it.each([
+					['they said "Not now" to losing some', { state: 'confirm' as const, reconnect: [], lost: ['app'], survey: 's' }, 'lost'],
+					['native could not name those', { state: 'confirm' as const, reconnect: [], lost: ['dispatch-app:x'], survey: 's' }, 'lost'],
+					['another one started it', { state: 'other' as const, reconnect: [] }, 'other'],
+				])('nor of an earlier loss that a later restore names, when %s', async (_, answer, dispatchNotice) => {
+					const flushed: unknown[] = [];
+					restore.mockResolvedValueOnce(ok(answer));
+					jest.mocked(flushStore).mockImplementation(async () => {
+						flushed.push(pubkyData?.dispatchReconnectUntold);
+					});
+					await start();
+					expect(pubkyData).toMatchObject({ dispatchNotice, dispatchReconnectUntold: undefined });
+					// What is saved while they are asked is without it, too.
+					expect(flushed).toEqual(answer.state === 'confirm' && answer.lost[0] === 'app' ? [true, undefined] : [true]);
+
+					restore.mockResolvedValueOnce(signingWithout('old.example'));
+					expect((await restoreDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+					expect(pubkyData?.dispatchReconnect).toEqual(['old.example']);
+					expect(untold()).toEqual([]);
+				});
+
+				it('nor when a run finds that another one started it, also when Ring thought so already', async () => {
+					restore.mockResolvedValueOnce(offline);
+					await start();
+					expect(pubkyData?.dispatchReconnectUntold).toBe(true);
+					resume.mockResolvedValueOnce(ran('dispatch-refused/other-signer: x'));
+					await resumeDispatch('pk:abc', 'secret');
+					expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchReconnectUntold: undefined });
+
+					// The button was still on the screen.
+					restore.mockResolvedValueOnce(ok({ state: 'other', reconnect: [] }));
+					await start();
+					expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchReconnectUntold: undefined });
+				});
+
 				it('nor of those that they agreed to lose', async () => {
 					restore.mockResolvedValueOnce(ok({ state: 'confirm', reconnect: [], lost: ['app'], survey: 's' }));
 					await start();

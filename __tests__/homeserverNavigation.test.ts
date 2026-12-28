@@ -17,6 +17,7 @@ beforeEach(() => {
 it.each([
 	[['Home', 'AuthSheet'], true],
 	[['Home', 'PubkyDetail'], false],
+	[[], false],
 ])('tells whether a sheet is open over the screens (%s)', (names, isOpen) => {
 	getState.mockReturnValue({ key: 'root', index: 1, routes: names.map(name => ({ key: name, name })) });
 	expect(isSheetOpen()).toBe(isOpen);

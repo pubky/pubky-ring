@@ -195,7 +195,7 @@ export const openHomeserverSettings = (): void => {
 export const isSheetOpen = (): boolean => {
 	if (!navigationRef.isReady()) return false;
 	const { routes } = navigationRef.getRootState();
-	return sheetRouteNameSet.has(routes[routes.length - 1].name);
+	return sheetRouteNameSet.has(routes[routes.length - 1]?.name);
 };
 
 /** Closes whichever sheet is currently on top of the root stack, if any. */

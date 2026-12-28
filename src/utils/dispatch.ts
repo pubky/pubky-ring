@@ -307,6 +307,8 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined, is
 	// Who has to connect again, and who may, is up to the one that manages the pubky now. Without an answer that
 	// can still be this Ring, and then the apps that the user revoked have to stay out.
 	const dispatchRevokedApps = isOther && isAnswer ? undefined : data?.dispatchRevokedApps;
+	// With one, this Ring didn't start a lost account again either: the user has nothing to hear of that.
+	const dispatchReconnectUntold = isOther && isAnswer ? undefined : data?.dispatchReconnectUntold;
 	// While another one manages the pubky no run is due, but only a run names the approvals that ended with that,
 	// or finds out whether the revoked apps are still up to this Ring.
 	const isRunDue = isOther && (data?.dispatchKeptUntried || !!dispatchRevokedApps?.length);
@@ -316,12 +318,14 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined, is
 		data?.dispatchNotice === dispatchNotice &&
 		data?.dispatchNoticeUnchecked === dispatchNoticeUnchecked &&
 		data?.dispatchNoticeUnsure === dispatchNoticeUnsure &&
+		data?.dispatchReconnectUntold === dispatchReconnectUntold &&
 		data?.dispatchRevokedApps === dispatchRevokedApps;
 	if (isSame) return;
 	setPubkyDataInStore(pubky, {
 		dispatchNotice,
 		dispatchNoticeUnchecked,
 		dispatchNoticeUnsure,
+		dispatchReconnectUntold,
 		dispatchRevokedApps,
 		...(isOther ? { dispatchReconnect: undefined } : {}),
 	});
@@ -521,6 +525,8 @@ const restore = async (
 		if (state === 'confirm') {
 			// Its records are gone, and with them what was kept: no run could name that.
 			noteTried(pubky);
+			// Nor did a lost account start again: there is nothing to hear of that.
+			setPubkyDataInStore(pubky, { dispatchReconnectUntold: undefined });
 			// Nobody else manages a lost account: its button stays.
 			if (!isStart || getPubkyDataFromStore(pubky)?.dispatchNotice !== 'lost') setNotice(pubky, 'other');
 			const { lost, survey } = restored.value;

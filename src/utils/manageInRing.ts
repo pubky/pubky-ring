@@ -81,10 +81,23 @@ const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): P
 	if (canManagePubkyGrantsFromStore(pubky)) await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 };
 
-// How many of the alerts below are open.
-let openAlerts = 0;
+// Whether the question or the notice below is open, or the question about Bitkit. One at a time: on Android another
+// alert takes the place of the one before, which the user may not have read yet.
+let hasAlert = false;
+export const isAlertOpen = (): boolean => hasAlert;
+/** Note that one of them opens. Returns what to call when it is closed: only the first time counts. */
+export const holdAlert = (onClose?: () => void): (() => void) => {
+	hasAlert = true;
+	let isClosed = false;
+	return () => {
+		if (isClosed) return;
+		isClosed = true;
+		hasAlert = false;
+		onClose?.();
+	};
+};
 /** Whether an alert can come now: never over a request another app sent meanwhile, nor unseen. */
-const isFree = (): boolean => AppState.currentState === 'active' && !getDeepLink(getStore());
+const isFree = (): boolean => !hasAlert && AppState.currentState === 'active' && !getDeepLink(getStore());
 
 /**
  * Whether the user agrees that the apps in `lost` are disconnected. Only the button that says so is a yes. Fails
@@ -93,7 +106,7 @@ const isFree = (): boolean => AppState.currentState === 'active' && !getDeepLink
 const agreesToLose = async (pubky: string, lost: string[]): Promise<boolean> => {
 	const data = getAllPubkysFromStore()[pubky];
 	if (!data || !isFree() || isSheetOpen()) throw new Error(i18n.t('manageInRing.failed'));
-	openAlerts += 1;
+	const close = holdAlert();
 	const answer = new Promise<boolean>(resolve => {
 		Alert.alert(
 			getPubkyDisplayName(data),
@@ -106,9 +119,7 @@ const agreesToLose = async (pubky: string, lost: string[]): Promise<boolean> => 
 			{ cancelable: true, onDismiss: () => resolve(false) },
 		);
 	});
-	return answer.finally(() => {
-		openAlerts -= 1;
-	});
+	return answer.finally(close);
 };
 
 /** Whether the user has yet to hear of apps that a lost account of these pubkys didn't keep. */
@@ -120,7 +131,7 @@ export const hasUntoldReconnects = (pubkys: Record<string, ISetPubkyData>): bool
  * open. Returns whether it did: not while something else is, and then the next time will do.
  */
 export const tellReconnects = (onClose?: () => void): boolean => {
-	if (openAlerts || !isFree()) return false;
+	if (!isFree()) return false;
 	const untold = Object.entries(getAllPubkysFromStore()).map(([pubky, data]) => ({
 		pubky,
 		apps: untoldReconnects(data),
@@ -128,11 +139,7 @@ export const tellReconnects = (onClose?: () => void): boolean => {
 	const first = untold.find(({ apps }) => apps.length);
 	if (!first) return false;
 	const { pubky, apps } = first;
-	openAlerts += 1;
-	const close = (): void => {
-		openAlerts -= 1;
-		onClose?.();
-	};
+	const close = holdAlert(onClose);
 	Alert.alert(
 		i18n.t('manageInRing.reconnectTitle'),
 		i18n.t('manageInRing.reconnect', { count: apps.length, apps: apps.map(escapeGrantText).join(', ') }),

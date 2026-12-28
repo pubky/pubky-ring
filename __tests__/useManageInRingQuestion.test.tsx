@@ -36,6 +36,8 @@ jest.mock('../src/store/selectors/pubkySelectors.ts', () => ({
 jest.mock('../src/utils/manageInRing.ts', () => ({
 	findPubkyToAskAbout: jest.fn(),
 	hasUntoldReconnects: () => mockUntold,
+	holdAlert: (onClose: () => void) => onClose,
+	isAlertOpen: () => false,
 	manageInRing: jest.fn(),
 	tellReconnects: jest.fn(),
 }));
@@ -198,8 +200,9 @@ describe('useManageInRingQuestion', () => {
 			mockUntold = false;
 			find.mockResolvedValue(undefined);
 			const { rerender } = renderHook(() => useManageInRingQuestion());
+			tell.mockReturnValue(false);
 			await open();
-			expect(tell).not.toHaveBeenCalled();
+			tell.mockClear().mockReturnValue(true);
 			mockUntold = true;
 			await act(async () => rerender(undefined));
 			expect(tell).toHaveBeenCalledTimes(1);
@@ -207,9 +210,11 @@ describe('useManageInRingQuestion', () => {
 
 		it('says nothing over its own question', async () => {
 			mockUntold = false;
+			tell.mockReturnValue(false);
 			const { rerender } = renderHook(() => useManageInRingQuestion());
 			await open();
 			expect(alert).toHaveBeenCalledTimes(1);
+			tell.mockClear().mockReturnValue(true);
 			mockUntold = true;
 			await act(async () => rerender(undefined));
 			await open();

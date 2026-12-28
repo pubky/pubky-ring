@@ -496,7 +496,8 @@ const restore = async (
 		if (state === 'confirm') {
 			// Its records are gone, and with them what was kept: no run could name that.
 			noteTried(pubky);
-			setNotice(pubky, 'other');
+			// Nobody else manages a lost account: its button stays.
+			if (!isStart || getPubkyDataFromStore(pubky)?.dispatchNotice !== 'lost') setNotice(pubky, 'other');
 			return err(notReady);
 		}
 		if (state === 'other') {

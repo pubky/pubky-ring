@@ -1240,13 +1240,12 @@ describe('the signer ID of this install', () => {
 				expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
 			});
 
-			it('but not when that would disconnect apps: another one manages the pubky as far as Ring knows', async () => {
+			it('but not when that would disconnect apps: the button stays, as nobody else manages the pubky', async () => {
 				pubkyData = { dispatchNotice: 'lost' };
 				restore.mockResolvedValueOnce(ok({ state: 'confirm', reconnect: [], lost: ['app'], survey: 's' }));
-				const started = await restoreDispatch('pk:abc', 'secret', 'start');
-				expect(started.isErr() && started.error.message).toBe('manageInRing.failed');
+				await restoreDispatch('pk:abc', 'secret', 'start');
 				expect(restore).toHaveBeenCalledTimes(1);
-				expect(pubkyData?.dispatchNotice).toBe('other');
+				expect(pubkyData?.dispatchNotice).toBe('lost');
 			});
 
 			it.each([

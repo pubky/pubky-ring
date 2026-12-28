@@ -247,7 +247,10 @@ describe('useManageInRingQuestion', () => {
 	it('uses the approved texts for an account that the Dispatch lost', () => {
 		expect(en.manageInRing.setUpAgain).toBe('Set up again');
 		expect(en.manageInRing.lost).toBe(
-			'The server for this pubky’s apps lost data. Set it up again to keep using them. Your connected apps stay connected.',
+			'The server for this pubky’s apps lost data. Set it up again to keep using them.',
+		);
+		expect(es.manageInRing.lost).toBe(
+			'El servidor que usan las apps de este pubky perdió datos. Configúralo de nuevo para seguir usándolas.',
 		);
 		expect(en.auth.dispatchRefused['account-lost']).toBe(
 			'The server for this pubky’s apps lost data. Open the pubky and tap “Set up again”, then try again.',

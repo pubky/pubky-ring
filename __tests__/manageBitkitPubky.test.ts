@@ -1,4 +1,5 @@
 import { err, ok } from '@synonymdev/result';
+import type { DispatchEnrollmentReview } from '../src/utils/dispatch';
 import type { Pubky } from '../src/types/pubky';
 
 const PUBKY = 'arfs4gduk4a9mhqxdxhkx6j9dq8f1g7k4bnhz5cjxe3aqyjgmbuo';
@@ -25,6 +26,8 @@ const newPhone = () => ({
 	shared: new Map<string, string>(),
 	/** Who signs for the pubky at the Dispatch. Nobody while it has no account there. */
 	signer: 'bitkit' as keyof typeof mockSignerIds | undefined,
+	/** The apps that a take-over can't keep connected, as nobody has their certificates. */
+	unkept: [] as string[],
 	isOnline: true,
 	homeserver: HOMESERVER,
 	profileName: 'Anna',
@@ -43,6 +46,10 @@ const mockCalls = {
 	resume: jest.fn(),
 	installId: jest.fn(),
 	toast: jest.fn(),
+	/** What each take-over or restore told native that the user agreed to. */
+	agreed: jest.fn(),
+	approve: jest.fn(),
+	alert: jest.fn(),
 };
 const mockWhileOpen = () => {
 	const run = mockRun;
@@ -100,6 +107,15 @@ const mockNativePubky = () => {
 		return JSON.stringify({ body: base64Url(Buffer.from(JSON.stringify(body))) });
 	};
 	const text = (error: Error | string): string => (typeof error === 'string' ? error : error.message);
+	/** Ring signs from now on, unless that disconnects apps and the user didn't agree to exactly that. */
+	const sign = (agreed?: string) => {
+		const lost = mockPhone.unkept;
+		const survey = `${mockPhone.signer} without ${lost}`;
+		if (lost.length && agreed !== survey) return ok({ state: 'confirm', reconnect: [], lost, survey });
+		mockPhone.signer = 'ring';
+		mockPhone.unkept = [];
+		return ok({ state: 'signing', reconnect: lost });
+	};
 	return {
 		getPublicKeyFromSecretKey: async (secret: string) =>
 			ok({ public_key: secret === SECRET ? PUBKY : 'another-pubky' }),
@@ -124,26 +140,30 @@ const mockNativePubky = () => {
 			mockCalls.installId(secret);
 			return whileOpen(() => ok(mockPhone.signer === 'ring' ? RING : undefined));
 		},
-		dispatchTakeOverSigning: async (secret: string) => {
+		dispatchTakeOverSigning: async (secret: string, _dir: string, _key: string, agreed?: string) => {
+			mockCalls.agreed(agreed);
 			// What Ring has at the moment it starts to sign.
 			mockCalls.takeOver(secret, { key: mockPhone.keychain.get(KEY_ENTRY), isOwn: isOwn(mockPhone.store) });
 			await whileOpen(() => undefined, 'sign');
 			return whileOpen(() => {
 				if (!mockPhone.isOnline) return offline();
 				if (!mockPhone.signer) return ok({ state: 'none', reconnect: [] });
-				mockPhone.signer = 'ring';
-				return ok({ state: 'signing', reconnect: [] });
+				return sign(agreed);
 			});
 		},
-		dispatchRestore: (secret: string, _dir: string, _key: string, replaces?: string) => {
+		dispatchRestore: (secret: string, _dir: string, _key: string, replaces?: string, agreed?: string) => {
 			mockCalls.restore(secret);
+			mockCalls.agreed(agreed);
 			return whileOpen(() => {
 				if (!mockPhone.isOnline) return offline();
 				if (!mockPhone.signer) return ok({ state: 'none', reconnect: [] });
 				if (![RING, replaces].includes(mockSignerIds[mockPhone.signer])) return ok({ state: 'other', reconnect: [] });
-				mockPhone.signer = 'ring';
-				return ok({ state: 'signing', reconnect: [] });
+				return sign(agreed);
 			});
+		},
+		dispatchApproveRequest: () => {
+			mockCalls.approve();
+			return whileOpen(() => ok('done'));
 		},
 		dispatchResume: (secret: string) => {
 			mockCalls.resume(secret);
@@ -167,7 +187,9 @@ jest.mock('react-native', () => ({
 	NativeModules: { SharedPubky: mockSharedPubky(), AppInfo: { applicationId: 'to.pubky.ring' } },
 	Platform: { OS: 'ios', Version: '18.0' },
 	AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
+	Alert: { alert: (...args: unknown[]) => mockCalls.alert(...args) },
 }));
+jest.mock('../src/sheets/sheetNavigation.tsx', () => ({ isSheetOpen: () => false }));
 jest.mock('react-native-keychain', () => {
 	const whileOpen = mockWhileOpen();
 	return {
@@ -231,7 +253,8 @@ const openRing = async () => {
 	const manage: typeof import('../src/utils/manageInRing') = require('../src/utils/manageInRing');
 	const helpers: typeof import('../src/utils/store-helpers') = require('../src/utils/store-helpers');
 	const { DeviceAuthError }: typeof import('../src/utils/deviceAuth') = require('../src/utils/deviceAuth');
-	const { wipeDispatchStore }: typeof import('../src/utils/dispatch') = require('../src/utils/dispatch');
+	const { approveDispatchEnrollment, wipeDispatchStore }: typeof import('../src/utils/dispatch') =
+		require('../src/utils/dispatch');
 	const { wipeKeychain }: typeof import('../src/utils/keychain') = require('../src/utils/keychain');
 	const { resetPubkys }: typeof import('../src/store/slices/pubkysSlice') = require('../src/store/slices/pubkysSlice');
 	while (!persistor.getState().bootstrapped) await new Promise(setImmediate);
@@ -262,6 +285,15 @@ const openRing = async () => {
 			await manage.manageInRing(PUBKY, dispatch);
 			await settle();
 		},
+		/** Approve an app that asked to be connected. */
+		approve: () =>
+			approveDispatchEnrollment(
+				'pubkyauth://x',
+				PUBKY,
+				SECRET,
+				{ dir: '/library/dispatch-signer', key: 'k' },
+				{ clientId: 'new.example' } as DispatchEnrollmentReview,
+			),
 		import: () => pubkys.importPubky({ secretKey: SECRET, mnemonic: PHRASE, dispatch }),
 		prune: (snapshot = all()) => pubkys.pruneMissingExternalPubkys(snapshot, dispatch),
 		remove: () => pubkys.deletePubky(PUBKY, dispatch),
@@ -498,6 +530,128 @@ describe('"Manage in Ring"', () => {
 		expect(ring.pubky()?.dispatchNotice).toBe('other');
 		await ring.manage();
 		expectOwn(ring);
+	});
+});
+
+describe('"Manage in Ring" would disconnect apps', () => {
+	const shown = (): string | undefined => mockCalls.alert.mock.lastCall?.[1];
+	const press = async (text: string): Promise<void> => {
+		const buttons: { text: string; onPress?: () => void }[] = mockCalls.alert.mock.lastCall?.[2] ?? [];
+		buttons.find(button => button.text === text)?.onPress?.();
+		await settle();
+	};
+	const agreed = (): unknown[] => mockCalls.agreed.mock.calls.map(([survey]) => survey);
+	/** The pubky is Ring's own, but nothing changed at the Dispatch, and no start goes on by itself. */
+	const expectLeft = (signer = 'bitkit'): void => {
+		expect(mockPhone.signer).toBe(signer);
+		expect(mockPhone.unkept).not.toEqual([]);
+		expect([ring.pubky()?.sourceApp, ring.pubky()?.dispatchNotice]).toEqual([undefined, 'other']);
+		expect(saved()?.dispatchNotice).not.toBe('takeover-failed');
+	};
+	/** Tap the button, up to the question. */
+	const tap = async (): Promise<void> => {
+		ring.manage();
+		await settle();
+	};
+	beforeEach(async () => {
+		mockPhone.unkept = ['shop.example'];
+		await tap();
+	});
+
+	it('Ring asks first, and a yes is for exactly those', async () => {
+		expect(shown()).toBe('manageInRing.losesApps');
+		expectLeft();
+		expect(saved()?.dispatchNotice).toBe('other');
+		await press('manageInRing.confirm');
+		expectOwn(ring);
+		expect(ring.pubky()?.dispatchReconnect).toEqual(['shop.example']);
+		expect(agreed()).toEqual([undefined, 'bitkit without shop.example']);
+		expect(mockCalls.alert).toHaveBeenCalledTimes(1);
+		expect(shownTexts()).toEqual([]);
+	});
+
+	it.each<[string, () => unknown]>([
+		['"Not now"', () => press('manageInRing.later')],
+		['another alert in its place', () => mockCalls.alert.mock.lastCall?.[3]?.onDismiss?.()],
+		['closing Ring', () => closeRing()],
+	])('%s is a no: no start and no run goes on, until the user taps again', async (_, decline) => {
+		await decline();
+		await settle();
+		expect(shownTexts()).toEqual([]);
+		for (let starts = 0; starts < 2; starts++) {
+			ring = await openRing();
+			await ring.start();
+			expectLeft();
+		}
+		expect(agreed()).toEqual([undefined]);
+		expect(mockCalls.alert).toHaveBeenCalledTimes(1);
+
+		await tap();
+		expect(mockCalls.alert).toHaveBeenCalledTimes(2);
+		await press('manageInRing.confirm');
+		expectOwn(ring);
+	});
+
+	it.each<[string, () => void]>([
+		['the phone was offline', () => (mockPhone.isOnline = false)],
+		['Ring was closed', () => (mockAt.sign = closeRing)],
+	])('after a yes that failed as %s, no start uses that yes', async (_, given) => {
+		given();
+		await press('manageInRing.confirm');
+		expect(saved()?.dispatchNotice).toBe('takeover-failed');
+		expect(mockPhone.signer).toBe('bitkit');
+		mockAt = {};
+		mockPhone.isOnline = true;
+		for (let starts = 0; starts < 2; starts++) {
+			ring = await openRing();
+			await ring.start();
+			expectLeft();
+		}
+		expect(agreed()).toEqual([undefined, 'bitkit without shop.example', undefined]);
+		expect(mockCalls.alert).toHaveBeenCalledTimes(1);
+	});
+
+	it.each<[string, () => void]>([
+		['another one took the pubky over', () => (mockPhone.signer = 'bitkit again')],
+		['another app would go, too', () => (mockPhone.unkept = ['shop.example', 'new.example'])],
+	])('Ring asks anew when %s meanwhile', async (_, change) => {
+		change();
+		const { signer, unkept } = mockPhone;
+		await press('manageInRing.confirm');
+		expect(mockCalls.alert).toHaveBeenCalledTimes(2);
+		expectLeft(signer);
+		await press('manageInRing.confirm');
+		expectOwn(ring);
+		expect(agreed()).toEqual([undefined, 'bitkit without shop.example', `${signer} without ${unkept}`]);
+	});
+
+	it.each<[string, (at: OpenRing) => Promise<unknown>]>([
+		['deleted', at => at.remove()],
+		['wiped', at => at.wipe()],
+	])('nothing is sent for a pubky that was %s meanwhile', async (_, remove) => {
+		expect(mockCalls.alert).toHaveBeenCalledTimes(1);
+		await remove(ring);
+		await settle();
+		await press('manageInRing.confirm');
+		expect(ring.pubky()).toBeUndefined();
+		expect(agreed()).toEqual([undefined]);
+		expect(mockPhone.signer).toBe('bitkit');
+		expect(shownTexts()).toHaveLength(1);
+	});
+
+	it('an approval goes on while the question is open', async () => {
+		expect(mockCalls.alert).toHaveBeenCalledTimes(1);
+		expect((await ring.approve()).isOk()).toBe(true);
+		expect(mockCalls.approve).toHaveBeenCalledTimes(1);
+		expect(agreed()).toEqual([undefined]);
+		await press('manageInRing.later');
+	});
+
+	it('no secret key is kept while the question is open', async () => {
+		const other = 'f'.repeat(64);
+		mockPhone.keychain.set(KEY_ENTRY, other);
+		await press('manageInRing.confirm');
+		expect(mockCalls.takeOver.mock.calls.map(([secret]) => secret)).toEqual([SECRET, other]);
 	});
 });
 

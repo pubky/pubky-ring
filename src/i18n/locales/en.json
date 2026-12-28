@@ -544,7 +544,9 @@
 		"action": "Manage this pubky in Ring",
 		"lost": "The server for this pubky’s apps lost data. Set it up again to keep using them. Your connected apps stay connected.",
 		"setUpAgain": "Set up again",
-		"failed": "Ring couldn’t finish this right now. Please try again."
+		"failed": "Ring couldn’t finish this right now. Please try again.",
+		"losesApps_one": "Ring couldn’t find a way to keep this app connected: {{apps}}. If you continue, you’ll need to connect it again. Manage this pubky in Ring anyway?",
+		"losesApps_other": "Ring couldn’t find a way to keep these apps connected: {{apps}}. If you continue, you’ll need to connect them again. Manage this pubky in Ring anyway?"
 	},
 	"deviceAuth": {
 		"setting": "Device authentication",

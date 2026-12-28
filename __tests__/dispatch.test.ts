@@ -800,7 +800,8 @@ describe('the signer ID of this install', () => {
 			it('although the user asked for it: the button stays, and only another tap tries again', async () => {
 				pubkyData = { dispatchNotice: 'other' };
 				takeOverSigning.mockResolvedValueOnce(confirm);
-				isNotDone(await restoreDispatch('pk:abc', 'secret', 'takeOver'), 'manageInRing.failed');
+				expect((await restoreDispatch('pk:abc', 'secret', 'takeOver')).isOk()).toBe(true);
+				expect(pubkyData?.dispatchReconnect).toBeUndefined();
 				expect(pubkyData?.dispatchNotice).toBe('other');
 				await resumeDispatch('pk:abc', 'secret');
 				await openDispatchStore('pk:abc', 'secret');
@@ -833,6 +834,125 @@ describe('the signer ID of this install', () => {
 				isNotDone(await openDispatchStore('pk:abc', 'secret'));
 				expect(pubkyData?.dispatchNotice).toBe('other');
 			});
+
+			describe.each([
+				['"Manage this pubky in Ring"', 'takeOver', takeOverSigning, 'other', 'takeover-failed'],
+				['"Set up again"', 'start', restore, 'lost', 'lost'],
+			] as const)('until the user agreed after %s', (_, request, call, dispatchNotice, failed) => {
+				const ask = (confirmed?: string) => restoreDispatch('pk:abc', 'secret', request, confirmed);
+				/** What each call told native that the user agreed to. */
+				const agreed = (): unknown[] => call.mock.calls.map(args => args[request === 'start' ? 4 : 3]);
+				/** What a Ring that is closed now finds at its next start. */
+				let onDisk: ISetPubkyData | undefined;
+				beforeEach(() => {
+					pubkyData = { dispatchNotice };
+					jest.mocked(flushStore).mockImplementation(async () => {
+						onDisk = pubkyData;
+					});
+					resume.mockResolvedValue(ran(`dispatch-refused/${request === 'start' ? 'account-lost' : 'other-signer'}: x`));
+				});
+				afterEach(() => {
+					jest.mocked(flushStore).mockReset().mockImplementation(async () => undefined);
+					// Nor do the answers that a failed test leaves unused count for the next one.
+					for (const mock of [approve, restore, takeOverSigning]) mock.mockReset();
+				});
+
+				it('which it hands out, once it saved a note that no start goes on from', async () => {
+					call.mockResolvedValueOnce(confirm);
+					const asked = await ask();
+					expect(asked.isOk() && asked.value).toEqual({ lost: ['app'], survey: 's' });
+					expect(agreed()).toEqual([undefined]);
+					expect(onDisk).toMatchObject({ dispatchNotice });
+					expect(pubkyData?.dispatchNotice).toBe(dispatchNotice);
+				});
+
+				it('and has native go on with exactly that', async () => {
+					entries.set(saved.key, id);
+					call.mockResolvedValueOnce(ok({ state: 'signing', reconnect: ['app'] }));
+					expect((await ask('s')).isOk()).toBe(true);
+					const dir = expect.stringMatching(/dispatch-signer$/);
+					expect(call.mock.calls).toEqual([
+						request === 'start' ? ['secret', dir, 'k', id, 's', true] : ['secret', dir, 'k', 's'],
+					]);
+					expect(pubkyData).toMatchObject({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+				});
+
+				it('and hands out what changed since they were asked', async () => {
+					call.mockResolvedValueOnce(ok({ state: 'confirm', reconnect: [], lost: ['app', 'shop'], survey: 'new' }));
+					const asked = await ask('s');
+					expect(asked.isOk() && asked.value).toEqual({ lost: ['app', 'shop'], survey: 'new' });
+					expect(onDisk).toMatchObject({ dispatchNotice });
+				});
+
+				it.each([
+					['has no survey', { lost: ['app'] }],
+					['has an empty survey', { lost: ['app'], survey: '' }],
+					['names no app', { lost: [], survey: 's' }],
+					['cannot name one of them', { lost: ['app', 'dispatch-app:yfcb'], survey: 's' }],
+				])('but asks nothing when the answer %s', async (__, answer) => {
+					call.mockResolvedValueOnce(ok({ state: 'confirm', reconnect: [], ...answer }));
+					isNotDone(await ask(), 'manageInRing.failed');
+					expect(agreed()).toEqual([undefined]);
+					expect(pubkyData?.dispatchNotice).toBe(dispatchNotice);
+				});
+
+				it('but asks nothing when that note cannot be saved', async () => {
+					call.mockImplementationOnce(async () => {
+						jest.mocked(flushStore).mockRejectedValueOnce(new Error('disk full'));
+						return confirm;
+					});
+					isNotDone(await ask(), 'manageInRing.failed');
+					expect(agreed()).toEqual([undefined]);
+				});
+
+				it.each([
+					'dispatch-pending/retry: offline',
+					'dispatch-pending/clock: 2020',
+					'dispatch-pending/unconfirmed: x',
+					'dispatch-refused/other-signer: x',
+					'dispatch-refused/first-account-present: x',
+					'dispatch-refused/first-enrollment-changed: x',
+					'dispatch-refused/account-lost: x',
+					'dispatch-refused/update-required: x',
+					'dispatch-refused/restore: x',
+					'dispatch-refused/label-taken: app',
+					'dispatch-refused/confirm: x',
+					'not from the signer',
+					// Whatever it says.
+					'dispatch-pending/retry: {"state":"confirm","reconnect":[],"lost":["app"],"survey":"s"}',
+				])('and never asks after an error: %s', async failure => {
+					call.mockResolvedValueOnce(err(new Error(failure)));
+					expect((await ask()).isErr()).toBe(true);
+					expect(agreed()).toEqual([undefined]);
+				});
+
+				it('nor when native throws', async () => {
+					call.mockRejectedValueOnce(new Error('confirm'));
+					await expect(ask()).rejects.toThrow('confirm');
+					expect(agreed()).toEqual([undefined]);
+				});
+
+				it.each([
+					['dispatch-pending/retry: offline', 'manageInRing.failed'],
+					['dispatch-pending/clock: 2020', 'auth.dispatchPending.clock'],
+					['dispatch-refused/update-required: x', 'auth.dispatchOutdated'],
+					['dispatch-refused/restore: records', 'manageInRing.failed'],
+				])('and a failure after that is one like any other, which no start repeats for them: %s', async (failure, message) => {
+					call.mockResolvedValueOnce(err(new Error(failure)));
+					isNotDone(await ask('s'), message);
+					expect(pubkyData?.dispatchNotice).toBe(failed);
+
+					restore.mockResolvedValue(confirm);
+					pubkyData = onDisk;
+					await resumeDispatch('pk:abc', 'secret');
+					await resumeDispatch('pk:abc', 'secret');
+					const after = restore.mock.calls.slice(request === 'start' ? 1 : 0);
+					expect(after.map(args => args[4])).toEqual(request === 'start' ? [] : [undefined]);
+					expect(agreed()[0]).toBe('s');
+					expect(call).toHaveBeenCalledTimes(1);
+					expect(pubkyData?.dispatchNotice).toBe(dispatchNotice);
+				});
+			});
 		});
 
 		it('for a pubky another one manages only when the user asks for it', async () => {
@@ -846,7 +966,7 @@ describe('the signer ID of this install', () => {
 			const newId = 'ef'.repeat(16);
 			installId.mockResolvedValue(ok(newId));
 			expect((await restoreDispatch('pk:abc', 'secret', 'takeOver')).isOk()).toBe(true);
-			expect(takeOverSigning.mock.calls).toEqual([['secret', expect.stringMatching(/dispatch-signer$/), 'k']]);
+			expect(takeOverSigning.mock.calls).toEqual([['secret', expect.stringMatching(/dispatch-signer$/), 'k', undefined]]);
 			expect(restore).not.toHaveBeenCalled();
 			expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
 			expect(entries.get(saved.key)).toBe(newId);

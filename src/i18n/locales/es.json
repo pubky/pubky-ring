@@ -545,7 +545,9 @@
 		"action": "Gestionar este pubky en Ring",
 		"lost": "El servidor que usan las apps de este pubky perdió datos. Configúralo de nuevo para seguir usándolas. Tus apps conectadas seguirán conectadas.",
 		"setUpAgain": "Configurar de nuevo",
-		"failed": "Ring no pudo terminar esto ahora. Inténtalo de nuevo."
+		"failed": "Ring no pudo terminar esto ahora. Inténtalo de nuevo.",
+		"losesApps_one": "Ring no encontró la forma de mantener conectada esta app: {{apps}}. Si continúas, tendrás que conectarla de nuevo. ¿Gestionar este pubky en Ring de todos modos?",
+		"losesApps_other": "Ring no encontró la forma de mantener conectadas estas apps: {{apps}}. Si continúas, tendrás que conectarlas de nuevo. ¿Gestionar este pubky en Ring de todos modos?"
 	},
 	"deviceAuth": {
 		"setting": "Autenticación del dispositivo",

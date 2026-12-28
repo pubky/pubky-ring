@@ -1,5 +1,9 @@
+import { Alert, AppState } from 'react-native';
 import type { Dispatch } from 'redux';
+import type { Result } from '@synonymdev/result';
 import i18n from '../i18n';
+import { isSheetOpen } from '../sheets/sheetNavigation.tsx';
+import { getDeepLink } from '../store/selectors/pubkySelectors.ts';
 import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
 import { refreshAuthorizedGrants, showChangedApps } from './authorizedGrants.ts';
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
@@ -15,14 +19,22 @@ import {
 	signerNow,
 	tellEnded,
 	toastTime,
+	type AppsToLose,
 	type ManageRequest,
 } from './dispatch.ts';
 import { readDispatchRecord } from './dispatchRecord.ts';
 import { toZ32Pubky } from './expectedSigner.ts';
 import { checkNetworkConnection } from './helpers.ts';
 import { getPubkySigningKey, ownExternalPubky, truncatePubky } from './pubky.ts';
+import { getPubkyDisplayName } from './pubkyNames.ts';
+import { escapeGrantText } from './sessionDisplay.ts';
 import { listBitkitSignerIds } from './sharedPubky.ts';
-import { canManagePubkyGrantsFromStore, getAllPubkysFromStore, setPubkyDataInStore } from './store-helpers.ts';
+import {
+	canManagePubkyGrantsFromStore,
+	getAllPubkysFromStore,
+	getStore,
+	setPubkyDataInStore,
+} from './store-helpers.ts';
 
 /**
  * Whether the Bitkit on this phone manages `pubky`: the pubky's record names the signer ID that
@@ -66,6 +78,47 @@ const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): P
 	if (canManagePubkyGrantsFromStore(pubky)) await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 };
 
+/**
+ * Whether the user agrees that the apps in `lost` are disconnected. Only the button that says so is a yes. Fails
+ * like the request itself when Ring can't ask: never over a request another app sent meanwhile, nor unseen.
+ */
+const agreesToLose = async (pubky: string, lost: string[]): Promise<boolean> => {
+	const data = getAllPubkysFromStore()[pubky];
+	const isFree = AppState.currentState === 'active' && !getDeepLink(getStore()) && !isSheetOpen();
+	if (!data || !isFree) throw new Error(i18n.t('manageInRing.failed'));
+	return new Promise(resolve => {
+		Alert.alert(
+			getPubkyDisplayName(data),
+			i18n.t('manageInRing.losesApps', { count: lost.length, apps: lost.map(escapeGrantText).join(', ') }),
+			[
+				{ text: i18n.t('manageInRing.later'), style: 'cancel', onPress: () => resolve(false) },
+				{ text: i18n.t('manageInRing.confirm'), onPress: () => resolve(true) },
+			],
+			// Android: the back button, or another alert that takes its place.
+			{ cancelable: true, onDismiss: () => resolve(false) },
+		);
+	});
+};
+
+/**
+ * Carry out the `request`, or return what the user has to agree to lose first. Reads the key itself, so that none
+ * is kept while they are asked.
+ */
+const carryOut = async (
+	pubky: string,
+	dispatch: Dispatch,
+	request: ManageRequest,
+	readKey: (pubky: string) => Promise<Result<string>>,
+	confirmed?: string,
+): Promise<AppsToLose | undefined> => {
+	const secretKey = await readKey(pubky);
+	if (secretKey.isErr()) throw secretKey.error;
+	const managed = await restoreDispatch(pubky, secretKey.value, request, confirmed);
+	if (managed.isErr()) throw managed.error;
+	if (!managed.value) sendKept(pubky, secretKey.value, dispatch).catch(() => undefined);
+	return managed.value;
+};
+
 /** The app that `pubky` was made in, while Ring only uses it from there. */
 const sourceAppOf = (pubky: string): string | undefined => getAllPubkysFromStore()[pubky]?.sourceApp;
 
@@ -75,6 +128,8 @@ const sourceAppOf = (pubky: string): string | undefined => getAllPubkysFromStore
  * their own tap. A failure is shown, and the pubky's page keeps a button.
  *
  * One made in Bitkit becomes Ring's own first. Until then nothing about it changes.
+ *
+ * Asks first when a completed check shows that apps would be disconnected.
  */
 export const manageInRing = async (
 	pubky: string,
@@ -91,15 +146,17 @@ export const manageInRing = async (
 		await requireDeviceAuthentication(i18n.t('deviceAuth.authorize', { pubky: truncatePubky(pubky) }));
 		// Going on after an interruption takes the place of nobody else.
 		const dispatchTakeOverFrom = await signer;
-		const sourceApp = sourceAppOf(pubky);
-		const secretKey = await (sourceApp
-			? ownExternalPubky(pubky, sourceApp, dispatchTakeOverFrom, dispatch)
-			: getPubkySigningKey(pubky));
-		if (secretKey.isErr()) throw secretKey.error;
-		if (signer && !sourceApp) setPubkyDataInStore(pubky, { dispatchTakeOverFrom });
-		const managed = await restoreDispatch(pubky, secretKey.value, request);
-		if (managed.isErr()) throw managed.error;
-		sendKept(pubky, secretKey.value, dispatch).catch(() => undefined);
+		let toLose = await carryOut(pubky, dispatch, request, async () => {
+			const sourceApp = sourceAppOf(pubky);
+			if (sourceApp) return ownExternalPubky(pubky, sourceApp, dispatchTakeOverFrom, dispatch);
+			const secretKey = await getPubkySigningKey(pubky);
+			if (signer && secretKey.isOk()) setPubkyDataInStore(pubky, { dispatchTakeOverFrom });
+			return secretKey;
+		});
+		// Asked anew when that changed meanwhile: a yes is only for what was shown.
+		while (toLose && (await agreesToLose(pubky, toLose.lost))) {
+			toLose = await carryOut(pubky, dispatch, request, getPubkySigningKey, toLose.survey);
+		}
 	} catch (error) {
 		if (error instanceof DeviceAuthError && error.code === 'cancelled') return;
 		const reason = error instanceof Error ? error : new Error(i18n.t('manageInRing.failed'));

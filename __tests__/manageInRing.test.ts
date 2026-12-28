@@ -1,5 +1,9 @@
+import { Alert, AppState, type AppStateStatus } from 'react-native';
 import { get } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
+import { createInstance } from 'i18next';
+import en from '../src/i18n/locales/en.json';
+import es from '../src/i18n/locales/es.json';
 import { DeviceAuthError, requireDeviceAuthentication } from '../src/utils/deviceAuth';
 import { refreshAuthorizedGrants, showChangedApps } from '../src/utils/authorizedGrants';
 import {
@@ -27,9 +31,16 @@ import { listBitkitSignerIds } from '../src/utils/sharedPubky';
 import type { DispatchNotice, ISetPubkyData } from '../src/types/pubky';
 
 let mockPubkys: Record<string, ISetPubkyData> = {};
+let mockDeepLink = '';
+let mockSheetOpen = false;
 
 jest.mock('@synonymdev/react-native-pubky', () => ({ get: jest.fn() }));
-jest.mock('../src/i18n', () => ({ __esModule: true, default: { t: (key: string) => key } }));
+jest.mock('../src/i18n', () => ({
+	__esModule: true,
+	default: { t: (key: string, options?: { apps?: string }) => (options?.apps ? `${key}: ${options.apps}` : key) },
+}));
+jest.mock('../src/sheets/sheetNavigation', () => ({ isSheetOpen: () => mockSheetOpen }));
+jest.mock('../src/store/selectors/pubkySelectors', () => ({ getDeepLink: () => mockDeepLink }));
 jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addProcessing: (payload: unknown) => ({ type: 'pubky/addProcessing', payload }),
 	removeProcessing: (payload: unknown) => ({ type: 'pubky/removeProcessing', payload }),
@@ -73,6 +84,7 @@ jest.mock('../src/utils/sharedPubky', () => ({ listBitkitSignerIds: jest.fn() })
 jest.mock('../src/utils/store-helpers', () => ({
 	canManagePubkyGrantsFromStore: () => true,
 	getAllPubkysFromStore: () => mockPubkys,
+	getStore: () => ({}),
 	setPubkyDataInStore: (pubky: string, data: ISetPubkyData) => {
 		mockPubkys = { ...mockPubkys, [pubky]: { ...mockPubkys[pubky], ...data } };
 	},
@@ -211,7 +223,7 @@ describe('findPubkyToAskAbout', () => {
 describe('manageInRing', () => {
 	it('takes the pubky over and never asks about it again', async () => {
 		await manageInRing('pk:abc', dispatch);
-		expect(restore).toHaveBeenCalledWith('pk:abc', 'secret', 'takeOver');
+		expect(restore).toHaveBeenCalledWith('pk:abc', 'secret', 'takeOver', undefined);
 		expect(mockPubkys['pk:abc'].manageInRingAsked).toBe(true);
 		expect(showResult).not.toHaveBeenCalled();
 		expect(dispatch.mock.calls.map(([action]) => action.type)).toEqual([
@@ -245,7 +257,7 @@ describe('manageInRing', () => {
 			return true;
 		});
 		await manageInRing('pk:abc', dispatch, 'start');
-		expect(restore.mock.calls).toEqual([['pk:abc', 'secret', 'start']]);
+		expect(restore.mock.calls).toEqual([['pk:abc', 'secret', 'start', undefined]]);
 		// Nobody asked yet whether Ring should manage it instead of Bitkit.
 		expect(await findPubkyToAskAbout()).toBe('pk:abc');
 	});
@@ -290,7 +302,7 @@ describe('manageInRing', () => {
 			await manageInRing('pk:abc', dispatch);
 			expect(own.mock.calls).toEqual([['pk:abc', 'to.bitkit', BITKIT, dispatch]]);
 			expect(getPubkySigningKey).not.toHaveBeenCalled();
-			expect(restore.mock.calls).toEqual([['pk:abc', 'copy', 'takeOver']]);
+			expect(restore.mock.calls).toEqual([['pk:abc', 'copy', 'takeOver', undefined]]);
 		});
 
 		it('leaves it as it was when that fails', async () => {
@@ -315,7 +327,7 @@ describe('manageInRing', () => {
 			});
 			await manageInRing('pk:abc', dispatch);
 			expect(own).not.toHaveBeenCalled();
-			expect(restore.mock.calls).toEqual([['pk:abc', 'secret', 'takeOver']]);
+			expect(restore.mock.calls).toEqual([['pk:abc', 'secret', 'takeOver', undefined]]);
 		});
 	});
 
@@ -345,6 +357,184 @@ describe('manageInRing', () => {
 		await manageInRing('pk:abc', dispatch);
 		expect(restore).not.toHaveBeenCalled();
 		expect(showResult).not.toHaveBeenCalled();
+	});
+
+	describe.each(['takeOver', 'start'] as const)('when that would disconnect apps (%s)', request => {
+		const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+		const losing = (...lost: string[]) => ok({ lost, survey: `without ${lost}` });
+		/** Tap the button, up to the question. */
+		const tap = async (): Promise<{ isDone: () => boolean }> => {
+			let done = false;
+			manageInRing('pk:abc', dispatch, request).then(() => {
+				done = true;
+			});
+			await settle();
+			return { isDone: () => done };
+		};
+		const press = async (key: string): Promise<void> => {
+			alert.mock.lastCall?.[2]?.find(button => button.text === key)?.onPress?.();
+			await settle();
+		};
+		const failed = { type: 'error', title: 'common.error', description: 'manageInRing.failed', durationMs: 8000 };
+
+		beforeEach(() => {
+			mockPubkys = { 'pk:abc': { name: 'Anna', dispatchNotice: request === 'start' ? 'lost' : 'other' } };
+			mockDeepLink = '';
+			mockSheetOpen = false;
+			AppState.currentState = 'active';
+			restore.mockResolvedValueOnce(losing('shop.example', 'to.bitkit'));
+		});
+		afterEach(() => {
+			restore.mockReset();
+		});
+
+		it('asks first, and names the pubky and the apps', async () => {
+			const { isDone } = await tap();
+			expect(alert.mock.calls).toEqual([
+				['Anna', 'manageInRing.losesApps: shop.example, to.bitkit', expect.any(Array), expect.any(Object)],
+			]);
+			expect(alert.mock.lastCall?.[2]?.map(({ text, style }) => [text, style])).toEqual([
+				['manageInRing.later', 'cancel'],
+				['manageInRing.confirm', undefined],
+			]);
+			expect(restore.mock.calls).toEqual([['pk:abc', 'secret', request, undefined]]);
+			expect(resume).not.toHaveBeenCalled();
+			expect(showResult).not.toHaveBeenCalled();
+			expect(isDone()).toBe(false);
+			await press('manageInRing.later');
+		});
+
+		it('shows no name of an app that could pass for something else', async () => {
+			restore.mockReset().mockResolvedValueOnce(losing('shop\u202e.example'));
+			await tap();
+			expect(alert.mock.lastCall?.[1]).toBe('manageInRing.losesApps: shop\\u{202E}.example');
+			await press('manageInRing.later');
+		});
+
+		it('goes on after a yes with exactly what was shown, and reads the key again for that', async () => {
+			const { isDone } = await tap();
+			expect(getPubkySigningKey).toHaveBeenCalledTimes(1);
+			jest.mocked(getPubkySigningKey).mockResolvedValueOnce(ok('read again'));
+			restore.mockResolvedValueOnce(ok(undefined));
+			await press('manageInRing.confirm');
+			expect(restore.mock.calls.slice(1)).toEqual([['pk:abc', 'read again', request, 'without shop.example,to.bitkit']]);
+			expect(resume.mock.calls).toEqual([['pk:abc', 'read again']]);
+			// Once for each tap.
+			expect(requireDeviceAuthentication).toHaveBeenCalledTimes(1);
+			expect(signerNow).toHaveBeenCalledTimes(request === 'start' ? 0 : 1);
+			expect(alert).toHaveBeenCalledTimes(1);
+			expect(showResult).not.toHaveBeenCalled();
+			expect(isDone()).toBe(true);
+		});
+
+		it('asks anew when that changed meanwhile, and never takes the yes from before for it', async () => {
+			await tap();
+			restore.mockResolvedValueOnce(losing('shop.example', 'new.example'));
+			await press('manageInRing.confirm');
+			expect(alert).toHaveBeenCalledTimes(2);
+			expect(alert.mock.lastCall?.[1]).toBe('manageInRing.losesApps: shop.example, new.example');
+			expect(restore).toHaveBeenCalledTimes(2);
+
+			restore.mockResolvedValueOnce(ok(undefined));
+			await press('manageInRing.confirm');
+			expect(restore.mock.calls.map(([, , , confirmed]) => confirmed)).toEqual([
+				undefined,
+				'without shop.example,to.bitkit',
+				'without shop.example,new.example',
+			]);
+		});
+
+		it.each<[string, () => void | Promise<void>]>([
+			['"Not now"', () => press('manageInRing.later')],
+			// Android: the back button, or another alert that takes its place.
+			['closing it', () => alert.mock.lastCall?.[3]?.onDismiss?.()],
+		])('takes %s as a no, and the next tap asks again', async (_, decline) => {
+			const { isDone } = await tap();
+			const before = mockPubkys;
+			await decline();
+			await settle();
+			expect(isDone()).toBe(true);
+			expect(restore).toHaveBeenCalledTimes(1);
+			expect(resume).not.toHaveBeenCalled();
+			expect(showResult).not.toHaveBeenCalled();
+			expect(mockPubkys).toBe(before);
+			expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'pubky/removeProcessing' }));
+
+			restore.mockResolvedValueOnce(losing('shop.example'));
+			await tap();
+			expect(alert).toHaveBeenCalledTimes(2);
+			expect(restore.mock.lastCall?.[3]).toBeUndefined();
+			await press('manageInRing.later');
+		});
+
+		it('has the back button close it on Android', async () => {
+			await tap();
+			expect(alert.mock.lastCall?.[3]?.cancelable).toBe(true);
+			await press('manageInRing.later');
+		});
+
+		it('asks once however often the user taps', async () => {
+			await tap();
+			await tap();
+			expect(alert).toHaveBeenCalledTimes(1);
+			expect(restore).toHaveBeenCalledTimes(1);
+			restore.mockResolvedValueOnce(ok(undefined));
+			await Promise.all([press('manageInRing.confirm'), press('manageInRing.confirm')]);
+			expect(restore).toHaveBeenCalledTimes(2);
+		});
+
+		it.each<[string, () => void]>([
+			['an app sent a request', () => (mockDeepLink = 'pubkyauth://')],
+			['that request is open, or another sheet', () => (mockSheetOpen = true)],
+			...(['inactive', 'background'] as AppStateStatus[]).map((state): [string, () => void] => [
+				`Ring is ${state}`,
+				() => (AppState.currentState = state),
+			]),
+			['the pubky was deleted', () => (mockPubkys = {})],
+		])('asks nothing when %s meanwhile, and says what it says of any failure', async (_, given) => {
+			restore.mockReset().mockImplementationOnce(async () => {
+				given();
+				return losing('shop.example');
+			});
+			const { isDone } = await tap();
+			expect(alert).not.toHaveBeenCalled();
+			expect(restore).toHaveBeenCalledTimes(1);
+			expect(jest.mocked(showResult).mock.calls).toEqual([[failed]]);
+			expect(isDone()).toBe(true);
+		});
+
+		it.each([
+			['native fails', () => restore.mockResolvedValueOnce(err(new Error('manageInRing.failed')))],
+			['the key is gone', () => jest.mocked(getPubkySigningKey).mockResolvedValueOnce(err('manageInRing.failed'))],
+		])('shows why it failed after a yes when %s, and asks nothing', async (_, given) => {
+			const { isDone } = await tap();
+			given();
+			await press('manageInRing.confirm');
+			expect(jest.mocked(showResult).mock.calls).toEqual([[failed]]);
+			expect(alert).toHaveBeenCalledTimes(1);
+			expect(resume).not.toHaveBeenCalled();
+			expect(isDone()).toBe(true);
+		});
+	});
+
+	it('says what it found and what follows, and not that anything is disconnected yet', async () => {
+		const i18n = createInstance();
+		await i18n.init({ resources: { en: { translation: en }, es: { translation: es } }, interpolation: { escapeValue: false } });
+		const textOf = (lng: string, ...apps: string[]): string =>
+			i18n.t('manageInRing.losesApps', { lng, count: apps.length, apps: apps.join(', ') });
+		expect(textOf('en', 'a.example')).toBe(
+			'Ring couldn’t find a way to keep this app connected: a.example. If you continue, you’ll need to connect it again. Manage this pubky in Ring anyway?',
+		);
+		expect(textOf('en', 'a.example', 'b.example')).toBe(
+			'Ring couldn’t find a way to keep these apps connected: a.example, b.example. If you continue, you’ll need to connect them again. Manage this pubky in Ring anyway?',
+		);
+		expect(textOf('es', 'a.example')).toBe(
+			'Ring no encontró la forma de mantener conectada esta app: a.example. Si continúas, tendrás que conectarla de nuevo. ¿Gestionar este pubky en Ring de todos modos?',
+		);
+		expect(textOf('es', 'a.example', 'b.example')).toBe(
+			'Ring no encontró la forma de mantener conectadas estas apps: a.example, b.example. Si continúas, tendrás que conectarlas de nuevo. ¿Gestionar este pubky en Ring de todos modos?',
+		);
 	});
 });
 

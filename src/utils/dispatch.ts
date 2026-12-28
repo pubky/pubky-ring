@@ -33,7 +33,7 @@ import { getPubkyDisplayName } from './pubkyNames.ts';
 import { listBitkitApps, listBitkitSignerIds } from './sharedPubky.ts';
 import { flushStore, getDispatch, getPubkyDataFromStore, setPubkyDataInStore } from './store-helpers.ts';
 import { showToast, shownToasts, type TwoLineToastOptions } from './toast.ts';
-import type { DispatchNotice, GrantInfo, RevokedApp } from '../types/pubky.ts';
+import type { DispatchNotice, GrantInfo, ISetPubkyData, RevokedApp } from '../types/pubky.ts';
 
 export { isDispatchEnrollmentUrl };
 export type { DispatchEnrollmentReview };
@@ -327,6 +327,23 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined, is
 	});
 };
 
+/** What is noted of the apps that the user has to connect again. They only hear of those that have a name. */
+const asReconnect = (apps: string[]): ISetPubkyData => ({
+	dispatchReconnect: apps,
+	...(apps.every(isUnnamedApp) ? { dispatchReconnectUntold: undefined } : {}),
+});
+
+/** The user connected these apps again, and doesn't have to hear any more that they should. */
+const noteConnected = (pubky: string, clientIds: string[]): void => {
+	const noted = getPubkyDataFromStore(pubky)?.dispatchReconnect ?? [];
+	const left = noted.filter(app => !clientIds.includes(app));
+	if (left.length < noted.length) setPubkyDataInStore(pubky, asReconnect(left));
+};
+
+/** The names of the apps that a lost account didn't keep when the user had it started again, until they heard so. */
+export const untoldReconnects = ({ dispatchReconnect, dispatchReconnectUntold }: ISetPubkyData): string[] =>
+	dispatchReconnectUntold ? (dispatchReconnect ?? []).filter(app => !isUnnamedApp(app)) : [];
+
 /**
  * This install manages `pubky`, and the user has to connect the apps in `reconnect` again. Without its
  * new ID kept (`isIdKept`), Ring couldn't tell that after losing its records: the next run asks again.
@@ -337,7 +354,7 @@ const noteManaged = (pubky: string, reconnect: string[], isIdKept: boolean): voi
 		dispatchNotice: isIdKept ? undefined : 'retry',
 		dispatchNoticeUnchecked: undefined,
 		dispatchNoticeUnsure: undefined,
-		...(reconnect.length ? { dispatchReconnect: reconnect } : {}),
+		...(reconnect.length ? asReconnect(reconnect) : { dispatchReconnectUntold: undefined }),
 	});
 	// A run before that couldn't send what was kept while another one managed it.
 	resumedAt.delete(pubky);
@@ -455,6 +472,11 @@ const restore = async (
 	return inTurn(pubky, async (): Promise<Result<AppsToLose | undefined>> => {
 		const refusedNow = refuseSigning(pubky);
 		if (refusedNow) return err(refusedNow);
+		// The user hears of the apps that a lost account doesn't keep, whichever answer names them. Not when they
+		// agreed to lose them, or took the pubky over.
+		if (isStart && !confirmed)
+			setPubkyDataInStore(pubky, { dispatchReconnect: undefined, dispatchReconnectUntold: true });
+		else if (request && !isAgain) setPubkyDataInStore(pubky, { dispatchReconnectUntold: undefined });
 		// Noted and saved before it starts: the app may be closed meanwhile. Any later call finishes it then,
 		// but only asking again tells which apps have to connect again.
 		noteOpen('stopped', 'retry');
@@ -804,6 +826,7 @@ export const approveDispatchEnrollment = async (
 			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));
 		return err(dispatchError(res.error));
 	}
+	noteConnected(pubky, [review.clientId]);
 	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
 	// may have finished a restore, and only asking again tells which apps have to connect again.
 	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
@@ -1165,6 +1188,10 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	if (resumed.isErr()) return err(resumed.error);
 	const { approvals, due } = resumed.value;
 	await noteEnded(pubky, resumed.value);
+	noteConnected(
+		pubky,
+		approvals.filter(({ outcome }) => outcome === 'completed').map(({ clientId }) => clientId),
+	);
 	const isThrough = !approvals.some(({ outcome }) => outcome === 'pending');
 	const why = due === null ? undefined : new Error(due);
 	// When the signer stopped for good, nothing that was kept is left to try either.

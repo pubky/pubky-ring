@@ -2,27 +2,39 @@ import { useCallback, useRef } from 'react';
 import { Alert, AppState } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
-import { useDispatch } from 'react-redux';
-import { getDeepLink } from '../store/selectors/pubkySelectors.ts';
-import { findPubkyToAskAbout, manageInRing } from '../utils/manageInRing.ts';
+import { useDispatch, useSelector } from 'react-redux';
+import type { RootState } from '../store';
+import { getAllPubkys, getDeepLink } from '../store/selectors/pubkySelectors.ts';
+import {
+	findPubkyToAskAbout,
+	hasUntoldReconnects,
+	manageInRing,
+	tellReconnects,
+} from '../utils/manageInRing.ts';
 import { getPubkyDisplayName } from '../utils/pubkyNames.ts';
 import { flushStore, getPubkyDataFromStore, getStore, setPubkyDataInStore } from '../utils/store-helpers.ts';
 import { useRefreshOnFocusAndForeground } from './useRefreshOnFocusAndForeground.ts';
 
 /**
  * When Ring opens on the screen that uses this: asks once per pubky whether Ring should manage it
- * instead of the Bitkit on this phone.
+ * instead of the Bitkit on this phone. First comes what `useReconnectNotice` says elsewhere: one alert at a time.
  */
 export const useManageInRingQuestion = (): void => {
 	const { t } = useTranslation();
 	const dispatch = useDispatch();
 	const navigation = useNavigation();
+	const hasUntold = useSelector((state: RootState) => hasUntoldReconnects(getAllPubkys(state)));
 	// One question at a time, from looking for the pubky to the answer.
 	const asking = useRef(false);
 
 	const ask = useCallback(async (): Promise<void> => {
 		if (asking.current) return;
 		asking.current = true;
+		const answer = (action?: () => void) => (): void => {
+			asking.current = false;
+			action?.();
+		};
+		if (hasUntold && navigation.isFocused() && tellReconnects(answer())) return;
 		const pubky = await findPubkyToAskAbout().catch(() => undefined);
 		// Never over a request another app sent meanwhile. The next time Ring opens will do.
 		const isFree = (): boolean =>
@@ -42,10 +54,6 @@ export const useManageInRingQuestion = (): void => {
 			asking.current = false;
 			return;
 		}
-		const answer = (action?: () => void) => (): void => {
-			asking.current = false;
-			action?.();
-		};
 		Alert.alert(
 			getPubkyDisplayName(data),
 			t('manageInRing.question'),
@@ -56,7 +64,7 @@ export const useManageInRingQuestion = (): void => {
 			// Android, when another alert takes its place.
 			{ onDismiss: answer() },
 		);
-	}, [dispatch, navigation, t]);
+	}, [dispatch, hasUntold, navigation, t]);
 
 	useRefreshOnFocusAndForeground(ask);
 };

@@ -50,6 +50,7 @@ import {
 	signedDispatchApps,
 	signerNow,
 	tellEnded,
+	untoldReconnects,
 	watchDispatchTurns,
 	wipeDispatchStore,
 	wipeStage,
@@ -1357,7 +1358,7 @@ describe('the signer ID of this install', () => {
 				expect((await restoreDispatch('pk:abc', 'secret', 'start')).isOk()).toBe(true);
 				expect(restore.mock.calls).toEqual([['secret', expect.any(String), id, id, undefined, true]]);
 				expect(takeOverSigning).not.toHaveBeenCalled();
-				expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect: ['app'] });
+				expect(pubkyData).toEqual({ dispatchReconnect: ['app'], dispatchReconnectUntold: true });
 			});
 
 			it('but not when that would disconnect apps: the button stays, as nobody else manages the pubky', async () => {
@@ -1463,7 +1464,8 @@ describe('the signer ID of this install', () => {
 				await resumed;
 				expect((await started).isErr()).toBe(true);
 				expect(takeOverSigning).not.toHaveBeenCalled();
-				expect(pubkyData).toEqual({ dispatchNotice: 'other', dispatchNoticeUnchecked: unchecked });
+				expect(pubkyData).toMatchObject({ dispatchNotice: 'other', dispatchNoticeUnchecked: unchecked });
+				expect(untoldReconnects(pubkyData ?? {})).toEqual([]);
 			});
 
 			it.each([
@@ -1474,7 +1476,7 @@ describe('the signer ID of this install', () => {
 				restore.mockResolvedValueOnce(answer);
 				expect((await restoreDispatch('pk:abc', 'secret', 'start')).isOk()).toBe(true);
 				expect(takeOverSigning).not.toHaveBeenCalled();
-				expect(pubkyData).toEqual({ dispatchNotice: undefined, dispatchReconnect });
+				expect(pubkyData).toEqual({ dispatchReconnect, dispatchReconnectUntold: dispatchReconnect && true });
 			});
 
 			it.each([
@@ -1526,6 +1528,146 @@ describe('the signer ID of this install', () => {
 				approve.mockResolvedValueOnce(lost);
 				await approveApp();
 				expect(pubkyData?.dispatchNotice).toBe('takeover-failed');
+			});
+
+			describe('and has the user hear which apps that did not keep', () => {
+				const signingWithout = (...reconnect: string[]) => ok({ state: 'signing' as const, reconnect });
+				const untold = (data = pubkyData): string[] => untoldReconnects(data ?? {});
+				const start = (confirmed?: string): Promise<Result<unknown>> =>
+					restoreDispatch('pk:abc', 'secret', 'start', confirmed);
+				beforeEach(() => {
+					// From before: says nothing about this loss.
+					pubkyData = { dispatchNotice: 'lost', dispatchReconnect: ['old.example'] };
+					resume.mockResolvedValue(ran());
+				});
+				afterEach(() => {
+					jest.mocked(flushStore).mockReset().mockImplementation(async () => undefined);
+					for (const mock of [approve, restore, resume, takeOverSigning]) mock.mockReset();
+				});
+
+				it('by the names that native gives, and only those', async () => {
+					restore.mockResolvedValueOnce(signingWithout('shop.example', `dispatch-app:${'y'.repeat(26)}`, 'to.bitkit'));
+					expect((await start()).isOk()).toBe(true);
+					expect(untold()).toEqual(['shop.example', 'to.bitkit']);
+				});
+
+				it.each([
+					['a run', (): Promise<unknown> => resumeDispatch('pk:abc', 'secret')],
+					['another tap', start],
+					// Its app is connected again, so native doesn't name that.
+					['the run after an approval', async (): Promise<void> => {
+						approve.mockResolvedValueOnce(ok('done'));
+						await approveApp();
+						await resumeDispatch('pk:abc', 'secret');
+					}],
+				])('also when Ring was closed meanwhile, and %s finds it finished', async (_, goOn) => {
+					let onDisk: ISetPubkyData | undefined;
+					jest.mocked(flushStore).mockImplementation(async () => {
+						onDisk = pubkyData;
+					});
+					restore.mockImplementationOnce(async () => {
+						expect(onDisk).toEqual({ dispatchNotice: 'lost', dispatchReconnectUntold: true });
+						expect(untold(onDisk)).toEqual([]);
+						return offline;
+					});
+					await start();
+					expect(untold()).toEqual([]);
+
+					pubkyData = onDisk;
+					restore.mockResolvedValueOnce(signingWithout('shop.example'));
+					await goOn();
+					expect(untold()).toEqual(['shop.example']);
+				});
+
+				it.each([
+					...['retry', 'clock', 'unconfirmed'].map(code => `dispatch-pending/${code}: x`),
+					...['restore', 'store', 'update-required', 'account-lost', 'other-signer', 'request', 'any'].map(
+						code => `dispatch-refused/${code}: x`,
+					),
+					'offline',
+				])('but of none after %s', async failure => {
+					restore.mockResolvedValueOnce(err(new Error(failure)));
+					expect((await start()).isErr()).toBe(true);
+					expect(untold()).toEqual([]);
+				});
+
+				it.each([
+					['another one started it', { state: 'other' as const, reconnect: [] }],
+					['it had no account', { state: 'none' as const, reconnect: [] }],
+					['the user has yet to agree to that', { state: 'confirm' as const, reconnect: [], lost: ['app'], survey: 's' }],
+					['every app was kept', { state: 'signing' as const, reconnect: [] }],
+					['native can name none', { state: 'signing' as const, reconnect: ['dispatch-app:x'] }],
+				])('nor when %s', async (_, answer) => {
+					restore.mockResolvedValueOnce(ok(answer));
+					await start();
+					expect(untold()).toEqual([]);
+				});
+
+				it('nor of those that they agreed to lose', async () => {
+					restore.mockResolvedValueOnce(ok({ state: 'confirm', reconnect: [], lost: ['app'], survey: 's' }));
+					await start();
+					restore.mockResolvedValueOnce(signingWithout('app'));
+					expect((await start('s')).isOk()).toBe(true);
+					expect(pubkyData?.dispatchReconnect).toEqual(['app']);
+					expect(untold()).toEqual([]);
+				});
+
+				it('nor after a take-over, also when a start had failed before', async () => {
+					restore.mockResolvedValueOnce(offline);
+					await start();
+					pubkyData = { ...pubkyData, dispatchNotice: 'other' };
+					takeOverSigning.mockResolvedValueOnce(ok({ state: 'confirm', reconnect: [], lost: ['app'], survey: 's' }));
+					await restoreDispatch('pk:abc', 'secret', 'takeOver');
+					takeOverSigning.mockResolvedValueOnce(signingWithout('app'));
+					expect((await restoreDispatch('pk:abc', 'secret', 'takeOver', 's')).isOk()).toBe(true);
+					expect(pubkyData?.dispatchReconnect).toEqual(['app']);
+					expect(untold()).toEqual([]);
+				});
+
+				it('nor when Ring restored the signer by itself', async () => {
+					pubkyData = { dispatchNotice: 'retry' };
+					restore.mockResolvedValueOnce(signingWithout('app'));
+					expect((await restoreDispatch('pk:abc', 'secret')).isOk()).toBe(true);
+					expect(pubkyData?.dispatchReconnect).toEqual(['app']);
+					expect(untold()).toEqual([]);
+				});
+
+				it('and not of one that they connected again meanwhile', async () => {
+					const kept = (outcome: DispatchResumedApproval['outcome']): DispatchResumedApproval =>
+						approvalThat(outcome, null, `${outcome}.example`);
+					const outcomes = [kept('completed'), kept('pending'), kept('unconfirmed'), kept('dropped')];
+					restore.mockResolvedValueOnce(
+						signingWithout('new.example', ...outcomes.map(({ clientId }) => clientId)),
+					);
+					await start();
+					approve.mockResolvedValueOnce(ok('done'));
+					await approveDispatchEnrollment(
+						'pubkyauth://x',
+						'pk:abc',
+						'secret',
+						{ dir: '/d', key: 'k' },
+						{ clientId: 'new.example' } as DispatchEnrollmentReview,
+					);
+					expect(untold()).toEqual(outcomes.map(({ clientId }) => clientId));
+
+					resume.mockResolvedValueOnce(ran(null, ...outcomes));
+					await resumeDispatch('pk:abc', 'secret');
+					expect(untold()).toEqual(['pending.example', 'unconfirmed.example', 'dropped.example']);
+				});
+
+				it('and once: the same names in a later answer say nothing new', async () => {
+					installId.mockResolvedValue(err(new Error('locked')));
+					restore.mockResolvedValue(signingWithout('app'));
+					await start();
+					expect(untold()).toEqual(['app']);
+					// The next run asks again, as the signer's ID couldn't be kept.
+					expect(pubkyData?.dispatchNotice).toBe('retry');
+					setPubkyDataInStore('pk:abc', { dispatchReconnectUntold: undefined });
+					await resumeDispatch('pk:abc', 'secret');
+					expect(restore).toHaveBeenCalledTimes(2);
+					expect(pubkyData?.dispatchReconnect).toEqual(['app']);
+					expect(untold()).toEqual([]);
+				});
 			});
 		});
 

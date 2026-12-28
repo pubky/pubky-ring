@@ -547,7 +547,10 @@
 		"setUpAgain": "Configurar de nuevo",
 		"failed": "Ring no pudo terminar esto ahora. Inténtalo de nuevo.",
 		"losesApps_one": "Ring no encontró la forma de mantener conectada esta app: {{apps}}. Si continúas, tendrás que conectarla de nuevo. ¿Gestionar este pubky en Ring de todos modos?",
-		"losesApps_other": "Ring no encontró la forma de mantener conectadas estas apps: {{apps}}. Si continúas, tendrás que conectarlas de nuevo. ¿Gestionar este pubky en Ring de todos modos?"
+		"losesApps_other": "Ring no encontró la forma de mantener conectadas estas apps: {{apps}}. Si continúas, tendrás que conectarlas de nuevo. ¿Gestionar este pubky en Ring de todos modos?",
+		"reconnectTitle": "Vuelve a conectar tus apps",
+		"reconnect_one": "Ring no pudo mantener conectada esta app: {{apps}}. Tendrás que conectarla de nuevo.",
+		"reconnect_other": "Ring no pudo mantener conectadas estas apps: {{apps}}. Tendrás que conectarlas de nuevo."
 	},
 	"deviceAuth": {
 		"setting": "Autenticación del dispositivo",

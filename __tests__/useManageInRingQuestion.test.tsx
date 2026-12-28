@@ -4,12 +4,13 @@ import { Alert, AppState, type AppStateStatus } from 'react-native';
 import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import { useManageInRingQuestion } from '../src/hooks/useManageInRingQuestion';
-import { findPubkyToAskAbout, manageInRing } from '../src/utils/manageInRing';
+import { findPubkyToAskAbout, manageInRing, tellReconnects } from '../src/utils/manageInRing';
 import { flushStore, setPubkyDataInStore } from '../src/utils/store-helpers';
 
 let mockFocused = true;
 let mockDeepLink = '';
 let mockPubky: { name: string } | undefined;
+let mockUntold = false;
 let mockOpen: () => void = () => undefined;
 
 jest.mock('@react-navigation/native', () => ({
@@ -20,15 +21,23 @@ jest.mock('@react-navigation/native', () => ({
 	},
 	useNavigation: () => ({ isFocused: () => mockFocused }),
 }));
-jest.mock('react-redux', () => ({ useDispatch: () => 'dispatch' }));
+jest.mock('react-redux', () => ({
+	useDispatch: () => 'dispatch',
+	useSelector: (select: (state: unknown) => unknown) => select({}),
+}));
 jest.mock('react-i18next', () => {
 	const t = (key: string): string => key;
 	return { useTranslation: () => ({ t }) };
 });
-jest.mock('../src/store/selectors/pubkySelectors.ts', () => ({ getDeepLink: () => mockDeepLink }));
+jest.mock('../src/store/selectors/pubkySelectors.ts', () => ({
+	getAllPubkys: () => ({}),
+	getDeepLink: () => mockDeepLink,
+}));
 jest.mock('../src/utils/manageInRing.ts', () => ({
 	findPubkyToAskAbout: jest.fn(),
+	hasUntoldReconnects: () => mockUntold,
 	manageInRing: jest.fn(),
+	tellReconnects: jest.fn(),
 }));
 jest.mock('../src/utils/store-helpers.ts', () => ({
 	getPubkyDataFromStore: () => mockPubky,
@@ -54,6 +63,8 @@ describe('useManageInRingQuestion', () => {
 		mockFocused = true;
 		mockDeepLink = '';
 		mockPubky = { name: 'Anna' };
+		mockUntold = false;
+		jest.mocked(tellReconnects).mockReset().mockReturnValue(false);
 		AppState.currentState = 'active';
 		find.mockResolvedValue('pk:abc');
 		jest.mocked(flushStore).mockResolvedValue(undefined);
@@ -159,6 +170,62 @@ describe('useManageInRingQuestion', () => {
 		AppState.currentState = 'active';
 		await open();
 		expect(alert).toHaveBeenCalledTimes(1);
+	});
+
+	describe('while the user has yet to hear of apps that a lost account did not keep', () => {
+		const tell = jest.mocked(tellReconnects);
+		beforeEach(() => {
+			mockUntold = true;
+			tell.mockReturnValue(true);
+		});
+
+		it('comes only the next time, after that', async () => {
+			renderHook(() => useManageInRingQuestion());
+			await open();
+			expect(tell).toHaveBeenCalledTimes(1);
+			// Still open.
+			await open();
+			expect(tell).toHaveBeenCalledTimes(1);
+			expect(find).not.toHaveBeenCalled();
+
+			tell.mock.lastCall?.[0]?.();
+			tell.mockReturnValue(false);
+			await open();
+			expect(alert).toHaveBeenCalledTimes(1);
+		});
+
+		it('has them hear it as soon as Ring knows it', async () => {
+			mockUntold = false;
+			find.mockResolvedValue(undefined);
+			const { rerender } = renderHook(() => useManageInRingQuestion());
+			await open();
+			expect(tell).not.toHaveBeenCalled();
+			mockUntold = true;
+			await act(async () => rerender(undefined));
+			expect(tell).toHaveBeenCalledTimes(1);
+		});
+
+		it('says nothing over its own question', async () => {
+			mockUntold = false;
+			const { rerender } = renderHook(() => useManageInRingQuestion());
+			await open();
+			expect(alert).toHaveBeenCalledTimes(1);
+			mockUntold = true;
+			await act(async () => rerender(undefined));
+			await open();
+			expect(tell).not.toHaveBeenCalled();
+			tap('manageInRing.later');
+			await open();
+			expect(tell).toHaveBeenCalledTimes(1);
+		});
+
+		it('says nothing over another screen or sheet', async () => {
+			mockFocused = false;
+			renderHook(() => useManageInRingQuestion());
+			await open();
+			expect(tell).not.toHaveBeenCalled();
+			expect(alert).not.toHaveBeenCalled();
+		});
 	});
 
 	it('uses the approved text, and names the button as the other texts do', () => {

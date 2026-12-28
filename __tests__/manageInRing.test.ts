@@ -24,10 +24,12 @@ import {
 	manageInRing,
 	resumeAllDispatch,
 	resumeSkippedDispatch,
+	tellReconnects,
 } from '../src/utils/manageInRing';
 import { checkNetworkConnection } from '../src/utils/helpers';
 import { getPubkySigningKey, ownExternalPubky } from '../src/utils/pubky';
 import { listBitkitSignerIds } from '../src/utils/sharedPubky';
+import { flushStore } from '../src/utils/store-helpers';
 import type { DispatchNotice, ISetPubkyData } from '../src/types/pubky';
 
 let mockPubkys: Record<string, ISetPubkyData> = {};
@@ -73,6 +75,8 @@ jest.mock('../src/utils/dispatch', () => ({
 	signerNow: jest.fn(),
 	tellEnded: jest.fn(),
 	toastTime: () => ({ durationMs: 8000 }),
+	untoldReconnects: ({ dispatchReconnect = [], dispatchReconnectUntold }: ISetPubkyData) =>
+		dispatchReconnectUntold ? dispatchReconnect : [],
 }));
 jest.mock('../src/utils/helpers', () => ({ checkNetworkConnection: jest.fn() }));
 jest.mock('../src/utils/pubky', () => ({
@@ -83,6 +87,7 @@ jest.mock('../src/utils/pubky', () => ({
 jest.mock('../src/utils/sharedPubky', () => ({ listBitkitSignerIds: jest.fn() }));
 jest.mock('../src/utils/store-helpers', () => ({
 	canManagePubkyGrantsFromStore: () => true,
+	flushStore: jest.fn(async () => undefined),
 	getAllPubkysFromStore: () => mockPubkys,
 	getStore: () => ({}),
 	setPubkyDataInStore: (pubky: string, data: ISetPubkyData) => {
@@ -534,6 +539,120 @@ describe('manageInRing', () => {
 		);
 		expect(textOf('es', 'a.example', 'b.example')).toBe(
 			'Ring no encontró la forma de mantener conectadas estas apps: a.example, b.example. Si continúas, tendrás que conectarlas de nuevo. ¿Gestionar este pubky en Ring de todos modos?',
+		);
+	});
+});
+
+describe('tellReconnects', () => {
+	const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+	const untold = (...dispatchReconnect: string[]): ISetPubkyData => ({ dispatchReconnect, dispatchReconnectUntold: true });
+	const close = (): void => alert.mock.lastCall?.[2]?.[0].onPress?.();
+	beforeEach(() => {
+		mockPubkys = { 'pk:other': { dispatchReconnect: ['old.example'] }, 'pk:abc': untold('shop.example', 'to.bitkit') };
+		mockDeepLink = '';
+		mockSheetOpen = false;
+		AppState.currentState = 'active';
+	});
+
+	it('names the apps once, and "OK" changes nothing', () => {
+		expect(tellReconnects()).toBe(true);
+		expect(alert.mock.calls).toEqual([
+			[
+				'manageInRing.reconnectTitle',
+				'manageInRing.reconnect: shop.example, to.bitkit',
+				[{ text: 'common.ok', onPress: expect.any(Function) }],
+				{ onDismiss: expect.any(Function) },
+			],
+		]);
+		// Counts from now on, should Ring be closed instead of an answer.
+		const said = { 'pk:other': { dispatchReconnect: ['old.example'] }, 'pk:abc': { dispatchReconnect: ['shop.example', 'to.bitkit'] } };
+		expect(mockPubkys).toEqual(said);
+		expect(flushStore).toHaveBeenCalledTimes(1);
+
+		close();
+		expect(mockPubkys).toEqual(said);
+		expect(tellReconnects()).toBe(false);
+		expect(alert).toHaveBeenCalledTimes(1);
+		expect([restore, resume, dispatch].map(mock => mock.mock.calls.length)).toEqual([0, 0, 0]);
+	});
+
+	it('shows no name of an app that could pass for something else', () => {
+		mockPubkys = { 'pk:abc': untold('shop\u202e.example') };
+		tellReconnects();
+		expect(alert.mock.lastCall?.[1]).toBe('manageInRing.reconnect: shop\\u{202E}.example');
+		close();
+	});
+
+	it.each<[string, () => void]>([
+		['an app sent a request', () => (mockDeepLink = 'pubkyauth://')],
+		['Ring is inactive', () => (AppState.currentState = 'inactive')],
+		['Ring is in the background', () => (AppState.currentState = 'background')],
+	])('waits for the next time when %s', (_, given) => {
+		const before = mockPubkys;
+		given();
+		expect(tellReconnects()).toBe(false);
+		expect(alert).not.toHaveBeenCalled();
+		expect(mockPubkys).toBe(before);
+
+		mockDeepLink = '';
+		AppState.currentState = 'active';
+		expect(tellReconnects()).toBe(true);
+		close();
+	});
+
+	it('never comes over the question whether to disconnect apps', async () => {
+		const settle = (): Promise<unknown> => new Promise(resolve => setImmediate(resolve));
+		mockPubkys = { ...mockPubkys, 'pk:asked': { name: 'Anna' } };
+		restore.mockResolvedValueOnce(ok({ lost: ['shop.example'], survey: 's' }));
+		manageInRing('pk:asked', dispatch);
+		await settle();
+		expect(tellReconnects()).toBe(false);
+		expect(alert).toHaveBeenCalledTimes(1);
+
+		close();
+		await settle();
+		expect(tellReconnects()).toBe(true);
+		expect(alert).toHaveBeenCalledTimes(2);
+		close();
+	});
+
+	it('goes on with the next pubky after "OK", or when another alert took its place', () => {
+		mockPubkys = { 'pk:abc': untold('shop.example'), 'pk:next': untold('to.bitkit'), 'pk:last': untold('new.example') };
+		const onClose = jest.fn();
+		tellReconnects(onClose);
+		expect(tellReconnects()).toBe(false);
+		expect(onClose).not.toHaveBeenCalled();
+		close();
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(tellReconnects()).toBe(true);
+		alert.mock.lastCall?.[3]?.onDismiss?.();
+		expect(tellReconnects()).toBe(true);
+		close();
+		expect(alert.mock.calls.map(([, message]) => message)).toEqual(
+			['shop.example', 'to.bitkit', 'new.example'].map(app => `manageInRing.reconnect: ${app}`),
+		);
+	});
+
+	it('uses the approved texts', async () => {
+		const i18n = createInstance();
+		await i18n.init({ resources: { en: { translation: en }, es: { translation: es } }, interpolation: { escapeValue: false } });
+		const textOf = (lng: string, ...apps: string[]): string =>
+			i18n.t('manageInRing.reconnect', { lng, count: apps.length, apps: apps.join(', ') });
+		expect([en.manageInRing.reconnectTitle, es.manageInRing.reconnectTitle]).toEqual([
+			'Reconnect your apps',
+			'Vuelve a conectar tus apps',
+		]);
+		expect(textOf('en', 'Bitkit', 'Pubky App')).toBe(
+			'Ring couldn’t keep these apps connected: Bitkit, Pubky App. You’ll need to connect them again.',
+		);
+		expect(textOf('en', 'Bitkit')).toBe(
+			'Ring couldn’t keep this app connected: Bitkit. You’ll need to connect it again.',
+		);
+		expect(textOf('es', 'Bitkit', 'Pubky App')).toBe(
+			'Ring no pudo mantener conectadas estas apps: Bitkit, Pubky App. Tendrás que conectarlas de nuevo.',
+		);
+		expect(textOf('es', 'Bitkit')).toBe(
+			'Ring no pudo mantener conectada esta app: Bitkit. Tendrás que conectarla de nuevo.',
 		);
 	});
 });

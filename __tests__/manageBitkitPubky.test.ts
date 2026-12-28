@@ -1,5 +1,5 @@
 import { err, ok } from '@synonymdev/result';
-import type { DispatchEnrollmentReview } from '../src/utils/dispatch';
+import type { DispatchEnrollmentReview, ManageRequest } from '../src/utils/dispatch';
 import type { Pubky } from '../src/types/pubky';
 
 const PUBKY = 'arfs4gduk4a9mhqxdxhkx6j9dq8f1g7k4bnhz5cjxe3aqyjgmbuo';
@@ -28,6 +28,10 @@ const newPhone = () => ({
 	signer: 'bitkit' as keyof typeof mockSignerIds | undefined,
 	/** The apps that a take-over can't keep connected, as nobody has their certificates. */
 	unkept: [] as string[],
+	/** Whether the Dispatch lost the account, and has yet to start it again. */
+	isLost: false,
+	/** The apps that native names until the user connects them again. */
+	unconnected: [] as string[],
 	isOnline: true,
 	homeserver: HOMESERVER,
 	profileName: 'Anna',
@@ -114,7 +118,14 @@ const mockNativePubky = () => {
 		if (lost.length && agreed !== survey) return ok({ state: 'confirm', reconnect: [], lost, survey });
 		mockPhone.signer = 'ring';
 		mockPhone.unkept = [];
-		return ok({ state: 'signing', reconnect: lost });
+		mockPhone.unconnected.push(...lost);
+		return ok({ state: 'signing', reconnect: [...mockPhone.unconnected] });
+	};
+	const accountLost = 'dispatch-refused/account-lost: x';
+	/** The lost account starts again. That needs no yes: its apps are cut off already. */
+	const startAgain = (): void => {
+		mockPhone.isLost = false;
+		mockPhone.unconnected.push(...mockPhone.unkept.splice(0));
 	};
 	return {
 		getPublicKeyFromSecretKey: async (secret: string) =>
@@ -151,11 +162,20 @@ const mockNativePubky = () => {
 				return sign(agreed);
 			});
 		},
-		dispatchRestore: (secret: string, _dir: string, _key: string, replaces?: string, agreed?: string) => {
+		dispatchRestore: async (
+			secret: string,
+			_dir: string,
+			_key: string,
+			replaces?: string,
+			agreed?: string,
+			isStart?: boolean,
+		) => {
 			mockCalls.restore(secret);
 			mockCalls.agreed(agreed);
+			if (mockPhone.isOnline && mockPhone.isLost && isStart) await whileOpen(startAgain, 'sign');
 			return whileOpen(() => {
 				if (!mockPhone.isOnline) return offline();
+				if (mockPhone.isLost) return err(accountLost);
 				if (!mockPhone.signer) return ok({ state: 'none', reconnect: [] });
 				if (![RING, replaces].includes(mockSignerIds[mockPhone.signer])) return ok({ state: 'other', reconnect: [] });
 				return sign(agreed);
@@ -167,7 +187,7 @@ const mockNativePubky = () => {
 		},
 		dispatchResume: (secret: string) => {
 			mockCalls.resume(secret);
-			return whileOpen(() => ok({ approvals: [], due: null }));
+			return whileOpen(() => ok({ approvals: [], due: mockPhone.isLost ? accountLost : null }));
 		},
 		dispatchAppEnrolled: () => whileOpen(() => ok(false)),
 		dispatchEnrolledApps: () => whileOpen(() => ok([])),
@@ -281,9 +301,15 @@ const openRing = async () => {
 			await helpers.flushStore();
 			return pubky;
 		},
-		manage: async () => {
-			await manage.manageInRing(PUBKY, dispatch);
+		manage: async (request?: ManageRequest) => {
+			await manage.manageInRing(PUBKY, dispatch, request);
 			await settle();
+		},
+		/** What the screen that is open says, once it is free. */
+		tell: async () => {
+			const isTold = manage.tellReconnects();
+			await settle();
+			return isTold;
 		},
 		/** Approve an app that asked to be connected. */
 		approve: () =>
@@ -565,6 +591,8 @@ describe('"Manage in Ring" would disconnect apps', () => {
 		await press('manageInRing.confirm');
 		expectOwn(ring);
 		expect(ring.pubky()?.dispatchReconnect).toEqual(['shop.example']);
+		// They know.
+		expect(await ring.tell()).toBe(false);
 		expect(agreed()).toEqual([undefined, 'bitkit without shop.example']);
 		expect(mockCalls.alert).toHaveBeenCalledTimes(1);
 		expect(shownTexts()).toEqual([]);
@@ -652,6 +680,77 @@ describe('"Manage in Ring" would disconnect apps', () => {
 		mockPhone.keychain.set(KEY_ENTRY, other);
 		await press('manageInRing.confirm');
 		expect(mockCalls.takeOver.mock.calls.map(([secret]) => secret)).toEqual([SECRET, other]);
+	});
+});
+
+describe('"Set up again" after the Dispatch lost the account', () => {
+	const said = (): unknown[] => mockCalls.alert.mock.calls.map(([title]) => title);
+	const reopen = async (): Promise<void> => {
+		ring = await openRing();
+		await ring.start();
+	};
+	beforeEach(async () => {
+		await ring.manage();
+		expectOwn(ring);
+		mockPhone.isLost = true;
+		mockPhone.unkept = ['shop.example'];
+		await reopen();
+		expect(ring.pubky()?.dispatchNotice).toBe('lost');
+		expect(await ring.tell()).toBe(false);
+	});
+
+	it('says once which apps could not be kept', async () => {
+		await ring.manage('start');
+		expectOwn(ring);
+		expect(await ring.tell()).toBe(true);
+		expect(said()).toEqual(['manageInRing.reconnectTitle']);
+		for (let starts = 0; starts < 2; starts++) {
+			await reopen();
+			expect(await ring.tell()).toBe(false);
+		}
+		expect(said()).toHaveLength(1);
+		expect(shownTexts()).toEqual([]);
+	});
+
+	it.each<[string, () => Promise<void>]>([
+		['after it was done', async () => {
+			await ring.manage('start');
+			closeRing();
+		}],
+		['while it was done', async () => {
+			mockAt.sign = closeRing;
+			ring.manage('start');
+			await settle();
+			mockAt = {};
+		}],
+	])('says so the next time when Ring was closed %s', async (_, close) => {
+		await close();
+		await reopen();
+		expectOwn(ring);
+		expect(await ring.tell()).toBe(true);
+		await reopen();
+		expect(await ring.tell()).toBe(false);
+		expect(said()).toEqual(['manageInRing.reconnectTitle']);
+	});
+
+	it('says nothing while it failed, or when every app was kept', async () => {
+		mockPhone.isOnline = false;
+		await ring.manage('start');
+		expect(ring.pubky()?.dispatchNotice).toBe('lost');
+		expect(await ring.tell()).toBe(false);
+
+		mockPhone.isOnline = true;
+		mockPhone.unkept = [];
+		await ring.manage('start');
+		expectOwn(ring);
+		expect(await ring.tell()).toBe(false);
+		expect(said()).toEqual([]);
+	});
+
+	it('says nothing for a pubky that was deleted meanwhile', async () => {
+		await ring.manage('start');
+		await ring.remove();
+		expect(await ring.tell()).toBe(false);
 	});
 });
 

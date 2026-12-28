@@ -5,6 +5,7 @@ import i18n from '../i18n';
 import { isSheetOpen } from '../sheets/sheetNavigation.tsx';
 import { getDeepLink } from '../store/selectors/pubkySelectors.ts';
 import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
+import type { ISetPubkyData } from '../types/pubky.ts';
 import { refreshAuthorizedGrants, showChangedApps } from './authorizedGrants.ts';
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
 import {
@@ -19,6 +20,7 @@ import {
 	signerNow,
 	tellEnded,
 	toastTime,
+	untoldReconnects,
 	type AppsToLose,
 	type ManageRequest,
 } from './dispatch.ts';
@@ -31,6 +33,7 @@ import { escapeGrantText } from './sessionDisplay.ts';
 import { listBitkitSignerIds } from './sharedPubky.ts';
 import {
 	canManagePubkyGrantsFromStore,
+	flushStore,
 	getAllPubkysFromStore,
 	getStore,
 	setPubkyDataInStore,
@@ -78,15 +81,20 @@ const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): P
 	if (canManagePubkyGrantsFromStore(pubky)) await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 };
 
+// How many of the alerts below are open.
+let openAlerts = 0;
+/** Whether an alert can come now: never over a request another app sent meanwhile, nor unseen. */
+const isFree = (): boolean => AppState.currentState === 'active' && !getDeepLink(getStore());
+
 /**
  * Whether the user agrees that the apps in `lost` are disconnected. Only the button that says so is a yes. Fails
- * like the request itself when Ring can't ask: never over a request another app sent meanwhile, nor unseen.
+ * like the request itself when Ring can't ask.
  */
 const agreesToLose = async (pubky: string, lost: string[]): Promise<boolean> => {
 	const data = getAllPubkysFromStore()[pubky];
-	const isFree = AppState.currentState === 'active' && !getDeepLink(getStore()) && !isSheetOpen();
-	if (!data || !isFree) throw new Error(i18n.t('manageInRing.failed'));
-	return new Promise(resolve => {
+	if (!data || !isFree() || isSheetOpen()) throw new Error(i18n.t('manageInRing.failed'));
+	openAlerts += 1;
+	const answer = new Promise<boolean>(resolve => {
 		Alert.alert(
 			getPubkyDisplayName(data),
 			i18n.t('manageInRing.losesApps', { count: lost.length, apps: lost.map(escapeGrantText).join(', ') }),
@@ -98,6 +106,44 @@ const agreesToLose = async (pubky: string, lost: string[]): Promise<boolean> => 
 			{ cancelable: true, onDismiss: () => resolve(false) },
 		);
 	});
+	return answer.finally(() => {
+		openAlerts -= 1;
+	});
+};
+
+/** Whether the user has yet to hear of apps that a lost account of these pubkys didn't keep. */
+export const hasUntoldReconnects = (pubkys: Record<string, ISetPubkyData>): boolean =>
+	Object.values(pubkys).some(data => untoldReconnects(data).length > 0);
+
+/**
+ * Say once which apps couldn't be kept when the user had a lost account started again. For the screen that is
+ * open. Returns whether it did: not while something else is, and then the next time will do.
+ */
+export const tellReconnects = (onClose?: () => void): boolean => {
+	if (openAlerts || !isFree()) return false;
+	const untold = Object.entries(getAllPubkysFromStore()).map(([pubky, data]) => ({
+		pubky,
+		apps: untoldReconnects(data),
+	}));
+	const first = untold.find(({ apps }) => apps.length);
+	if (!first) return false;
+	const { pubky, apps } = first;
+	openAlerts += 1;
+	const close = (): void => {
+		openAlerts -= 1;
+		onClose?.();
+	};
+	Alert.alert(
+		i18n.t('manageInRing.reconnectTitle'),
+		i18n.t('manageInRing.reconnect', { count: apps.length, apps: apps.map(escapeGrantText).join(', ') }),
+		[{ text: i18n.t('common.ok'), onPress: close }],
+		// Android, when another alert takes its place.
+		{ onDismiss: close },
+	);
+	// Only now, and saved at once: closed before it was shown, Ring says it the next time.
+	setPubkyDataInStore(pubky, { dispatchReconnectUntold: undefined });
+	flushStore().catch(() => undefined);
+	return true;
 };
 
 /**

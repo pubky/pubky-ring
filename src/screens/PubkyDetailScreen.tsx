@@ -7,6 +7,7 @@ import { RootState } from '../store';
 import { getPubky } from '../store/selectors/pubkySelectors.ts';
 import AppHeader from '../components/AppHeader.tsx';
 import HeaderNavButton from '../components/HeaderNavButton.tsx';
+import { useReconnectNotice } from '../hooks/useReconnectNotice.ts';
 import { useTypedRoute } from '../navigation/hooks';
 import { Pencil } from '../icons/index.ts';
 import { showSheet } from '../sheets/sheetNavigation.tsx';
@@ -15,6 +16,7 @@ const PubkyDetailScreen = (): ReactElement => {
 	const route = useTypedRoute<'PubkyDetail'>();
 	const { pubky } = route.params;
 	const data = useSelector((state: RootState) => getPubky(state, pubky));
+	useReconnectNotice();
 
 	const pubkyData = useMemo<PubkyData | undefined>(() => {
 		if (!data) return undefined;

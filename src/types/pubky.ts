@@ -70,8 +70,12 @@ export interface Pubky {
 	// can sign itself in again: these are the grants that Ring found before its last try. They go, too, unless
 	// the user approves the app anew.
 	dispatchRevokedApps?: RevokedApp[];
-	// Client IDs of the apps that lost their Paykit access when the signer was set up again.
+	// Client IDs of the apps that lost their Paykit access when the signer was set up again, until the user
+	// connects them again.
 	dispatchReconnect?: string[];
+	// The user had an account started again that the Dispatch lost, and has yet to hear which apps couldn't be
+	// kept: those in `dispatchReconnect`. It has none until native names them.
+	dispatchReconnectUntold?: boolean;
 	// The user was asked whether Ring should manage the pubky instead of Bitkit. Ring asks once.
 	manageInRingAsked?: boolean;
 }

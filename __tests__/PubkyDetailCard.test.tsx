@@ -4,7 +4,7 @@ import { ThemeProvider } from 'styled-components/native';
 import { PubkyDetailCard } from '../src/components/PubkyDetail/PubkyDetailCard';
 import { darkTheme } from '../src/theme';
 import { manageInRing } from '../src/utils/manageInRing';
-import { EBackupPreference, type DispatchNotice } from '../src/types/pubky';
+import { EBackupPreference, type DispatchNotice, type ISetPubkyData } from '../src/types/pubky';
 
 jest.mock('react-redux', () => ({ useDispatch: () => 'dispatch', useSelector: () => false }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -33,7 +33,7 @@ jest.mock('../src/utils/helpers.ts', () => ({ shareData: jest.fn() }));
 jest.mock('../src/utils/manageInRing.ts', () => ({ manageInRing: jest.fn(async () => undefined) }));
 
 const BUTTON = 'PubkyDetailManageInRingButton';
-const renderCard = (data: { dispatchNotice?: DispatchNotice; sourceApp?: string }): Promise<unknown> =>
+const renderCard = (data: ISetPubkyData): Promise<unknown> =>
 	Promise.resolve(
 		render(
 			<ThemeProvider theme={darkTheme}>
@@ -80,13 +80,23 @@ describe('PubkyDetailCard', () => {
 		expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch', 'start');
 	});
 
-	it('has no such button for a pubky Ring manages or one made in Bitkit', async () => {
+	it('has no such button for a pubky Ring manages', async () => {
 		await renderCard({});
 		expect(screen.queryByTestId(BUTTON)).toBeNull();
-		await renderCard({ dispatchNotice: 'other', sourceApp: 'to.bitkit' });
-		expect(screen.queryByTestId(BUTTON)).toBeNull();
-		await renderCard({ dispatchNotice: 'lost', sourceApp: 'to.bitkit' });
-		expect(screen.queryByTestId(BUTTON)).toBeNull();
+	});
+
+	it.each<ISetPubkyData>([
+		{},
+		{ manageInRingAsked: true },
+		{ signedUp: false },
+		{ dispatchNotice: 'other' },
+		// Bitkit manages it, whatever is noted.
+		{ dispatchNotice: 'lost' },
+	])('offers to manage a pubky made in Bitkit in Ring, also with %j', async data => {
+		await renderCard({ ...data, sourceApp: 'to.bitkit' });
 		expect(screen.queryByText('manageInRing.lost')).toBeNull();
+		expect(screen.queryByText('manageInRing.setUpAgain')).toBeNull();
+		fireEvent.press(screen.getByText('manageInRing.action'));
+		expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch', 'takeOver');
 	});
 });

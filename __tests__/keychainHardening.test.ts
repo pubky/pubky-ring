@@ -1,6 +1,6 @@
 import { NativeModules, Platform } from 'react-native';
 import Keychain from 'react-native-keychain';
-import { ok } from '@synonymdev/result';
+import { err, ok, type Result } from '@synonymdev/result';
 import {
 	getKeychainAccessGroup,
 	getPubkyKeychainData,
@@ -565,6 +565,31 @@ describe('H1 keychain hardening', () => {
 			mock.mockImplementation(base);
 			const kept = await getPubkyKeychainData(PUBKY);
 			expect(kept.isOk() && kept.value).toEqual({ secretKey: SECRET, mnemonic: MNEMONIC });
+		});
+
+		it.each([
+			['takes the key back that it added', undefined, undefined],
+			['leaves a key that was there', 'entry', { secretKey: SECRET, mnemonic: '' }],
+			// Its place is empty by then.
+			['leaves what an older record held', 'older', { secretKey: SECRET, mnemonic: MNEMONIC }],
+		])('%s when what follows the save fails', async (_, stored, kept) => {
+			const store = createMemoryKeychain();
+			if (stored === 'entry') await savePubkySecrets({ pubky: PUBKY, secretKey: SECRET });
+			if (stored === 'older') {
+				store.set(makeStoreKey(PUBKY, 'TEAM123456.app.pubkyring'), {
+					password: JSON.stringify({ secretKey: SECRET, mnemonic: MNEMONIC }),
+				});
+			}
+			const seen: unknown[] = [];
+			const confirm = async (): Promise<Result<void>> => {
+				seen.push(store.get(makeStoreKey(getPubkySecretKeyName(PUBKY), 'TEAM123456.app.pubkyring.passkey'))?.password);
+				return err('disk full');
+			};
+			const saved = await savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, confirm });
+			expect(saved.isErr() && saved.error.message).toBe('disk full');
+			expect(seen).toEqual([SECRET]);
+			const left = await getPubkyKeychainData(PUBKY);
+			expect(left.isOk() ? left.value : undefined).toEqual(kept);
 		});
 
 		it.each(['its own entry', 'an older record'])(

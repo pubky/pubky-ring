@@ -41,7 +41,6 @@ import {
 	listStoredSessionIds,
 	resetPubkySessionSecrets,
 } from './keychain';
-import { prunePasskeyIdentity } from '../passkey/native';
 import { Dispatch } from 'redux';
 import {
 	addProcessing,
@@ -62,9 +61,15 @@ import { defaultProfile, defaultPubkyState } from '../store/shapes/pubky';
 import { checkNetworkConnection } from './helpers.ts';
 import { showToast } from './toast';
 import { getErrorMessage } from './errorHandler.ts';
-import { getAllPubkysFromStore, getPubkyDataFromStore, getSessionsToClearFromStore } from './store-helpers.ts';
+import {
+	flushStore,
+	getAllPubkysFromStore,
+	getPubkyDataFromStore,
+	getSessionsToClearFromStore,
+	setPubkyDataInStore,
+} from './store-helpers.ts';
 import { EBackupPreference, GrantInfo, IKeychainData, PubkySession, TProfile } from '../types/pubky.ts';
-import type { SessionToClear, TPubkys } from '../types/pubky.ts';
+import type { Pubky, SessionToClear, TPubkys } from '../types/pubky.ts';
 import {
 	DEFAULT_HOMESERVER,
 	PRODUCTION_APP_HOST,
@@ -101,7 +106,12 @@ import {
 	unpublishOwnedPubky,
 } from './sharedPubky.ts';
 import i18n from '../i18n';
-import { nextDefaultPubkyName, nextExternalPubkyName, usableProfileName } from './pubkyNames.ts';
+import {
+	isDefaultPubkyName,
+	nextDefaultPubkyName,
+	nextExternalPubkyName,
+	usableProfileName,
+} from './pubkyNames.ts';
 
 type GrantManagementBindings = {
 	listGrants?: (sessionSecret: string) => Promise<Result<GrantInfo[]>>;
@@ -551,9 +561,14 @@ const lookupHomeserver = async (pubky: string): Promise<string> => {
 
 /**
  * Find the homeserver of a pubky just imported, sign in there and take its profile name, in the
- * background. A failure leaves the key imported: Setup can retry.
+ * background. A failure leaves the key imported: Setup can retry. `keepName` when the user gave it one.
  */
-const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: Dispatch): Promise<void> => {
+const connectImportedPubky = async (
+	pubky: string,
+	secretKey: string,
+	dispatch: Dispatch,
+	keepName = false,
+): Promise<void> => {
 	const importedName = getPubkyDataFromStore(pubky)?.name;
 	dispatch(addProcessing({ pubky }));
 	try {
@@ -573,7 +588,7 @@ const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: 
 			return lookup.value;
 		});
 		// If they're using Synonym's default or staging homeserver, fetch the profile name and set it accordingly.
-		if (homeserver !== PRODUCTION_HOMESERVER && homeserver !== STAGING_HOMESERVER) return;
+		if (keepName || (homeserver !== PRODUCTION_HOMESERVER && homeserver !== STAGING_HOMESERVER)) return;
 		const app = homeserver === STAGING_HOMESERVER ? STAGING_APP_HOST : PRODUCTION_APP_HOST;
 		const profileInfo = await getProfileInfo(pubky, app);
 		// Keep the allocated default unless the profile name is usable and does not reuse another key's number.
@@ -591,22 +606,30 @@ const connectImportedPubky = async (pubky: string, secretKey: string, dispatch: 
 	}
 };
 
-/** Save a key to the keychain and wait until it reads back. A failure leaves Ring as it was. */
+/**
+ * Save a key to the keychain and wait until it reads back, and until `confirm` is done, which lists the pubky
+ * as Ring's own. Nothing else touches the key in between. A failure leaves Ring as it was.
+ */
 const saveImportedKey = async (
 	pubky: string,
 	secretKey: string,
 	mnemonic: string,
 	startEpoch: number,
+	confirm: () => Promise<Result<void>>,
 ): Promise<Result<void>> => {
 	const failed = i18n.t('pubkyErrors.failedToSaveToKeychain');
+	const isWiped = (): boolean => isKeychainWipeActiveOrCompleted(startEpoch);
 	// Wiped since the import began.
-	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
-	const isListed = !!getPubkyDataFromStore(pubky);
-	const saved = await savePubkySecrets({ pubky, secretKey, mnemonic, isListed }).catch((error: unknown) =>
-		err<void>(error instanceof Error ? error.message : failed),
-	);
+	if (isWiped()) return err(failed);
+	const saved = await savePubkySecrets({
+		pubky,
+		secretKey,
+		mnemonic,
+		isListed: !!getPubkyDataFromStore(pubky),
+		confirm: async () => (isWiped() ? err(failed) : confirm()),
+	}).catch((error: unknown) => err<void>(error instanceof Error ? error.message : failed));
 	// The wipe took the key with it.
-	if (isKeychainWipeActiveOrCompleted(startEpoch)) return err(failed);
+	if (isWiped()) return err(failed);
 	if (saved.isErr()) {
 		console.error('Failed to save keychain value', saved.error);
 		return err(failed);
@@ -638,12 +661,18 @@ export const importPubky = async ({
 		const backupPreference = mnemonic ? EBackupPreference.recoveryPhrase : EBackupPreference.encryptedFile;
 		const matches = await checkMnemonic(mnemonic, secretKey, pubky);
 		if (matches.isErr()) return err(matches.error);
-		const saved = await saveImportedKey(pubky, secretKey, mnemonic, startEpoch);
+		let known: Pubky | undefined;
+		const saved = await saveImportedKey(pubky, secretKey, mnemonic, startEpoch, async () => {
+			const name = nextDefaultPubkyName(getAllPubkysFromStore());
+			known = getPubkyDataFromStore(pubky);
+			dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
+			dispatch(setPubkyData({ pubky, data: { sourceApp: undefined } }));
+			// Ring clears the key of a pubky that is still another app's at its next start, once that app is gone.
+			if (known?.sourceApp) await flushStore().catch(() => undefined);
+			return ok(undefined);
+		});
 		if (saved.isErr()) return err(saved.error);
-		const name = nextDefaultPubkyName(getAllPubkysFromStore());
-		const known = getPubkyDataFromStore(pubky);
-		dispatch(addPubky({ pubky, backupPreference, isBackedUp: true, name }));
-		ownPubky(pubky, secretKey, dispatch);
+		publishOwnedPubky(pubky, secretKey);
 		// Signing in looks who manages a pubky only when it is new here, and this one was another app's.
 		if (known?.sourceApp && known.signedUp) restoreDispatch(pubky, secretKey).catch(() => undefined);
 		connectImportedPubky(pubky, secretKey, dispatch);
@@ -689,6 +718,62 @@ export const adoptExternalPubky = async ({
 			},
 		}),
 	);
+};
+
+/**
+ * Make `pubky`, which Ring only uses so far, its own, for the user who asked to have it managed here. Returns the
+ * key, for the take-over at the Dispatch that has to follow: it is noted as open.
+ *
+ * One write to the store does it, once the keychain holds a copy of the key that `sourceApp` shares. Whatever
+ * fails or stops before that is saved leaves the pubky with that app. From then on Ring needs nothing of it.
+ * `signer` is the ID of the signer that manages the pubky so far, if known.
+ */
+export const ownExternalPubky = async (
+	pubky: string,
+	sourceApp: string,
+	signer: string | undefined,
+	dispatch: Dispatch,
+): Promise<Result<string>> => {
+	const failed = i18n.t('manageInRing.failed');
+	const startEpoch = getKeychainWipeEpoch();
+	const shared = await getExternalSecretKey(pubky, sourceApp);
+	if (shared.isErr()) return err(failed);
+	const { value: secretKey } = shared;
+	/** The reference, unless it was removed or imported meanwhile, or is about to be removed. */
+	const reference = (): Pubky | undefined => {
+		const data = getPubkyDataFromStore(pubky);
+		return data?.sourceApp === sourceApp && !removing.has(pubky) ? data : undefined;
+	};
+	if (!reference()) return err(failed);
+	let isNamed = false;
+	const own = async (): Promise<Result<void>> => {
+		const data = reference();
+		if (!data) return err(failed);
+		isNamed = !isDefaultPubkyName(data.name, true);
+		setPubkyDataInStore(pubky, {
+			sourceApp: undefined,
+			dispatchNotice: 'takeover-failed',
+			dispatchTakeOverFrom: signer,
+			manageInRingAsked: true,
+			// Nobody has a backup of this copy, and Ring doesn't know the recovery phrase.
+			backupPreference: EBackupPreference.encryptedFile,
+			isBackedUp: false,
+		});
+		try {
+			await flushStore();
+			return ok(undefined);
+		} catch {
+			const unset = { dispatchNotice: undefined, dispatchTakeOverFrom: undefined, manageInRingAsked: undefined };
+			setPubkyDataInStore(pubky, { ...unset, ...data });
+			await flushStore().catch(() => undefined);
+			return err(failed);
+		}
+	};
+	const saved = await saveImportedKey(pubky, secretKey, '', startEpoch, own);
+	if (saved.isErr()) return err(failed);
+	publishOwnedPubky(pubky, secretKey);
+	connectImportedPubky(pubky, secretKey, dispatch, isNamed);
+	return ok(secretKey);
 };
 
 /** Whether the recovery phrase, if there is one, makes the key. */
@@ -783,16 +868,36 @@ export const savePubky = async ({
 	}
 };
 
-/** The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear. */
-const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<void> => {
-	dispatch(removePubky(pubky));
-	await Promise.all([clearSessionsOf(pubky, dispatch), prunePasskeyIdentity(pubky)]);
+// The references that are being removed: Ring doesn't make one its own any more then.
+const removing = new Set<string>();
+
+/**
+ * The key belongs to another app, so only the reference and Ring-owned session/passkey state are ours to clear.
+ * With a copy of the key that is left when Ring was closed before the pubky became its own. That goes first, so
+ * a failure keeps the reference and the removal can be repeated. One that an import made Ring's own by then stays.
+ */
+const removeExternalPubky = async (pubky: string, dispatch: Dispatch): Promise<Result<boolean>> => {
+	const isReference = (): boolean => !!getPubkyDataFromStore(pubky)?.sourceApp;
+	removing.add(pubky);
+	try {
+		const cleared = await resetPubkyKeychainData(pubky, isReference);
+		if (cleared.isErr() || !isReference()) return cleared;
+		dispatch(removePubky(pubky));
+		await clearSessionsOf(pubky, dispatch);
+		return cleared;
+	} finally {
+		removing.delete(pubky);
+	}
 };
 
 export const deletePubky = async (pubky: string, dispatch: Dispatch): Promise<Result<string>> => {
 	try {
 		if (getPubkyDataFromStore(pubky)?.sourceApp) {
-			await removeExternalPubky(pubky, dispatch);
+			const removed = await removeExternalPubky(pubky, dispatch);
+			if (removed.isErr()) {
+				console.error('Failed to remove the key of a pubky from another app:', removed.error);
+				return err(i18n.t('pubkyErrors.errorDeletingPubky'));
+			}
 			return ok(pubky);
 		}
 		// The shared record goes first, so a failure keeps the pubky and the delete can be retried.
@@ -862,12 +967,16 @@ export const pruneMissingExternalPubkys = async (pubkys: TPubkys, dispatch: Disp
 	const missing = Object.entries(pubkys).filter(
 		([pubky, { sourceApp }]) =>
 			sourceApp &&
+			// Ring can have made it its own while it read the list.
+			getPubkyDataFromStore(pubky)?.sourceApp === sourceApp &&
 			!externalRes.value.some(record => record.pubky === pubky && record.sourceApp === sourceApp),
 	);
 	if (missing.length === 0) {
 		return;
 	}
-	await Promise.all(missing.map(([pubky]) => removeExternalPubky(pubky, dispatch)));
+	const removed = await Promise.all(missing.map(([pubky]) => removeExternalPubky(pubky, dispatch)));
+	// One that couldn't go yet is tried again the next time.
+	if (!removed.some(result => result.isOk() && result.value)) return;
 	showToast({
 		type: 'info',
 		title: i18n.t('sharedPubky.sourceLostTitle'),

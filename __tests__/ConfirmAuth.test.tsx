@@ -1,5 +1,14 @@
 import React from 'react';
-import { AppState, BackHandler, Dimensions, NativeModules, Platform, StyleSheet } from 'react-native';
+import {
+	AppState,
+	BackHandler,
+	DeviceEventEmitter,
+	Dimensions,
+	NativeModules,
+	Platform,
+	StyleSheet,
+} from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { act, cleanup, cleanupAsync, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { err, ok } from '@synonymdev/result';
 import { showToast } from '@synonymdev/react-native-toast';
@@ -12,7 +21,8 @@ import {
 	signUp,
 } from '@synonymdev/react-native-pubky';
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
-import ConfirmAuth from '../src/screens/ConfirmAuth';
+import ConfirmAuth, { ConfirmAuthRequest } from '../src/screens/ConfirmAuth';
+import { authLink } from '../src/authLink/native';
 import { performAuth } from '../src/utils/pubky';
 import { getPubkySigningSecret, setSessionSecret } from '../src/utils/keychain';
 import { getPubkyDataFromStore } from '../src/utils/store-helpers';
@@ -33,6 +43,10 @@ let mockRequireDeviceAuth = false;
 let mockDismissSheet: (() => void) | undefined;
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
+jest.mock('../src/authLink/native', () => ({
+	...jest.requireActual('../src/authLink/native'),
+	authLink: { beginApproval: jest.fn(async () => true), endApproval: jest.fn() },
+}));
 
 jest.mock('@synonymdev/react-native-pubky', () => ({
 	...jest.requireActual('@synonymdev/react-native-pubky'),
@@ -283,6 +297,151 @@ describe('ConfirmAuth v14 integration', () => {
 		jest.clearAllTimers();
 		jest.useRealTimers();
 		jest.restoreAllMocks();
+	});
+
+	describe('Android sign-in link', () => {
+		const authUrl = 'pubkyauth://signin?relay=https%3A%2F%2Frelay.example&secret=request';
+		const renderLink = (chooseAgain?: () => void) => {
+			jest.replaceProperty(Platform, 'OS', 'android');
+			const link = { requestId: 'current', close: jest.fn(), chooseAgain };
+			render(
+				<GestureHandlerRootView>
+					<ConfirmAuthRequest
+						link={link}
+						payload={{
+							pubky: 'test-pubky',
+							authUrl,
+							authDetails: {
+								kind: 'signin',
+								relay: 'https://relay.example',
+								secret: 'request',
+								capabilities: [],
+							},
+							isDeeplink: true,
+						}}
+					/>
+				</GestureHandlerRootView>,
+			);
+			return link;
+		};
+
+		it('waits for approval, shows success briefly and closes only the link', async () => {
+			const { close } = renderLink();
+			expect(auth).not.toHaveBeenCalled();
+			expect(screen.getByTestId('mock-auth-identity')).toBeVisible();
+			expect(screen.queryByTestId('ConfirmAuthIdentityVerification')).toBeNull();
+			await approve();
+			expect(auth).toHaveBeenCalledWith(authUrl, 'identity-secret');
+			expect(publishPasskeyReadyHint).toHaveBeenCalledWith({ authUrl, isDeeplink: true });
+			expect(syncAuthorizedGrantsAfterAuth).toHaveBeenCalledTimes(1);
+			expect(screen.getByText('auth.authorizedTitle')).toBeVisible();
+			expect(close).not.toHaveBeenCalled();
+			act(() => {
+				jest.advanceTimersByTime(500);
+			});
+			expect(close).toHaveBeenCalledTimes(1);
+			expect(openXCancel).not.toHaveBeenCalled();
+			expect(hideSheet).not.toHaveBeenCalled();
+		});
+
+		it('keeps the link open for a retry after device authentication is cancelled', async () => {
+			mockRequireDeviceAuth = true;
+			NativeModules.DeviceAuthentication.authenticate.mockRejectedValueOnce({ code: 'cancelled' });
+			const { close } = renderLink();
+			await approve();
+			act(() => {
+				jest.advanceTimersByTime(500);
+			});
+			expect(close).not.toHaveBeenCalled();
+			expect(getPubkySigningSecret).not.toHaveBeenCalled();
+			expect(auth).not.toHaveBeenCalled();
+			await approve();
+			expect(NativeModules.DeviceAuthentication.authenticate).toHaveBeenCalledTimes(2);
+			expect(auth).toHaveBeenCalledTimes(1);
+		});
+
+		it('cannot approve a link superseded before the swipe reached native', async () => {
+			jest.mocked(authLink.beginApproval).mockResolvedValueOnce(false);
+			renderLink();
+			await approve();
+			expect(getPubkySigningSecret).not.toHaveBeenCalled();
+			expect(auth).not.toHaveBeenCalled();
+		});
+
+		it('waits for a submitted approval even if Back is pressed', async () => {
+			const addListener = jest.spyOn(AppState, 'addEventListener');
+			const delivery = Promise.withResolvers<Awaited<ReturnType<typeof auth>>>();
+			jest.mocked(auth).mockReturnValueOnce(delivery.promise);
+			const { close, requestId } = renderLink();
+			await approve();
+			expect(auth).toHaveBeenCalledTimes(1);
+			act(() => DeviceEventEmitter.emit('PubkyAuthLinkBack', requestId));
+			const change = addListener.mock.calls.find(([event]) => event === 'change')![1];
+			await act(async () => {
+				change('background');
+				change('active');
+			});
+			expect(screen.getByTestId('SheetBackdrop')).toBeDisabled();
+			expect(close).not.toHaveBeenCalled();
+			await act(async () => delivery.resolve(ok([])));
+			expect(screen.getByText('auth.authorizedTitle')).toBeVisible();
+		});
+
+		it('does not sign again after a pause interrupts delivery', async () => {
+			const addListener = jest.spyOn(AppState, 'addEventListener');
+			const delivery = Promise.withResolvers<Awaited<ReturnType<typeof auth>>>();
+			jest.mocked(auth).mockReturnValueOnce(delivery.promise);
+			renderLink();
+			await approve();
+			const change = addListener.mock.calls.find(([event]) => event === 'change')![1];
+			await act(async () => {
+				change('background');
+				change('active');
+				delivery.resolve(err('Not delivered'));
+			});
+			expect(auth).toHaveBeenCalledTimes(1);
+			expect(signIn).not.toHaveBeenCalled();
+			expect(authLink.endApproval).toHaveBeenCalledWith('current');
+		});
+
+		it('expires an unanswered link without closing any in-app sheet', () => {
+			const { close } = renderLink();
+			act(() => {
+				jest.advanceTimersByTime(60000);
+			});
+			expect(close).toHaveBeenCalledTimes(1);
+			expect(auth).not.toHaveBeenCalled();
+			expect(hideSheet).not.toHaveBeenCalled();
+		});
+
+		it('cancels a pending device prompt when the link is dismissed', async () => {
+			mockRequireDeviceAuth = true;
+			const challenge = Promise.withResolvers<boolean>();
+			NativeModules.DeviceAuthentication.authenticate.mockReturnValueOnce(challenge.promise);
+			const { close } = renderLink();
+			await approve();
+			fireEvent.press(screen.getByTestId('SheetBackdrop'));
+			await act(async () => challenge.resolve(true));
+			expect(close).toHaveBeenCalledTimes(1);
+			expect(NativeModules.DeviceAuthentication.cancel).toHaveBeenCalledTimes(1);
+			expect(getPubkySigningSecret).not.toHaveBeenCalled();
+			expect(auth).not.toHaveBeenCalled();
+		});
+
+		it('handles Back only for this link and returns through details to the picker', () => {
+			const chooseAgain = jest.fn();
+			const { requestId, close } = renderLink(chooseAgain);
+			fireEvent.press(screen.getByTestId('ConfirmAuthShowDetailsButton'));
+			act(() => DeviceEventEmitter.emit('PubkyAuthLinkBack', 'unrelated'));
+			expect(screen.getByTestId('ConfirmAuthIdentityVerification')).toBeVisible();
+			act(() => DeviceEventEmitter.emit('PubkyAuthLinkBack', requestId));
+			expect(screen.getByTestId('ConfirmAuthShowDetailsButton')).toBeVisible();
+			expect(chooseAgain).not.toHaveBeenCalled();
+			act(() => DeviceEventEmitter.emit('PubkyAuthLinkBack', requestId));
+			expect(chooseAgain).toHaveBeenCalledTimes(1);
+			expect(close).not.toHaveBeenCalled();
+			expect(mockGoBack).not.toHaveBeenCalled();
+		});
 	});
 
 	const holderRequest = {

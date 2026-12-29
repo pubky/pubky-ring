@@ -9,7 +9,14 @@ import to.pubkyring.passkey.PubkyPasskeyModule
 class AppInfoPackage : ReactPackage {
   @Suppress("OVERRIDE_DEPRECATION")
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-      listOf(AppInfoModule(reactContext), SecureWindowModule(reactContext), SharedPubkyModule(reactContext), DeviceAuthenticationModule(reactContext), PubkyPasskeyModule(reactContext))
+      listOf(
+          AppInfoModule(reactContext),
+          SecureWindowModule(reactContext),
+          SharedPubkyModule(reactContext),
+          DeviceAuthenticationModule(reactContext),
+          PubkyPasskeyModule(reactContext),
+          AuthLinkModule(reactContext),
+      )
 
   override fun createViewManagers(
       reactContext: ReactApplicationContext

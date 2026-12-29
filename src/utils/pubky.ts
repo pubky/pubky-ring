@@ -1358,6 +1358,7 @@ export const performAuth = async ({
 	signal,
 	onDeviceAuthResult,
 	beforeSign,
+	onLinkSubmit,
 	onParentGrantSubmit,
 }: {
 	pubky?: string;
@@ -1368,6 +1369,7 @@ export const performAuth = async ({
 	signal?: AbortSignal;
 	onDeviceAuthResult?: (verified: boolean) => void;
 	beforeSign?: () => Result<void> | void;
+	onLinkSubmit?: () => void;
 	onParentGrantSubmit?: () => void;
 }): Promise<Result<string>> => {
 	if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
@@ -1377,8 +1379,13 @@ export const performAuth = async ({
 	const abort = (): void => request.abort();
 	signal?.addEventListener('abort', abort, { once: true });
 	if (signal?.aborted) abort();
+	let linkSubmitted = false;
+	let interrupted = false;
 	const cancelInBackground = (): void => {
-		if (!isDeviceAuthPromptActive(request.signal)) abort();
+		// Android pauses the sheet to deliver another link. Once native has signed,
+		// wait for its result or the network deadline, but never retry across a pause.
+		if (linkSubmitted) interrupted = true;
+		else if (!isDeviceAuthPromptActive(request.signal)) abort();
 	};
 	const subscription = AppState.addEventListener('change', state => {
 		if (state === 'background') cancelInBackground();
@@ -1455,6 +1462,10 @@ export const performAuth = async ({
 			};
 			const authorize = (): Promise<Result<string>> | Promise<Result<string[]>> => {
 				checkActive();
+				if (onLinkSubmit) {
+					linkSubmitted = true;
+					onLinkSubmit();
+				}
 				return approvedCapabilities === undefined
 					? auth(authUrl, secretKey)
 					: authWithCapabilities(authUrl, secretKey, approvedCapabilities);
@@ -1464,8 +1475,10 @@ export const performAuth = async ({
 				return precheckErr;
 			}
 			const authRes = await authorize();
+			linkSubmitted = false;
 			checkActive();
 			if (authRes.isErr()) {
+				if (interrupted) throw new DeviceAuthError('cancelled');
 				const signInRes = await signInToHomeserver({
 					pubky,
 					homeserver,

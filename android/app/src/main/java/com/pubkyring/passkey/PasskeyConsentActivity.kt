@@ -5,30 +5,25 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import android.view.MotionEvent
-import android.view.View
-import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialUnknownException
 import androidx.credentials.provider.PendingIntentHandler
-import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
-import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
-import com.facebook.react.defaults.DefaultReactActivityDelegate
 import java.lang.ref.WeakReference
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import to.pubkyring.ConsentActivity
+import to.pubkyring.RingActivityDelegate
 
 /**
- * Hosts the PubkyPasskeyConsent React Native surface (src/passkey/PasskeyConsentRoot.tsx)
+ * Hosts the PubkyPasskeyConsent React Native surface (src/ConsentRoots.tsx)
  * inside the Credential Manager flow. Not exported: only the system's PendingIntent opens it.
  */
-class PasskeyConsentActivity : ReactActivity() {
+class PasskeyConsentActivity : ConsentActivity() {
   private data class Pending(
       val requestId: String,
       val rpId: String,
@@ -45,24 +40,16 @@ class PasskeyConsentActivity : ReactActivity() {
   override fun getMainComponentName(): String = COMPONENT_NAME
 
   override fun createReactActivityDelegate(): ReactActivityDelegate =
-      object : DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled) {
+      object : RingActivityDelegate(this@PasskeyConsentActivity, mainComponentName) {
         override fun getLaunchOptions(): Bundle? = this@PasskeyConsentActivity.launchOptions
       }
-
-  private val layoutFilterListener =
-      ViewTreeObserver.OnGlobalLayoutListener { applyTapjackingFilter(window.decorView) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     val error = prepare()
     if (error == null) {
       pending?.requestId?.let { register(it, this) }
     }
-    super.onCreate(null)
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      window.setHideOverlayWindows(true)
-    }
-    applyTapjackingFilter(window.decorView)
-    window.decorView.viewTreeObserver.addOnGlobalLayoutListener(layoutFilterListener)
+    super.onCreate(savedInstanceState)
     if (error != null) {
       Log.w(TAG, "Refusing passkey request: $error")
       finishWithError(error, cancelled = false)
@@ -71,43 +58,7 @@ class PasskeyConsentActivity : ReactActivity() {
 
   override fun onDestroy() {
     pending?.requestId?.let { unregister(it, this) }
-    window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(layoutFilterListener)
     super.onDestroy()
-  }
-
-  override fun onContentChanged() {
-    super.onContentChanged()
-    applyTapjackingFilter(window.decorView)
-  }
-
-  override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-    if (isTouchObscured(ev)) {
-      Log.w(TAG, "Blocked obscured touch on passkey consent")
-      return true
-    }
-    return super.dispatchTouchEvent(ev)
-  }
-
-  private fun isTouchObscured(ev: MotionEvent): Boolean {
-    val flags = ev.flags
-    if ((flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0) return true
-    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-        (flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
-  }
-
-  /**
-   * Marks the consent window and every attached control (including SwipeToConfirm) with
-   * filterTouchesWhenObscured so touches cannot pass through an overlay.
-   */
-  private fun applyTapjackingFilter(view: View) {
-    if (!view.filterTouchesWhenObscured) {
-      view.filterTouchesWhenObscured = true
-    }
-    if (view is ViewGroup) {
-      for (i in 0 until view.childCount) {
-        applyTapjackingFilter(view.getChildAt(i))
-      }
-    }
   }
 
   /** Returns an error message, or null once [pending] and [launchOptions] are set. */

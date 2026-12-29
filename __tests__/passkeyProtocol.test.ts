@@ -108,7 +108,11 @@ describe('passkey mailbox vectors', () => {
 		expect(s.toString('hex')).toBe(vectors.mailbox.prfSaltHex);
 		expect(reference.mailboxKey(s).toString('hex')).toBe(vectors.mailbox.keyHex);
 		expect(reference.mailboxChannel(s)).toBe(vectors.mailbox.channel);
-		const opened = reference.openMailbox({ s, body: Buffer.from(vectors.mailbox.bodyHex, 'hex'), rpId: RP_ID });
+		const opened = reference.openMailbox({
+			s,
+			body: Buffer.from(vectors.mailbox.bodyHex, 'hex'),
+			rpId: RP_ID,
+		});
 		expect(opened.toString('hex')).toBe(vectors.envelope.hex);
 	});
 
@@ -135,14 +139,20 @@ describe('passkey client ID policy', () => {
 	});
 
 	it('can be relaxed to subdomains', () => {
-		expect(isClientIdAllowed({ clientId: 'staging.pubky.app', rpId: 'pubky.app', policy: 'subdomain' })).toBe(true);
-		expect(isClientIdAllowed({ clientId: 'evilpubky.app', rpId: 'pubky.app', policy: 'subdomain' })).toBe(false);
+		expect(isClientIdAllowed({ clientId: 'staging.pubky.app', rpId: 'pubky.app', policy: 'subdomain' })).toBe(
+			true,
+		);
+		expect(isClientIdAllowed({ clientId: 'evilpubky.app', rpId: 'pubky.app', policy: 'subdomain' })).toBe(
+			false,
+		);
 	});
 });
 
 describe('validatePasskeyRequest', () => {
-	const validate = (envelopeBytes: Uint8Array, extra: Partial<Parameters<typeof validatePasskeyRequest>[0]> = {}) =>
-		validatePasskeyRequest({ envelopeBytes, rpId: RP_ID, nowSeconds: NOW, ...extra });
+	const validate = (
+		envelopeBytes: Uint8Array,
+		extra: Partial<Parameters<typeof validatePasskeyRequest>[0]> = {},
+	) => validatePasskeyRequest({ envelopeBytes, rpId: RP_ID, nowSeconds: NOW, ...extra });
 
 	it('accepts the shared vector', () => {
 		const res = validate(hexToBytes(vectors.envelope.hex), { originHost: RP_ID });
@@ -303,11 +313,18 @@ describe('buildPasskeySnapshot', () => {
 			requireDeviceAuth: false,
 			alwaysShowAuthDetails: true,
 			displayNames: { 'pk:bbbb': 'pubky #2' },
+			avatarBase64ByKey: { 'pk:bbbb': 'ZmFrZQ==' },
 			knownRpIds: [],
 		});
 		expect(snapshot.alwaysShowAuthDetails).toBe(true);
 		expect(snapshot.identities).toEqual([
-			{ pubky: 'bbbb', storeKey: 'pk:bbbb', name: '', displayName: 'pubky #2' },
+			{
+				pubky: 'bbbb',
+				storeKey: 'pk:bbbb',
+				name: '',
+				displayName: 'pubky #2',
+				avatarBase64: 'ZmFrZQ==',
+			},
 		]);
 	});
 });

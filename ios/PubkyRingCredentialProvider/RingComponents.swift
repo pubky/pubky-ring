@@ -12,6 +12,8 @@ struct ConsentIdentity: Identifiable, Equatable {
   let displayName: String?
   /// Imported from another app (Bitkit), which gives the avatar Bitkit's colour.
   let external: Bool
+  /// Decoded profile avatar thumbnail from the shared snapshot, when available and within size limits.
+  let avatarData: Data?
 
   var id: String { pubky }
 
@@ -21,11 +23,23 @@ struct ConsentIdentity: Identifiable, Equatable {
     name = identity.name
     displayName = identity.displayName ?? (identity.name.isEmpty ? nil : RingFormat.truncate(identity.name, 8))
     external = identity.sourceApp != nil
+    if let encoded = identity.avatarBase64,
+      !encoded.isEmpty,
+      let decoded = Data(base64Encoded: encoded),
+      !decoded.isEmpty,
+      decoded.count <= RingAvatar.maxAvatarBytes
+    {
+      avatarData = decoded
+    } else {
+      avatarData = nil
+    }
   }
 }
 
-/// ProfileAvatar without an image (Ring never sets one): a Facehash with Ring's palette and initial.
+/// ProfileAvatar in SwiftUI: renders the cached profile thumbnail when available,
+/// falling back to a Facehash with Ring's palette and initial otherwise.
 struct RingAvatar: View {
+  static let maxAvatarBytes = 65_536
   private static let palette: [UInt32] = [0x00FF5D, 0x00F0FF, 0x004BFF, 0xFC00FF, 0xFF0000, 0xFF9900]
   private static let externalPalette: [UInt32] = [0xFF4400]
 
@@ -33,13 +47,26 @@ struct RingAvatar: View {
   var size: CGFloat = 20
 
   var body: some View {
+    if let data = identity.avatarData, let image = UIImage(data: data) {
+      Image(uiImage: image)
+        .resizable()
+        .scaledToFill()
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+    } else {
+      facehash
+    }
+  }
+
+  private var facehash: some View {
     let seed = RingFormat.avatarSeed(identity.storeKey)
     let palette = identity.external ? Self.externalPalette : Self.palette
     let face = RingFacehash(seed: seed, colourCount: palette.count)
     let transform = face.transform
     let eyes = (face.geometry.leftEye + face.geometry.rightEye).map { transform.apply(RingSVGPath.parse($0)) }
     let centre = face.gradientCentre
-    ZStack {
+    return ZStack {
       Color(ringHex: palette[face.colourIndex])
       RadialGradient(
         colors: [Color.white.opacity(0.15), Color.white.opacity(0)],

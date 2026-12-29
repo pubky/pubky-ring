@@ -1,0 +1,16 @@
+module.exports = {
+	__esModule: true,
+	CachesDirectoryPath: '/mock-caches',
+	TemporaryDirectoryPath: '/mock-tmp',
+	DocumentDirectoryPath: '/mock-docs',
+	DownloadDirectoryPath: '/mock-downloads',
+	exists: jest.fn(async () => false),
+	mkdir: jest.fn(async () => undefined),
+	moveFile: jest.fn(async () => undefined),
+	readDir: jest.fn(async () => []),
+	readFile: jest.fn(async () => ''),
+	stat: jest.fn(async () => ({ mtime: new Date(0), size: 0 })),
+	unlink: jest.fn(async () => undefined),
+	writeFile: jest.fn(async () => undefined),
+	scanFile: jest.fn(async () => undefined),
+};

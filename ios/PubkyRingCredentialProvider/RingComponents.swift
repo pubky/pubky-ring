@@ -12,6 +12,8 @@ struct ConsentIdentity: Identifiable, Equatable {
   let displayName: String?
   /// Imported from another app (Bitkit), which gives the avatar Bitkit's colour.
   let external: Bool
+  /// Ring manages this pubky, as far as the app knew when it last wrote the snapshot.
+  let managedHere: Bool
 
   var id: String { pubky }
 
@@ -19,6 +21,7 @@ struct ConsentIdentity: Identifiable, Equatable {
     pubky = identity.pubky
     storeKey = identity.storeKey
     name = identity.name
+    managedHere = identity.managedHere ?? false
     displayName = identity.displayName ?? (identity.name.isEmpty ? nil : RingFormat.truncate(identity.name, 8))
     external = identity.sourceApp != nil
   }

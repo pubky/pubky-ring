@@ -30,6 +30,21 @@ struct AuthCapability: Equatable {
       .filter { !$0.permission.isEmpty }
   }
 
+  /// The files at the Homeserver that Ring manages a pubky with.
+  private static let managementFiles = [
+    "/pub/pubky-dispatch/v1/identity.json", "/priv/pubky-dispatch/v1/signer-backup.json",
+  ]
+
+  /// A path that ends in `/` is a folder and covers what is in it, any other one only the file it names.
+  static func coversManagementFiles(_ capabilities: [AuthCapability]) -> Bool {
+    capabilities.contains { capability in
+      capability.permission.contains { $0 == "r" || $0 == "w" }
+        && managementFiles.contains { file in
+          file == capability.path || (capability.path.hasSuffix("/") && file.hasPrefix(capability.path))
+        }
+    }
+  }
+
   static func serialise(_ capabilities: [AuthCapability]) -> String {
     capabilities.map { "\($0.path):\($0.permission)" }.joined(separator: ",")
   }

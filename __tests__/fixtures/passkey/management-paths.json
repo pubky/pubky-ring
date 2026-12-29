@@ -1,0 +1,24 @@
+{
+	"covered": [
+		"/pub/pubky-dispatch/v1/identity.json",
+		"/priv/pubky-dispatch/v1/signer-backup.json",
+		"/",
+		"/pub/",
+		"/priv/",
+		"/pub/pubky-dispatch/",
+		"/pub/pubky-dispatch/v1/",
+		"/priv/pubky-dispatch/",
+		"/priv/pubky-dispatch/v1/"
+	],
+	"notCovered": [
+		"/pub/pubky-dispatch",
+		"/pub/pubky-dispatch/v1",
+		"/pub/pubky-dispatch-x/",
+		"/pub/pubky-dispatch/v1/identity.json/",
+		"/pub/pubky-dispatch/v1/identity",
+		"/pub/pubky-dispatch/v1/apps/app.json",
+		"/pub/pubky-dispatch/v1/apps/",
+		"/pub/pubky.app/",
+		"/priv/pubky.app/"
+	]
+}

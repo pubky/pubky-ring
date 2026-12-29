@@ -7,6 +7,7 @@ import {
 	isPasskeyProviderPlatformSupported,
 	writePasskeySnapshot,
 } from '../src/passkey/native';
+import { isManagedHere } from '../src/utils/dispatch';
 
 const mockState = {
 	pubky: {
@@ -49,6 +50,8 @@ jest.mock('../src/passkey/native', () => ({
 	writePasskeySnapshot: jest.fn(),
 }));
 
+jest.mock('../src/utils/dispatch', () => ({ isManagedHere: jest.fn() }));
+
 type AppStateListener = (state: string) => void;
 
 const Harness = (): null => {
@@ -81,6 +84,7 @@ describe('usePasskeySnapshotSync', () => {
 		Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' });
 		jest.mocked(isPasskeyProviderPlatformSupported).mockReturnValue(true);
 		jest.mocked(writePasskeySnapshot).mockResolvedValue(true);
+		jest.mocked(isManagedHere).mockReset().mockResolvedValue(false);
 		jest.mocked(getPasskeyProviderStatus).mockResolvedValue({
 			supported: true,
 			enabled: false,
@@ -170,6 +174,42 @@ describe('usePasskeySnapshotSync', () => {
 		expect(jest.mocked(writePasskeySnapshot).mock.calls[1][0]).not.toContain('to.bitkit');
 	});
 
+	const written = (): (boolean | undefined)[] =>
+		jest.mocked(writePasskeySnapshot).mock.calls.map(([json]) => JSON.parse(json).identities[0].managedHere);
+
+	it('writes whether Ring manages a pubky, read anew as Ring comes to the front or leaves it', async () => {
+		jest.mocked(isManagedHere).mockResolvedValue(true);
+		render(<Harness />);
+		await waitFor(() => expect(written()).toEqual([true]));
+		expect(isManagedHere).toHaveBeenCalledWith(Object.keys(mockState.pubky.pubkys)[0]);
+
+		// Nothing is written while nothing changes.
+		await act(async () => emitAppState('active'));
+		expect(isManagedHere).toHaveBeenCalledTimes(2);
+		expect(written()).toEqual([true]);
+
+		jest.mocked(isManagedHere).mockResolvedValue(false);
+		await act(async () => emitAppState('background'));
+		expect(written()).toEqual([true, undefined]);
+	});
+
+	it('writes the snapshot when the read fails', async () => {
+		jest.mocked(isManagedHere).mockRejectedValue(new Error('locked'));
+		render(<Harness />);
+		await waitFor(() => expect(written()).toEqual([undefined]));
+	});
+
+	it('does not let an older read that ends later overwrite a newer one', async () => {
+		const older = Promise.withResolvers<boolean>();
+		jest.mocked(isManagedHere).mockReturnValueOnce(older.promise).mockResolvedValue(true);
+		render(<Harness />);
+		expect(writePasskeySnapshot).not.toHaveBeenCalled();
+
+		await act(async () => emitAppState('active'));
+		await act(async () => older.resolve(false));
+		expect(written()).toEqual([true]);
+	});
+
 	it('does not subscribe to AppState foreground checks on Android', async () => {
 		Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
 
@@ -179,6 +219,7 @@ describe('usePasskeySnapshotSync', () => {
 			expect(writePasskeySnapshot).toHaveBeenCalledTimes(1);
 		});
 		expect(getPasskeyProviderStatus).not.toHaveBeenCalled();
+		expect(isManagedHere).not.toHaveBeenCalled();
 		expect(appStateListeners).toHaveLength(0);
 	});
 });

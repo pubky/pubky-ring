@@ -391,6 +391,8 @@ struct PasskeySnapshot: Decodable {
     /// Ring's display name (getPubkyName); absent in snapshots from older app builds.
     let displayName: String?
     let sourceApp: String?
+    /// Set while Ring manages this pubky; absent in snapshots from older app builds.
+    let managedHere: Bool?
   }
 
   let version: Int

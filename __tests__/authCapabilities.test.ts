@@ -5,6 +5,7 @@ import {
 } from '../src/utils/authCapabilities.ts';
 import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
+import paths from './fixtures/passkey/management-paths.json';
 
 describe('approved auth capabilities', () => {
 	it('removes encryption without removing storage access on the same scope', () => {
@@ -34,34 +35,15 @@ describe('approved auth capabilities', () => {
 });
 
 describe('access to the files Ring manages a pubky with', () => {
-	it.each([
-		'/pub/pubky-dispatch/v1/identity.json',
-		'/priv/pubky-dispatch/v1/signer-backup.json',
-		'/',
-		'/pub/',
-		'/priv/',
-		'/pub/pubky-dispatch/',
-		'/pub/pubky-dispatch/v1/',
-		'/priv/pubky-dispatch/',
-		'/priv/pubky-dispatch/v1/',
-	])('is covered by %s, to read or to write', path => {
+	// The lists are shared with the Swift twin's check in scripts/passkey/swift-vector-check.
+	it.each(paths.covered)('is covered by %s, to read or to write', path => {
 		for (const permission of ['r', 'w', 'rw', 'rwe'])
 			expect(coversManagementFiles([{ path, permission }])).toBe(true);
 		// Keys alone give no access to a file.
 		expect(coversManagementFiles([{ path, permission: 'e' }])).toBe(false);
 	});
 
-	it.each([
-		'/pub/pubky-dispatch',
-		'/pub/pubky-dispatch/v1',
-		'/pub/pubky-dispatch-x/',
-		'/pub/pubky-dispatch/v1/identity.json/',
-		'/pub/pubky-dispatch/v1/identity',
-		'/pub/pubky-dispatch/v1/apps/app.json',
-		'/pub/pubky-dispatch/v1/apps/',
-		'/pub/pubky.app/',
-		'/priv/pubky.app/',
-	])('is not covered by %s', path => {
+	it.each(paths.notCovered)('is not covered by %s', path => {
 		expect(coversManagementFiles([{ path, permission: 'rw' }])).toBe(false);
 	});
 

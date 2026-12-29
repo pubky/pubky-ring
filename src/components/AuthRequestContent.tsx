@@ -164,7 +164,7 @@ const AuthRequestContent = ({
 
 	useEffect(() => {
 		sheetDrag?.scrollOffset.set(0);
-	}, [sheetDrag, view]);
+	}, [sheetDrag, showsManagementWarning, view]);
 
 	const { fontScale } = useWindowDimensions();
 	const showEncryptionToggle = view === 'details' && hasEncryption && !encryptionFixed;
@@ -220,7 +220,7 @@ const AuthRequestContent = ({
 			>
 				{children}
 			</ScrollView>
-		) : view === 'details' || showsManagementWarning ? (
+		) : view === 'details' || (view === 'basic' && showsManagementWarning) ? (
 			// With the warning the basic view may not fit either.
 			<GestureScrollView
 				key={view}

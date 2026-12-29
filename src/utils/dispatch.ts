@@ -393,11 +393,13 @@ const isUnmanaged = (pubky: string): boolean =>
 
 /**
  * Whether this Ring manages `pubky`, as far as what is stored tells: it has signed for it, and no other app or
- * phone surely manages it by now. Also while its account is lost or a take-over is open.
+ * phone surely manages it by now. Also while its account is lost, and while a take-over is open, even before this
+ * Ring has signed. Never while another app owns the key.
  */
 export const isManagedHere = async (pubky: string): Promise<boolean> => {
 	const kept = await readKeychainEntry({ key: installIdKey(pubky) });
-	return kept.status === 'found' && !refuseManagedPubky(pubky) && !isSurelyAnothers(pubky);
+	if (refuseManagedPubky(pubky)) return false;
+	return isTakeOverOpen(pubky) || (kept.status === 'found' && !isSurelyAnothers(pubky));
 };
 
 /**

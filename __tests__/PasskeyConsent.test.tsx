@@ -30,8 +30,11 @@ jest.mock('../src/passkey/request', () => ({
 }));
 jest.mock('../src/passkey/report', () => ({ refusePasskeyRequest: jest.fn(async () => true) }));
 jest.mock('../src/passkey/native', () => ({ cancelPasskeyRequest: jest.fn(async () => true) }));
-let mockManaged = false;
-jest.mock('../src/utils/dispatch.ts', () => ({ isManagedHere: jest.fn(async () => mockManaged) }));
+// The one pubky that Ring manages, if any.
+let mockManagedPubky: string | undefined;
+jest.mock('../src/utils/dispatch.ts', () => ({
+	isManagedHere: jest.fn(async (pubky: string) => pubky === mockManagedPubky),
+}));
 jest.mock('../src/utils/store-helpers.ts', () => ({ getAutoAuthFromStore: jest.fn(() => false) }));
 jest.mock('../src/utils/deviceAuth', () => ({
 	DeviceAuthError: class MockDeviceAuthError extends Error {
@@ -214,7 +217,7 @@ describe('PasskeyConsent', () => {
 		jest.useFakeTimers();
 		jest.clearAllMocks();
 		mockAlwaysShowDetails = false;
-		mockManaged = false;
+		mockManagedPubky = undefined;
 		jest.mocked(getAutoAuthFromStore).mockReturnValue(false);
 		jest.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove: jest.fn() });
 		jest.mocked(approvePasskeyRequest).mockResolvedValue(ok('success') as never);
@@ -249,7 +252,7 @@ describe('PasskeyConsent', () => {
 	});
 
 	it('warns in both views of a request that includes the files of a pubky Ring manages', async () => {
-		mockManaged = true;
+		mockManagedPubky = 'pk:z32-pubky';
 		await renderConsent([{ path: '/pub/', permission: 'rw' }]);
 		expect(isManagedHere).toHaveBeenCalledWith('pk:z32-pubky');
 		expect(screen.getByRole('alert')).toHaveTextContent('auth.managementFilesWarning');
@@ -259,10 +262,15 @@ describe('PasskeyConsent', () => {
 		expect(approvePasskeyRequest).toHaveBeenCalled();
 	});
 
-	it('closes the sheet by a drag on the basic view with the warning', async () => {
-		mockManaged = true;
+	it('closes the sheet by a drag on the basic view with the warning only from the top', async () => {
+		mockManagedPubky = 'pk:z32-pubky';
 		await renderConsent([{ path: '/pub/', permission: 'rw' }]);
 		expect(screen.getByTestId('PasskeyConsentManagementFilesWarning')).toBeVisible();
+		const body = screen.getByTestId('PasskeyConsentDetailsScrollView');
+		fireEvent.scroll(body, { nativeEvent: { contentOffset: { x: 0, y: 40 } } });
+		drag(400);
+		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
+		fireEvent.scroll(body, { nativeEvent: { contentOffset: { x: 0, y: 0 } } });
 		drag(400);
 		expect(cancelPasskeyRequest).toHaveBeenCalledWith('request-1', 'User cancelled');
 	});

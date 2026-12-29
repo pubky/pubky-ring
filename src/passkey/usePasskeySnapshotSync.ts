@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { shallowEqual, useSelector } from 'react-redux';
 import type { RootState } from '../store';
@@ -14,6 +14,39 @@ import {
 	isPasskeyProviderPlatformSupported,
 	writePasskeySnapshot,
 } from './native';
+import type { Pubky } from '../types/pubky';
+import { isManagedHere } from '../utils/dispatch';
+
+/**
+ * The store keys of the pubkys that Ring manages, as a JSON list, and `undefined` until they were read. Read anew
+ * when the store changes and when Ring comes to the front or leaves it: Ring saves a signer ID without a change in
+ * the store. Only the iOS consent sheet asks, so nothing is read elsewhere.
+ */
+const useManagedPubkys = (pubkys: Record<string, Pubky>): string | undefined => {
+	const isAsked = Platform.OS === 'ios';
+	const [appStateChanges, setAppStateChanges] = useState(0);
+	const [managed, setManaged] = useState<string | undefined>(isAsked ? undefined : '[]');
+
+	useEffect(() => {
+		if (!isAsked) return;
+		const subscription = AppState.addEventListener('change', () => setAppStateChanges(count => count + 1));
+		return () => subscription.remove();
+	}, [isAsked]);
+
+	useEffect(() => {
+		if (!isAsked) return;
+		let newest = true;
+		const keys = Object.keys(pubkys);
+		Promise.all(keys.map(key => isManagedHere(key).catch(() => false))).then(isHere => {
+			if (newest) setManaged(JSON.stringify(keys.filter((_, index) => isHere[index])));
+		});
+		return () => {
+			newest = false;
+		};
+	}, [appStateChanges, isAsked, pubkys]);
+
+	return managed;
+};
 
 /** Keeps the native passkey providers' non-secret snapshot in step with the store. */
 export const usePasskeySnapshotSync = (): void => {
@@ -25,13 +58,24 @@ export const usePasskeySnapshotSync = (): void => {
 		(state: RootState) => Object.fromEntries(Object.keys(pubkys).map(key => [key, getPubkyName(state, key)])),
 		shallowEqual,
 	);
+	const managed = useManagedPubkys(pubkys);
 
+	// Nothing is written before the first read, which would take the warning from what was written before.
 	const snapshotJson = useMemo(
 		() =>
-			JSON.stringify(
-				buildPasskeySnapshot({ pubkys, autoAuth, requireDeviceAuth, alwaysShowAuthDetails, displayNames }),
-			),
-		[alwaysShowAuthDetails, autoAuth, displayNames, pubkys, requireDeviceAuth],
+			managed === undefined
+				? undefined
+				: JSON.stringify(
+						buildPasskeySnapshot({
+							pubkys,
+							autoAuth,
+							requireDeviceAuth,
+							alwaysShowAuthDetails,
+							displayNames,
+							managedHere: JSON.parse(managed),
+						}),
+					),
+		[alwaysShowAuthDetails, autoAuth, displayNames, managed, pubkys, requireDeviceAuth],
 	);
 	const snapshotJsonRef = useRef(snapshotJson);
 	const lastWriteSucceededRef = useRef(false);
@@ -39,6 +83,7 @@ export const usePasskeySnapshotSync = (): void => {
 
 	useEffect(() => {
 		snapshotJsonRef.current = snapshotJson;
+		if (snapshotJson === undefined) return;
 		let cancelled = false;
 		writePasskeySnapshot(snapshotJson).then(succeeded => {
 			if (!cancelled) {
@@ -61,6 +106,7 @@ export const usePasskeySnapshotSync = (): void => {
 			lastEnabledRef.current = status.enabled;
 			if (
 				republishOnEnable &&
+				snapshotJsonRef.current !== undefined &&
 				status.enabled === true &&
 				(wasEnabled !== true || !lastWriteSucceededRef.current)
 			) {

@@ -253,12 +253,13 @@ struct PasskeyConsentView: View {
     let view: RequestView =
       model.showDetails ? .details : .basic
     let authorising = model.phase == .authorising
+    let warns = warnsOfManagementFiles(identity)
     return VStack(spacing: 0) {
       // The basic view never scrolls, so a downward drag anywhere on it closes the sheet. The
-      // details fill the sheet when they fit and scroll when they do not; the controller's drag
-      // then closes the sheet only from the top of the scroll.
+      // details, and the basic view with a warning, fill the sheet when they fit and scroll when
+      // they do not; the controller's drag then closes the sheet only from the top of the scroll.
       Group {
-        if view == .basic {
+        if view == .basic && !warns {
           requestBody(view, identity: identity).frame(maxHeight: .infinity, alignment: .top)
         } else {
           ViewThatFits(in: .vertical) {
@@ -282,6 +283,10 @@ struct PasskeyConsentView: View {
       .padding(.top, view == .details ? Self.detailsGap : 0)
       .padding(.bottom, 12)
     }
+  }
+
+  private func warnsOfManagementFiles(_ identity: ConsentIdentity) -> Bool {
+    identity.managedHere && AuthCapability.coversManagementFiles(model.capabilities)
   }
 
   private func verifiedSiteCard(showRememberSite: Bool = false) -> some View {
@@ -311,7 +316,14 @@ struct PasskeyConsentView: View {
   }
 
   @ViewBuilder private func requestBody(_ view: RequestView, identity: ConsentIdentity) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
+    let warns = warnsOfManagementFiles(identity)
+    return VStack(alignment: .leading, spacing: 0) {
+      if warns {
+        RingLabel(t("auth.managementFilesWarning", [:]), .smM)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.bottom, 16)
+          .accessibilityIdentifier("PasskeyConsentManagementFilesWarning")
+      }
       switch view {
       case .basic:
         RingAuthSummary(capabilities: model.approvedCapabilities)
@@ -323,7 +335,9 @@ struct PasskeyConsentView: View {
         }
         .frame(maxWidth: 327)
         .aspectRatio(1, contentMode: .fit)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // With the warning the shield gives way before the view scrolls.
+        .frame(
+          maxWidth: .infinity, minHeight: warns ? 120 : nil, idealHeight: warns ? 120 : nil, maxHeight: .infinity)
       case .details:
         details
       }

@@ -379,8 +379,12 @@ it.each([
 	expect(readEntry).toHaveBeenCalledWith({ key: 'dispatch-install-id:abc' });
 });
 
-it.each(['not_found', 'error'])('does not manage a pubky without a signer ID to read (%s)', async status => {
+it.each(['not_found', 'error'])('manages a pubky without a signer ID to read (%s) only while a take-over is open', async status => {
 	readEntry.mockResolvedValue({ status });
+	expect(await isManagedHere('pk:abc')).toBe(false);
+	pubkyData = { dispatchNotice: 'takeover-failed' };
+	expect(await isManagedHere('pk:abc')).toBe(true);
+	pubkyData = { dispatchNotice: 'takeover-failed', sourceApp: 'to.bitkit' };
 	expect(await isManagedHere('pk:abc')).toBe(false);
 });
 

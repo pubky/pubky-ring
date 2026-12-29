@@ -35,9 +35,12 @@ class MainActivity : ReactActivity() {
 
   override fun onResume() {
     super.onResume()
-    if (intent.action != Intent.ACTION_VIEW) return
-    pendingLink = intent.dataString
+    val incoming = intent
+    if (incoming.action != Intent.ACTION_VIEW) return
     intent = Intent()
+    // Recents can relaunch the task with its original URL even without saved state.
+    if ((incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
+    pendingLink = incoming.dataString ?: return
     reactHost?.currentReactContext?.emitDeviceEvent("PubkyAppLinkReady", null)
   }
 

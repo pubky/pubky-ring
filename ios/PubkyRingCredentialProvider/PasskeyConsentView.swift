@@ -114,17 +114,22 @@ struct PasskeyConsentView: View {
         .padding(.top, 16)
         .padding(.bottom, 24)
       header
-      content
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) {
-          if let banner = model.banner {
-            RingToastBanner(banner: banner)
-              .padding(.horizontal, 16)
-              .transition(.move(edge: .top).combined(with: .opacity))
-          }
+      // The warning is at the top of the content, so with it the banner takes its own room above
+      // instead of lying over the content.
+      VStack(spacing: 0) {
+        if showsManagementWarning, let banner = model.banner {
+          toast(banner).padding(.bottom, 16)
         }
-        .animation(.easeOut(duration: 0.2), value: model.banner)
+        content
+          .padding(.horizontal, 24)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .overlay(alignment: .top) {
+            if !showsManagementWarning, let banner = model.banner {
+              toast(banner)
+            }
+          }
+      }
+      .animation(.easeOut(duration: 0.2), value: model.banner)
     }
     .background {
       LinearGradient(colors: [RingColour.card, RingColour.background], startPoint: .top, endPoint: .bottom)
@@ -136,6 +141,17 @@ struct PasskeyConsentView: View {
   }
 
   // MARK: Chrome (SheetLayout)
+
+  private func toast(_ banner: PasskeyConsentModel.Banner) -> some View {
+    RingToastBanner(banner: banner)
+      .padding(.horizontal, 16)
+      .transition(.move(edge: .top).combined(with: .opacity))
+  }
+
+  private var showsManagementWarning: Bool {
+    guard model.phase == .consent || model.phase == .authorising, let identity = model.identity else { return false }
+    return warnsOfManagementFiles(identity)
+  }
 
   private var title: String {
     switch model.phase {
@@ -255,8 +271,8 @@ struct PasskeyConsentView: View {
     let authorising = model.phase == .authorising
     let warns = warnsOfManagementFiles(identity)
     return VStack(spacing: 0) {
-      // The basic view never scrolls, so a downward drag anywhere on it closes the sheet. The
-      // details, and the basic view with a warning, fill the sheet when they fit and scroll when
+      // Without a warning the basic view never scrolls, so a downward drag anywhere on it closes the
+      // sheet. The details, and the basic view with a warning, fill the sheet when they fit and scroll when
       // they do not; the controller's drag then closes the sheet only from the top of the scroll.
       Group {
         if view == .basic && !warns {

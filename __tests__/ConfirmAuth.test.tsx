@@ -436,7 +436,7 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', `${path}:re`);
 	});
 
-	describe('the warning of access to the files Ring manages a pubky with', () => {
+	describe('the warning of write access to the files Ring manages a pubky with', () => {
 		const warning = (): unknown => screen.queryByTestId('ConfirmAuthManagementFilesWarning');
 
 		it('is there in the first render, in both views before the swipe, and not after the approval', async () => {

@@ -90,6 +90,7 @@ export const createConfirmAuthPayload = async ({
 	if (authDetails.client_id && isReservedClientId(authDetails.client_id)) {
 		return err(i18n.t('auth.dispatchRefused.any'));
 	}
+	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 	const managementWarning = await needsManagementWarning(pubky, data.rawUrl, authDetails);
 	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 	if (authDetails.kind === 'parent_grant') {

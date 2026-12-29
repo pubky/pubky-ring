@@ -409,13 +409,16 @@ const isUnmanaged = (pubky: string): boolean =>
  * phone surely manages it by now. Also while its account is lost, and while a take-over is open, even before this
  * Ring has signed. Never while another app owns the key.
  *
- * `undefined` when only what Ring signed with could tell and it couldn't be read, as while the phone is locked.
+ * `undefined` when only what Ring signed with could tell and it couldn't be read, as while the phone is locked, or
+ * when none is kept while a retry is noted: that is noted before each call that signs, and stays when the new
+ * signer ID couldn't be saved, so it can't be ruled out that this Ring manages the pubky.
  */
 export const isManagedHere = async (pubky: string): Promise<boolean | undefined> => {
 	if (refuseManagedPubky(pubky)) return false;
 	if (isTakeOverOpen(pubky)) return true;
 	if (isSurelyAnothers(pubky)) return false;
 	const kept = await readKeychainEntry({ key: installIdKey(pubky) });
+	if (kept.status === 'not_found' && getPubkyDataFromStore(pubky)?.dispatchNotice === 'retry') return undefined;
 	return kept.status === 'error' ? undefined : kept.status === 'found';
 };
 

@@ -199,6 +199,40 @@ describe('createConfirmAuthPayload', () => {
 		expect((sheet as { params: { managementWarning?: boolean } }).params.managementWarning).toBe(warns);
 	});
 
+	it('rejects a delivery pending after parsing that would end during the warning lookup', async () => {
+		const rawUrl = 'pubkyauth://signin_grant?secret=auth-secret';
+		parseDeepLinkMock.mockResolvedValueOnce(
+			ok({
+				scheme: 'pubkyauth',
+				kind: 'signin_grant',
+				url: rawUrl,
+				relay: 'wss://relay.example.com',
+				secret: 'auth-secret',
+				client_id: 'example.app',
+				client_public_key: 'client-pubky',
+				capabilities: [{ path: '/priv/', permission: 'rw' }],
+			}),
+		);
+		const pending = jest.mocked(isParentGrantPending);
+		pending.mockReturnValueOnce(false).mockReturnValue(true);
+		jest.mocked(isManagedHere).mockImplementationOnce(async () => {
+			pending.mockReturnValue(false);
+			return true;
+		});
+		const data = {
+			action: InputAction.Auth as const,
+			params: { relay: 'wss://relay.example.com', secret: 'auth-secret', caps: ['/priv/:rw'] },
+			rawUrl,
+		};
+
+		const result = await handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() });
+
+		expect(result.isErr() && result.error.message).toBe('auth.parentApprovalInProgress');
+		expect(showSheet).not.toHaveBeenCalled();
+		pending.mockReset().mockReturnValue(false);
+		jest.mocked(isManagedHere).mockReset().mockResolvedValue(true);
+	});
+
 	it('parses grant auth URLs with the Pubky deeplink parser', async () => {
 		const xCallback = { xSuccess: 'bitkit://auth/success' };
 		parseDeepLinkMock.mockResolvedValueOnce(

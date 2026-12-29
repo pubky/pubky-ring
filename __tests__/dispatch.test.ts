@@ -412,6 +412,17 @@ describe('the warning of a request to write the files Ring manages a pubky with'
 		expect(readEntry).toHaveBeenCalledWith({ key: 'dispatch-install-id:abc' });
 	});
 
+	it('can\u2019t tell of a pubky without a signer ID while a retry is noted, and shows', async () => {
+		readEntry.mockResolvedValue({ status: 'not_found' });
+		pubkyData = { dispatchNotice: 'retry' };
+		expect(await isManagedHere('pk:abc')).toBeUndefined();
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/priv/'))).toBe(true);
+		// Without a notice, Ring never signed for it.
+		pubkyData = {};
+		expect(await isManagedHere('pk:abc')).toBe(false);
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/priv/'))).toBe(false);
+	});
+
 	it('shows when the read throws', async () => {
 		readEntry.mockRejectedValue(new Error('locked'));
 		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/pub/'))).toBe(true);

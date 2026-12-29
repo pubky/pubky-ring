@@ -9,7 +9,7 @@ import { isDispatchEnrollmentUrl, isManagedHere } from './dispatch.ts';
 
 /**
  * Whether to warn of a request for `pubky`. Reads nothing for one that doesn't ask to write the files, nor for a
- * Dispatch enrollment, where Ring refuses that. When it can't be read who manages the pubky, warns: the request
+ * Dispatch enrollment, where Ring refuses that. When it can't be told who manages the pubky, warns: the request
  * does ask to write them, and Ring can't rule out that it manages the pubky.
  */
 export const needsManagementWarning = async (

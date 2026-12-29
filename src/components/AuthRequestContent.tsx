@@ -194,8 +194,8 @@ const AuthRequestContent = ({
 		((view === 'details' && !parentKeySharing) || warnsInBasicView) && styles.detailsContent,
 	];
 	const bodyProps = { testID: `${testIDPrefix}DetailsScrollView`, onAccessibilityEscape: onEscape };
-	// In a draggable sheet the basic view does not scroll, so a drag anywhere on it closes the
-	// sheet; the details scroll alongside the drag, which only moves the sheet from the top.
+	// In a draggable sheet the basic view does not scroll unless it warns, so a drag anywhere on it
+	// closes the sheet; the details scroll alongside the drag, which only moves the sheet from the top.
 	const renderBody = (children: ReactNode): ReactElement =>
 		!sheetDrag ? (
 			<ScrollView

@@ -392,6 +392,15 @@ const isUnmanaged = (pubky: string): boolean =>
 	isManagedElsewhere(pubky) || getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
 
 /**
+ * Whether this Ring manages `pubky`, as far as what is stored tells: it has signed for it, no other app or phone
+ * manages it and its account isn't lost. Also while it is open whether that still holds.
+ */
+export const isManagedHere = async (pubky: string): Promise<boolean> => {
+	const kept = await readKeychainEntry({ key: installIdKey(pubky) });
+	return kept.status === 'found' && !refuseManagedPubky(pubky) && !isUnmanaged(pubky);
+};
+
+/**
  * Why no call can sign for `pubky` until the user acts. A take-over that is still to be finished says more. What
  * only the pubky's record says is no answer (`isAnswer`).
  */

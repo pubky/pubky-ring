@@ -24,6 +24,7 @@ import {
 	dispatchTurn,
 	endedDispatchRuns,
 	enrolledDispatchApps,
+	isManagedHere,
 	forgetRevokedApp,
 	holdMessages,
 	holdWhileLeaving,
@@ -358,6 +359,27 @@ it.each([
 	const store = { dir: '/d', key: 'k' };
 	const res = await approveDispatchEnrollment('pubkyauth://x', 'pk', 'secret', store, {} as DispatchEnrollmentReview);
 	expect(res.isErr() && res.error).toMatchObject({ code: 'dispatch-pending/retry', message: text, appMessage: text });
+});
+
+it.each([
+	['it signed for', {}, true],
+	['whose new signer ID it has yet to confirm', { dispatchNotice: 'retry' }, true],
+	['whose signer it has yet to set up with the right clock', { dispatchNotice: 'clock' }, true],
+	['whose signer it couldn\u2019t set up', { dispatchNotice: 'failed' }, true],
+	['another one manages', { dispatchNotice: 'other' }, false],
+	['it has yet to take over', { dispatchNotice: 'takeover-failed' }, false],
+	['whose account is lost', { dispatchNotice: 'lost' }, false],
+	['another app owns', { sourceApp: 'to.bitkit' }, false],
+] as const)('says whether this Ring manages a pubky %s', async (_, data: ISetPubkyData, isHere) => {
+	pubkyData = data;
+	readEntry.mockResolvedValue({ status: 'found', value: 'cd'.repeat(16) });
+	expect(await isManagedHere('pk:abc')).toBe(isHere);
+	expect(readEntry).toHaveBeenCalledWith({ key: 'dispatch-install-id:abc' });
+});
+
+it.each(['not_found', 'error'])('does not manage a pubky without a signer ID to read (%s)', async status => {
+	readEntry.mockResolvedValue({ status });
+	expect(await isManagedHere('pk:abc')).toBe(false);
 });
 
 it('lists the enrolled apps with the saved key, and none without one', async () => {

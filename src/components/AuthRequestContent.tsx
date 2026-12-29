@@ -1,4 +1,4 @@
-import React, { memo, ReactElement, ReactNode, useContext, useEffect, useMemo } from 'react';
+import React, { memo, ReactElement, ReactNode, useContext, useEffect, useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { ScrollView as GestureScrollView } from 'react-native-gesture-handler';
 import { useTranslation } from 'react-i18next';
@@ -12,9 +12,11 @@ import { useTheme } from 'styled-components/native';
 import type { Theme } from '../theme';
 import { TextSmM, TextXsM } from '../theme/typography';
 import { escapeGrantText } from '../utils/sessionDisplay.ts';
+import { isManagedHere } from '../utils/dispatch.ts';
 import { CheckCircle, Eye, Folder, Globe, List, Lock, Pencil, UserCheck } from '../icons/index.ts';
 import {
 	buildApprovedCapabilities,
+	coversManagementFiles,
 	hasEncryptionCapabilities,
 	type AuthCapability,
 } from '../utils/authCapabilities.ts';
@@ -64,6 +66,21 @@ const Permission = memo(
 		);
 	},
 );
+
+/** Whether to warn that the request includes the files this Ring manages `pubky` with. */
+const useManagementWarning = (pubky: string, capabilities: AuthCapability[], isEnrollment: boolean): boolean => {
+	const isAsked = !isEnrollment && coversManagementFiles(capabilities);
+	const [managed, setManaged] = useState<string>();
+	useEffect(() => {
+		if (!isAsked) return;
+		let active = true;
+		isManagedHere(pubky).then(isHere => active && setManaged(isHere ? pubky : undefined));
+		return () => {
+			active = false;
+		};
+	}, [isAsked, pubky]);
+	return isAsked && managed === pubky;
+};
 
 interface AuthRequestContentProps {
 	view: AuthRequestView;
@@ -128,6 +145,8 @@ const AuthRequestContent = ({
 	// encrypted data: no encrypted-data card or warning for it.
 	const showsEncryption = hasEncryption && !isParentGrant && !encryptionFixed;
 	const trustWarning = showsEncryption ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
+	// `encryptionFixed` is a Dispatch enrollment, where Ring refuses these files.
+	const showsManagementWarning = useManagementWarning(pubky, capabilities, encryptionFixed);
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -201,7 +220,8 @@ const AuthRequestContent = ({
 			>
 				{children}
 			</ScrollView>
-		) : view === 'details' ? (
+		) : view === 'details' || showsManagementWarning ? (
+			// With the warning the basic view may not fit either.
 			<GestureScrollView
 				key={view}
 				{...bodyProps}
@@ -272,6 +292,15 @@ const AuthRequestContent = ({
 			{renderBody(
 				<>
 					{!isAuthorized && notice}
+					{!isAuthorized && showsManagementWarning && (
+						<TextSmM
+							style={styles.managementWarning}
+							accessibilityRole="alert"
+							testID={`${testIDPrefix}ManagementFilesWarning`}
+						>
+							{t('auth.managementFilesWarning')}
+						</TextSmM>
+					)}
 					{isAuthorized ? (
 						<>
 							<AuthSummary capabilities={approvedCapabilities} authorized />
@@ -399,6 +428,7 @@ const styles = StyleSheet.create({
 	cards: { gap: 24 },
 	parentCards: { gap: 16 },
 	keySharingNotice: { gap: 8 },
+	managementWarning: { marginBottom: 16 },
 	keySharingHeader: { paddingBottom: 16 },
 	keySharingFooter: { gap: 16 },
 	permissionHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },

@@ -91,6 +91,7 @@
 		"provePubkyControl": "Prove you control this pubky",
 		"identityVerificationWarning": "Make sure you trust the service, browser, and device before authorizing with your pubky. Authorizing verifies your identity, it does not grant access to data.",
 		"trustWarning": "Make sure you trust this relay, service, browser, or device before authorizing with your pubky.",
+		"managementFilesWarning": "This request includes the files Ring uses to manage your pubky. Approve it only if you fully trust who sent it.",
 		"successfullySignedIn": "Successfully Signed In!",
 		"navigateBackToBrowser": "Please navigate back to your browser.",
 		"authorized": "Authorized with: {{pubky}}",

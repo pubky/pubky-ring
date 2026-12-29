@@ -32,6 +32,7 @@ import {
 	DispatchError,
 	dispatchTurn,
 	holdWhileLeaving,
+	isManagedHere,
 	noteOutdatedShown,
 	openDispatchStore,
 	resumeDispatch,
@@ -46,6 +47,8 @@ const mockGoBack = jest.fn();
 let mockStackIndex = 0;
 let mockAlwaysShowDetails = false;
 let mockRequireDeviceAuth = false;
+// The one pubky that this Ring manages, if any.
+let mockManagedPubky: string | undefined;
 // By default as the user closes it. A newer link's sheet resets the routes to `payload` instead.
 let mockDismissSheet: ((action?: 'POP' | 'RESET', payload?: object) => void) | undefined;
 
@@ -117,6 +120,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	isLongRefusal: jest.requireActual('../src/utils/dispatch.ts').isLongRefusal,
 	OUTDATED_REVIEW: jest.requireActual('../src/utils/dispatch.ts').OUTDATED_REVIEW,
 	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
+	isManagedHere: jest.fn(async () => mockManagedPubky === 'test-pubky'),
 	showResult: jest.fn(jest.requireActual('../src/utils/dispatch.ts').showResult),
 	toastTime: jest.requireActual('../src/utils/dispatch.ts').toastTime,
 }));
@@ -294,6 +298,7 @@ describe('ConfirmAuth v14 integration', () => {
 		mockAlwaysShowDetails = false;
 		mockStackIndex = 0;
 		mockRequireDeviceAuth = false;
+		mockManagedPubky = undefined;
 		NativeModules.DeviceAuthentication = { authenticate: jest.fn(async () => true), cancel: jest.fn() };
 		jest.spyOn(console, 'log').mockImplementation(() => undefined);
 		jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -432,6 +437,43 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', `${path}:re`);
 	});
 
+	describe('the warning of access to the files Ring manages a pubky with', () => {
+		const warning = (): unknown => screen.queryByTestId('ConfirmAuthManagementFilesWarning');
+		const request = async (path: string, permission = 'rw'): Promise<void> => {
+			renderRequest([
+				{ path: '/pub/pubky.app/', permission: 'rw' },
+				{ path, permission },
+			]);
+			await act(async () => undefined);
+		};
+
+		it('shows in both views before the swipe, and not after the approval', async () => {
+			mockManagedPubky = 'test-pubky';
+			await request('/priv/', 'r');
+			expect(isManagedHere).toHaveBeenCalledWith('test-pubky');
+			expect(screen.getByRole('alert')).toHaveTextContent('auth.managementFilesWarning');
+			fireEvent.press(screen.getByTestId('ConfirmAuthShowDetailsButton'));
+			const details = within(screen.getByTestId('ConfirmAuthDetailsScrollView'));
+			expect(details.getByText('auth.managementFilesWarning')).toBeVisible();
+			await approve();
+			expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
+			expect(warning()).toBeNull();
+		});
+
+		it('does not show for another path', async () => {
+			mockManagedPubky = 'test-pubky';
+			await request('/pub/pubky-dispatch-x/');
+			expect(warning()).toBeNull();
+		});
+
+		it('goes by the pubky that is being approved', async () => {
+			mockManagedPubky = 'another-pubky';
+			await request('/pub/');
+			expect(isManagedHere).toHaveBeenCalledWith('test-pubky');
+			expect(warning()).toBeNull();
+		});
+	});
+
 	describe('Paykit enrollment through Pubky Dispatch', () => {
 		const dispatchUrl =
 			'pubkyauth://signin_grant?caps=%2Fpub%2Fapp%2F%3Arw&relay=https%3A%2F%2Frelay.example.com%2Finbox&cid=to.bitkit&cpk=client-pubky&secret=s&x-pubky-dispatch-claim=pubky-dispatch.v1.approval&x-pubky-dispatch-request=e30';
@@ -443,6 +485,14 @@ describe('ConfirmAuth v14 integration', () => {
 			ephemeral_public_key: 'ephemeral-key',
 			capabilities: [{ path: '/pub/app/', permission: 'rw' }],
 		};
+
+		it('does not warn of access to the files of the pubky', async () => {
+			mockManagedPubky = 'test-pubky';
+			jest.mocked(reviewDispatchEnrollment).mockReturnValue(new Promise(() => undefined));
+			mountRequest(dispatchUrl, { ...dispatchDetails, capabilities: [{ path: '/pub/', permission: 'rw' }] });
+			await act(async () => undefined);
+			expect(screen.queryByTestId('ConfirmAuthManagementFilesWarning')).toBeNull();
+		});
 
 		it('shows what the app asks for and approves through Dispatch', async () => {
 			jest.mocked(reviewDispatchEnrollment).mockResolvedValue(

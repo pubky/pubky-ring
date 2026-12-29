@@ -21,3 +21,17 @@ export const buildApprovedCapabilities = (
 				: capability.permission.replaceAll(ENCRYPTION_ACTION, ''),
 		}))
 		.filter(capability => capability.permission.length > 0);
+
+// The files at the Homeserver that Ring manages a pubky with.
+const MANAGEMENT_FILES = [
+	'/pub/pubky-dispatch/v1/identity.json',
+	'/priv/pubky-dispatch/v1/signer-backup.json',
+];
+
+// A path that ends in `/` is a folder and covers what is in it, any other one only the file it names.
+export const coversManagementFiles = (capabilities: AuthCapability[]): boolean =>
+	capabilities.some(
+		({ path, permission }) =>
+			/[rw]/.test(permission) &&
+			MANAGEMENT_FILES.some(file => file === path || (path.endsWith('/') && file.startsWith(path))),
+	);

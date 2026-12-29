@@ -10,6 +10,7 @@ import { refusePasskeyRequest } from '../src/passkey/report';
 import { cancelPasskeyRequest } from '../src/passkey/native';
 import { getAutoAuthFromStore } from '../src/utils/store-helpers';
 import { DeviceAuthError } from '../src/utils/deviceAuth';
+import { isManagedHere } from '../src/utils/dispatch';
 import type { AuthCapability } from '../src/utils/authCapabilities';
 
 const mockDispatch = jest.fn();
@@ -29,6 +30,8 @@ jest.mock('../src/passkey/request', () => ({
 }));
 jest.mock('../src/passkey/report', () => ({ refusePasskeyRequest: jest.fn(async () => true) }));
 jest.mock('../src/passkey/native', () => ({ cancelPasskeyRequest: jest.fn(async () => true) }));
+let mockManaged = false;
+jest.mock('../src/utils/dispatch.ts', () => ({ isManagedHere: jest.fn(async () => mockManaged) }));
 jest.mock('../src/utils/store-helpers.ts', () => ({ getAutoAuthFromStore: jest.fn(() => false) }));
 jest.mock('../src/utils/deviceAuth', () => ({
 	DeviceAuthError: class MockDeviceAuthError extends Error {
@@ -211,6 +214,7 @@ describe('PasskeyConsent', () => {
 		jest.useFakeTimers();
 		jest.clearAllMocks();
 		mockAlwaysShowDetails = false;
+		mockManaged = false;
 		jest.mocked(getAutoAuthFromStore).mockReturnValue(false);
 		jest.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove: jest.fn() });
 		jest.mocked(approvePasskeyRequest).mockResolvedValue(ok('success') as never);
@@ -242,6 +246,30 @@ describe('PasskeyConsent', () => {
 		expect(screen.queryByText('/pub/pubky.app/')).toBeNull();
 		expect(screen.queryByText(RELAY)).toBeNull();
 		expect(screen.queryByTestId('passkey-back-button')).toBeNull();
+	});
+
+	it('warns in both views of a request that includes the files of a pubky Ring manages', async () => {
+		mockManaged = true;
+		await renderConsent([{ path: '/pub/', permission: 'rw' }]);
+		expect(isManagedHere).toHaveBeenCalledWith('pk:z32-pubky');
+		expect(screen.getByRole('alert')).toHaveTextContent('auth.managementFilesWarning');
+		fireEvent.press(screen.getByTestId('PasskeyConsentShowDetailsButton'));
+		expect(screen.getByTestId('PasskeyConsentManagementFilesWarning')).toBeVisible();
+		await swipe();
+		expect(approvePasskeyRequest).toHaveBeenCalled();
+	});
+
+	it('closes the sheet by a drag on the basic view with the warning', async () => {
+		mockManaged = true;
+		await renderConsent([{ path: '/pub/', permission: 'rw' }]);
+		expect(screen.getByTestId('PasskeyConsentManagementFilesWarning')).toBeVisible();
+		drag(400);
+		expect(cancelPasskeyRequest).toHaveBeenCalledWith('request-1', 'User cancelled');
+	});
+
+	it('does not warn for a pubky Ring does not manage', async () => {
+		await renderConsent([{ path: '/pub/', permission: 'rw' }]);
+		expect(screen.queryByTestId('PasskeyConsentManagementFilesWarning')).toBeNull();
 	});
 
 	it.each(['staging.pubky.app', 'PUBKY.APP.'])(

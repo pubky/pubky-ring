@@ -603,29 +603,46 @@ check("snapshot identity reads with and without managedHere", [
 ].allSatisfy { (json: String, expected: Bool?) in
   (try? JSONDecoder().decode(PasskeySnapshot.Identity.self, from: Data(json.utf8))).map { $0.managedHere == expected } == true
 })
-func coversFiles(_ path: String, _ permission: String = "rw") -> Bool {
-  AuthCapability.coversManagementFiles([AuthCapability(path: path, permission: permission)])
+func writesFiles(_ path: String, _ permission: String) -> Bool {
+  AuthCapability.writesManagementFiles([AuthCapability(path: path, permission: permission)])
 }
 // The lists are shared with __tests__/authCapabilities.test.ts.
 struct ManagementPaths: Decodable {
+  struct Capability: Decodable {
+    let path: String
+    let permission: String
+  }
+  struct Request: Decodable {
+    let name: String
+    let capabilities: [Capability]
+    let warns: Bool
+  }
   let covered: [String]
   let notCovered: [String]
+  let writing: [String]
+  let notWriting: [String]
+  let requests: [Request]
 }
 let managementPaths = try! JSONDecoder().decode(
   ManagementPaths.self,
   from: Data(
     contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent()
       .appendingPathComponent("management-paths.json")))
-check("management path lists are not empty", !managementPaths.covered.isEmpty && !managementPaths.notCovered.isEmpty)
+check(
+  "management path lists are not empty",
+  ![managementPaths.covered, managementPaths.notCovered, managementPaths.writing, managementPaths.notWriting].contains { $0.isEmpty }
+    && !managementPaths.requests.isEmpty)
 for path in managementPaths.covered {
-  check("management files covered by \(path)", ["r", "w", "rw", "rwe"].allSatisfy { coversFiles(path, $0) })
-  check("management files not covered by keys of \(path)", !coversFiles(path, "e"))
+  check("management files written by \(path)", managementPaths.writing.allSatisfy { writesFiles(path, $0) })
+  check("management files not written by \(path) without write access", !managementPaths.notWriting.contains { writesFiles(path, $0) })
 }
 for path in managementPaths.notCovered {
-  check("management files not covered by \(path)", !coversFiles(path))
+  check("management files not written by \(path)", !managementPaths.writing.contains { writesFiles(path, $0) })
 }
-let otherFolder = AuthCapability(path: "/pub/pubky.app/", permission: "rw")
-check("management files covered by one of several", AuthCapability.coversManagementFiles([otherFolder, AuthCapability(path: "/priv/", permission: "r")]))
+for request in managementPaths.requests {
+  let capabilities = request.capabilities.map { AuthCapability(path: $0.path, permission: $0.permission) }
+  check("management files, \(request.name)", AuthCapability.writesManagementFiles(capabilities) == request.warns)
+}
 
 check("truncatePubky z32", RingFormat.truncatePubky("abcdefghijklmnop") == "abcde...lmnop")
 check("truncatePubky pk: prefix", RingFormat.truncatePubky("pk:abcdefghijklmnop") == "ab...lmnop")

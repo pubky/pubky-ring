@@ -440,7 +440,7 @@ describe('ConfirmAuth v14 integration', () => {
 		const warning = (): unknown => screen.queryByTestId('ConfirmAuthManagementFilesWarning');
 
 		it('is there in the first render, in both views before the swipe, and not after the approval', async () => {
-			renderRequest([{ path: '/priv/', permission: 'r' }], undefined, undefined, undefined, true);
+			renderRequest([{ path: '/priv/', permission: 'rw' }], undefined, undefined, undefined, true);
 			// Nothing is awaited: the swipe is never there without it.
 			expect(screen.getByRole('alert')).toHaveTextContent('auth.managementFilesWarning');
 			expect(screen.getByRole('alert').props.accessibilityLiveRegion).toBe('polite');

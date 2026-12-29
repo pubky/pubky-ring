@@ -391,8 +391,8 @@ it.each([
 	expect(readEntry).not.toHaveBeenCalled();
 });
 
-describe('the warning of a request for the files Ring manages a pubky with', () => {
-	const signin = (path: string, permission = 'rw'): Parameters<typeof needsManagementWarning>[2] => ({
+describe('the warning of a request to write the files Ring manages a pubky with', () => {
+	const signin = (path: string, permission = 'w'): Parameters<typeof needsManagementWarning>[2] => ({
 		kind: 'signin_grant',
 		capabilities: [
 			{ path: '/pub/pubky.app/', permission: 'rw' },
@@ -408,7 +408,7 @@ describe('the warning of a request for the files Ring manages a pubky with', () 
 		['can\u2019t be told from the keychain', { status: 'error' }, true],
 	])('is up to whether the pubky %s', async (_, entry, warns) => {
 		readEntry.mockResolvedValue(entry);
-		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/priv/', 'r'))).toBe(warns);
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/priv/'))).toBe(warns);
 		expect(readEntry).toHaveBeenCalledWith({ key: 'dispatch-install-id:abc' });
 	});
 
@@ -420,6 +420,12 @@ describe('the warning of a request for the files Ring manages a pubky with', () 
 	it('goes by the request\u2019s paths, and reads nothing for others', async () => {
 		readEntry.mockResolvedValue(found);
 		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/pub/pubky-dispatch-x/'))).toBe(false);
+		expect(readEntry).not.toHaveBeenCalled();
+	});
+
+	it.each(['r', 'e', 're'])('is not for a request with %s access alone, which reads nothing', async permission => {
+		readEntry.mockResolvedValue(found);
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/priv/', permission))).toBe(false);
 		expect(readEntry).not.toHaveBeenCalled();
 	});
 

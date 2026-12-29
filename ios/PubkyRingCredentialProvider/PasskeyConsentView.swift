@@ -286,7 +286,7 @@ struct PasskeyConsentView: View {
   }
 
   private func warnsOfManagementFiles(_ identity: ConsentIdentity) -> Bool {
-    identity.managedHere && AuthCapability.coversManagementFiles(model.capabilities)
+    identity.managedHere && AuthCapability.writesManagementFiles(model.capabilities)
   }
 
   private func verifiedSiteCard(showRememberSite: Bool = false) -> some View {

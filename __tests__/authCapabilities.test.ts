@@ -1,6 +1,6 @@
 import {
 	buildApprovedCapabilities,
-	coversManagementFiles,
+	writesManagementFiles,
 	hasEncryptionCapabilities,
 } from '../src/utils/authCapabilities.ts';
 import en from '../src/i18n/locales/en.json';
@@ -34,23 +34,19 @@ describe('approved auth capabilities', () => {
 	});
 });
 
-describe('access to the files Ring manages a pubky with', () => {
+describe('write access to the files Ring manages a pubky with', () => {
 	// The lists are shared with the Swift twin's check in scripts/passkey/swift-vector-check.
-	it.each(paths.covered)('is covered by %s, to read or to write', path => {
-		for (const permission of ['r', 'w', 'rw', 'rwe'])
-			expect(coversManagementFiles([{ path, permission }])).toBe(true);
-		// Keys alone give no access to a file.
-		expect(coversManagementFiles([{ path, permission: 'e' }])).toBe(false);
+	it.each(paths.covered)('is asked for by %s only with write access', path => {
+		for (const permission of paths.writing) expect(writesManagementFiles([{ path, permission }])).toBe(true);
+		for (const permission of paths.notWriting) expect(writesManagementFiles([{ path, permission }])).toBe(false);
 	});
 
-	it.each(paths.notCovered)('is not covered by %s', path => {
-		expect(coversManagementFiles([{ path, permission: 'rw' }])).toBe(false);
+	it.each(paths.notCovered)('is not asked for by %s', path => {
+		for (const permission of paths.writing) expect(writesManagementFiles([{ path, permission }])).toBe(false);
 	});
 
-	it('is covered when one of several paths covers a file', () => {
-		const other = { path: '/pub/pubky.app/', permission: 'rw' };
-		expect(coversManagementFiles([other, { path: '/priv/', permission: 'r' }])).toBe(true);
-		expect(coversManagementFiles([other, { path: '/priv/', permission: 'e' }])).toBe(false);
+	it.each(paths.requests)('goes by each path\u2019s own permission: $name', ({ capabilities, warns }) => {
+		expect(writesManagementFiles(capabilities)).toBe(warns);
 	});
 
 	it('has its warning in both languages', () => {

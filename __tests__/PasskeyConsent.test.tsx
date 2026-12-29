@@ -248,7 +248,7 @@ describe('PasskeyConsent', () => {
 		expect(screen.queryByTestId('passkey-back-button')).toBeNull();
 	});
 
-	it('warns in both views of a request that includes the files of a pubky Ring manages', async () => {
+	it('warns in both views of a request with the warning', async () => {
 		await renderConsent([{ path: '/pub/', permission: 'rw' }], 'pubky.app', true);
 		expect(screen.getByRole('alert')).toHaveTextContent('auth.managementFilesWarning');
 		fireEvent.press(screen.getByTestId('PasskeyConsentShowDetailsButton'));

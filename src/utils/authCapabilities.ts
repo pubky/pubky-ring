@@ -28,10 +28,11 @@ const MANAGEMENT_FILES = [
 	'/priv/pubky-dispatch/v1/signer-backup.json',
 ];
 
-// A path that ends in `/` is a folder and covers what is in it, any other one only the file it names.
-export const coversManagementFiles = (capabilities: AuthCapability[]): boolean =>
+// Whether one of them asks to write one of these files. Reading them, or getting keys, doesn't count. A path that
+// ends in `/` is a folder and covers what is in it, any other one only the file it names.
+export const writesManagementFiles = (capabilities: AuthCapability[]): boolean =>
 	capabilities.some(
 		({ path, permission }) =>
-			/[rw]/.test(permission) &&
+			permission.includes('w') &&
 			MANAGEMENT_FILES.some(file => file === path || (path.endsWith('/') && file.startsWith(path))),
 	);

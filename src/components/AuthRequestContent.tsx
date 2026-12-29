@@ -75,7 +75,7 @@ interface AuthRequestContentProps {
 	onEncryptionApprovedChange: (approved: boolean) => void;
 	/** Hides the encryption switch: the request is granted as asked or not at all. */
 	encryptionFixed?: boolean;
-	/** Warn that the request includes the files this Ring manages the pubky with. */
+	/** Warn that the request asks to write the files this Ring manages the pubky with. */
 	managementWarning?: boolean;
 	isParentGrant?: boolean;
 	approvalError?: string;

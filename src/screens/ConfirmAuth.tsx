@@ -1,5 +1,5 @@
 import React, { memo, ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler } from 'react-native';
+import { AppState, BackHandler } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { showToast } from '../utils/toast';
@@ -131,11 +131,23 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 		[navigation, dismissRequest],
 	);
 
-	// A same-device sign-in has a waiting caller. Leave the success state visible briefly.
+	// Show success briefly while visible. Android can suspend timers when the sheet is hidden.
 	useEffect(() => {
 		if (!link || !isAuthorized) return;
+		if (AppState.currentState === 'background') {
+			handleClose();
+			return;
+		}
 		const timer = setTimeout(handleClose, AUTH_SUCCESS_FADE_DURATION + 300);
-		return () => clearTimeout(timer);
+		const subscription = AppState.addEventListener('change', state => {
+			if (state !== 'background') return;
+			clearTimeout(timer);
+			handleClose();
+		});
+		return () => {
+			clearTimeout(timer);
+			subscription.remove();
+		};
 	}, [link, isAuthorized, handleClose]);
 
 	useEffect(() => {

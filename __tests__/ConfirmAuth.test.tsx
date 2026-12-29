@@ -263,6 +263,7 @@ describe('ConfirmAuth v14 integration', () => {
 		mockAlwaysShowDetails = false;
 		mockStackIndex = 0;
 		mockRequireDeviceAuth = false;
+		AppState.currentState = 'active';
 		NativeModules.DeviceAuthentication = { authenticate: jest.fn(async () => true), cancel: jest.fn() };
 		jest.spyOn(console, 'log').mockImplementation(() => undefined);
 		jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -301,7 +302,15 @@ describe('ConfirmAuth v14 integration', () => {
 
 	describe('Android sign-in link', () => {
 		const authUrl = 'pubkyauth://signin?relay=https%3A%2F%2Frelay.example&secret=request';
-		const renderLink = (chooseAgain?: () => void) => {
+		const changeState = (state: 'active' | 'background'): void => {
+			AppState.currentState = state;
+			const change = jest
+				.mocked(AppState.addEventListener)
+				.mock.calls.filter(([event]) => event === 'change')
+				.at(-1)![1];
+			change(state);
+		};
+		const renderLink = (chooseAgain?: () => void, capabilities: AuthCapability[] = []) => {
 			jest.replaceProperty(Platform, 'OS', 'android');
 			const link = { requestId: 'current', close: jest.fn(), chooseAgain };
 			render(
@@ -315,7 +324,7 @@ describe('ConfirmAuth v14 integration', () => {
 								kind: 'signin',
 								relay: 'https://relay.example',
 								secret: 'request',
-								capabilities: [],
+								capabilities,
 							},
 							isDeeplink: true,
 						}}
@@ -344,6 +353,16 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(hideSheet).not.toHaveBeenCalled();
 		});
 
+		it('closes immediately if the sheet is hidden during the success animation', async () => {
+			const { close } = renderLink();
+			await approve();
+			expect(close).not.toHaveBeenCalled();
+			act(() => changeState('background'));
+			expect(close).toHaveBeenCalledTimes(1);
+			act(() => jest.advanceTimersByTime(500));
+			expect(close).toHaveBeenCalledTimes(1);
+		});
+
 		it('keeps the link open for a retry after device authentication is cancelled', async () => {
 			mockRequireDeviceAuth = true;
 			NativeModules.DeviceAuthentication.authenticate.mockRejectedValueOnce({ code: 'cancelled' });
@@ -368,35 +387,80 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(auth).not.toHaveBeenCalled();
 		});
 
-		it('waits for a submitted approval even if Back is pressed', async () => {
-			const addListener = jest.spyOn(AppState, 'addEventListener');
+		it('finishes a submitted approval after Back even when the result arrives in the background', async () => {
 			const delivery = Promise.withResolvers<Awaited<ReturnType<typeof auth>>>();
 			jest.mocked(auth).mockReturnValueOnce(delivery.promise);
 			const { close, requestId } = renderLink();
 			await approve();
 			expect(auth).toHaveBeenCalledTimes(1);
 			act(() => DeviceEventEmitter.emit('PubkyAuthLinkBack', requestId));
-			const change = addListener.mock.calls.find(([event]) => event === 'change')![1];
-			await act(async () => {
-				change('background');
-				change('active');
-			});
+			act(() => changeState('background'));
 			expect(screen.getByTestId('SheetBackdrop')).toBeDisabled();
 			expect(close).not.toHaveBeenCalled();
 			await act(async () => delivery.resolve(ok([])));
 			expect(screen.getByText('auth.authorizedTitle')).toBeVisible();
+			expect(republishHomeserver).not.toHaveBeenCalled();
+			expect(publishPasskeyReadyHint).toHaveBeenCalledWith({ authUrl, isDeeplink: true });
+			expect(syncAuthorizedGrantsAfterAuth).toHaveBeenCalledTimes(1);
+			expect(authLink.endApproval).not.toHaveBeenCalled();
+			expect(close).toHaveBeenCalledTimes(1);
 		});
 
-		it('does not sign again after a pause interrupts delivery', async () => {
-			const addListener = jest.spyOn(AppState, 'addEventListener');
+		it('accepts a successful capability approval that settles in the background on retry', async () => {
+			const delivery = Promise.withResolvers<Awaited<ReturnType<typeof authWithCapabilities>>>();
+			jest
+				.mocked(authWithCapabilities)
+				.mockResolvedValueOnce(err('Session expired'))
+				.mockReturnValueOnce(delivery.promise);
+			renderLink(undefined, [{ path: '/priv/chat/', permission: 'rwe' }]);
+			await approve();
+			expect(authWithCapabilities).toHaveBeenCalledTimes(2);
+			await act(async () => {
+				changeState('background');
+				delivery.resolve(ok('success'));
+			});
+			expect(screen.getByText('auth.authorizedTitle')).toBeVisible();
+			expect(syncAuthorizedGrantsAfterAuth).toHaveBeenCalledTimes(1);
+			expect(authLink.endApproval).not.toHaveBeenCalled();
+		});
+
+		it('cancels before signing if the sheet goes to the background while reading the key', async () => {
+			const key = Promise.withResolvers<Awaited<ReturnType<typeof getPubkySigningSecret>>>();
+			jest.mocked(getPubkySigningSecret).mockReturnValueOnce(key.promise);
+			renderLink();
+			await approve();
+			expect(getPubkySigningSecret).toHaveBeenCalledTimes(1);
+			await act(async () => {
+				changeState('background');
+				key.resolve(ok('identity-secret'));
+			});
+			expect(auth).not.toHaveBeenCalled();
+			expect(authLink.endApproval).toHaveBeenCalledWith('current');
+		});
+
+		it('still times out a submitted link if native delivery stalls in the background', async () => {
 			const delivery = Promise.withResolvers<Awaited<ReturnType<typeof auth>>>();
 			jest.mocked(auth).mockReturnValueOnce(delivery.promise);
 			renderLink();
 			await approve();
-			const change = addListener.mock.calls.find(([event]) => event === 'change')![1];
 			await act(async () => {
-				change('background');
-				change('active');
+				changeState('background');
+				jest.advanceTimersByTime(20000);
+			});
+			expect(authLink.endApproval).toHaveBeenCalledWith('current');
+			await act(async () => delivery.resolve(ok([])));
+			expect(publishPasskeyReadyHint).not.toHaveBeenCalled();
+			expect(syncAuthorizedGrantsAfterAuth).not.toHaveBeenCalled();
+		});
+
+		it('does not sign again after a pause interrupts delivery', async () => {
+			const delivery = Promise.withResolvers<Awaited<ReturnType<typeof auth>>>();
+			jest.mocked(auth).mockReturnValueOnce(delivery.promise);
+			renderLink();
+			await approve();
+			await act(async () => {
+				changeState('background');
+				changeState('active');
 				delivery.resolve(err('Not delivered'));
 			});
 			expect(auth).toHaveBeenCalledTimes(1);

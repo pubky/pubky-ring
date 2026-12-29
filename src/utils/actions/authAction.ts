@@ -91,14 +91,15 @@ export const createConfirmAuthPayload = async ({
 		return err(i18n.t('auth.dispatchRefused.any'));
 	}
 	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
-	const managementWarning = await needsManagementWarning(pubky, data.rawUrl, authDetails);
-	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 	if (authDetails.kind === 'parent_grant') {
 		const support = await grantDelegationSupport(toZ32Pubky(pubky));
 		if (support.isErr() || support.value === 'unknown') return err(i18n.t('auth.delegationUnknown'));
 		if (support.value !== 'supported') return err(i18n.t('auth.delegationUnsupported'));
 		if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
 	}
+	// Last, as who manages the pubky can change while the server is asked.
+	const managementWarning = await needsManagementWarning(pubky, data.rawUrl, authDetails);
+	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 
 	return ok({
 		pubky,

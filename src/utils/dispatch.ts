@@ -404,22 +404,28 @@ const askAgain = (pubky: string): void => {
 const isUnmanaged = (pubky: string): boolean =>
 	isManagedElsewhere(pubky) || getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
 
+/** Whether the next run asks again who manages `pubky`: the last one was cut off or failed, or left that open. */
+const isToAskAgain = (pubky: string): boolean => {
+	const { dispatchNotice: notice, dispatchNoticeUnchecked } = getPubkyDataFromStore(pubky) ?? {};
+	return notice === 'retry' || notice === 'clock' || notice === 'failed' || !!dispatchNoticeUnchecked;
+};
+
 /**
  * Whether this Ring manages `pubky`, as far as what is stored tells: it has signed for it, and no other app or
  * phone surely manages it by now. Also while its account is lost, and while a take-over is open, even before this
  * Ring has signed. Never while another app owns the key.
  *
  * `undefined` when only what Ring signed with could tell and it couldn't be read, as while the phone is locked, or
- * when none is kept while a retry is noted: that is noted before each call that signs, and stays when the new
- * signer ID couldn't be saved, so it can't be ruled out that this Ring manages the pubky.
+ * when none is kept while the next run asks again: Ring may have signed in a run that was cut off, or that couldn't
+ * save the new signer ID.
  */
 export const isManagedHere = async (pubky: string): Promise<boolean | undefined> => {
 	if (refuseManagedPubky(pubky)) return false;
 	if (isTakeOverOpen(pubky)) return true;
 	if (isSurelyAnothers(pubky)) return false;
 	const kept = await readKeychainEntry({ key: installIdKey(pubky) });
-	if (kept.status === 'not_found' && getPubkyDataFromStore(pubky)?.dispatchNotice === 'retry') return undefined;
-	return kept.status === 'error' ? undefined : kept.status === 'found';
+	if (kept.status === 'not_found') return isToAskAgain(pubky) ? undefined : false;
+	return kept.status === 'found' || undefined;
 };
 
 /**
@@ -1522,9 +1528,8 @@ const noteOutdated = (pubky: string): void => {
 };
 
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<boolean>> => {
-	const { dispatchNotice: notice, dispatchNoticeUnchecked } = getPubkyDataFromStore(pubky) ?? {};
 	let stopped: Error | undefined;
-	if (notice === 'retry' || notice === 'clock' || notice === 'failed' || dispatchNoticeUnchecked) {
+	if (isToAskAgain(pubky)) {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) {
 			if (isRingOutdated(restored.error)) noteOutdated(pubky);

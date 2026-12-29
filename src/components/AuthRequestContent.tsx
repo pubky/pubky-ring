@@ -75,6 +75,8 @@ interface AuthRequestContentProps {
 	onEncryptionApprovedChange: (approved: boolean) => void;
 	/** Hides the encryption switch: the request is granted as asked or not at all. */
 	encryptionFixed?: boolean;
+	/** Warn that the request asks to write the files this Ring manages the pubky with. */
+	managementWarning?: boolean;
 	isParentGrant?: boolean;
 	approvalError?: string;
 	relay?: string;
@@ -102,6 +104,7 @@ const AuthRequestContent = ({
 	encryptionApproved,
 	onEncryptionApprovedChange,
 	encryptionFixed = false,
+	managementWarning = false,
 	isParentGrant,
 	approvalError,
 	relay,
@@ -184,13 +187,15 @@ const AuthRequestContent = ({
 		</View>
 	);
 
+	// With the warning the basic view may scroll, and then needs the gap above the footer as the details do.
+	const warnsInBasicView = view === 'basic' && managementWarning;
 	const contentStyle = [
 		styles.scrollContent,
-		view === 'details' && !parentKeySharing && styles.detailsContent,
+		((view === 'details' && !parentKeySharing) || warnsInBasicView) && styles.detailsContent,
 	];
 	const bodyProps = { testID: `${testIDPrefix}DetailsScrollView`, onAccessibilityEscape: onEscape };
-	// In a draggable sheet the basic view does not scroll, so a drag anywhere on it closes the
-	// sheet; the details scroll alongside the drag, which only moves the sheet from the top.
+	// In a draggable sheet the basic view does not scroll unless it warns, so a drag anywhere on it
+	// closes the sheet; the details scroll alongside the drag, which only moves the sheet from the top.
 	const renderBody = (children: ReactNode): ReactElement =>
 		!sheetDrag ? (
 			<ScrollView
@@ -201,7 +206,8 @@ const AuthRequestContent = ({
 			>
 				{children}
 			</ScrollView>
-		) : view === 'details' ? (
+		) : view === 'details' || warnsInBasicView ? (
+			// With the warning the basic view may not fit either.
 			<GestureScrollView
 				key={view}
 				{...bodyProps}
@@ -225,7 +231,7 @@ const AuthRequestContent = ({
 		<View
 			style={[
 				styles.footer,
-				view === 'details' && styles.detailsFooter,
+				(view === 'details' || warnsInBasicView) && styles.detailsFooter,
 				parentKeySharing && styles.keySharingFooter,
 			]}
 		>
@@ -272,6 +278,16 @@ const AuthRequestContent = ({
 			{renderBody(
 				<>
 					{!isAuthorized && notice}
+					{!isAuthorized && managementWarning && (
+						<TextSmM
+							style={styles.managementWarning}
+							accessibilityRole="alert"
+							accessibilityLiveRegion="polite"
+							testID={`${testIDPrefix}ManagementFilesWarning`}
+						>
+							{t('auth.managementFilesWarning')}
+						</TextSmM>
+					)}
 					{isAuthorized ? (
 						<>
 							<AuthSummary capabilities={approvedCapabilities} authorized />
@@ -399,6 +415,7 @@ const styles = StyleSheet.create({
 	cards: { gap: 24 },
 	parentCards: { gap: 16 },
 	keySharingNotice: { gap: 8 },
+	managementWarning: { marginBottom: 16 },
 	keySharingHeader: { paddingBottom: 16 },
 	keySharingFooter: { gap: 16 },
 	permissionHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
@@ -412,7 +429,7 @@ const styles = StyleSheet.create({
 	shield: { width: '100%', height: '100%' },
 	shieldIdentity: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
 	footer: { gap: 24, paddingBottom: 12 },
-	// The details scroll: without this gap the edge of the next card shows right at the pubky.
+	// What scrolls above the footer: without this gap it runs right into the pubky or the button.
 	detailsFooter: { paddingTop: 16 },
 	// With the gap above the footer, the end of the list is 24 from the pubky.
 	detailsContent: { paddingBottom: 8 },

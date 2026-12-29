@@ -243,6 +243,7 @@ const renderRequest = (
 	xCallback?: { xSuccess?: string; xCancel?: string },
 	expectedSigner?: string,
 	isDeeplink?: boolean,
+	managementWarning?: boolean,
 ): string => {
 	const caps = capabilities.map(({ path, permission }) => `${path}:${permission}`).join(',');
 	const authUrl = `pubkyauth://signin_grant?caps=${encodeURIComponent(caps)}&relay=https%3A%2F%2Frelay.example.com%2Finbox&cid=example.app&cpk=client-pubky&af=v1&epk=ephemeral-key${expectedSigner ? `&spk=${expectedSigner}` : ''}`;
@@ -254,7 +255,7 @@ const renderRequest = (
 		ephemeral_public_key: 'ephemeral-key',
 		capabilities,
 	};
-	return mountRequest(authUrl, authDetails, xCallback, isDeeplink);
+	return mountRequest(authUrl, authDetails, xCallback, isDeeplink, managementWarning);
 };
 
 const mountRequest = (
@@ -262,10 +263,13 @@ const mountRequest = (
 	authDetails: PubkyAuthDetails,
 	xCallback?: XCallbackParams,
 	isDeeplink?: boolean,
+	managementWarning?: boolean,
 ): string => {
 	render(
 		<ConfirmAuth
-			route={{ params: { pubky: 'test-pubky', authUrl, authDetails, xCallback, isDeeplink } } as never}
+			route={
+				{ params: { pubky: 'test-pubky', authUrl, authDetails, xCallback, isDeeplink, managementWarning } } as never
+			}
 			navigation={
 				{
 					getParent: () => ({
@@ -430,6 +434,28 @@ describe('ConfirmAuth v14 integration', () => {
 		fireEvent.press(screen.getByRole('switch'));
 		await approve();
 		expect(authWithCapabilities).toHaveBeenCalledWith(parentUrl, 'identity-secret', `${path}:re`);
+	});
+
+	describe('the warning of write access to the files Ring manages a pubky with', () => {
+		const warning = (): unknown => screen.queryByTestId('ConfirmAuthManagementFilesWarning');
+
+		it('is there in the first render, in both views before the swipe, and not after the approval', async () => {
+			renderRequest([{ path: '/priv/', permission: 'rw' }], undefined, undefined, undefined, true);
+			// Nothing is awaited: the swipe is never there without it.
+			expect(screen.getByRole('alert')).toHaveTextContent('auth.managementFilesWarning');
+			expect(screen.getByRole('alert').props.accessibilityLiveRegion).toBe('polite');
+			fireEvent.press(screen.getByTestId('ConfirmAuthShowDetailsButton'));
+			const details = within(screen.getByTestId('ConfirmAuthDetailsScrollView'));
+			expect(details.getByText('auth.managementFilesWarning')).toBeVisible();
+			await approve();
+			expect(screen.getByTestId('ConfirmAuthSuccessButton')).toBeVisible();
+			expect(warning()).toBeNull();
+		});
+
+		it('is not there for a request without it', () => {
+			renderRequest([{ path: '/pub/', permission: 'rw' }]);
+			expect(warning()).toBeNull();
+		});
 	});
 
 	describe('Paykit enrollment through Pubky Dispatch', () => {

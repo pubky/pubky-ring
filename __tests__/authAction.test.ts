@@ -2,7 +2,7 @@ import { ok, err } from '@synonymdev/result';
 import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
 import { canSkipAuthReview, createConfirmAuthPayload, handleAuthAction } from '../src/utils/actions/authAction';
 import { beginAuthReview } from '../src/utils/authReview';
-import { showResult } from '../src/utils/dispatch';
+import { isManagedHere, showResult } from '../src/utils/dispatch';
 import { getAutoAuth } from '../src/store/selectors/settingsSelectors';
 import { initialState as settings } from '../src/store/shapes/settings';
 import { initialState as pubky } from '../src/store/shapes/pubky';
@@ -21,6 +21,7 @@ jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/inde
 jest.mock('../src/utils/dispatch.ts', () => ({
 	...jest.requireActual('../src/utils/dispatch.ts'),
 	showResult: jest.fn(),
+	isManagedHere: jest.fn(async () => true),
 }));
 
 jest.mock('../src/utils/authorizedGrants.ts', () => ({
@@ -166,6 +167,89 @@ describe('handleAuthAction Auto Auth', () => {
 describe('createConfirmAuthPayload', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
+	});
+
+	it.each([
+		['/priv/', true],
+		['/priv/example.app/', undefined],
+	])('carries the warning of a request for %s to the sheet', async (path, warns) => {
+		const rawUrl = 'pubkyauth://signin_grant?secret=auth-secret';
+		parseDeepLinkMock.mockResolvedValueOnce(
+			ok({
+				scheme: 'pubkyauth',
+				kind: 'signin_grant',
+				url: rawUrl,
+				relay: 'wss://relay.example.com',
+				secret: 'auth-secret',
+				client_id: 'example.app',
+				client_public_key: 'client-pubky',
+				capabilities: [{ path, permission: 'rw' }],
+			}),
+		);
+		const data = {
+			action: InputAction.Auth as const,
+			params: { relay: 'wss://relay.example.com', secret: 'auth-secret', caps: [`${path}:rw`] },
+			rawUrl,
+		};
+
+		await handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() });
+
+		expect(isManagedHere).toHaveBeenCalledTimes(warns ? 1 : 0);
+		const [, sheet] = jest.mocked(showSheet).mock.calls[0];
+		expect((sheet as { params: { managementWarning?: boolean } }).params.managementWarning).toBe(warns);
+	});
+
+	describe('of a parent grant', () => {
+		const rawUrl = 'pubkyauth://parent_grant?request=reviewed';
+		const data = {
+			action: InputAction.Auth as const,
+			params: { relay: 'https://relay.example/inbox', caps: ['/pub/:rw'] },
+			rawUrl,
+		};
+		const pending = jest.mocked(isParentGrantPending);
+		beforeEach(() => {
+			parseDeepLinkMock.mockResolvedValueOnce(
+				ok({
+					scheme: 'pubkyauth',
+					kind: 'parent_grant',
+					url: rawUrl,
+					client_id: 'accounts.example',
+					client_public_key: 'holder-public-key',
+					ephemeral_public_key: 'approval-recipient',
+					relay: 'https://relay.example/inbox',
+					capabilities: [{ path: '/pub/', permission: 'rw' }],
+				}),
+			);
+			jest.mocked(grantDelegationSupport).mockResolvedValue(ok('supported'));
+		});
+		afterEach(() => {
+			pending.mockReset().mockReturnValue(false);
+			jest.mocked(grantDelegationSupport).mockReset();
+			jest.mocked(isManagedHere).mockReset().mockResolvedValue(true);
+		});
+
+		it('goes by who manages the pubky once the homeserver was asked', async () => {
+			jest.mocked(isManagedHere).mockResolvedValue(false);
+			jest.mocked(grantDelegationSupport).mockImplementationOnce(async () => {
+				jest.mocked(isManagedHere).mockResolvedValue(true);
+				return ok('supported');
+			});
+
+			const payload = await createConfirmAuthPayload({ data, pubky: 'selected-pubky' });
+
+			expect(payload.isOk() && payload.value.managementWarning).toBe(true);
+		});
+
+		it('is refused when a delivery starts while Ring looks up who manages the pubky', async () => {
+			jest.mocked(isManagedHere).mockImplementationOnce(async () => {
+				pending.mockReturnValue(true);
+				return true;
+			});
+
+			const payload = await createConfirmAuthPayload({ data, pubky: 'selected-pubky' });
+
+			expect(payload.isErr() && payload.error.message).toBe('auth.parentApprovalInProgress');
+		});
 	});
 
 	it('parses grant auth URLs with the Pubky deeplink parser', async () => {

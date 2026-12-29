@@ -269,6 +269,17 @@ const requireStore = async (pubky: string): Promise<Result<Store>> => {
 
 const installIdKey = (pubky: string): string => `dispatch-install-id:${toZ32Pubky(pubky)}`;
 
+// Who is told when a signer ID was saved, which can change the answer of `isManagedHere`.
+const installIdWatchers = new Set<() => void>();
+
+/** Calls `onSaved` each time a new signer ID was saved. Returns how to stop. */
+export const watchInstallIds = (onSaved: () => void): (() => void) => {
+	installIdWatchers.add(onSaved);
+	return () => {
+		installIdWatchers.delete(onSaved);
+	};
+};
+
 /**
  * Keep this install's signer ID for `pubky` apart from the signer's records: when they are lost, an
  * identity whose Dispatch names this ID was managed by this Ring. Native has none before this install
@@ -294,7 +305,9 @@ const rememberInstallId = async (
 		if (saved.status === 'found' && saved.value === id.value) return true;
 		// One that can't be read may be there, too.
 		if (!wentThrough && saved.status !== 'not_found') return true;
-		return (await setKeychainValue({ key, value: id.value })).isOk();
+		const isSaved = (await setKeychainValue({ key, value: id.value })).isOk();
+		if (isSaved) installIdWatchers.forEach(onSaved => onSaved());
+		return isSaved;
 	} catch {
 		return false;
 	}
@@ -390,6 +403,30 @@ const askAgain = (pubky: string): void => {
 /** Whether this Ring doesn't manage `pubky` as far as it knows: another one does, or its account is lost. */
 const isUnmanaged = (pubky: string): boolean =>
 	isManagedElsewhere(pubky) || getPubkyDataFromStore(pubky)?.dispatchNotice === 'lost';
+
+/** Whether the next run asks again who manages `pubky`: the last one was cut off or failed, or left that open. */
+const isToAskAgain = (pubky: string): boolean => {
+	const { dispatchNotice: notice, dispatchNoticeUnchecked } = getPubkyDataFromStore(pubky) ?? {};
+	return notice === 'retry' || notice === 'clock' || notice === 'failed' || !!dispatchNoticeUnchecked;
+};
+
+/**
+ * Whether this Ring manages `pubky`, as far as what is stored tells: it has signed for it, and no other app or
+ * phone surely manages it by now. Also while its account is lost, and while a take-over is open, even before this
+ * Ring has signed. Never while another app owns the key.
+ *
+ * `undefined` when only what Ring signed with could tell and it couldn't be read, as while the phone is locked, or
+ * when none is kept while the next run asks again: Ring may have signed in a run that was cut off, or that couldn't
+ * save the new signer ID.
+ */
+export const isManagedHere = async (pubky: string): Promise<boolean | undefined> => {
+	if (refuseManagedPubky(pubky)) return false;
+	if (isTakeOverOpen(pubky)) return true;
+	if (isSurelyAnothers(pubky)) return false;
+	const kept = await readKeychainEntry({ key: installIdKey(pubky) });
+	if (kept.status === 'not_found') return isToAskAgain(pubky) ? undefined : false;
+	return kept.status === 'found' || undefined;
+};
 
 /**
  * Why no call can sign for `pubky` until the user acts. A take-over that is still to be finished says more. What
@@ -1491,9 +1528,8 @@ const noteOutdated = (pubky: string): void => {
 };
 
 const runSigner = async (pubky: string, secretKey: string): Promise<Result<boolean>> => {
-	const { dispatchNotice: notice, dispatchNoticeUnchecked } = getPubkyDataFromStore(pubky) ?? {};
 	let stopped: Error | undefined;
-	if (notice === 'retry' || notice === 'clock' || notice === 'failed' || dispatchNoticeUnchecked) {
+	if (isToAskAgain(pubky)) {
 		const restored = await restoreDispatch(pubky, secretKey);
 		if (restored.isErr()) {
 			if (isRingOutdated(restored.error)) noteOutdated(pubky);

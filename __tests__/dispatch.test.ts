@@ -24,6 +24,9 @@ import {
 	dispatchTurn,
 	endedDispatchRuns,
 	enrolledDispatchApps,
+	isManagedHere,
+	isDispatchEnrollmentUrl,
+	watchInstallIds,
 	forgetRevokedApp,
 	holdMessages,
 	holdWhileLeaving,
@@ -57,6 +60,7 @@ import {
 	type DispatchEnrollmentReview,
 	type EnrolledApps,
 } from '../src/utils/dispatch';
+import { needsManagementWarning } from '../src/utils/managementWarning';
 import { listAuthorizedGrants } from '../src/utils/pubky';
 import { listBitkitApps, listBitkitSignerIds } from '../src/utils/sharedPubky';
 import { flushStore, getPubkyDataFromStore, setPubkyDataInStore } from '../src/utils/store-helpers';
@@ -360,6 +364,112 @@ it.each([
 	expect(res.isErr() && res.error).toMatchObject({ code: 'dispatch-pending/retry', message: text, appMessage: text });
 });
 
+it.each([
+	['it signed for', {}, true],
+	['whose new signer ID it has yet to confirm', { dispatchNotice: 'retry' }, true],
+	['whose signer it has yet to set up with the right clock', { dispatchNotice: 'clock' }, true],
+	['whose signer it couldn\u2019t set up', { dispatchNotice: 'failed' }, true],
+	['another one manages', { dispatchNotice: 'other' }, false],
+	['another one may manage, to be asked again', { dispatchNotice: 'other', dispatchNoticeUnchecked: true }, true],
+	['another one may manage by its record', { dispatchNotice: 'other', dispatchNoticeUnsure: true }, true],
+	['whose take-over is open', { dispatchNotice: 'takeover-failed' }, true],
+	['whose account is lost', { dispatchNotice: 'lost' }, true],
+	['another app owns', { sourceApp: 'to.bitkit' }, false],
+] as const)('says whether this Ring manages a pubky %s', async (_, data: ISetPubkyData, isHere) => {
+	pubkyData = data;
+	readEntry.mockResolvedValue({ status: 'found', value: 'cd'.repeat(16) });
+	expect(await isManagedHere('pk:abc')).toBe(isHere);
+});
+
+it.each([
+	['another one manages it', { dispatchNotice: 'other' }],
+	['its take-over is open', { dispatchNotice: 'takeover-failed' }],
+	['another app owns it', { sourceApp: 'to.bitkit' }],
+] as const)('reads no keychain entry to tell who manages a pubky when %s', async (_, data: ISetPubkyData) => {
+	pubkyData = data;
+	await isManagedHere('pk:abc');
+	expect(readEntry).not.toHaveBeenCalled();
+});
+
+describe('the warning of a request to write the files Ring manages a pubky with', () => {
+	const signin = (path: string, permission = 'w'): Parameters<typeof needsManagementWarning>[2] => ({
+		kind: 'signin_grant',
+		capabilities: [
+			{ path: '/pub/pubky.app/', permission: 'rw' },
+			{ path, permission },
+		],
+	});
+	const found = { status: 'found', value: 'cd'.repeat(16) };
+
+	it.each([
+		['is one this Ring signed for', found, true],
+		['is one this Ring never signed for', { status: 'not_found' }, false],
+		// Ring can't rule out that it manages the pubky.
+		['can\u2019t be told from the keychain', { status: 'error' }, true],
+	])('is up to whether the pubky %s', async (_, entry, warns) => {
+		readEntry.mockResolvedValue(entry);
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/priv/'))).toBe(warns);
+		expect(readEntry).toHaveBeenCalledWith({ key: 'dispatch-install-id:abc' });
+	});
+
+	it.each<ISetPubkyData>([
+		{ dispatchNotice: 'retry' },
+		{ dispatchNotice: 'clock' },
+		{ dispatchNotice: 'failed' },
+		{ dispatchNotice: 'other', dispatchNoticeUnchecked: true },
+	])(
+		'can\u2019t tell of a pubky without a signer ID while the next run asks again (%j), and shows',
+		async noted => {
+			readEntry.mockResolvedValue({ status: 'not_found' });
+			pubkyData = noted;
+			expect(await isManagedHere('pk:abc')).toBeUndefined();
+			expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/priv/'))).toBe(true);
+		},
+	);
+
+	it('shows when the read throws', async () => {
+		readEntry.mockRejectedValue(new Error('locked'));
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/pub/'))).toBe(true);
+	});
+
+	it('goes by the request\u2019s paths, and reads nothing for others', async () => {
+		readEntry.mockResolvedValue(found);
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/pub/pubky-dispatch-x/'))).toBe(false);
+		expect(readEntry).not.toHaveBeenCalled();
+	});
+
+	it.each(['r', 'e', 're'])('is not for a request with %s access alone, which reads nothing', async permission => {
+		readEntry.mockResolvedValue(found);
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/priv/', permission))).toBe(false);
+		expect(readEntry).not.toHaveBeenCalled();
+	});
+
+	it('is not for a Dispatch enrollment, which reads nothing', async () => {
+		jest.mocked(isDispatchEnrollmentUrl).mockReturnValue(true);
+		readEntry.mockResolvedValue(found);
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', signin('/pub/'))).toBe(false);
+		expect(readEntry).not.toHaveBeenCalled();
+		// A parent grant is none, whatever its URL carries.
+		const parent = { ...signin('/pub/'), kind: 'parent_grant' as const };
+		expect(await needsManagementWarning('pk:abc', 'pubkyauth://x', parent)).toBe(true);
+		jest.mocked(isDispatchEnrollmentUrl).mockReset();
+	});
+});
+
+it.each([
+	['not_found', false],
+	['error', undefined],
+])('manages a pubky without a signer ID to read (%s) only while a take-over is open', async (status, without) => {
+	readEntry.mockResolvedValue({ status });
+	expect(await isManagedHere('pk:abc')).toBe(without);
+	pubkyData = { dispatchNotice: 'takeover-failed' };
+	expect(await isManagedHere('pk:abc')).toBe(true);
+	pubkyData = { dispatchNotice: 'takeover-failed', sourceApp: 'to.bitkit' };
+	expect(await isManagedHere('pk:abc')).toBe(false);
+	pubkyData = { sourceApp: 'to.bitkit' };
+	expect(await isManagedHere('pk:abc')).toBe(false);
+});
+
 it('lists the enrolled apps with the saved key, and none without one', async () => {
 	const list = jest.mocked(dispatchEnrolledApps).mockResolvedValue(ok(['shop.example']));
 	readEntry.mockResolvedValue({ status: 'not_found' });
@@ -398,6 +508,26 @@ describe('the signer ID of this install', () => {
 		await approveDispatchEnrollment('pubkyauth://x', 'pk:abc', 'secret', store, {} as DispatchEnrollmentReview);
 		expect(installId).toHaveBeenCalledWith('secret', '/d', 'k');
 		expect(setValue).toHaveBeenCalledWith(saved);
+	});
+
+	it('tells who watches once a new one was saved, and only then', async () => {
+		resume.mockResolvedValue(ran());
+		const onSaved = jest.fn();
+		const stop = watchInstallIds(onSaved);
+		setValue.mockResolvedValueOnce(err('locked'));
+		await resumeDispatch('pk:abc', 'secret');
+		expect(onSaved).not.toHaveBeenCalled();
+		await resumeDispatch('pk:abc', 'secret');
+		expect(onSaved).toHaveBeenCalledTimes(1);
+		// Saved already: nothing changed.
+		await resumeDispatch('pk:abc', 'secret');
+		expect(onSaved).toHaveBeenCalledTimes(1);
+
+		stop();
+		entries.delete(saved.key);
+		await resumeDispatch('pk:abc', 'secret');
+		expect(setValue).toHaveBeenCalledTimes(3);
+		expect(onSaved).toHaveBeenCalledTimes(1);
 	});
 
 	it('is kept at a resume when it could not be saved before, and written once', async () => {

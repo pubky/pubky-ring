@@ -1,0 +1,157 @@
+{
+	"covered": [
+		"/pub/pubky-dispatch/v1/identity.json",
+		"/priv/pubky-dispatch/v1/signer-backup.json",
+		"/",
+		"/pub/",
+		"/priv/",
+		"/pub/pubky-dispatch/",
+		"/pub/pubky-dispatch/v1/",
+		"/priv/pubky-dispatch/",
+		"/priv/pubky-dispatch/v1/"
+	],
+	"notCovered": [
+		"/pub/pubky-dispatch",
+		"/pub/pubky-dispatch/v1",
+		"/pub/pubky-dispatch-x/",
+		"/pub/pubky-dispatch/v1/identity.json/",
+		"/pub/pubky-dispatch/v1/identity",
+		"/pub/pubky-dispatch/v1/apps/app.json",
+		"/pub/pubky-dispatch/v1/apps/",
+		"/pub/pubky.app/",
+		"/priv/pubky.app/"
+	],
+	"writing": [
+		"w",
+		"rw",
+		"we",
+		"rwe"
+	],
+	"notWriting": [
+		"r",
+		"e",
+		"re"
+	],
+	"requests": [
+		{
+			"name": "a write of one file beside a read elsewhere",
+			"capabilities": [
+				{
+					"path": "/pub/pubky.app/",
+					"permission": "r"
+				},
+				{
+					"path": "/pub/pubky-dispatch/v1/identity.json",
+					"permission": "w"
+				}
+			],
+			"warns": true
+		},
+		{
+			"name": "a write of a parent folder beside keys elsewhere",
+			"capabilities": [
+				{
+					"path": "/priv/chat/",
+					"permission": "e"
+				},
+				{
+					"path": "/priv/",
+					"permission": "rw"
+				}
+			],
+			"warns": true
+		},
+		{
+			"name": "a read and a write of the files",
+			"capabilities": [
+				{
+					"path": "/pub/pubky-dispatch/v1/identity.json",
+					"permission": "r"
+				},
+				{
+					"path": "/priv/pubky-dispatch/v1/signer-backup.json",
+					"permission": "w"
+				}
+			],
+			"warns": true
+		},
+		{
+			"name": "a read of the files beside a write elsewhere",
+			"capabilities": [
+				{
+					"path": "/pub/pubky-dispatch/v1/identity.json",
+					"permission": "r"
+				},
+				{
+					"path": "/priv/pubky-dispatch/v1/signer-backup.json",
+					"permission": "r"
+				},
+				{
+					"path": "/pub/pubky.app/",
+					"permission": "rw"
+				}
+			],
+			"warns": false
+		},
+		{
+			"name": "a read of the root beside a write elsewhere",
+			"capabilities": [
+				{
+					"path": "/",
+					"permission": "r"
+				},
+				{
+					"path": "/pub/pubky-dispatch/v1/apps/",
+					"permission": "rw"
+				}
+			],
+			"warns": false
+		},
+		{
+			"name": "only reads",
+			"capabilities": [
+				{
+					"path": "/pub/",
+					"permission": "r"
+				},
+				{
+					"path": "/priv/",
+					"permission": "r"
+				}
+			],
+			"warns": false
+		},
+		{
+			"name": "only keys",
+			"capabilities": [
+				{
+					"path": "/pub/",
+					"permission": "e"
+				},
+				{
+					"path": "/priv/",
+					"permission": "e"
+				}
+			],
+			"warns": false
+		},
+		{
+			"name": "reads and keys beside writes of unrelated paths",
+			"capabilities": [
+				{
+					"path": "/priv/",
+					"permission": "re"
+				},
+				{
+					"path": "/pub/pubky.app/",
+					"permission": "rwe"
+				},
+				{
+					"path": "/pub/pubky-dispatch-x/",
+					"permission": "w"
+				}
+			],
+			"warns": false
+		}
+	]
+}

@@ -10,6 +10,7 @@ import {
 import { performAuth } from '../src/utils/pubky';
 import { DeviceAuthError } from '../src/utils/deviceAuth';
 import { completePasskeyRequest } from '../src/passkey/native';
+import { isManagedHere } from '../src/utils/dispatch';
 
 const PUBKY = 'o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo';
 const OTHER_PUBKY = 'qdw49yskax4cd33s85ojn45qom1hb7unn77d1eou3shnnjd95phy';
@@ -30,6 +31,11 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 
 jest.mock('../src/utils/pubky', () => ({
 	performAuth: jest.fn(),
+}));
+
+jest.mock('../src/utils/dispatch', () => ({
+	isDispatchEnrollmentUrl: jest.fn(() => false),
+	isManagedHere: jest.fn(),
 }));
 
 jest.mock('../src/utils/deviceAuth', () => ({
@@ -123,6 +129,21 @@ const matchingRustDetails = (overrides: Record<string, unknown> = {}) => ({
 describe('passkey request preparation and approval (H2 invariants)', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
+	});
+
+	it.each([
+		['/pub/', true, true],
+		['/pub/', false, undefined],
+		['/pub/pubky.app/', true, undefined],
+	])('carries the warning of %s, with a pubky Ring manages: %s', async (path, isHere, warns) => {
+		mockParseDeepLink.mockResolvedValueOnce(
+			ok(matchingRustDetails({ capabilities: [{ path, permission: 'rw' }] })),
+		);
+		jest.mocked(isManagedHere).mockResolvedValueOnce(isHere);
+		const prepared = await prepare();
+		expect(prepared.isOk() && prepared.value.payload.managementWarning).toBe(warns);
+		expect(isManagedHere).toHaveBeenCalledTimes(path === '/pub/' ? 1 : 0);
+		jest.mocked(isManagedHere).mockReset();
 	});
 
 	it('passes the exact validated envelope.url to parseDeepLink and performAuth without re-decoding', async () => {

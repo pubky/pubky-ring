@@ -91,6 +91,7 @@
 		"provePubkyControl": "Demuestre que controla este pubky",
 		"identityVerificationWarning": "Asegúrate de confiar en el servicio, el navegador y el dispositivo antes de autorizar con tu pubky. La autorización verifica tu identidad, no otorga acceso a datos.",
 		"trustWarning": "Asegúrese de que confía en este relé, servicio, navegador o dispositivo antes de autorizar con su pubky.",
+		"managementFilesWarning": "Esta solicitud incluye los archivos que Ring usa para gestionar su pubky. Apruébela solo si confía plenamente en quien la envía.",
 		"successfullySignedIn": "¡Se ha registrado con éxito!",
 		"navigateBackToBrowser": "Por favor, navegue de nuevo a su navegador.",
 		"authorized": "Autorizado con: {{pubky}}",

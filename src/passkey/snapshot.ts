@@ -11,6 +11,8 @@ export interface PasskeySnapshotIdentity {
 	displayName?: string;
 	/** Set for pubkys imported from another app (Bitkit), whose secret Ring fetches from that app. */
 	sourceApp?: string;
+	/** Set while Ring manages this pubky, which the iOS consent sheet can't tell itself. */
+	managedHere?: boolean;
 }
 
 /**
@@ -35,6 +37,7 @@ export const buildPasskeySnapshot = ({
 	requireDeviceAuth,
 	alwaysShowAuthDetails = false,
 	displayNames = {},
+	managedHere = [],
 	knownRpIds = PASSKEY_KNOWN_RP_IDS,
 }: {
 	pubkys: Record<string, Pubky>;
@@ -43,6 +46,8 @@ export const buildPasskeySnapshot = ({
 	alwaysShowAuthDetails?: boolean;
 	/** Display names by store key. */
 	displayNames?: Record<string, string>;
+	/** Store keys of the pubkys that Ring manages. */
+	managedHere?: string[];
 	knownRpIds?: string[];
 }): PasskeySnapshot => ({
 	version: PASSKEY_SNAPSHOT_VERSION,
@@ -57,6 +62,7 @@ export const buildPasskeySnapshot = ({
 			name: pubky.name ?? '',
 			...(displayNames[storeKey] ? { displayName: displayNames[storeKey] } : {}),
 			...(pubky.sourceApp ? { sourceApp: pubky.sourceApp } : {}),
+			...(managedHere.includes(storeKey) ? { managedHere: true } : {}),
 		}))
 		.sort((a, b) => a.pubky.localeCompare(b.pubky)),
 });

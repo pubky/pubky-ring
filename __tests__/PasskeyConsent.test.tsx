@@ -156,7 +156,7 @@ jest.mock('../src/components/SwipeToConfirm.tsx', () => ({
 const RELAY = 'https://httprelay.example.com/inbox';
 const props = { requestId: 'request-1', rpId: 'pubky.app', envelope: 'E', pubky: 'z32-pubky' };
 
-const prepared = (capabilities: AuthCapability[], rpId = 'pubky.app') => ({
+const prepared = (capabilities: AuthCapability[], rpId = 'pubky.app', managementWarning?: boolean) => ({
 	requestId: 'request-1',
 	rpId,
 	pubky: 'z32-pubky',
@@ -166,14 +166,18 @@ const prepared = (capabilities: AuthCapability[], rpId = 'pubky.app') => ({
 		pubky: 'pk:z32-pubky',
 		authUrl: 'pubkyauth://signin_grant',
 		authDetails: { kind: 'signin_grant', client_id: rpId, relay: RELAY, capabilities },
+		managementWarning,
 	},
 });
 
 const renderConsent = async (
 	capabilities: AuthCapability[] = [{ path: '/pub/pubky.app/', permission: 'rw' }],
 	rpId = 'pubky.app',
+	managementWarning?: boolean,
 ) => {
-	jest.mocked(preparePasskeyRequest).mockResolvedValue(ok(prepared(capabilities, rpId)) as never);
+	jest.mocked(preparePasskeyRequest).mockResolvedValue(
+		ok(prepared(capabilities, rpId, managementWarning)) as never,
+	);
 	render(
 		<GestureHandlerRootView>
 			<PasskeyConsent {...props} rpId={rpId} />
@@ -242,6 +246,32 @@ describe('PasskeyConsent', () => {
 		expect(screen.queryByText('/pub/pubky.app/')).toBeNull();
 		expect(screen.queryByText(RELAY)).toBeNull();
 		expect(screen.queryByTestId('passkey-back-button')).toBeNull();
+	});
+
+	it('warns in both views of a request with the warning', async () => {
+		await renderConsent([{ path: '/pub/', permission: 'rw' }], 'pubky.app', true);
+		expect(screen.getByRole('alert')).toHaveTextContent('auth.managementFilesWarning');
+		fireEvent.press(screen.getByTestId('PasskeyConsentShowDetailsButton'));
+		expect(screen.getByTestId('PasskeyConsentManagementFilesWarning')).toBeVisible();
+		await swipe();
+		expect(approvePasskeyRequest).toHaveBeenCalled();
+	});
+
+	it('closes the sheet by a drag on the basic view with the warning only from the top', async () => {
+		await renderConsent([{ path: '/pub/', permission: 'rw' }], 'pubky.app', true);
+		expect(screen.getByTestId('PasskeyConsentManagementFilesWarning')).toBeVisible();
+		const body = screen.getByTestId('PasskeyConsentDetailsScrollView');
+		fireEvent.scroll(body, { nativeEvent: { contentOffset: { x: 0, y: 40 } } });
+		drag(400);
+		expect(cancelPasskeyRequest).not.toHaveBeenCalled();
+		fireEvent.scroll(body, { nativeEvent: { contentOffset: { x: 0, y: 0 } } });
+		drag(400);
+		expect(cancelPasskeyRequest).toHaveBeenCalledWith('request-1', 'User cancelled');
+	});
+
+	it('does not warn of a request without the warning', async () => {
+		await renderConsent([{ path: '/pub/', permission: 'rw' }]);
+		expect(screen.queryByTestId('PasskeyConsentManagementFilesWarning')).toBeNull();
 	});
 
 	it.each(['staging.pubky.app', 'PUBKY.APP.'])(

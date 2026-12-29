@@ -10,6 +10,7 @@ import {
 	isDeviceAuthRequired,
 	requireDeviceAuthentication,
 	waitForActiveRequest,
+	waitForRequestOrAbort,
 } from './deviceAuth';
 import {
 	signUp,
@@ -1358,6 +1359,7 @@ export const performAuth = async ({
 	signal,
 	onDeviceAuthResult,
 	beforeSign,
+	onLinkSubmit,
 	onParentGrantSubmit,
 }: {
 	pubky?: string;
@@ -1368,6 +1370,7 @@ export const performAuth = async ({
 	signal?: AbortSignal;
 	onDeviceAuthResult?: (verified: boolean) => void;
 	beforeSign?: () => Result<void> | void;
+	onLinkSubmit?: () => void;
 	onParentGrantSubmit?: () => void;
 }): Promise<Result<string>> => {
 	if (!pubky) return err(i18n.t('pubkyErrors.pubkyRequiredForAuth'));
@@ -1377,11 +1380,16 @@ export const performAuth = async ({
 	const abort = (): void => request.abort();
 	signal?.addEventListener('abort', abort, { once: true });
 	if (signal?.aborted) abort();
+	let linkSubmitted = false;
+	let interrupted = false;
 	const cancelInBackground = (): void => {
-		if (!isDeviceAuthPromptActive(request.signal)) abort();
+		// Android pauses the sheet to deliver another link. Once native has signed,
+		// wait for its result or the network deadline, but never retry across a pause.
+		if (linkSubmitted) interrupted = true;
+		else if (!isDeviceAuthPromptActive(request.signal)) abort();
 	};
 	const subscription = AppState.addEventListener('change', state => {
-		if (state === 'background') cancelInBackground();
+		if (state === 'background' || (onLinkSubmit && state === 'inactive')) cancelInBackground();
 	});
 	const blurSubscription =
 		Platform.OS === 'android' && isDeviceAuthRequired()
@@ -1389,9 +1397,10 @@ export const performAuth = async ({
 			: undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let timedOut = false;
+	const linkPaused = (): boolean => !!onLinkSubmit && (interrupted || AppState.currentState !== 'active');
 	const checkActive = (): void => {
 		assertNotAborted(request.signal);
-		if (pubky && !getPubkyDataFromStore(pubky)) throw new DeviceAuthError('cancelled');
+		if (linkPaused() || !getPubkyDataFromStore(pubky)) throw new DeviceAuthError('cancelled');
 	};
 	try {
 		if (isParentGrant) pendingParentGrants.add(authUrl);
@@ -1453,19 +1462,25 @@ export const performAuth = async ({
 				const precheck = beforeSign();
 				return precheck?.isErr() ? err(precheck.error) : null;
 			};
-			const authorize = (): Promise<Result<string>> | Promise<Result<string[]>> => {
+			const authorize = async (): Promise<Result<string> | Result<string[]>> => {
 				checkActive();
-				return approvedCapabilities === undefined
-					? auth(authUrl, secretKey)
-					: authWithCapabilities(authUrl, secretKey, approvedCapabilities);
+				try {
+					linkSubmitted = !!onLinkSubmit;
+					onLinkSubmit?.();
+					return await (approvedCapabilities === undefined
+						? auth(authUrl, secretKey)
+						: authWithCapabilities(authUrl, secretKey, approvedCapabilities));
+				} finally {
+					linkSubmitted = false;
+				}
 			};
 			const precheckErr = preSignError();
 			if (precheckErr) {
 				return precheckErr;
 			}
 			const authRes = await authorize();
-			checkActive();
 			if (authRes.isErr()) {
+				checkActive();
 				const signInRes = await signInToHomeserver({
 					pubky,
 					homeserver,
@@ -1481,19 +1496,26 @@ export const performAuth = async ({
 					return retryPrecheckErr;
 				}
 				const authRetryRes = await authorize();
-				checkActive();
 				if (authRetryRes.isErr()) {
+					checkActive();
 					console.error('Error processing auth:', authRes.error);
 					return err(getErrorMessage(authRes.error, i18n.t('errors.failedToProcessAuth')));
 				}
 			}
+			// A submitted link already succeeded. Report it without starting new signed work while paused.
+			if (linkPaused()) {
+				if (!getPubkyDataFromStore(pubky)) throw new DeviceAuthError('cancelled');
+				return ok('success');
+			}
+			checkActive();
 			if (!republishedDuringSignup && homeserver) {
 				republishHomeserver({ pubky, secretKey, homeserver, dispatch });
 			}
 			return ok('success');
 		})();
 
-		return await waitForActiveRequest(authPromise, request.signal);
+		const wait = onLinkSubmit ? waitForRequestOrAbort : waitForActiveRequest;
+		return await wait(authPromise, request.signal);
 	} catch (error: unknown) {
 		if (timedOut) return err(i18n.t('auth.timeoutError'));
 		if (error instanceof DeviceAuthError) return err(error);

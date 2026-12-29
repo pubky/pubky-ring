@@ -37,7 +37,7 @@ export const assertNotAborted = (signal?: AbortSignal): void => {
 	}
 };
 
-export const waitForActiveRequest = async <T>(work: Promise<T>, signal: AbortSignal): Promise<T> => {
+export const waitForRequestOrAbort = async <T>(work: Promise<T>, signal: AbortSignal): Promise<T> => {
 	// Always attach a rejection handler to work, even if it was cancelled just before this call.
 	let onAbort: () => void = () => {};
 	try {
@@ -49,11 +49,17 @@ export const waitForActiveRequest = async <T>(work: Promise<T>, signal: AbortSig
 				if (signal.aborted) onAbort();
 			}),
 		]);
-		assertNotAborted(signal);
+		if (signal.aborted) throw new DeviceAuthError('cancelled');
 		return result;
 	} finally {
 		signal.removeEventListener('abort', onAbort);
 	}
+};
+
+export const waitForActiveRequest = async <T>(work: Promise<T>, signal: AbortSignal): Promise<T> => {
+	const result = await waitForRequestOrAbort(work, signal);
+	assertNotAborted(signal);
+	return result;
 };
 
 export const getDeviceAuthAvailability = (): ReturnType<DeviceAuthenticationModule['getAvailability']> =>

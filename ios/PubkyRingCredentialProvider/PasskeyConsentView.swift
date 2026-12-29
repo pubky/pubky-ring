@@ -317,7 +317,7 @@ struct PasskeyConsentView: View {
 
   @ViewBuilder private func requestBody(_ view: RequestView, identity: ConsentIdentity) -> some View {
     let warns = warnsOfManagementFiles(identity)
-    return VStack(alignment: .leading, spacing: 0) {
+    VStack(alignment: .leading, spacing: 0) {
       if warns {
         RingLabel(t("auth.managementFilesWarning", [:]), .smM)
           .fixedSize(horizontal: false, vertical: true)

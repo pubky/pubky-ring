@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { ThemeProvider } from 'styled-components/native';
-import { AppState, Linking, useColorScheme } from 'react-native';
+import { AppState, Linking, Platform, useColorScheme } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +13,7 @@ import SafeAreaView from './src/components/SafeAreaView.tsx';
 import { updateIsOnline } from './src/store/slices/settingsSlice.ts';
 import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
+import { onAppLink } from './src/authLink/native';
 import { parseInput } from './src/utils/inputParser.ts';
 import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
 import {
@@ -37,22 +38,23 @@ function App(): React.JSX.Element {
 
 	// Handle deep linking
 	useEffect(() => {
-		// Handle deep link when app is opened from a background state
+		const handleDeepLink = async (url: string): Promise<void> => {
+			const parsedInput = await parseInput(url, 'deeplink');
+			dispatch(setDeepLink(JSON.stringify(parsedInput)));
+		};
+
+		// On Android, Linking.getInitialURL() can still see the outgoing consent activity.
+		if (Platform.OS === 'android') return onAppLink(handleDeepLink);
+
 		const getInitialURL = async (): Promise<void> => {
 			try {
-				let url = await Linking.getInitialURL();
+				const url = await Linking.getInitialURL();
 				if (url) {
 					handleDeepLink(url);
 				}
 			} catch (err) {
 				console.error('Error getting initial URL:', err);
 			}
-		};
-
-		// Handle the deep link using the unified input parser
-		const handleDeepLink = async (url: string): Promise<void> => {
-			const parsedInput = await parseInput(url, 'deeplink');
-			dispatch(setDeepLink(JSON.stringify(parsedInput)));
 		};
 
 		// Set up deep link listeners for when app is already running
@@ -80,8 +82,7 @@ function App(): React.JSX.Element {
 			const summary = await migrateAllPubkyKeychainEntries(getAllPubkysFromStore());
 			if (
 				cancelled ||
-				(typeof isKeychainWipeActiveOrCompleted === 'function' &&
-					isKeychainWipeActiveOrCompleted(startEpoch))
+				(typeof isKeychainWipeActiveOrCompleted === 'function' && isKeychainWipeActiveOrCompleted(startEpoch))
 			) {
 				return;
 			}

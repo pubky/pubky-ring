@@ -1,6 +1,12 @@
-import 'react-native';
+import { DeviceEventEmitter, Linking, Platform } from 'react-native';
 import React, { ReactNode } from 'react';
-import { render, screen } from '@testing-library/react-native';
+import { act, render, renderAsync, screen } from '@testing-library/react-native';
+import { authLink } from '../src/authLink/native';
+
+jest.mock('../src/authLink/native', () => {
+	require('react-native').NativeModules.PubkyAuthLink = { takePendingLink: jest.fn() };
+	return jest.requireActual('../src/authLink/native');
+});
 
 jest.mock('../src/navigation/RootNavigator.tsx', () => {
 	const ReactMock = require('react');
@@ -19,9 +25,10 @@ const mockState = {
 	},
 };
 
+const mockDispatch = jest.fn();
 jest.mock('react-redux', () => ({
 	__esModule: true,
-	useDispatch: () => jest.fn(),
+	useDispatch: () => mockDispatch,
 	useSelector: (selector: (state: typeof mockState) => unknown) => selector(mockState),
 	shallowEqual: jest.fn(),
 }));
@@ -94,8 +101,7 @@ jest.mock('react-native-safe-area-context', () => {
 		__esModule: true,
 		SafeAreaProvider: ({ children }: { children?: ReactNode }) =>
 			ReactMock.createElement(View, null, children),
-		SafeAreaView: ({ children }: { children?: ReactNode }) =>
-			ReactMock.createElement(View, null, children),
+		SafeAreaView: ({ children }: { children?: ReactNode }) => ReactMock.createElement(View, null, children),
 		useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 		useSafeAreaFrame: () => ({ x: 0, y: 0, width: 320, height: 640 }),
 	};
@@ -120,4 +126,37 @@ test('renders correctly', async () => {
 	render(<App />);
 
 	expect(screen.getByTestId('RootNavigator')).toBeTruthy();
+});
+
+describe('Android full-app link handoff', () => {
+	beforeEach(() => {
+		jest.replaceProperty(Platform, 'OS', 'android');
+		jest.clearAllMocks();
+		jest.spyOn(Linking, 'getInitialURL');
+	});
+
+	afterEach(() => jest.restoreAllMocks());
+
+	it.each(['before', 'after'])('routes a link once when MainActivity resumes %s mount', async order => {
+		const url = 'pubkyring://invite/ABCD-1234-ABCD';
+		let pending = order === 'before' ? url : null;
+		jest.mocked(authLink.takePendingLink).mockImplementation(async () => {
+			const link = pending;
+			pending = null;
+			return link;
+		});
+		await renderAsync(<App />);
+		expect(mockDispatch).toHaveBeenCalledTimes(order === 'before' ? 1 : 0);
+		if (order === 'after') pending = url;
+		await act(async () => {
+			DeviceEventEmitter.emit('PubkyAppLinkReady');
+			DeviceEventEmitter.emit('PubkyAppLinkReady');
+		});
+		expect(Linking.getInitialURL).not.toHaveBeenCalled();
+		expect(mockDispatch).toHaveBeenCalledTimes(1);
+		expect(mockDispatch).toHaveBeenCalledWith({
+			type: 'pubky/setDeepLink',
+			payload: JSON.stringify({ rawInput: url }),
+		});
+	});
 });

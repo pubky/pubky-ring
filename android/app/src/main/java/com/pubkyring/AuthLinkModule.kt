@@ -9,6 +9,11 @@ class AuthLinkModule(private val context: ReactApplicationContext) : ReactContex
   override fun getName() = "PubkyAuthLink"
 
   @ReactMethod
+  fun takePendingLink(promise: Promise) {
+    context.runOnUiQueueThread { promise.resolve(MainActivity.takePendingLink()) }
+  }
+
+  @ReactMethod
   fun readLink(requestId: String, promise: Promise) {
     context.runOnUiQueueThread { promise.resolve(AuthLinkActivity.find(requestId)?.readLink()) }
   }

@@ -20,11 +20,14 @@ class AuthLinkActivity : ConsentActivity() {
   override fun createReactActivityDelegate(): ReactActivityDelegate =
       object : RingActivityDelegate(this@AuthLinkActivity, mainComponentName) {
         override fun getLaunchOptions() = options
+        // Initialize the delegate for teardown, but only mount a sheet for a fresh request.
+        override fun getMainComponentName() = if (link != null) super.getMainComponentName() else null
       }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    prepare(linkFrom(intent))
-    // Linking.getInitialURL() belongs to the main app, which shares this React host.
+    // Android can restore the original launch intent even after onNewIntent replaced it.
+    if (savedInstanceState == null) linkFrom(intent)?.let(::prepare)
+    // Keep the consent URL out of the shared React host's initial intent.
     intent = Intent()
     super.onCreate(null)
     if (link == null) finish()
@@ -34,6 +37,7 @@ class AuthLinkActivity : ConsentActivity() {
     // Never broadcast the new URL to the main navigator. A fresh surface resets all
     // consent state, even for a second tap on exactly the same link.
     super.onNewIntent(Intent())
+    if (isFinishing) return
     val next = linkFrom(intent) ?: return
     if (approving) {
       // Keep the current result attached to its sheet. Repeated taps need no second approval.
@@ -53,7 +57,7 @@ class AuthLinkActivity : ConsentActivity() {
     incoming.action == Intent.ACTION_VIEW && (it.scheme == "pubkyauth" || it.scheme == "pubkyring")
   }
 
-  private fun prepare(uri: Uri?) {
+  private fun prepare(uri: Uri) {
     link = uri
     listening = false
     // Keep the URL (which may contain a secret) out of logged React launch props.

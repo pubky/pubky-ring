@@ -54,7 +54,7 @@
         android:excludeFromRecents="true"
         android:exported="true"
         android:launchMode="singleTask"
-        android:taskAffinity="${applicationId}.auth"
+        android:taskAffinity=""
         android:theme="@style/ConsentTheme">
         <intent-filter>
             <action android:name="android.intent.action.VIEW" />

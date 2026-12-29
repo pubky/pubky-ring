@@ -1,5 +1,6 @@
 package to.pubkyring
 
+import android.content.Intent
 import android.os.Bundle
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -15,8 +16,36 @@ class MainActivity : ReactActivity() {
   override fun createReactActivityDelegate(): ReactActivityDelegate =
       RingActivityDelegate(this, mainComponentName)
 
-  // Add this override to fix the fragment restoration issue
   override fun onCreate(savedInstanceState: Bundle?) {
+    // A restored launch intent may already have been handled by the previous instance.
+    if (savedInstanceState != null && intent.action == Intent.ACTION_VIEW) intent = Intent()
+    // React Native screens manage their own fragments.
     super.onCreate(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    // Use the same handoff for a running app. Don't also broadcast the URL through Linking.
+    if (intent.action == Intent.ACTION_VIEW) {
+      this.intent = intent
+      super.onNewIntent(Intent())
+    } else {
+      super.onNewIntent(intent)
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (intent.action != Intent.ACTION_VIEW) return
+    pendingLink = intent.dataString
+    intent = Intent()
+    reactHost?.currentReactContext?.emitDeviceEvent("PubkyAppLinkReady", null)
+  }
+
+  companion object {
+    // The shared React host can mount App before or after this activity resumes.
+    // Both the mount and the event check this slot on the UI thread. Only one gets the URL.
+    private var pendingLink: String? = null
+
+    fun takePendingLink(): String? = pendingLink.also { pendingLink = null }
   }
 }

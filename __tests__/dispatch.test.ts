@@ -367,8 +367,10 @@ it.each([
 	['whose signer it has yet to set up with the right clock', { dispatchNotice: 'clock' }, true],
 	['whose signer it couldn\u2019t set up', { dispatchNotice: 'failed' }, true],
 	['another one manages', { dispatchNotice: 'other' }, false],
-	['it has yet to take over', { dispatchNotice: 'takeover-failed' }, false],
-	['whose account is lost', { dispatchNotice: 'lost' }, false],
+	['another one may manage, to be asked again', { dispatchNotice: 'other', dispatchNoticeUnchecked: true }, true],
+	['another one may manage by its record', { dispatchNotice: 'other', dispatchNoticeUnsure: true }, true],
+	['whose take-over is open', { dispatchNotice: 'takeover-failed' }, true],
+	['whose account is lost', { dispatchNotice: 'lost' }, true],
 	['another app owns', { sourceApp: 'to.bitkit' }, false],
 ] as const)('says whether this Ring manages a pubky %s', async (_, data: ISetPubkyData, isHere) => {
 	pubkyData = data;

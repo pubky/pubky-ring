@@ -280,7 +280,7 @@ struct PasskeyConsentView: View {
           text: t(authorising ? "auth.authorizing" : "auth.swipeToAuthorize", [:]), loading: authorising,
           onConfirm: onApprove)
       }
-      .padding(.top, view == .details ? Self.detailsGap : 0)
+      .padding(.top, view == .details || warns ? Self.detailsGap : 0)
       .padding(.bottom, 12)
     }
   }
@@ -342,7 +342,7 @@ struct PasskeyConsentView: View {
         details
       }
     }
-    .padding(.bottom, view == .details ? 24 - Self.detailsGap : 24)
+    .padding(.bottom, view == .details || warns ? 24 - Self.detailsGap : 24)
   }
 
   private var details: some View {

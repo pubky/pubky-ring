@@ -175,28 +175,62 @@ describe('usePasskeySnapshotSync', () => {
 	});
 
 	const written = (): (boolean | undefined)[] =>
-		jest.mocked(writePasskeySnapshot).mock.calls.map(([json]) => JSON.parse(json).identities[0].managedHere);
+		jest.mocked(writePasskeySnapshot).mock.calls.map(([json]) => JSON.parse(json).identities[0]?.managedHere);
 
 	it('writes whether Ring manages a pubky, read anew as Ring comes to the front or leaves it', async () => {
 		jest.mocked(isManagedHere).mockResolvedValue(true);
 		render(<Harness />);
-		await waitFor(() => expect(written()).toEqual([true]));
+		await waitFor(() => expect(written()).toStrictEqual([true]));
 		expect(isManagedHere).toHaveBeenCalledWith(Object.keys(mockState.pubky.pubkys)[0]);
 
 		// Nothing is written while nothing changes.
 		await act(async () => emitAppState('active'));
 		expect(isManagedHere).toHaveBeenCalledTimes(2);
-		expect(written()).toEqual([true]);
+		expect(written()).toStrictEqual([true]);
 
 		jest.mocked(isManagedHere).mockResolvedValue(false);
 		await act(async () => emitAppState('background'));
-		expect(written()).toEqual([true, undefined]);
+		expect(written()).toStrictEqual([true, undefined]);
 	});
 
 	it('writes the snapshot when the read fails', async () => {
 		jest.mocked(isManagedHere).mockRejectedValue(new Error('locked'));
 		render(<Harness />);
-		await waitFor(() => expect(written()).toEqual([undefined]));
+		await waitFor(() => expect(written()).toStrictEqual([undefined]));
+	});
+
+	it.each([
+		['cannot tell', (): Promise<undefined> => Promise.resolve(undefined)],
+		['fails', (): Promise<never> => Promise.reject(new Error('locked'))],
+	])('keeps the last answer when a later read %s', async (_, unreadable) => {
+		jest.mocked(isManagedHere).mockResolvedValue(true);
+		render(<Harness />);
+		await waitFor(() => expect(written()).toStrictEqual([true]));
+
+		jest.mocked(isManagedHere).mockImplementation(unreadable);
+		await act(async () => emitAppState('background'));
+		await act(async () => {}); // the read ends after the render that started it
+		expect(isManagedHere).toHaveBeenCalledTimes(2);
+		expect(written()).toStrictEqual([true]);
+	});
+
+	it('does not bring a removed pubky back through its last answer', async () => {
+		const { pubkys } = mockState.pubky;
+		jest.mocked(isManagedHere).mockResolvedValue(true);
+		const screen = render(<Harness />);
+		await waitFor(() => expect(written()).toStrictEqual([true]));
+
+		jest.mocked(isManagedHere).mockResolvedValue(undefined);
+		mockState.pubky.pubkys = {} as typeof pubkys;
+		screen.rerender(<Harness />);
+		await waitFor(() => expect(writePasskeySnapshot).toHaveBeenCalledTimes(2));
+		expect(JSON.parse(jest.mocked(writePasskeySnapshot).mock.calls[1][0]).identities).toEqual([]);
+
+		// Back again, as after an import: nothing is left of the old answer.
+		mockState.pubky.pubkys = { ...pubkys };
+		screen.rerender(<Harness />);
+		await waitFor(() => expect(writePasskeySnapshot).toHaveBeenCalledTimes(3));
+		expect(written()[2]).toBeUndefined();
 	});
 
 	it('does not let an older read that ends later overwrite a newer one', async () => {
@@ -207,7 +241,7 @@ describe('usePasskeySnapshotSync', () => {
 
 		await act(async () => emitAppState('active'));
 		await act(async () => older.resolve(false));
-		expect(written()).toEqual([true]);
+		expect(written()).toStrictEqual([true]);
 	});
 
 	it('does not subscribe to AppState foreground checks on Android', async () => {

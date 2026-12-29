@@ -20,10 +20,11 @@ import { isManagedHere } from '../utils/dispatch';
 /**
  * The store keys of the pubkys that Ring manages, as a JSON list, and `undefined` until they were read. Read anew
  * when the store changes and when Ring comes to the front or leaves it: Ring saves a signer ID without a change in
- * the store. Only the iOS consent sheet asks, so nothing is read elsewhere.
+ * the store. A pubky whose answer can't be read keeps its last one. Only the iOS consent sheet asks, so nothing is
+ * read where there is none.
  */
 const useManagedPubkys = (pubkys: Record<string, Pubky>): string | undefined => {
-	const isAsked = Platform.OS === 'ios';
+	const isAsked = Platform.OS === 'ios' && isPasskeyProviderPlatformSupported();
 	const [appStateChanges, setAppStateChanges] = useState(0);
 	const [managed, setManaged] = useState<string | undefined>(isAsked ? undefined : '[]');
 
@@ -37,8 +38,12 @@ const useManagedPubkys = (pubkys: Record<string, Pubky>): string | undefined => 
 		if (!isAsked) return;
 		let newest = true;
 		const keys = Object.keys(pubkys);
-		Promise.all(keys.map(key => isManagedHere(key).catch(() => false))).then(isHere => {
-			if (newest) setManaged(JSON.stringify(keys.filter((_, index) => isHere[index])));
+		Promise.all(keys.map(key => isManagedHere(key).catch(() => undefined))).then(answers => {
+			if (!newest) return;
+			setManaged(previous => {
+				const before: string[] = JSON.parse(previous ?? '[]');
+				return JSON.stringify(keys.filter((key, index) => answers[index] ?? before.includes(key)));
+			});
 		});
 		return () => {
 			newest = false;

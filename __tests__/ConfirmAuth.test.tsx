@@ -120,7 +120,7 @@ jest.mock('../src/utils/dispatch.ts', () => ({
 	isLongRefusal: jest.requireActual('../src/utils/dispatch.ts').isLongRefusal,
 	OUTDATED_REVIEW: jest.requireActual('../src/utils/dispatch.ts').OUTDATED_REVIEW,
 	refuseManagedPubky: jest.requireActual('../src/utils/dispatch.ts').refuseManagedPubky,
-	isManagedHere: jest.fn(async () => mockManagedPubky === 'test-pubky'),
+	isManagedHere: jest.fn(async (pubky: string) => pubky === mockManagedPubky),
 	showResult: jest.fn(jest.requireActual('../src/utils/dispatch.ts').showResult),
 	toastTime: jest.requireActual('../src/utils/dispatch.ts').toastTime,
 }));

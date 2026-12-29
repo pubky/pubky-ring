@@ -1,4 +1,4 @@
-import React, { memo, ReactElement, ReactNode, useContext, useEffect, useMemo, useState } from 'react';
+import React, { memo, ReactElement, ReactNode, useContext, useEffect, useMemo } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { ScrollView as GestureScrollView } from 'react-native-gesture-handler';
 import { useTranslation } from 'react-i18next';
@@ -12,11 +12,9 @@ import { useTheme } from 'styled-components/native';
 import type { Theme } from '../theme';
 import { TextSmM, TextXsM } from '../theme/typography';
 import { escapeGrantText } from '../utils/sessionDisplay.ts';
-import { isManagedHere } from '../utils/dispatch.ts';
 import { CheckCircle, Eye, Folder, Globe, List, Lock, Pencil, UserCheck } from '../icons/index.ts';
 import {
 	buildApprovedCapabilities,
-	coversManagementFiles,
 	hasEncryptionCapabilities,
 	type AuthCapability,
 } from '../utils/authCapabilities.ts';
@@ -67,21 +65,6 @@ const Permission = memo(
 	},
 );
 
-/** Whether to warn that the request includes the files this Ring manages `pubky` with. */
-const useManagementWarning = (pubky: string, capabilities: AuthCapability[], isEnrollment: boolean): boolean => {
-	const isAsked = !isEnrollment && coversManagementFiles(capabilities);
-	const [managed, setManaged] = useState<string>();
-	useEffect(() => {
-		if (!isAsked) return;
-		let active = true;
-		isManagedHere(pubky).then(isHere => active && setManaged(isHere ? pubky : undefined));
-		return () => {
-			active = false;
-		};
-	}, [isAsked, pubky]);
-	return isAsked && managed === pubky;
-};
-
 interface AuthRequestContentProps {
 	view: AuthRequestView;
 	pubky: string;
@@ -92,6 +75,8 @@ interface AuthRequestContentProps {
 	onEncryptionApprovedChange: (approved: boolean) => void;
 	/** Hides the encryption switch: the request is granted as asked or not at all. */
 	encryptionFixed?: boolean;
+	/** Warn that the request includes the files this Ring manages the pubky with. */
+	managementWarning?: boolean;
 	isParentGrant?: boolean;
 	approvalError?: string;
 	relay?: string;
@@ -119,6 +104,7 @@ const AuthRequestContent = ({
 	encryptionApproved,
 	onEncryptionApprovedChange,
 	encryptionFixed = false,
+	managementWarning = false,
 	isParentGrant,
 	approvalError,
 	relay,
@@ -145,8 +131,6 @@ const AuthRequestContent = ({
 	// encrypted data: no encrypted-data card or warning for it.
 	const showsEncryption = hasEncryption && !isParentGrant && !encryptionFixed;
 	const trustWarning = showsEncryption ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
-	// `encryptionFixed` is a Dispatch enrollment, where Ring refuses these files.
-	const showsManagementWarning = useManagementWarning(pubky, capabilities, encryptionFixed);
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -164,7 +148,7 @@ const AuthRequestContent = ({
 
 	useEffect(() => {
 		sheetDrag?.scrollOffset.set(0);
-	}, [sheetDrag, showsManagementWarning, view]);
+	}, [sheetDrag, view]);
 
 	const { fontScale } = useWindowDimensions();
 	const showEncryptionToggle = view === 'details' && hasEncryption && !encryptionFixed;
@@ -204,7 +188,7 @@ const AuthRequestContent = ({
 	);
 
 	// With the warning the basic view may scroll, and then needs the gap above the footer as the details do.
-	const warnsInBasicView = view === 'basic' && showsManagementWarning && !isAuthorized;
+	const warnsInBasicView = view === 'basic' && managementWarning;
 	const contentStyle = [
 		styles.scrollContent,
 		((view === 'details' && !parentKeySharing) || warnsInBasicView) && styles.detailsContent,
@@ -222,7 +206,7 @@ const AuthRequestContent = ({
 			>
 				{children}
 			</ScrollView>
-		) : view === 'details' || (view === 'basic' && showsManagementWarning) ? (
+		) : view === 'details' || warnsInBasicView ? (
 			// With the warning the basic view may not fit either.
 			<GestureScrollView
 				key={view}
@@ -294,10 +278,11 @@ const AuthRequestContent = ({
 			{renderBody(
 				<>
 					{!isAuthorized && notice}
-					{!isAuthorized && showsManagementWarning && (
+					{!isAuthorized && managementWarning && (
 						<TextSmM
 							style={styles.managementWarning}
 							accessibilityRole="alert"
+							accessibilityLiveRegion="polite"
 							testID={`${testIDPrefix}ManagementFilesWarning`}
 						>
 							{t('auth.managementFilesWarning')}

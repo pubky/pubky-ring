@@ -23,6 +23,7 @@ import { syncAuthorizedGrantsAfterAuth } from '../authorizedGrants.ts';
 import { publishPasskeyReadyHint } from '../../passkey/readyHint.ts';
 import { beginAuthReview } from '../authReview';
 import { isDispatchEnrollmentUrl, isReservedClientId, showResult } from '../dispatch.ts';
+import { needsManagementWarning } from '../managementWarning.ts';
 
 export type AuthActionData = {
 	action: InputAction.Auth;
@@ -89,6 +90,7 @@ export const createConfirmAuthPayload = async ({
 	if (authDetails.client_id && isReservedClientId(authDetails.client_id)) {
 		return err(i18n.t('auth.dispatchRefused.any'));
 	}
+	const managementWarning = await needsManagementWarning(pubky, data.rawUrl, authDetails);
 	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 	if (authDetails.kind === 'parent_grant') {
 		const support = await grantDelegationSupport(toZ32Pubky(pubky));
@@ -106,6 +108,7 @@ export const createConfirmAuthPayload = async ({
 		},
 		xCallback: data.params.xCallback,
 		...(isDeeplink ? { isDeeplink: true } : {}),
+		...(managementWarning ? { managementWarning: true } : {}),
 	});
 };
 
@@ -227,6 +230,7 @@ const showAuthConfirmation = async ({
 	authDetails,
 	xCallback,
 	isDeeplink,
+	managementWarning,
 }: ConfirmAuthPayload): Promise<Result<string>> => {
 	try {
 		showSheet('auth', {
@@ -237,6 +241,7 @@ const showAuthConfirmation = async ({
 				authDetails,
 				xCallback,
 				...(isDeeplink ? { isDeeplink: true } : {}),
+				...(managementWarning ? { managementWarning: true } : {}),
 			},
 		});
 

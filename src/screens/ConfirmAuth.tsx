@@ -112,7 +112,7 @@ type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
 
 const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const { t } = useTranslation();
-	const { pubky, authUrl, authDetails, xCallback, isDeeplink } = route.params;
+	const { pubky, authUrl, authDetails, xCallback, isDeeplink, managementWarning } = route.params;
 	const isParentGrant = authDetails.kind === 'parent_grant';
 	const isDispatchEnrollment = useMemo(() => !isParentGrant && isDispatchEnrollmentUrl(authUrl), [authUrl, isParentGrant]);
 	const dispatch = useDispatch();
@@ -493,6 +493,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				encryptionApproved={encryptionApproved}
 				onEncryptionApprovedChange={setEncryptionApproved}
 				encryptionFixed={isDispatchEnrollment}
+				managementWarning={managementWarning}
 				isParentGrant={isParentGrant}
 				approvalError={
 					emptyParentApproval

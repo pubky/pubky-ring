@@ -269,6 +269,17 @@ const requireStore = async (pubky: string): Promise<Result<Store>> => {
 
 const installIdKey = (pubky: string): string => `dispatch-install-id:${toZ32Pubky(pubky)}`;
 
+// Who is told when a signer ID was saved, which can change the answer of `isManagedHere`.
+const installIdWatchers = new Set<() => void>();
+
+/** Calls `onSaved` each time a new signer ID was saved. Returns how to stop. */
+export const watchInstallIds = (onSaved: () => void): (() => void) => {
+	installIdWatchers.add(onSaved);
+	return () => {
+		installIdWatchers.delete(onSaved);
+	};
+};
+
 /**
  * Keep this install's signer ID for `pubky` apart from the signer's records: when they are lost, an
  * identity whose Dispatch names this ID was managed by this Ring. Native has none before this install
@@ -294,7 +305,9 @@ const rememberInstallId = async (
 		if (saved.status === 'found' && saved.value === id.value) return true;
 		// One that can't be read may be there, too.
 		if (!wentThrough && saved.status !== 'not_found') return true;
-		return (await setKeychainValue({ key, value: id.value })).isOk();
+		const isSaved = (await setKeychainValue({ key, value: id.value })).isOk();
+		if (isSaved) installIdWatchers.forEach(onSaved => onSaved());
+		return isSaved;
 	} catch {
 		return false;
 	}
@@ -399,10 +412,10 @@ const isUnmanaged = (pubky: string): boolean =>
  * `undefined` when only what Ring signed with could tell and it couldn't be read, as while the phone is locked.
  */
 export const isManagedHere = async (pubky: string): Promise<boolean | undefined> => {
-	const kept = await readKeychainEntry({ key: installIdKey(pubky) });
 	if (refuseManagedPubky(pubky)) return false;
 	if (isTakeOverOpen(pubky)) return true;
 	if (isSurelyAnothers(pubky)) return false;
+	const kept = await readKeychainEntry({ key: installIdKey(pubky) });
 	return kept.status === 'error' ? undefined : kept.status === 'found';
 };
 

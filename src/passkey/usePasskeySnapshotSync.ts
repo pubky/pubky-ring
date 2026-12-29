@@ -15,23 +15,28 @@ import {
 	writePasskeySnapshot,
 } from './native';
 import type { Pubky } from '../types/pubky';
-import { isManagedHere } from '../utils/dispatch';
+import { isManagedHere, watchInstallIds } from '../utils/dispatch';
 
 /**
  * The store keys of the pubkys that Ring manages, as a JSON list, and `undefined` until they were read. Read anew
- * when the store changes and when Ring comes to the front or leaves it: Ring saves a signer ID without a change in
- * the store. A pubky whose answer can't be read keeps its last one. Only the iOS consent sheet asks, so nothing is
- * read where there is none.
+ * when the store changes, when Ring comes to the front or leaves it, and when a signer ID was saved, which needs no
+ * change in the store. A pubky whose answer can't be read keeps its last one. Only the iOS consent sheet asks, so
+ * nothing is read where there is none.
  */
 const useManagedPubkys = (pubkys: Record<string, Pubky>): string | undefined => {
 	const isAsked = Platform.OS === 'ios' && isPasskeyProviderPlatformSupported();
-	const [appStateChanges, setAppStateChanges] = useState(0);
+	const [changes, setChanges] = useState(0);
 	const [managed, setManaged] = useState<string | undefined>(isAsked ? undefined : '[]');
 
 	useEffect(() => {
 		if (!isAsked) return;
-		const subscription = AppState.addEventListener('change', () => setAppStateChanges(count => count + 1));
-		return () => subscription.remove();
+		const readAgain = (): void => setChanges(count => count + 1);
+		const subscription = AppState.addEventListener('change', readAgain);
+		const unwatch = watchInstallIds(readAgain);
+		return () => {
+			subscription.remove();
+			unwatch();
+		};
 	}, [isAsked]);
 
 	useEffect(() => {
@@ -48,7 +53,7 @@ const useManagedPubkys = (pubkys: Record<string, Pubky>): string | undefined => 
 		return () => {
 			newest = false;
 		};
-	}, [appStateChanges, isAsked, pubkys]);
+	}, [changes, isAsked, pubkys]);
 
 	return managed;
 };

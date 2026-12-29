@@ -2,7 +2,7 @@ import { ok, err } from '@synonymdev/result';
 import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
 import { canSkipAuthReview, createConfirmAuthPayload, handleAuthAction } from '../src/utils/actions/authAction';
 import { beginAuthReview } from '../src/utils/authReview';
-import { showResult } from '../src/utils/dispatch';
+import { isManagedHere, showResult } from '../src/utils/dispatch';
 import { getAutoAuth } from '../src/store/selectors/settingsSelectors';
 import { initialState as settings } from '../src/store/shapes/settings';
 import { initialState as pubky } from '../src/store/shapes/pubky';
@@ -21,6 +21,7 @@ jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/inde
 jest.mock('../src/utils/dispatch.ts', () => ({
 	...jest.requireActual('../src/utils/dispatch.ts'),
 	showResult: jest.fn(),
+	isManagedHere: jest.fn(async () => true),
 }));
 
 jest.mock('../src/utils/authorizedGrants.ts', () => ({
@@ -166,6 +167,36 @@ describe('handleAuthAction Auto Auth', () => {
 describe('createConfirmAuthPayload', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
+	});
+
+	it.each([
+		['/priv/', true],
+		['/priv/example.app/', undefined],
+	])('carries the warning of a request for %s to the sheet', async (path, warns) => {
+		const rawUrl = 'pubkyauth://signin_grant?secret=auth-secret';
+		parseDeepLinkMock.mockResolvedValueOnce(
+			ok({
+				scheme: 'pubkyauth',
+				kind: 'signin_grant',
+				url: rawUrl,
+				relay: 'wss://relay.example.com',
+				secret: 'auth-secret',
+				client_id: 'example.app',
+				client_public_key: 'client-pubky',
+				capabilities: [{ path, permission: 'rw' }],
+			}),
+		);
+		const data = {
+			action: InputAction.Auth as const,
+			params: { relay: 'wss://relay.example.com', secret: 'auth-secret', caps: [`${path}:rw`] },
+			rawUrl,
+		};
+
+		await handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() });
+
+		expect(isManagedHere).toHaveBeenCalledTimes(warns ? 1 : 0);
+		const [, sheet] = jest.mocked(showSheet).mock.calls[0];
+		expect((sheet as { params: { managementWarning?: boolean } }).params.managementWarning).toBe(warns);
 	});
 
 	it('parses grant auth URLs with the Pubky deeplink parser', async () => {

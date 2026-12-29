@@ -7,7 +7,7 @@ import {
 	isPasskeyProviderPlatformSupported,
 	writePasskeySnapshot,
 } from '../src/passkey/native';
-import { isManagedHere } from '../src/utils/dispatch';
+import { isManagedHere, watchInstallIds } from '../src/utils/dispatch';
 
 const mockState = {
 	pubky: {
@@ -50,7 +50,7 @@ jest.mock('../src/passkey/native', () => ({
 	writePasskeySnapshot: jest.fn(),
 }));
 
-jest.mock('../src/utils/dispatch', () => ({ isManagedHere: jest.fn() }));
+jest.mock('../src/utils/dispatch', () => ({ isManagedHere: jest.fn(), watchInstallIds: jest.fn() }));
 
 type AppStateListener = (state: string) => void;
 
@@ -85,6 +85,7 @@ describe('usePasskeySnapshotSync', () => {
 		jest.mocked(isPasskeyProviderPlatformSupported).mockReturnValue(true);
 		jest.mocked(writePasskeySnapshot).mockResolvedValue(true);
 		jest.mocked(isManagedHere).mockReset().mockResolvedValue(false);
+		jest.mocked(watchInstallIds).mockReset().mockReturnValue(jest.fn());
 		jest.mocked(getPasskeyProviderStatus).mockResolvedValue({
 			supported: true,
 			enabled: false,
@@ -191,6 +192,21 @@ describe('usePasskeySnapshotSync', () => {
 		jest.mocked(isManagedHere).mockResolvedValue(false);
 		await act(async () => emitAppState('background'));
 		expect(written()).toStrictEqual([true, undefined]);
+	});
+
+	it('reads anew at once when a signer ID was saved, and stops watching with the screen', async () => {
+		const stop = jest.fn();
+		jest.mocked(watchInstallIds).mockReturnValue(stop);
+		const screen = render(<Harness />);
+		await waitFor(() => expect(written()).toStrictEqual([undefined]));
+
+		jest.mocked(isManagedHere).mockResolvedValue(true);
+		const [onSaved] = jest.mocked(watchInstallIds).mock.calls[0];
+		await act(async () => onSaved());
+		await waitFor(() => expect(written()).toStrictEqual([undefined, true]));
+
+		screen.unmount();
+		expect(stop).toHaveBeenCalledTimes(1);
 	});
 
 	it('writes the snapshot when the read fails', async () => {

@@ -34,6 +34,8 @@ export interface ConfirmAuthPayload {
 	authDetails: PubkyAuthDetails;
 	xCallback?: XCallbackParams;
 	isDeeplink?: boolean;
+	/** The request includes the files this Ring manages the pubky with: the review warns of it. */
+	managementWarning?: boolean;
 }
 
 export interface DeletePubkySheetParams {

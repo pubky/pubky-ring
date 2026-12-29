@@ -6,6 +6,7 @@ import { createMMKV } from 'react-native-mmkv';
 import { expectedSignerOfUrl, isExpectedSigner } from '../utils/expectedSigner';
 import { DeviceAuthError } from '../utils/deviceAuth';
 import { performAuth } from '../utils/pubky';
+import { needsManagementWarning } from '../utils/managementWarning';
 import { getAuthorizedGrantCountFromStore, getStore } from '../utils/store-helpers';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants';
 import { getAuthorizablePubkys } from '../store/selectors/pubkySelectors';
@@ -153,6 +154,7 @@ export const preparePasskeyRequest = async (
 			capabilities: parsed.value.capabilities ?? [],
 		},
 	};
+	if (await needsManagementWarning(storeKey, payload.authUrl, payload.authDetails)) payload.managementWarning = true;
 
 	return ok({
 		requestId: props.requestId,

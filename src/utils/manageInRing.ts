@@ -7,6 +7,7 @@ import { getDeepLink } from '../store/selectors/pubkySelectors.ts';
 import { addProcessing, removeProcessing } from '../store/slices/pubkysSlice.ts';
 import type { ISetPubkyData } from '../types/pubky.ts';
 import { refreshAuthorizedGrants, showChangedApps } from './authorizedGrants.ts';
+import { isConsentSheetOpen } from './consentSheet.ts';
 import { DeviceAuthError, requireDeviceAuthentication } from './deviceAuth.ts';
 import {
 	endedDispatchRuns,
@@ -97,7 +98,8 @@ export const holdAlert = (onClose?: () => void): (() => void) => {
 	};
 };
 /** Whether an alert can come now: never over a request another app sent meanwhile, nor unseen. */
-const isFree = (): boolean => !hasAlert && AppState.currentState === 'active' && !getDeepLink(getStore());
+const isFree = (): boolean =>
+	!hasAlert && AppState.currentState === 'active' && !getDeepLink(getStore()) && !isConsentSheetOpen();
 
 /**
  * Whether the user agrees that the apps in `lost` are disconnected. Only the button that says so is a yes. Fails

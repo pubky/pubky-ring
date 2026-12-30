@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../store';
 import { getAllPubkys, getDeepLink } from '../store/selectors/pubkySelectors.ts';
+import { isConsentSheetOpen } from '../utils/consentSheet.ts';
 import {
 	findPubkyToAskAbout,
 	hasUntoldReconnects,
@@ -45,6 +46,7 @@ export const useManageInRingQuestion = (): void => {
 			navigation.isFocused() &&
 			AppState.currentState === 'active' &&
 			!getDeepLink(getStore()) &&
+			!isConsentSheetOpen() &&
 			!isAlertOpen();
 		if (!pubky || !isFree()) return done();
 		// Asked once it is shown, and saved before that: Ring may be closed without an answer. The pubky's

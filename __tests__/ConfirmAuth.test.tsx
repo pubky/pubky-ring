@@ -2206,6 +2206,20 @@ describe('ConfirmAuth v14 integration', () => {
 			expect(openXCancel).toHaveBeenCalledTimes(cancels);
 		});
 
+		it('starts the countdown again with the second wait', () => {
+			renderRequest([], { xCancel: 'example://cancel' });
+			askInLinkSheet();
+			const countdown = screen.getByTestId('AuthHeaderProgress');
+			act(() => {
+				jest.advanceTimersByTime(59999);
+			});
+			expect(screen.getByTestId('AuthHeaderProgress')).toBe(countdown);
+			act(() => {
+				jest.advanceTimersByTime(1);
+			});
+			expect(screen.getByTestId('AuthHeaderProgress')).not.toBe(countdown);
+		});
+
 		it('still tells the app when the user denies it', () => {
 			renderRequest([], { xCancel: 'example://cancel' });
 			askInLinkSheet();

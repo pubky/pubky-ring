@@ -145,6 +145,8 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 	const [isAuthorized, setIsAuthorized] = useState(false);
 	const sendingLink = progress === 'sendingLink' && !isAuthorized;
 	const [encryptionApproved, setEncryptionApproved] = useState(!isParentGrant);
+	// How often the deadline was put off, so that the countdown starts again with it.
+	const [extraWaits, setExtraWaits] = useState(0);
 	const request = useRef<{
 		authorizing: boolean;
 		finished: boolean;
@@ -288,6 +290,7 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 		if ((isParentGrant || isDispatchEnrollment) && !request.current.authorizing && isParentGrantPending(authUrl))
 			return;
 		const { refusal } = request.current;
+		// Also when the same app asked again: it gets an answer to the approval it was refused.
 		if (refusal && xCallback?.xError) {
 			checkReturned(openXError(xCallback, ...errorForApp(refusal)), 'auth.dispatchReturnFailed');
 			return;
@@ -391,7 +394,10 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 				if (isLink || isLatest()) {
 					request.current.expired = true;
 					handleDeny();
-				} else expireAfterDeadline(watchAuthReview());
+				} else {
+					setExtraWaits(count => count + 1);
+					expireAfterDeadline(watchAuthReview());
+				}
 			};
 			const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
 			timeout = setTimeout(() => {
@@ -564,7 +570,7 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 			headerRight={
 				!isAuthorized && !sendingParent && !sendingLink ? (
 					<CircularProgressBar
-						key={approvalRefused ? 'refused' : 'request'}
+						key={`${approvalRefused}:${extraWaits}`}
 						duration={CONFIRM_AUTH_TIMEOUT_MS}
 						size={24}
 						drain

@@ -30,6 +30,9 @@ import './src/theme/toast';
 /** A link that only opens Ring: `pubkyring://` with nothing behind it. */
 const BARE_LINK = /^pubkyring:\/{0,3}$/i;
 
+/** Outlives a mount: Android can recreate the app while a link is still read or parsed. */
+const androidLinks = { newest: 0 };
+
 function App(): React.JSX.Element {
 	const colorScheme = useColorScheme();
 	const currentTheme = useSelector(getTheme);
@@ -43,14 +46,14 @@ function App(): React.JSX.Element {
 	// Handle deep linking
 	useEffect(() => {
 		// How many links came so far: only the newest one counts.
-		let newest = 0;
+		const links = Platform.OS === 'android' ? androidLinks : { newest: 0 };
 
 		// Handle the deep link using the unified input parser
 		const handleDeepLink = async (url: string): Promise<void> => {
 			if (BARE_LINK.test(url)) return;
-			const turn = ++newest;
+			const turn = ++links.newest;
 			const parsedInput = await parseInput(url, 'deeplink');
-			if (turn === newest) dispatch(setDeepLink(JSON.stringify(parsedInput)));
+			if (turn === links.newest) dispatch(setDeepLink(JSON.stringify(parsedInput)));
 		};
 
 		// On Android, Linking.getInitialURL() can still see the outgoing consent activity. A link is given out
@@ -61,7 +64,7 @@ function App(): React.JSX.Element {
 			try {
 				const url = await Linking.getInitialURL();
 				// One that the listener got meanwhile is newer.
-				if (url && !newest) {
+				if (url && !links.newest) {
 					handleDeepLink(url);
 				}
 			} catch (err) {
@@ -79,7 +82,7 @@ function App(): React.JSX.Element {
 
 		// Cleanup subscription, and drop a link that is still read or parsed
 		return (): void => {
-			newest++;
+			links.newest++;
 			subscription.remove();
 		};
 	}, [dispatch]);

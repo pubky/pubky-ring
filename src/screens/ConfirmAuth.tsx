@@ -15,7 +15,7 @@ import type { RootState } from '../store';
 import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
-import { watchAuthReview } from '../utils/authReview.ts';
+import { watchAuthReview, watchLinkReviews } from '../utils/authReview.ts';
 import { extractXCallbackParams, type AuthParams, type XCallbackParams } from '../utils/inputParser.ts';
 import { readQueryValue, requestQueryOf } from '../utils/requestQuery.ts';
 import { SheetCard, SheetLayout, SheetScreen } from '../components/Sheet.tsx';
@@ -343,6 +343,17 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 			}),
 		[authDetails, navigation, dismissRequest, xCallback],
 	);
+
+	// The Android link sheet opens beside the full app, so no RESET tells that the same app asked again there.
+	useEffect(() => {
+		if (isLink) return;
+		return watchLinkReviews(({ rawUrl, params }) => {
+			const newer = { params: { pendingAuth: { parsedInput: { rawInput: rawUrl, data: { params } } } } };
+			if (request.current.finished || !isAskedAgain([newer], authDetails, xCallback)) return;
+			request.current.finished = true;
+			handleClose();
+		});
+	}, [authDetails, handleClose, isLink, xCallback]);
 
 	// Show success briefly while visible. Android can suspend timers when the sheet is hidden.
 	useEffect(() => {

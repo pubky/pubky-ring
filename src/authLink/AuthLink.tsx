@@ -10,7 +10,7 @@ import type { ConfirmAuthPayload } from '../sheets/types';
 import { getAuthorizablePubkys } from '../store/selectors/pubkySelectors';
 import { getShowOnboarding, getSignedTermsOfUse } from '../store/selectors/settingsSelectors';
 import { type AuthActionData, createConfirmAuthPayload } from '../utils/actions/authAction';
-import { beginAuthReview } from '../utils/authReview';
+import { beginAuthReview, noteLinkReview } from '../utils/authReview';
 import { isDispatchEnrollmentUrl } from '../utils/dispatch';
 import { findStoredPubky } from '../utils/expectedSigner';
 import { InputAction, parseInput } from '../utils/inputParser';
@@ -22,11 +22,11 @@ type Review = { data: AuthActionData; pubky?: string; canChoose: boolean };
 // Use the same parser as the main navigator, including wrapped links and signer constraints.
 // Setup, callbacks, delegated approvals and Paykit enrollments need the full app's navigation and
 // delivery handling.
-const prepareReview = async (url: string): Promise<Review | null> => {
+const prepareReview = async (url: string, isOpen: () => boolean): Promise<Review | null> => {
 	const { data } = await parseInput(url, 'deeplink');
 	// Also for a link that goes on to the full app: a request still open there isn't cancelled at its
-	// deadline while a newer one opens.
-	if (data.action !== InputAction.Unknown) beginAuthReview();
+	// deadline while a newer one opens. Not for a link whose sheet was closed or replaced meanwhile.
+	if (data.action !== InputAction.Unknown) beginAuthReview(isOpen);
 	if (data.action !== InputAction.Auth || data.params.xCallback) return null;
 	if (isDispatchEnrollmentUrl(data.rawUrl)) return null;
 	const { kind, expectedSigner } = data.params;
@@ -65,11 +65,12 @@ const AuthLink = ({ requestId }: { requestId: string }): ReactElement | null => 
 
 	useEffect(() => {
 		let active = true;
+		const isOpen = (): boolean => active && !finished.current;
 		const load = async (): Promise<void> => {
 			const url = await authLink.readLink(requestId);
 			if (!active || !url) return;
-			const next = await prepareReview(url);
-			if (!active || finished.current) return;
+			const next = await prepareReview(url, isOpen);
+			if (!isOpen()) return;
 			if (next) setReview(next);
 			else complete(true);
 		};
@@ -97,6 +98,11 @@ const AuthLink = ({ requestId }: { requestId: string }): ReactElement | null => 
 			active = false;
 		};
 	}, [review, complete]);
+
+	const shown = review && (payload || !review.pubky) ? review.data : undefined;
+	useEffect(() => {
+		if (shown) noteLinkReview(shown);
+	}, [shown]);
 
 	useEffect(() => {
 		if (review?.pubky && !pubkys[review.pubky]) close();

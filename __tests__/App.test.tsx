@@ -324,4 +324,18 @@ describe('Android full-app link handoff', () => {
 			[{ type: 'pubky/setDeepLink', payload: JSON.stringify({ rawInput: 'pubkyring://invite/EFGH-5678-EFGH' }) }],
 		]);
 	});
+
+	it('goes by the newest link also when Android recreates the app while an older one is parsed', async () => {
+		const links = ['pubkyring://invite/ABCD-1234-ABCD', 'pubkyring://invite/EFGH-5678-EFGH'];
+		const parsed = Promise.withResolvers<void>();
+		jest.mocked(parseInput).mockImplementationOnce(input => parsed.promise.then(() => parseInput(input, 'deeplink')));
+		jest.mocked(authLink.takePendingLink).mockImplementation(async () => links.shift() ?? null);
+		await renderAsync(<App />);
+		await screen.unmountAsync();
+		await renderAsync(<App />);
+		await act(async () => parsed.resolve());
+		expect(mockDispatch.mock.calls).toEqual([
+			[{ type: 'pubky/setDeepLink', payload: JSON.stringify({ rawInput: 'pubkyring://invite/EFGH-5678-EFGH' }) }],
+		]);
+	});
 });

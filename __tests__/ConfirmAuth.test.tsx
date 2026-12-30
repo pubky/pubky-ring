@@ -31,10 +31,10 @@ import { syncAuthorizedGrantsAfterAuth } from '../src/utils/authorizedGrants';
 import { openXCancel, openXSuccess, openXError } from '../src/utils/xCallback';
 import { publishPasskeyReadyHint } from '../src/passkey/readyHint';
 import { hideSheet } from '../src/sheets/sheetNavigation';
-import { beginAuthReview } from '../src/utils/authReview';
+import { beginAuthReview, noteLinkReview } from '../src/utils/authReview';
 import { defaultPubkyState } from '../src/store/shapes/pubky';
 import type { AuthCapability } from '../src/utils/authCapabilities';
-import type { XCallbackParams } from '../src/utils/inputParser';
+import { InputAction, type AuthParams, type XCallbackParams } from '../src/utils/inputParser';
 import { checkNetworkConnection, sleep } from '../src/utils/helpers';
 import {
 	allowRevokedApp,
@@ -2173,6 +2173,22 @@ describe('ConfirmAuth v14 integration', () => {
 		const params = { screen: 'SelectPubky', params: { deepLink: `pubkyauth://signin?secret=${secret}` } };
 		const newer = { name: 'AuthSheet', params };
 		act(() => mockDismissSheet?.('RESET', { routes: [{ name: 'Home' }, newer] }));
+		expect(openXCancel).toHaveBeenCalledTimes(cancels);
+	});
+
+	it.each([
+		['the same app', 'example.app', 0],
+		['another app', 'other.app', 1],
+	])('makes way without a cancel only if the Android link sheet shows a request of the same app: %s', (_, app, cancels) => {
+		renderRequest([], { xCancel: 'example://cancel' });
+		const rawUrl = `pubkyauth://signin_grant?cid=${app}&relay=https%3A%2F%2Frelay.example.com%2Finbox`;
+		act(() => noteLinkReview({ action: InputAction.Auth, params: { kind: 'signin_grant' } as AuthParams, rawUrl }));
+		expect(hideSheet).toHaveBeenCalledTimes(cancels ? 0 : 1);
+		// Closing it removes the route.
+		if (!cancels) act(() => mockDismissSheet?.());
+		act(() => {
+			jest.advanceTimersByTime(60000);
+		});
 		expect(openXCancel).toHaveBeenCalledTimes(cancels);
 	});
 

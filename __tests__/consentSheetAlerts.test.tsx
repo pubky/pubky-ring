@@ -1,39 +1,32 @@
-import React, { type ReactElement } from 'react';
+import React from 'react';
 import type { EffectCallback } from 'react';
-import { act, renderAsync, renderHook, type RenderResult } from '@testing-library/react-native';
+import { act, renderAsync, renderHook } from '@testing-library/react-native';
 import { Alert, AppState, type AppStateStatus } from 'react-native';
 import { get } from '@synonymdev/react-native-pubky';
 import { ok } from '@synonymdev/result';
-import { AuthLinkRoot, PasskeyConsentRoot } from '../src/ConsentRoots';
+import AuthLink from '../src/authLink/AuthLink';
 import { authLink } from '../src/authLink/native';
 import { useManageInRingQuestion } from '../src/hooks/useManageInRingQuestion';
-import type { PasskeyRequestProps } from '../src/passkey/request';
 import { restoreDispatch, showResult } from '../src/utils/dispatch';
 import { manageInRing, tellReconnects } from '../src/utils/manageInRing';
 import { listBitkitSignerIds } from '../src/utils/sharedPubky';
+import { flushStore } from '../src/utils/store-helpers';
 import type { ISetPubkyData } from '../src/types/pubky';
 
 let mockPubkys: Record<string, ISetPubkyData> = {};
-let mockOpenHome: () => void = () => undefined;
+// Whether the activity in front, which React Native puts alerts on, is a consent sheet.
+let mockSheetInFront = false;
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('@react-navigation/native', () => ({
 	useFocusEffect: (effect: EffectCallback) => {
-		mockOpenHome = effect;
 		require('react').useEffect(effect, [effect]);
 	},
 	useNavigation: () => ({ isFocused: () => true }),
 }));
 jest.mock('react-redux', () => ({
-	Provider: ({ children }: { children: ReactElement }) => children,
 	useDispatch: () => jest.fn(),
 	useSelector: (select: (state: unknown) => unknown) => select({ pubky: { pubkys: mockPubkys } }),
-}));
-jest.mock('redux-persist/integration/react', () => ({
-	PersistGate: ({ children }: { children: ReactElement }) => children,
-}));
-jest.mock('react-native-safe-area-context', () => ({
-	SafeAreaProvider: ({ children }: { children: ReactElement }) => children,
 }));
 jest.mock('react-i18next', () => {
 	const t = (key: string): string => key;
@@ -41,15 +34,11 @@ jest.mock('react-i18next', () => {
 });
 jest.mock('@synonymdev/react-native-pubky', () => ({ get: jest.fn() }));
 jest.mock('../src/i18n', () => ({ __esModule: true, default: { t: (key: string) => key } }));
-jest.mock('../src/store', () => ({ store: {}, persistor: {} }));
-jest.mock('../src/theme', () => ({ darkTheme: {} }));
-jest.mock('../src/theme/toast', () => ({}));
-jest.mock('../src/screens/PasskeyConsent.tsx', () => ({ __esModule: true, default: () => null }));
 jest.mock('../src/screens/ConfirmAuth', () => ({ ConfirmAuthRequest: () => null }));
 jest.mock('../src/screens/SelectPubky', () => ({ SelectPubkyContent: () => null }));
 jest.mock('../src/components/Sheet', () => ({}));
 jest.mock('../src/authLink/native', () => ({
-	authLink: { readLink: jest.fn(), complete: jest.fn() },
+	authLink: { readLink: jest.fn(), complete: jest.fn(), isConsentSheetInFront: () => mockSheetInFront },
 	onAuthLinkBack: () => () => undefined,
 }));
 jest.mock('../src/passkey/enablePrompt', () => ({}));
@@ -117,17 +106,30 @@ describe('alerts of Ring beside a consent sheet', () => {
 			listeners.forEach(listener => listener(state));
 		});
 	};
-
-	// The sheets stay mounted while Ring is in the background: only Android takes them down.
-	const openLinkSheet = async (): Promise<RenderResult> => {
+	/** An activity comes to the front: React Native makes it the current one before it says "active". */
+	const bringToFront = async (activity: 'Ring' | 'sheet'): Promise<void> => {
+		await change('background');
+		mockSheetInFront = activity === 'sheet';
+		await change('active');
+	};
+	const openLink = async (): Promise<void> => {
 		jest.mocked(authLink.readLink).mockReturnValue(Promise.withResolvers<string>().promise);
-		return renderAsync(<AuthLinkRoot requestId="one" />) as unknown as Promise<RenderResult>;
+		await renderAsync(<AuthLink requestId="one" />);
+		expect(authLink.readLink).toHaveBeenCalledWith('one');
+	};
+	const disconnectQuestion = async (): Promise<void> => {
+		jest.mocked(restoreDispatch).mockResolvedValue(ok({ lost: ['Shop'], survey: 'one' }));
+		// Not awaited: an alert waits for its answer.
+		await act(async () => {
+			manageInRing('pk:abc', jest.fn());
+		});
 	};
 
 	beforeEach(() => {
 		jest.clearAllMocks();
 		listeners.clear();
 		mockPubkys = { 'pk:abc': { name: 'Anna' } };
+		mockSheetInFront = false;
 		AppState.currentState = 'background';
 		jest.mocked(listBitkitSignerIds).mockResolvedValue([SIGNER]);
 		jest.mocked(get).mockResolvedValue(ok(record));
@@ -136,23 +138,19 @@ describe('alerts of Ring beside a consent sheet', () => {
 	// Answers what is still open, as Ring shows one alert at a time.
 	afterEach(() => act(() => alert.mock.lastCall?.[2]?.[0]?.onPress?.()));
 
-	it('asks about Bitkit only once the link sheet is closed', async () => {
+	it('asks about Bitkit only once the link sheet is gone', async () => {
 		// Home stays mounted in the background.
 		renderHook(() => useManageInRingQuestion());
 		await act(async () => undefined);
-		const sheet = await openLinkSheet();
-		expect(authLink.readLink).toHaveBeenCalledWith('one');
 
-		// The sheet's activity resumes the React host it shares with Home.
-		await change('active');
-		await change('background');
-		await change('active');
+		// The sheet's activity resumes the React host it shares with Home, and reads its link.
+		await bringToFront('sheet');
+		await openLink();
+		await bringToFront('sheet');
 		expect(alert).not.toHaveBeenCalled();
 		expect(mockPubkys['pk:abc'].manageInRingAsked).toBeUndefined();
 
-		await sheet.unmountAsync();
-		await change('background');
-		await change('active');
+		await bringToFront('Ring');
 		expect(alert).toHaveBeenCalledTimes(1);
 		expect(alert).toHaveBeenCalledWith(
 			'Anna',
@@ -162,38 +160,58 @@ describe('alerts of Ring beside a consent sheet', () => {
 		);
 	});
 
-	it('asks only once the passkey sheet is closed', async () => {
+	it('does not take the question as asked when a sheet comes up while it is saved', async () => {
 		AppState.currentState = 'active';
-		const sheet = (await renderAsync(
-			<PasskeyConsentRoot {...({} as PasskeyRequestProps)} />,
-		)) as unknown as RenderResult;
+		jest.mocked(flushStore).mockImplementationOnce(async () => {
+			mockSheetInFront = true;
+		});
 		renderHook(() => useManageInRingQuestion());
 		await act(async () => undefined);
 		expect(alert).not.toHaveBeenCalled();
-		await sheet.unmountAsync();
-		await act(async () => mockOpenHome());
+		expect(mockPubkys['pk:abc'].manageInRingAsked).toBe(false);
+
+		await bringToFront('Ring');
 		expect(alert).toHaveBeenCalledTimes(1);
 	});
 
-	it('tells of apps to reconnect only once the link sheet is closed', async () => {
+	it('tells of apps to reconnect only once the sheet is gone, also before the sheet has rendered', async () => {
 		mockPubkys = { 'pk:abc': { dispatchReconnect: ['Shop'], dispatchReconnectUntold: true } };
-		AppState.currentState = 'active';
-		const sheet = await openLinkSheet();
-		expect(tellReconnects()).toBe(false);
+		renderHook(() => useManageInRingQuestion());
+		await act(async () => undefined);
+		await bringToFront('sheet');
 		expect(alert).not.toHaveBeenCalled();
-		await sheet.unmountAsync();
-		expect(tellReconnects()).toBe(true);
+		expect(tellReconnects()).toBe(false);
+
+		await bringToFront('Ring');
+		expect(alert).toHaveBeenCalledWith(
+			'manageInRing.reconnectTitle',
+			'manageInRing.reconnect',
+			expect.any(Array),
+			expect.any(Object),
+		);
 	});
 
-	it('does not ask about disconnecting apps over the link sheet', async () => {
+	it('does not ask about disconnecting apps over a sheet', async () => {
 		AppState.currentState = 'active';
-		jest.mocked(restoreDispatch).mockResolvedValue(ok({ lost: ['Shop'], survey: 'one' }));
-		await openLinkSheet();
-		// Not awaited: an alert would wait for its answer.
-		await act(async () => {
-			manageInRing('pk:abc', jest.fn());
-		});
+		mockSheetInFront = true;
+		await disconnectQuestion();
 		expect(alert).not.toHaveBeenCalled();
 		expect(showResult).toHaveBeenCalledWith(expect.objectContaining({ description: 'manageInRing.failed' }));
+	});
+
+	it('is not held back by a sheet left in the background', async () => {
+		AppState.currentState = 'active';
+		mockSheetInFront = true;
+		await openLink();
+		// Home, then Ring: the sheet stays mounted on its own task.
+		await bringToFront('Ring');
+		await disconnectQuestion();
+		expect(alert).toHaveBeenCalledWith(
+			'Anna',
+			'manageInRing.losesApps',
+			expect.any(Array),
+			expect.any(Object),
+		);
+		expect(showResult).not.toHaveBeenCalled();
 	});
 });

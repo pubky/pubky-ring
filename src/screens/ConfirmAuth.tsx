@@ -18,6 +18,7 @@ import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
 import { watchAuthReview, watchLinkReviews } from '../utils/authReview.ts';
 import { extractXCallbackParams, type AuthParams, type XCallbackParams } from '../utils/inputParser.ts';
 import { readQueryValue, requestQueryOf } from '../utils/requestQuery.ts';
+import { isExpectedSigner } from '../utils/expectedSigner.ts';
 import { SheetCard, SheetLayout, SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
@@ -154,6 +155,9 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 		refusal?: DispatchError;
 		/** The refusal is of the approval: no other review takes its place. */
 		approvalRefused?: boolean;
+		/** The same app asked again beside this sheet: a cancel at the deadline could end the newer request. */
+		askedAgain?: boolean;
+		expired?: boolean;
 	}>({ authorizing: false, finished: false, parentSubmitted: false, linkSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
 	const [isLatestReview] = useState(watchAuthReview);
@@ -288,6 +292,7 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 			checkReturned(openXError(xCallback, ...errorForApp(refusal)), 'auth.dispatchReturnFailed');
 			return;
 		}
+		if (request.current.expired && request.current.askedAgain) return;
 		const opened = openXCancel(xCallback);
 		if (isDispatchEnrollment) checkReturned(opened, 'auth.dispatchCancelFailed');
 	}, [authUrl, isParentGrant, isDispatchEnrollment, xCallback]);
@@ -349,11 +354,10 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 		if (isLink) return;
 		return watchLinkReviews(({ rawUrl, params }) => {
 			const newer = { params: { pendingAuth: { parsedInput: { rawInput: rawUrl, data: { params } } } } };
-			if (request.current.finished || !isAskedAgain([newer], authDetails, xCallback)) return;
-			request.current.finished = true;
-			handleClose();
+			if (isExpectedSigner(pubky, params.expectedSigner) && isAskedAgain([newer], authDetails, xCallback))
+				request.current.askedAgain = true;
 		});
-	}, [authDetails, handleClose, isLink, xCallback]);
+	}, [authDetails, isLink, pubky, xCallback]);
 
 	// Show success briefly while visible. Android can suspend timers when the sheet is hidden.
 	useEffect(() => {
@@ -384,8 +388,10 @@ export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: Reque
 				if (request.current.authorizing && request.current.parentSubmitted) return;
 				// A newer link is being opened and takes this sheet's place, unless it comes to nothing. The
 				// Android link sheet is replaced by Android itself.
-				if (isLink || isLatest()) handleDeny();
-				else expireAfterDeadline(watchAuthReview());
+				if (isLink || isLatest()) {
+					request.current.expired = true;
+					handleDeny();
+				} else expireAfterDeadline(watchAuthReview());
 			};
 			const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
 			timeout = setTimeout(() => {

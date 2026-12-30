@@ -2176,20 +2176,53 @@ describe('ConfirmAuth v14 integration', () => {
 		expect(openXCancel).toHaveBeenCalledTimes(cancels);
 	});
 
-	it.each([
-		['the same app', 'example.app', 0],
-		['another app', 'other.app', 1],
-	])('makes way without a cancel only if the Android link sheet shows a request of the same app: %s', (_, app, cancels) => {
-		renderRequest([], { xCancel: 'example://cancel' });
-		const rawUrl = `pubkyauth://signin_grant?cid=${app}&relay=https%3A%2F%2Frelay.example.com%2Finbox`;
-		act(() => noteLinkReview({ action: InputAction.Auth, params: { kind: 'signin_grant' } as AuthParams, rawUrl }));
-		expect(hideSheet).toHaveBeenCalledTimes(cancels ? 0 : 1);
-		// Closing it removes the route.
-		if (!cancels) act(() => mockDismissSheet?.());
-		act(() => {
-			jest.advanceTimersByTime(60000);
+	describe('beside a newer request in the Android link sheet', () => {
+		const askInLinkSheet = (app = 'example.app', expectedSigner?: string): void => {
+			beginAuthReview();
+			noteLinkReview({
+				action: InputAction.Auth,
+				params: { kind: 'signin_grant', expectedSigner } as AuthParams,
+				rawUrl: `pubkyauth://signin_grant?cid=${app}&relay=https%3A%2F%2Frelay.example.com%2Finbox`,
+			});
+		};
+
+		it.each([
+			['of the same app for any pubky', 'example.app', undefined, 0],
+			['of the same app for the same pubky', 'example.app', 'test-pubky', 0],
+			['of the same app for another pubky', 'example.app', 'other-pubky', 1],
+			['of another app', 'other.app', undefined, 1],
+		])('cancels at its deadline only if the app still waits for it: %s', (_, app, signer, cancels) => {
+			renderRequest([], { xCancel: 'example://cancel' });
+			askInLinkSheet(app, signer);
+			act(() => {
+				jest.advanceTimersByTime(119999);
+			});
+			expect(hideSheet).not.toHaveBeenCalled();
+			act(() => {
+				jest.advanceTimersByTime(1);
+			});
+			expect(hideSheet).toHaveBeenCalledWith('auth');
+			act(() => mockDismissSheet?.());
+			expect(openXCancel).toHaveBeenCalledTimes(cancels);
 		});
-		expect(openXCancel).toHaveBeenCalledTimes(cancels);
+
+		it('still tells the app when the user denies it', () => {
+			renderRequest([], { xCancel: 'example://cancel' });
+			askInLinkSheet();
+			act(() => mockDismissSheet?.());
+			expect(openXCancel).toHaveBeenCalledTimes(1);
+		});
+
+		it('delivers an approval that is under way', async () => {
+			const sent = Promise.withResolvers<Awaited<ReturnType<typeof auth>>>();
+			jest.mocked(auth).mockReturnValueOnce(sent.promise);
+			renderRequest([], { xSuccess: 'example://success', xCancel: 'example://cancel' });
+			await approve();
+			askInLinkSheet();
+			await act(async () => sent.resolve(ok([])));
+			expect(openXSuccess).toHaveBeenCalledTimes(1);
+			expect(openXCancel).not.toHaveBeenCalled();
+		});
 	});
 
 	it('does not end a request at its deadline while a newer link opens', () => {

@@ -55,6 +55,9 @@ interface SheetScreenProps {
 interface SheetProps extends SheetFrameProps, SheetScreenProps {}
 
 interface SheetCardProps extends SheetFrameProps {
+	/** Leave part of the calling page visible above the card. */
+	compact?: boolean;
+	dismissEnabled?: boolean;
 	onBackdropPress: () => void;
 	/** Lets a downward drag anywhere on the card close it, like a native sheet. */
 	onDragDismiss?: () => void;
@@ -84,18 +87,20 @@ const gradientColors: Record<Exclude<GradientType, 'none'>, string[]> = {
 	danger: ['#E95164', '#000000'],
 };
 
-const useCardHeight = (): number => {
+const useCardHeight = (compact?: boolean): number => {
 	const { height: windowHeight } = useWindowDimensions();
 	const insets = useSafeAreaInsets();
-	return windowHeight - insets.top - HEADER_HEIGHT;
+	const available = windowHeight - insets.top - HEADER_HEIGHT;
+	return compact ? Math.min(available, Math.max(480, windowHeight * 0.75), 600) : available;
 };
 
 const DraggableSheetCard = ({
 	children,
 	onBackdropPress,
 	onDragDismiss,
-}: SheetCardProps & { onDragDismiss: () => void }): ReactElement => {
-	const cardHeight = useCardHeight();
+	dismissEnabled = true,
+	cardHeight,
+}: SheetCardProps & { onDragDismiss: () => void; cardHeight: number }): ReactElement => {
 	const offset = useSharedValue(0);
 	const tracking = useSharedValue(false);
 	const closing = useSharedValue(false);
@@ -103,6 +108,7 @@ const DraggableSheetCard = ({
 
 	const gesture = usePanGesture({
 		testID: 'SheetDragPan',
+		enabled: dismissEnabled,
 		activeOffsetY: DRAG_ACTIVE_OFFSET,
 		failOffsetX: [-DRAG_ACTIVE_OFFSET, DRAG_ACTIVE_OFFSET],
 		onActivate: () => {
@@ -140,7 +146,12 @@ const DraggableSheetCard = ({
 	return (
 		<View style={styles.androidRoot}>
 			<Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
-				<Pressable style={styles.backdrop} testID="SheetBackdrop" onPress={onBackdropPress} />
+				<Pressable
+					style={styles.backdrop}
+					testID="SheetBackdrop"
+					disabled={!dismissEnabled}
+					onPress={onBackdropPress}
+				/>
 			</Animated.View>
 			<GestureDetector gesture={gesture}>
 				<Animated.View
@@ -155,12 +166,23 @@ const DraggableSheetCard = ({
 };
 
 /** The bottom card Android uses when it cannot present a native form sheet. */
-export const SheetCard = ({ children, onBackdropPress, onDragDismiss }: SheetCardProps): ReactElement => {
-	const cardHeight = useCardHeight();
+export const SheetCard = ({
+	children,
+	onBackdropPress,
+	onDragDismiss,
+	compact,
+	dismissEnabled = true,
+}: SheetCardProps): ReactElement => {
+	const cardHeight = useCardHeight(compact);
 
 	if (onDragDismiss) {
 		return (
-			<DraggableSheetCard onBackdropPress={onBackdropPress} onDragDismiss={onDragDismiss}>
+			<DraggableSheetCard
+				cardHeight={cardHeight}
+				dismissEnabled={dismissEnabled}
+				onBackdropPress={onBackdropPress}
+				onDragDismiss={onDragDismiss}
+			>
 				{children}
 			</DraggableSheetCard>
 		);
@@ -168,7 +190,12 @@ export const SheetCard = ({ children, onBackdropPress, onDragDismiss }: SheetCar
 
 	return (
 		<View style={styles.androidRoot}>
-			<Pressable style={styles.backdrop} testID="SheetBackdrop" onPress={onBackdropPress} />
+			<Pressable
+				style={styles.backdrop}
+				testID="SheetBackdrop"
+				disabled={!dismissEnabled}
+				onPress={onBackdropPress}
+			/>
 			<View style={[styles.androidCard, { height: cardHeight }]}>{children}</View>
 		</View>
 	);

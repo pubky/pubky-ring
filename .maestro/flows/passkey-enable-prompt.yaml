@@ -22,7 +22,8 @@ env:
     visible: Authorize
     timeout: 60000
 - waitForAnimationToEnd
-# 1. Firing a passkey-signalled auth deeplink while disabled shows the one-time sheet.
+# 1. Cold-start through the Android link sheet. The full app must receive the pending request.
+- stopApp
 - runFlow:
     file: ../shared/open-link.yaml
     env:

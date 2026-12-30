@@ -1,6 +1,6 @@
 import React, { memo, ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { AppState, BackHandler } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { PubkyAuthDetails } from '@synonymdev/react-native-pubky';
 import { err } from '@synonymdev/result';
@@ -15,16 +15,18 @@ import type { RootState } from '../store';
 import { getPubkyName } from '../store/selectors/pubkySelectors.ts';
 import { getAlwaysShowAuthDetails } from '../store/selectors/settingsSelectors.ts';
 import { openXSuccess, openXError, openXCancel } from '../utils/xCallback.ts';
-import { watchAuthReview } from '../utils/authReview.ts';
+import { watchAuthReview, watchLinkReviews } from '../utils/authReview.ts';
 import { extractXCallbackParams, type AuthParams, type XCallbackParams } from '../utils/inputParser.ts';
 import { readQueryValue, requestQueryOf } from '../utils/requestQuery.ts';
-import { SheetScreen } from '../components/Sheet.tsx';
+import { isExpectedSigner } from '../utils/expectedSigner.ts';
+import { SheetCard, SheetLayout, SheetScreen } from '../components/Sheet.tsx';
 import SafeAreaInset from '../components/SafeAreaInset.tsx';
 import CircularProgressBar from '../components/CircularProgressBar.tsx';
 import AuthRequestContent, { AUTH_SUCCESS_FADE_DURATION } from '../components/AuthRequestContent.tsx';
 import PermissionCard from '../components/PermissionCard.tsx';
 import GrantClientId from '../components/GrantClientId';
 import { TextSmM, TextXsM } from '../theme/typography';
+import { authLink, onAuthLinkBack } from '../authLink/native';
 import type { AuthStackParamList, ConfirmAuthPayload, SelectPubkyPayload } from '../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../utils/authorizedGrants.ts';
 import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
@@ -110,9 +112,22 @@ const isAskedAgain = (
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'ConfirmAuth'>;
 
-const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
+type RequestProps = { payload: ConfirmAuthPayload } & (
+	| { navigation: Props['navigation']; focused: boolean; link?: never }
+	| {
+			link: { requestId: string; close: () => void; chooseAgain?: () => void };
+			navigation?: never;
+			focused?: never;
+	  }
+);
+
+const closeAuthSheet = (): void => hideSheet('auth');
+
+export const ConfirmAuthRequest = ({ payload, navigation, focused, link }: RequestProps): ReactElement => {
 	const { t } = useTranslation();
-	const { pubky, authUrl, authDetails, xCallback, isDeeplink, managementWarning } = route.params;
+	const { pubky, authUrl, authDetails, xCallback, isDeeplink, managementWarning } = payload;
+	const close = link?.close ?? closeAuthSheet;
+	const isLink = !!link;
 	const isParentGrant = authDetails.kind === 'parent_grant';
 	const isDispatchEnrollment = useMemo(() => !isParentGrant && isDispatchEnrollmentUrl(authUrl), [authUrl, isParentGrant]);
 	const dispatch = useDispatch();
@@ -121,22 +136,29 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 	const [dispatchReview, setDispatchReview] = useState<DispatchEnrollmentReview>();
 	const [dispatchFailure, setDispatchFailure] = useState<Error>();
 	const [reviewRound, setReviewRound] = useState(0);
-	const [progress, setProgress] = useState<'idle' | 'authorizing' | 'sendingParent' | 'refused'>('idle');
+	const [progress, setProgress] = useState<
+		'idle' | 'authorizing' | 'sendingParent' | 'sendingLink' | 'refused'
+	>('idle');
 	const sendingParent = progress === 'sendingParent';
-	const authorizing = progress === 'authorizing' || sendingParent;
+	const authorizing = progress === 'authorizing' || progress === 'sendingLink' || sendingParent;
 	const approvalRefused = progress === 'refused';
 	const [isAuthorized, setIsAuthorized] = useState(false);
+	const sendingLink = progress === 'sendingLink' && !isAuthorized;
 	const [encryptionApproved, setEncryptionApproved] = useState(!isParentGrant);
 	const request = useRef<{
 		authorizing: boolean;
 		finished: boolean;
 		parentSubmitted: boolean;
+		linkSubmitted: boolean;
 		/** What the sheet shows may have changed while the approval was under way. */
 		reviewDue?: boolean;
 		refusal?: DispatchError;
 		/** The refusal is of the approval: no other review takes its place. */
 		approvalRefused?: boolean;
-	}>({ authorizing: false, finished: false, parentSubmitted: false });
+		/** The same app asked again beside this sheet: a cancel at the deadline could end the newer request. */
+		askedAgain?: boolean;
+		expired?: boolean;
+	}>({ authorizing: false, finished: false, parentSubmitted: false, linkSubmitted: false });
 	const activeAuth = useRef<AbortController | null>(null);
 	const [isLatestReview] = useState(watchAuthReview);
 	useEffect(
@@ -159,8 +181,8 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 
 	const handleClose = useCallback(() => {
 		activeAuth.current?.abort();
-		hideSheet('auth');
-	}, []);
+		close();
+	}, [close]);
 	const returnSuccess = useCallback(async (): Promise<void> => {
 		const opened = openXSuccess(xCallback);
 		if (isDispatchEnrollment) await checkReturned(opened, 'auth.dispatchReturnFailed');
@@ -270,35 +292,53 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			checkReturned(openXError(xCallback, ...errorForApp(refusal)), 'auth.dispatchReturnFailed');
 			return;
 		}
+		if (request.current.expired && request.current.askedAgain) return;
 		const opened = openXCancel(xCallback);
 		if (isDispatchEnrollment) checkReturned(opened, 'auth.dispatchCancelFailed');
 	}, [authUrl, isParentGrant, isDispatchEnrollment, xCallback]);
 
 	const handleDeny = useCallback(() => {
+		// Once native delivery starts, leaving the sheet cannot recall the approval.
+		if (request.current.linkSubmitted) return;
 		dismissRequest();
-		hideSheet('auth');
-	}, [dismissRequest]);
+		close();
+	}, [dismissRequest, close]);
 	const onDetailsBack = useCallback(() => {
 		if (isParentGrant || isDispatchEnrollment) handleDeny();
 		else setShowDetails(false);
 		return true;
 	}, [isParentGrant, isDispatchEnrollment, handleDeny]);
 
-	useFocusEffect(
-		useCallback(() => {
-			if (!isParentGrant && !isDispatchEnrollment && (!showDetails || isAuthorized || authorizing)) return;
-			const subscription = BackHandler.addEventListener('hardwareBackPress', onDetailsBack);
-			return () => subscription.remove();
-		}, [isParentGrant, isDispatchEnrollment, showDetails, isAuthorized, authorizing, onDetailsBack]),
-	);
+	const reviewBack = showDetails ? onDetailsBack : link?.chooseAgain;
+	useEffect(() => {
+		if (link) {
+			const back = !isAuthorized && !authorizing && reviewBack ? reviewBack : handleDeny;
+			return onAuthLinkBack(link.requestId, back);
+		}
+		if (!focused) return;
+		if (!isParentGrant && !isDispatchEnrollment && (!showDetails || isAuthorized || authorizing)) return;
+		const subscription = BackHandler.addEventListener('hardwareBackPress', onDetailsBack);
+		return () => subscription.remove();
+	}, [
+		link,
+		focused,
+		isParentGrant,
+		isDispatchEnrollment,
+		showDetails,
+		isAuthorized,
+		authorizing,
+		onDetailsBack,
+		reviewBack,
+		handleDeny,
+	]);
 
 	useEffect(
 		() =>
-			navigation.getParent()?.addListener('beforeRemove', event => {
+			navigation?.getParent()?.addListener('beforeRemove', event => {
 				// A root RESET means that another sheet replaced this one. If the same app asked again, a
 				// cancel would take the user back to it, and could end the newer request.
-				const { type, payload } = event.data.action;
-				const routes = (payload as { routes?: unknown[] } | undefined)?.routes;
+				const { type, payload: target } = event.data.action;
+				const routes = (target as { routes?: unknown[] } | undefined)?.routes;
 				if (type === 'RESET' && isAskedAgain(routes, authDetails, xCallback)) {
 					activeAuth.current?.abort();
 					request.current.finished = true;
@@ -309,15 +349,49 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		[authDetails, navigation, dismissRequest, xCallback],
 	);
 
+	// The Android link sheet opens beside the full app, so no RESET tells that the same app asked again there.
 	useEffect(() => {
-		if (isAuthorized || sendingParent) return;
+		if (isLink) return;
+		return watchLinkReviews(({ rawUrl, params }) => {
+			const newer = { params: { pendingAuth: { parsedInput: { rawInput: rawUrl, data: { params } } } } };
+			if (isExpectedSigner(pubky, params.expectedSigner) && isAskedAgain([newer], authDetails, xCallback))
+				request.current.askedAgain = true;
+		});
+	}, [authDetails, isLink, pubky, xCallback]);
+
+	// Show success briefly while visible. Android can suspend timers when the sheet is hidden.
+	useEffect(() => {
+		if (!link || !isAuthorized) return;
+		// The approval has started a run, which can end meanwhile.
+		holdWhileLeaving();
+		if (AppState.currentState === 'background') {
+			handleClose();
+			return;
+		}
+		const timer = setTimeout(handleClose, AUTH_SUCCESS_FADE_DURATION + 300);
+		const subscription = AppState.addEventListener('change', state => {
+			if (state !== 'background') return;
+			clearTimeout(timer);
+			handleClose();
+		});
+		return () => {
+			clearTimeout(timer);
+			subscription.remove();
+		};
+	}, [link, isAuthorized, handleClose]);
+
+	useEffect(() => {
+		if (isAuthorized || sendingParent || sendingLink) return;
 		let timeout: ReturnType<typeof setTimeout>;
 		const expireAfterDeadline = (isLatest: () => boolean): void => {
 			const expire = (): void => {
 				if (request.current.authorizing && request.current.parentSubmitted) return;
-				// A newer link is being opened and takes this sheet's place, unless it comes to nothing.
-				if (isLatest()) handleDeny();
-				else expireAfterDeadline(watchAuthReview());
+				// A newer link is being opened and takes this sheet's place, unless it comes to nothing. The
+				// Android link sheet is replaced by Android itself.
+				if (isLink || isLatest()) {
+					request.current.expired = true;
+					handleDeny();
+				} else expireAfterDeadline(watchAuthReview());
 			};
 			const deadline = Date.now() + CONFIRM_AUTH_TIMEOUT_MS;
 			timeout = setTimeout(() => {
@@ -329,7 +403,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		// Anew once the approval was refused: that leaves the user the whole time to read why.
 		expireAfterDeadline(isLatestReview);
 		return () => clearTimeout(timeout);
-	}, [approvalRefused, handleDeny, isAuthorized, isLatestReview, sendingParent]);
+	}, [approvalRefused, handleDeny, isAuthorized, isLatestReview, isLink, sendingParent, sendingLink]);
 
 	const handleAuth = useCallback(async () => {
 		if (request.current.authorizing || request.current.finished || emptyParentApproval || dispatchBlocked) return;
@@ -339,7 +413,12 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 		const controller = new AbortController();
 		activeAuth.current = controller;
 		setProgress('authorizing');
+		let ownsApproval = false;
 		try {
+			if (link) {
+				ownsApproval = await authLink.beginApproval(link.requestId);
+				if (!ownsApproval || controller.signal.aborted) return;
+			}
 			const approval =
 				isParentGrant || hasEncryption
 					? approvedCapabilities.map(({ path, permission }) => `${path}:${permission}`).join(',')
@@ -352,6 +431,12 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				isParentGrant,
 				dispatchEnrollment: isDispatchEnrollment ? dispatchReview : undefined,
 				signal: controller.signal,
+				onLinkSubmit: link
+					? () => {
+							request.current.linkSubmitted = true;
+							setProgress('sendingLink');
+						}
+					: undefined,
 				onParentGrantSubmit: () => {
 					request.current.parentSubmitted = true;
 					setProgress('sendingParent');
@@ -426,14 +511,17 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			await returnError('AUTH_ERROR', errorMsg, new Error(errorMsg));
 		} finally {
 			request.current.authorizing = false;
+			request.current.linkSubmitted = false;
 			if (activeAuth.current === controller) activeAuth.current = null;
 			if (!request.current.finished) {
+				if (link && ownsApproval) authLink.endApproval(link.requestId);
 				setProgress(request.current.approvalRefused ? 'refused' : 'idle');
 				if (request.current.reviewDue && !request.current.parentSubmitted) setReviewRound(count => count + 1);
 			}
 		}
 	}, [
 		approvedCapabilities,
+		link,
 		authDetails.kind,
 		authUrl,
 		authorizedGrantCount,
@@ -462,17 +550,19 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 			? 'auth.authorizeParent'
 			: 'auth.authorize';
 	const requestView = showDetails ? 'details' : 'basic';
+	const canGoBack = !isAuthorized && (!authorizing || isParentGrant || isDispatchEnrollment);
 
-	return (
-		<SheetScreen
+	const Layout = link ? SheetLayout : SheetScreen;
+	const content = (
+		<Layout
 			id="auth"
 			title={t(isAuthorized ? 'auth.authorizedTitle' : requestTitle)}
 			titleTestID="confirm-auth-title"
 			showBottomSafeAreaInset={false}
-			showBackButton={!isAuthorized && (!authorizing || isParentGrant || isDispatchEnrollment)}
-			onBackPress={showDetails ? onDetailsBack : undefined}
+			showBackButton={canGoBack}
+			onBackPress={canGoBack ? reviewBack : undefined}
 			headerRight={
-				!isAuthorized && !sendingParent ? (
+				!isAuthorized && !sendingParent && !sendingLink ? (
 					<CircularProgressBar
 						key={approvalRefused ? 'refused' : 'request'}
 						duration={CONFIRM_AUTH_TIMEOUT_MS}
@@ -486,6 +576,7 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				<TextSmM accessibilityLiveRegion="polite">{t('common.staysRunning')}</TextSmM>
 			)}
 			<AuthRequestContent
+				compact={!!link}
 				view={isAuthorized ? 'success' : requestView}
 				pubky={pubky}
 				name={pubkyName}
@@ -530,13 +621,28 @@ const ConfirmAuthRequest = ({ route, navigation }: Props): ReactElement => {
 				onEscape={handleDeny}
 			/>
 			<SafeAreaInset edge="bottom" />
-		</SheetScreen>
+		</Layout>
+	);
+	return link ? (
+		<SheetCard compact dismissEnabled={!sendingLink} onBackdropPress={handleDeny} onDragDismiss={handleDeny}>
+			{content}
+		</SheetCard>
+	) : (
+		content
 	);
 };
 
 // Reset consent state when the request or selected identity changes.
-const ConfirmAuth = (props: Props): ReactElement => (
-	<ConfirmAuthRequest key={`${props.route.params.pubky}:${props.route.params.authUrl}`} {...props} />
-);
+const ConfirmAuth = ({ route, navigation }: Props): ReactElement => {
+	const focused = useIsFocused();
+	return (
+		<ConfirmAuthRequest
+			key={`${route.params.pubky}:${route.params.authUrl}`}
+			payload={route.params}
+			navigation={navigation}
+			focused={focused}
+		/>
+	);
+};
 
 export default memo(ConfirmAuth);

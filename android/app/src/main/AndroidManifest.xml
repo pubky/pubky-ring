@@ -46,6 +46,16 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
+      </activity>
+
+      <activity
+        android:name=".AuthLinkActivity"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+        android:excludeFromRecents="true"
+        android:exported="true"
+        android:launchMode="singleTask"
+        android:taskAffinity=""
+        android:theme="@style/ConsentTheme">
         <intent-filter>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.DEFAULT" />
@@ -63,7 +73,7 @@
         android:exported="false"
         android:screenOrientation="portrait"
         android:taskAffinity=""
-        android:theme="@style/PasskeyConsentTheme"
+        android:theme="@style/ConsentTheme"
         android:windowSoftInputMode="adjustPan" />
 
       <service

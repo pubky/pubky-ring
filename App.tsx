@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { ThemeProvider } from 'styled-components/native';
-import { AppState, Linking, useColorScheme } from 'react-native';
+import { AppState, Linking, Platform, useColorScheme } from 'react-native';
 import { useDispatch, useSelector } from 'react-redux';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +13,7 @@ import SafeAreaView from './src/components/SafeAreaView.tsx';
 import { updateIsOnline } from './src/store/slices/settingsSlice.ts';
 import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
+import { onAppLink } from './src/authLink/native';
 import { parseInput } from './src/utils/inputParser.ts';
 import { finishManageInRing, resumeAllDispatch, resumeSkippedDispatch } from './src/utils/manageInRing.ts';
 import { clearDeletedSessions, publishAllOwnedPubkys } from './src/utils/pubky.ts';
@@ -29,6 +30,9 @@ import './src/theme/toast';
 /** A link that only opens Ring: `pubkyring://` with nothing behind it. */
 const BARE_LINK = /^pubkyring:\/{0,3}$/i;
 
+/** Outlives a mount: Android can recreate the app while a link is still read or parsed. */
+const androidLinks = { newest: 0 };
+
 function App(): React.JSX.Element {
 	const colorScheme = useColorScheme();
 	const currentTheme = useSelector(getTheme);
@@ -42,27 +46,30 @@ function App(): React.JSX.Element {
 	// Handle deep linking
 	useEffect(() => {
 		// How many links came so far: only the newest one counts.
-		let newest = 0;
+		const links = Platform.OS === 'android' ? androidLinks : { newest: 0 };
 
-		// Handle deep link when app is opened from a background state
+		// Handle the deep link using the unified input parser
+		const handleDeepLink = async (url: string): Promise<void> => {
+			if (BARE_LINK.test(url)) return;
+			const turn = ++links.newest;
+			const parsedInput = await parseInput(url, 'deeplink');
+			if (turn === links.newest) dispatch(setDeepLink(JSON.stringify(parsedInput)));
+		};
+
+		// On Android, Linking.getInitialURL() can still see the outgoing consent activity. A link is given out
+		// only once there, so one that is still read or parsed counts also after an unmount.
+		if (Platform.OS === 'android') return onAppLink(handleDeepLink);
+
 		const getInitialURL = async (): Promise<void> => {
 			try {
-				let url = await Linking.getInitialURL();
-				// One that the listener got meanwhile is newer, or on Android the same.
-				if (url && !newest) {
+				const url = await Linking.getInitialURL();
+				// One that the listener got meanwhile is newer.
+				if (url && !links.newest) {
 					handleDeepLink(url);
 				}
 			} catch (err) {
 				console.error('Error getting initial URL:', err);
 			}
-		};
-
-		// Handle the deep link using the unified input parser
-		const handleDeepLink = async (url: string): Promise<void> => {
-			if (BARE_LINK.test(url)) return;
-			const turn = ++newest;
-			const parsedInput = await parseInput(url, 'deeplink');
-			if (turn === newest) dispatch(setDeepLink(JSON.stringify(parsedInput)));
 		};
 
 		// Set up deep link listeners for when app is already running
@@ -75,7 +82,7 @@ function App(): React.JSX.Element {
 
 		// Cleanup subscription, and drop a link that is still read or parsed
 		return (): void => {
-			newest++;
+			links.newest++;
 			subscription.remove();
 		};
 	}, [dispatch]);
@@ -92,8 +99,7 @@ function App(): React.JSX.Element {
 			const summary = await migrateAllPubkyKeychainEntries(getAllPubkysFromStore());
 			if (
 				cancelled ||
-				(typeof isKeychainWipeActiveOrCompleted === 'function' &&
-					isKeychainWipeActiveOrCompleted(startEpoch))
+				(typeof isKeychainWipeActiveOrCompleted === 'function' && isKeychainWipeActiveOrCompleted(startEpoch))
 			) {
 				return;
 			}

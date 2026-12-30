@@ -1,7 +1,12 @@
-import 'react-native';
+import { AppState, DeviceEventEmitter, Linking, Platform, type AppStateStatus } from 'react-native';
 import React, { ReactNode } from 'react';
-import { AppState, Linking, type AppStateStatus } from 'react-native';
-import { act, render, screen, waitFor } from '@testing-library/react-native';
+import { act, render, renderAsync, screen, waitFor } from '@testing-library/react-native';
+import { authLink } from '../src/authLink/native';
+
+jest.mock('../src/authLink/native', () => {
+	require('react-native').NativeModules.PubkyAuthLink = { takePendingLink: jest.fn() };
+	return jest.requireActual('../src/authLink/native');
+});
 
 jest.mock('../src/navigation/RootNavigator.tsx', () => {
 	const ReactMock = require('react');
@@ -105,8 +110,7 @@ jest.mock('react-native-safe-area-context', () => {
 		__esModule: true,
 		SafeAreaProvider: ({ children }: { children?: ReactNode }) =>
 			ReactMock.createElement(View, null, children),
-		SafeAreaView: ({ children }: { children?: ReactNode }) =>
-			ReactMock.createElement(View, null, children),
+		SafeAreaView: ({ children }: { children?: ReactNode }) => ReactMock.createElement(View, null, children),
 		useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 		useSafeAreaFrame: () => ({ x: 0, y: 0, width: 320, height: 640 }),
 	};
@@ -269,4 +273,69 @@ test("runs the signers' periodic work at the start and at each return, a stopped
 	expect(jest.mocked(resumeAllDispatch).mock.calls).toEqual([[mockDispatch], [mockDispatch], [mockDispatch]]);
 	expect(finishManageInRing).toHaveBeenCalledTimes(1);
 	addListener.mockRestore();
+});
+
+describe('Android full-app link handoff', () => {
+	beforeEach(() => {
+		jest.replaceProperty(Platform, 'OS', 'android');
+		jest.clearAllMocks();
+		jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
+		jest.spyOn(Linking, 'getInitialURL');
+	});
+
+	afterEach(() => jest.restoreAllMocks());
+
+	it.each(['before', 'after'])('routes a link once when MainActivity resumes %s mount', async order => {
+		const url = 'pubkyring://invite/ABCD-1234-ABCD';
+		let pending = order === 'before' ? url : null;
+		jest.mocked(authLink.takePendingLink).mockImplementation(async () => {
+			const link = pending;
+			pending = null;
+			return link;
+		});
+		await renderAsync(<App />);
+		expect(mockDispatch).toHaveBeenCalledTimes(order === 'before' ? 1 : 0);
+		if (order === 'after') pending = url;
+		await act(async () => {
+			DeviceEventEmitter.emit('PubkyAppLinkReady');
+			DeviceEventEmitter.emit('PubkyAppLinkReady');
+		});
+		expect(Linking.getInitialURL).not.toHaveBeenCalled();
+		expect(mockDispatch).toHaveBeenCalledTimes(1);
+		expect(mockDispatch).toHaveBeenCalledWith({
+			type: 'pubky/setDeepLink',
+			payload: JSON.stringify({ rawInput: url }),
+		});
+	});
+
+	it('goes by the newest link, and leaves out one that only opens the app', async () => {
+		const links = ['pubkyring://invite/ABCD-1234-ABCD', 'pubkyring://invite/EFGH-5678-EFGH', 'pubkyring://'];
+		const parsed = Promise.withResolvers<void>();
+		jest.mocked(parseInput).mockImplementationOnce(input => parsed.promise.then(() => parseInput(input, 'deeplink')));
+		jest.mocked(authLink.takePendingLink).mockImplementation(async () => links.shift() ?? null);
+		await renderAsync(<App />);
+		for (let link = 0; link < 2; link += 1) {
+			await act(async () => {
+				DeviceEventEmitter.emit('PubkyAppLinkReady');
+			});
+		}
+		await act(async () => parsed.resolve());
+		expect(mockDispatch.mock.calls).toEqual([
+			[{ type: 'pubky/setDeepLink', payload: JSON.stringify({ rawInput: 'pubkyring://invite/EFGH-5678-EFGH' }) }],
+		]);
+	});
+
+	it('goes by the newest link also when Android recreates the app while an older one is parsed', async () => {
+		const links = ['pubkyring://invite/ABCD-1234-ABCD', 'pubkyring://invite/EFGH-5678-EFGH'];
+		const parsed = Promise.withResolvers<void>();
+		jest.mocked(parseInput).mockImplementationOnce(input => parsed.promise.then(() => parseInput(input, 'deeplink')));
+		jest.mocked(authLink.takePendingLink).mockImplementation(async () => links.shift() ?? null);
+		await renderAsync(<App />);
+		await screen.unmountAsync();
+		await renderAsync(<App />);
+		await act(async () => parsed.resolve());
+		expect(mockDispatch.mock.calls).toEqual([
+			[{ type: 'pubky/setDeepLink', payload: JSON.stringify({ rawInput: 'pubkyring://invite/EFGH-5678-EFGH' }) }],
+		]);
+	});
 });

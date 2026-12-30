@@ -22,6 +22,7 @@ import {
 	tellEnded,
 	toastTime,
 	untoldReconnects,
+	whenFree,
 	type AppsToLose,
 	type ManageRequest,
 } from './dispatch.ts';
@@ -173,22 +174,43 @@ const carryOut = async (
 	return managed.value;
 };
 
-/**
- * Show why managing `pubky` failed. A toast is drawn on the activity in front, so it waits while that is a consent
- * sheet, where it would read as a failure of the sheet's request, or while Ring is in the background. The title
- * then names the pubky.
- */
-const showFailure = (pubky: string, reason: Error): void => {
-	const isAway = (state?: string | null): boolean => state === 'background' || isConsentSheetInFront();
-	const show = (title: string): void =>
-		showResult({ type: 'error', title, description: reason.message, ...toastTime(reason) });
-	if (!isAway(AppState.currentState)) return show(i18n.t('common.error'));
-	const subscription = AppState.addEventListener('change', state => {
-		if (isAway(state)) return;
-		subscription.remove();
+// The failures that wait for Ring, the newest of each pubky, and what listens for it while there are any.
+const heldFailures = new Map<string, Error>();
+let heldListener: { remove: () => void } | undefined;
+
+/** Whether a toast would come unseen, or on a consent sheet, which is where Android draws it then. */
+const isAway = (): boolean => AppState.currentState !== 'active' || isConsentSheetInFront();
+
+const showError = (title: string, reason: Error): void =>
+	showResult({ type: 'error', title, description: reason.message, ...toastTime(reason) });
+
+/** Say the failure held for `pubky` once no other message is on the screen. Held on if Ring isn't in front then. */
+const sayHeld = (pubky: string): void =>
+	whenFree(() => {
+		const reason = heldFailures.get(pubky);
+		if (!reason || isAway()) return;
+		heldFailures.delete(pubky);
 		const data = getAllPubkysFromStore()[pubky];
 		// Deleted meanwhile.
-		if (data) show(getPubkyDisplayName(data));
+		if (data) showError(getPubkyDisplayName(data), reason);
+	});
+
+/**
+ * Show why managing `pubky` failed. On a consent sheet it would read as a failure of the sheet's request, so it
+ * waits for Ring then, as it does while Ring isn't in front. The title names the pubky after such a wait, and
+ * beside another app's request that is open in Ring.
+ */
+const showFailure = (pubky: string, reason: Error): void => {
+	if (!isAway()) {
+		const data = getDeepLink(getStore()) ? getAllPubkysFromStore()[pubky] : undefined;
+		return showError(data ? getPubkyDisplayName(data) : i18n.t('common.error'), reason);
+	}
+	heldFailures.set(pubky, reason);
+	heldListener ??= AppState.addEventListener('change', () => {
+		if (!isAway()) [...heldFailures.keys()].forEach(sayHeld);
+		if (heldFailures.size) return;
+		heldListener?.remove();
+		heldListener = undefined;
 	});
 };
 
@@ -211,6 +233,8 @@ export const manageInRing = async (
 ): Promise<void> => {
 	if (managing.has(pubky)) return;
 	managing.add(pubky);
+	// What an earlier try came to no longer counts.
+	heldFailures.delete(pubky);
 	// The question whether Ring should manage it instead of Bitkit is settled then. A lost account has nothing to do with it.
 	if (request === 'takeOver' && !sourceAppOf(pubky)) setPubkyDataInStore(pubky, { manageInRingAsked: true });
 	dispatch(addProcessing({ pubky }));

@@ -16,6 +16,7 @@ import type { ISetPubkyData } from '../src/types/pubky';
 let mockPubkys: Record<string, ISetPubkyData> = {};
 // Whether the activity in front, which React Native puts alerts on, is a consent sheet.
 let mockSheetInFront = false;
+let mockDeepLink = '';
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('@react-navigation/native', () => ({
@@ -48,7 +49,7 @@ jest.mock('../src/sheets/sheetNavigation', () => ({ isSheetOpen: () => false }))
 jest.mock('../src/store/selectors/pubkySelectors', () => ({
 	getAllPubkys: () => mockPubkys,
 	getAuthorizablePubkys: () => mockPubkys,
-	getDeepLink: () => '',
+	getDeepLink: () => mockDeepLink,
 }));
 jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addProcessing: jest.fn(),
@@ -59,10 +60,13 @@ jest.mock('../src/utils/deviceAuth', () => ({
 	DeviceAuthError: class extends Error {},
 	requireDeviceAuthentication: jest.fn(async () => false),
 }));
+jest.mock('@synonymdev/react-native-toast', () => ({ showToast: jest.fn() }));
 jest.mock('../src/utils/dispatch', () => ({
 	noteStopped: jest.fn(),
 	restoreDispatch: jest.fn(),
-	showResult: jest.fn(),
+	// As they are, so that one message waits for the one before.
+	showResult: jest.fn(jest.requireActual('../src/utils/dispatch').showResult),
+	whenFree: jest.requireActual('../src/utils/dispatch').whenFree,
 	signerNow: jest.fn(async () => undefined),
 	toastTime: () => ({}),
 	untoldReconnects: ({ dispatchReconnect = [], dispatchReconnectUntold }: ISetPubkyData) =>
@@ -130,13 +134,27 @@ describe('alerts of Ring beside a consent sheet', () => {
 		listeners.clear();
 		mockPubkys = { 'pk:abc': { name: 'Anna' } };
 		mockSheetInFront = false;
+		mockDeepLink = '';
+		jest.useFakeTimers();
 		AppState.currentState = 'background';
 		jest.mocked(listBitkitSignerIds).mockResolvedValue([SIGNER]);
 		jest.mocked(get).mockResolvedValue(ok(record));
 	});
 
-	// Answers what is still open, as Ring shows one alert at a time.
-	afterEach(() => act(() => alert.mock.lastCall?.[2]?.[0]?.onPress?.()));
+	// Answers what is still open, as Ring shows one alert at a time, and lets a message have its time.
+	afterEach(async () => {
+		await act(async () => {
+			alert.mock.lastCall?.[2]?.[0]?.onPress?.();
+			jest.runAllTimers();
+		});
+		jest.useRealTimers();
+	});
+	const fail = async (pubky: string, reason: string): Promise<void> => {
+		jest.mocked(restoreDispatch).mockResolvedValueOnce(err(reason));
+		await act(async () => manageInRing(pubky, jest.fn()));
+	};
+	const said = (): string[] =>
+		jest.mocked(showResult).mock.calls.map(([{ title, description }]) => `${title}: ${description}`);
 
 	it('asks about Bitkit only once the link sheet is gone', async () => {
 		// Home stays mounted in the background.
@@ -211,9 +229,47 @@ describe('alerts of Ring beside a consent sheet', () => {
 
 	it('shows why managing failed at once while Ring itself is in front', async () => {
 		AppState.currentState = 'active';
-		jest.mocked(restoreDispatch).mockResolvedValue(err('nope'));
-		await act(async () => manageInRing('pk:abc', jest.fn()));
-		expect(showResult).toHaveBeenCalledWith(expect.objectContaining({ title: 'common.error' }));
+		await fail('pk:abc', 'nope');
+		expect(said()).toEqual(['common.error: nope']);
+	});
+
+	it('names the pubky in it beside a request that is open in Ring', async () => {
+		AppState.currentState = 'active';
+		mockDeepLink = 'pubkyauth://';
+		await fail('pk:abc', 'nope');
+		expect(said()).toEqual(['Anna: nope']);
+	});
+
+	it('says what waited one after the other, and only the newest about a pubky', async () => {
+		mockPubkys = { 'pk:abc': { name: 'Anna' }, 'pk:def': { name: 'Bob' } };
+		AppState.currentState = 'active';
+		mockSheetInFront = true;
+		await fail('pk:abc', 'first');
+		await fail('pk:def', 'other');
+		await fail('pk:abc', 'second');
+
+		await bringToFront('Ring');
+		expect(said()).toEqual(['Bob: other']);
+		await act(async () => jest.runOnlyPendingTimers());
+		expect(said()).toEqual(['Bob: other', 'Anna: second']);
+		await act(async () => jest.runOnlyPendingTimers());
+		await bringToFront('Ring');
+		expect(said()).toHaveLength(2);
+	});
+
+	it('keeps what waited when Ring is left before its turn', async () => {
+		mockPubkys = { 'pk:abc': { name: 'Anna' }, 'pk:def': { name: 'Bob' } };
+		AppState.currentState = 'active';
+		mockSheetInFront = true;
+		await fail('pk:abc', 'first');
+		await fail('pk:def', 'other');
+
+		await bringToFront('Ring');
+		await change('background');
+		await act(async () => jest.runOnlyPendingTimers());
+		expect(said()).toEqual(['Anna: first']);
+		await change('active');
+		expect(said()).toEqual(['Anna: first', 'Bob: other']);
 	});
 
 	it('is not held back by a sheet left in the background', async () => {

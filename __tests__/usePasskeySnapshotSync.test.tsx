@@ -26,10 +26,14 @@ const mockState = {
 };
 
 const mockStorage = new Map<string, string>();
+let mockStorageFails = false;
 jest.mock('react-native-mmkv', () => ({
 	createMMKV: () => ({
 		getString: (key: string) => mockStorage.get(key),
-		set: (key: string, value: string) => mockStorage.set(key, value),
+		set: (key: string, value: string) => {
+			if (mockStorageFails) throw new Error('full');
+			mockStorage.set(key, value);
+		},
 	}),
 }));
 
@@ -81,6 +85,7 @@ describe('usePasskeySnapshotSync', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
 		mockStorage.clear();
+		mockStorageFails = false;
 		appStateListeners = [];
 		addEventListenerSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
 			appStateListeners.push(listener as AppStateListener);
@@ -239,6 +244,45 @@ describe('usePasskeySnapshotSync', () => {
 		expect(written()).toStrictEqual([true]);
 	});
 
+	/** The hook as a new start of Ring loads it: nothing that its module kept in memory is left. */
+	const restarted = (): React.ReactElement => {
+		let useSync = usePasskeySnapshotSync;
+		const native = jest.requireMock('../src/passkey/native');
+		const dispatch = jest.requireMock('../src/utils/dispatch');
+		jest.isolateModules(() => {
+			// Only the hook's own modules are loaded anew.
+			jest.doMock('react', () => React);
+			jest.doMock('react-native', () => ({ AppState, Platform }));
+			jest.doMock('../src/passkey/native', () => native);
+			jest.doMock('../src/utils/dispatch', () => dispatch);
+			useSync = require('../src/passkey/usePasskeySnapshotSync').usePasskeySnapshotSync;
+		});
+		const Restarted = (): null => {
+			useSync();
+			return null;
+		};
+		return <Restarted />;
+	};
+
+	it.each([
+		['cannot be read', '{', false],
+		['is no list of keys', '{"pk":true}', false],
+		['cannot be written', '[]', true],
+	])('writes the fresh answers when what was kept %s', async (_, kept, fails) => {
+		mockStorage.set('managedHere', kept);
+		mockStorageFails = fails;
+		jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		jest.mocked(isManagedHere).mockResolvedValue(true);
+		render(<Harness />);
+		await waitFor(() => expect(written()).toStrictEqual([true]));
+
+		// An answer that can't be read still keeps the last one.
+		jest.mocked(isManagedHere).mockResolvedValue(undefined);
+		await act(async () => emitAppState('background'));
+		await act(async () => {});
+		expect(written()).toStrictEqual([true]);
+	});
+
 	it.each([
 		['cannot tell', (): Promise<undefined> => Promise.resolve(undefined)],
 		['fails', (): Promise<never> => Promise.reject(new Error('locked'))],
@@ -249,7 +293,7 @@ describe('usePasskeySnapshotSync', () => {
 		first.unmount();
 
 		jest.mocked(isManagedHere).mockImplementation(unreadable);
-		const second = render(<Harness />);
+		const second = render(restarted());
 		await waitFor(() => expect(written()).toStrictEqual([true, true]));
 
 		// Only a known answer changes it, and that one stays, too.
@@ -258,7 +302,7 @@ describe('usePasskeySnapshotSync', () => {
 		await waitFor(() => expect(written()).toStrictEqual([true, true, undefined]));
 		second.unmount();
 		jest.mocked(isManagedHere).mockImplementation(unreadable);
-		render(<Harness />);
+		render(restarted());
 		await waitFor(() => expect(written()).toStrictEqual([true, true, undefined, undefined]));
 	});
 

@@ -25,6 +25,16 @@ let storage: ReturnType<typeof createMMKV> | undefined;
 const managedStorage = (): ReturnType<typeof createMMKV> =>
 	(storage ??= createMMKV({ id: 'passkey-snapshot' }));
 
+/** What was kept, or nothing when it can't be read or isn't a list of store keys. */
+const readManaged = (): string[] => {
+	try {
+		const list: unknown = JSON.parse(managedStorage().getString(MANAGED_KEY) ?? '[]');
+		return Array.isArray(list) && list.every(key => typeof key === 'string') ? list : [];
+	} catch {
+		return [];
+	}
+};
+
 /**
  * The store keys of the pubkys that Ring manages, as a JSON list, and `undefined` until they were read. Read anew
  * when the store changes, when Ring comes to the front or leaves it, and when a signer ID was saved, which needs no
@@ -53,15 +63,24 @@ const useManagedPubkys = (pubkys: Record<string, Pubky>): string | undefined => 
 		const keys = Object.keys(pubkys);
 		Promise.all(keys.map(key => isManagedHere(key).catch(() => undefined))).then(answers => {
 			if (!newest) return;
-			const before: string[] = JSON.parse(managedStorage().getString(MANAGED_KEY) ?? '[]');
-			const next = JSON.stringify(keys.filter((key, index) => answers[index] ?? before.includes(key)));
-			managedStorage().set(MANAGED_KEY, next);
-			setManaged(next);
+			setManaged(previous => {
+				const before: string[] = previous === undefined ? readManaged() : JSON.parse(previous);
+				return JSON.stringify(keys.filter((key, index) => answers[index] ?? before.includes(key)));
+			});
 		});
 		return () => {
 			newest = false;
 		};
 	}, [changes, isAsked, pubkys]);
+
+	useEffect(() => {
+		if (!isAsked || managed === undefined) return;
+		try {
+			managedStorage().set(MANAGED_KEY, managed);
+		} catch (e) {
+			console.warn('Failed to keep who is managed here', e);
+		}
+	}, [isAsked, managed]);
 
 	return managed;
 };

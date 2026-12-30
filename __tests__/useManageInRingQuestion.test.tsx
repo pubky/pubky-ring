@@ -11,6 +11,7 @@ let mockFocused = true;
 let mockDeepLink = '';
 let mockPubky: { name: string } | undefined;
 let mockUntold = false;
+let mockFree = true;
 let mockOpen: () => void = () => undefined;
 
 jest.mock('@react-navigation/native', () => ({
@@ -31,19 +32,18 @@ jest.mock('react-i18next', () => {
 });
 jest.mock('../src/store/selectors/pubkySelectors.ts', () => ({
 	getAllPubkys: () => ({}),
-	getDeepLink: () => mockDeepLink,
 }));
 jest.mock('../src/utils/manageInRing.ts', () => ({
 	findPubkyToAskAbout: jest.fn(),
 	hasUntoldReconnects: () => mockUntold,
 	holdAlert: (onClose: () => void) => onClose,
-	isAlertOpen: () => false,
+	// As manageInRing.ts has it, which its own tests and those of the consent sheets cover.
+	isFree: () => mockFree && require('react-native').AppState.currentState === 'active' && !mockDeepLink,
 	manageInRing: jest.fn(),
 	tellReconnects: jest.fn(),
 }));
 jest.mock('../src/utils/store-helpers.ts', () => ({
 	getPubkyDataFromStore: () => mockPubky,
-	getStore: () => ({}),
 	setPubkyDataInStore: jest.fn(),
 	flushStore: jest.fn(),
 }));
@@ -66,6 +66,7 @@ describe('useManageInRingQuestion', () => {
 		mockDeepLink = '';
 		mockPubky = { name: 'Anna' };
 		mockUntold = false;
+		mockFree = true;
 		jest.mocked(tellReconnects).mockReset().mockReturnValue(false);
 		AppState.currentState = 'active';
 		find.mockResolvedValue('pk:abc');
@@ -108,6 +109,14 @@ describe('useManageInRingQuestion', () => {
 		mockDeepLink = '';
 		await open();
 		expect(alert).toHaveBeenCalledTimes(1);
+	});
+
+	it('goes by the same check as the other alerts for whether one can come', async () => {
+		mockFree = false;
+		renderHook(() => useManageInRingQuestion());
+		await open();
+		expect(alert).not.toHaveBeenCalled();
+		expect(setPubkyDataInStore).not.toHaveBeenCalled();
 	});
 
 	it('asks one question at a time, and takes "Not now" as the answer for good', async () => {

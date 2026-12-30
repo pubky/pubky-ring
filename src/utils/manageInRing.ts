@@ -85,7 +85,6 @@ const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): P
 // Whether the question or the notice below is open, or the question about Bitkit. One at a time: on Android another
 // alert takes the place of the one before, which the user may not have read yet.
 let hasAlert = false;
-export const isAlertOpen = (): boolean => hasAlert;
 /** Note that one of them opens. Returns what to call when it is closed: only the first time counts. */
 export const holdAlert = (onClose?: () => void): (() => void) => {
 	hasAlert = true;
@@ -98,7 +97,7 @@ export const holdAlert = (onClose?: () => void): (() => void) => {
 	};
 };
 /** Whether an alert can come now: never over a request another app sent meanwhile, nor unseen. */
-const isFree = (): boolean =>
+export const isFree = (): boolean =>
 	!hasAlert && AppState.currentState === 'active' && !getDeepLink(getStore()) && !isConsentSheetInFront();
 
 /**
@@ -174,6 +173,25 @@ const carryOut = async (
 	return managed.value;
 };
 
+/**
+ * Show why managing `pubky` failed. A toast is drawn on the activity in front, so it waits while that is a consent
+ * sheet, where it would read as a failure of the sheet's request, or while Ring is in the background. The title
+ * then names the pubky.
+ */
+const showFailure = (pubky: string, reason: Error): void => {
+	const isAway = (state?: string | null): boolean => state === 'background' || isConsentSheetInFront();
+	const show = (title: string): void =>
+		showResult({ type: 'error', title, description: reason.message, ...toastTime(reason) });
+	if (!isAway(AppState.currentState)) return show(i18n.t('common.error'));
+	const subscription = AppState.addEventListener('change', state => {
+		if (isAway(state)) return;
+		subscription.remove();
+		const data = getAllPubkysFromStore()[pubky];
+		// Deleted meanwhile.
+		if (data) show(getPubkyDisplayName(data));
+	});
+};
+
 /** The app that `pubky` was made in, while Ring only uses it from there. */
 const sourceAppOf = (pubky: string): string | undefined => getAllPubkysFromStore()[pubky]?.sourceApp;
 
@@ -215,12 +233,7 @@ export const manageInRing = async (
 	} catch (error) {
 		if (error instanceof DeviceAuthError && error.code === 'cancelled') return;
 		const reason = error instanceof Error ? error : new Error(i18n.t('manageInRing.failed'));
-		showResult({
-			type: 'error',
-			title: i18n.t('common.error'),
-			description: reason.message,
-			...toastTime(reason),
-		});
+		showFailure(pubky, reason);
 	} finally {
 		managing.delete(pubky);
 		dispatch(removeProcessing({ pubky }));

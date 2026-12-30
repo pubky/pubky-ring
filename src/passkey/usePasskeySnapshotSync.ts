@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { shallowEqual, useSelector } from 'react-redux';
+import { createMMKV } from 'react-native-mmkv';
 import type { RootState } from '../store';
 import { getAuthorizablePubkys, getPubkyName } from '../store/selectors/pubkySelectors';
 import {
@@ -17,10 +18,17 @@ import {
 import type { Pubky } from '../types/pubky';
 import { isManagedHere, watchInstallIds } from '../utils/dispatch';
 
+// The last answers about who is managed here. Native can't give back what the snapshot says, and after a cold start
+// the first read may not be able to tell.
+const MANAGED_KEY = 'managedHere';
+let storage: ReturnType<typeof createMMKV> | undefined;
+const managedStorage = (): ReturnType<typeof createMMKV> =>
+	(storage ??= createMMKV({ id: 'passkey-snapshot' }));
+
 /**
  * The store keys of the pubkys that Ring manages, as a JSON list, and `undefined` until they were read. Read anew
  * when the store changes, when Ring comes to the front or leaves it, and when a signer ID was saved, which needs no
- * change in the store. A pubky whose answer can't be read keeps its last one. Only the iOS consent sheet asks, so
+ * change in the store. A pubky whose answer can't be read keeps its last one, also from before Ring was closed. Only the iOS consent sheet asks, so
  * nothing is read where there is none.
  */
 const useManagedPubkys = (pubkys: Record<string, Pubky>): string | undefined => {
@@ -45,10 +53,10 @@ const useManagedPubkys = (pubkys: Record<string, Pubky>): string | undefined => 
 		const keys = Object.keys(pubkys);
 		Promise.all(keys.map(key => isManagedHere(key).catch(() => undefined))).then(answers => {
 			if (!newest) return;
-			setManaged(previous => {
-				const before: string[] = JSON.parse(previous ?? '[]');
-				return JSON.stringify(keys.filter((key, index) => answers[index] ?? before.includes(key)));
-			});
+			const before: string[] = JSON.parse(managedStorage().getString(MANAGED_KEY) ?? '[]');
+			const next = JSON.stringify(keys.filter((key, index) => answers[index] ?? before.includes(key)));
+			managedStorage().set(MANAGED_KEY, next);
+			setManaged(next);
 		});
 		return () => {
 			newest = false;

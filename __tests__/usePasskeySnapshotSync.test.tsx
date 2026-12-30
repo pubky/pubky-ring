@@ -25,6 +25,14 @@ const mockState = {
 	},
 };
 
+const mockStorage = new Map<string, string>();
+jest.mock('react-native-mmkv', () => ({
+	createMMKV: () => ({
+		getString: (key: string) => mockStorage.get(key),
+		set: (key: string, value: string) => mockStorage.set(key, value),
+	}),
+}));
+
 jest.mock('react-redux', () => ({
 	shallowEqual: (a: Record<string, unknown>, b: Record<string, unknown>) =>
 		Object.keys(a).length === Object.keys(b).length &&
@@ -72,6 +80,7 @@ describe('usePasskeySnapshotSync', () => {
 
 	beforeEach(() => {
 		jest.clearAllMocks();
+		mockStorage.clear();
 		appStateListeners = [];
 		addEventListenerSpy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
 			appStateListeners.push(listener as AppStateListener);
@@ -228,6 +237,29 @@ describe('usePasskeySnapshotSync', () => {
 		await act(async () => {}); // the read ends after the render that started it
 		expect(isManagedHere).toHaveBeenCalledTimes(2);
 		expect(written()).toStrictEqual([true]);
+	});
+
+	it.each([
+		['cannot tell', (): Promise<undefined> => Promise.resolve(undefined)],
+		['fails', (): Promise<never> => Promise.reject(new Error('locked'))],
+	])('keeps the answer from before Ring was closed when the first read %s', async (_, unreadable) => {
+		jest.mocked(isManagedHere).mockResolvedValue(true);
+		const first = render(<Harness />);
+		await waitFor(() => expect(written()).toStrictEqual([true]));
+		first.unmount();
+
+		jest.mocked(isManagedHere).mockImplementation(unreadable);
+		const second = render(<Harness />);
+		await waitFor(() => expect(written()).toStrictEqual([true, true]));
+
+		// Only a known answer changes it, and that one stays, too.
+		jest.mocked(isManagedHere).mockResolvedValue(false);
+		await act(async () => emitAppState('background'));
+		await waitFor(() => expect(written()).toStrictEqual([true, true, undefined]));
+		second.unmount();
+		jest.mocked(isManagedHere).mockImplementation(unreadable);
+		render(<Harness />);
+		await waitFor(() => expect(written()).toStrictEqual([true, true, undefined, undefined]));
 	});
 
 	it('does not bring a removed pubky back through its last answer', async () => {

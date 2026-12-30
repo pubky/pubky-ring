@@ -3,7 +3,7 @@ import type { EffectCallback } from 'react';
 import { act, renderAsync, renderHook } from '@testing-library/react-native';
 import { Alert, AppState, type AppStateStatus } from 'react-native';
 import { get } from '@synonymdev/react-native-pubky';
-import { ok } from '@synonymdev/result';
+import { err, ok } from '@synonymdev/result';
 import AuthLink from '../src/authLink/AuthLink';
 import { authLink } from '../src/authLink/native';
 import { useManageInRingQuestion } from '../src/hooks/useManageInRingQuestion';
@@ -196,7 +196,24 @@ describe('alerts of Ring beside a consent sheet', () => {
 		mockSheetInFront = true;
 		await disconnectQuestion();
 		expect(alert).not.toHaveBeenCalled();
-		expect(showResult).toHaveBeenCalledWith(expect.objectContaining({ description: 'manageInRing.failed' }));
+		// Nor a toast, which Android would draw on the sheet.
+		expect(showResult).not.toHaveBeenCalled();
+		await bringToFront('sheet');
+		expect(showResult).not.toHaveBeenCalled();
+
+		await bringToFront('Ring');
+		await bringToFront('Ring');
+		expect(showResult).toHaveBeenCalledTimes(1);
+		expect(showResult).toHaveBeenCalledWith(
+			expect.objectContaining({ title: 'Anna', description: 'manageInRing.failed' }),
+		);
+	});
+
+	it('shows why managing failed at once while Ring itself is in front', async () => {
+		AppState.currentState = 'active';
+		jest.mocked(restoreDispatch).mockResolvedValue(err('nope'));
+		await act(async () => manageInRing('pk:abc', jest.fn()));
+		expect(showResult).toHaveBeenCalledWith(expect.objectContaining({ title: 'common.error' }));
 	});
 
 	it('is not held back by a sheet left in the background', async () => {

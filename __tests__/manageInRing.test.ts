@@ -1,6 +1,6 @@
 import type { EffectCallback } from 'react';
 import { act, renderHook } from '@testing-library/react-native';
-import { Alert, AppState, type AppStateStatus } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { get } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
 import { createInstance } from 'i18next';
@@ -511,10 +511,7 @@ describe('manageInRing', () => {
 		it.each<[string, () => void]>([
 			['an app sent a request', () => (mockDeepLink = 'pubkyauth://')],
 			['that request is open, or another sheet', () => (mockSheetOpen = true)],
-			...(['inactive', 'background'] as AppStateStatus[]).map((state): [string, () => void] => [
-				`Ring is ${state}`,
-				() => (AppState.currentState = state),
-			]),
+			['Ring is inactive', () => (AppState.currentState = 'inactive')],
 			['the pubky was deleted', () => (mockPubkys = {})],
 		])('asks nothing when %s meanwhile, and says what it says of any failure', async (_, given) => {
 			restore.mockReset().mockImplementationOnce(async () => {
@@ -526,6 +523,25 @@ describe('manageInRing', () => {
 			expect(restore).toHaveBeenCalledTimes(1);
 			expect(jest.mocked(showResult).mock.calls).toEqual([[failed]]);
 			expect(isDone()).toBe(true);
+		});
+
+		it('says why only once Ring is in front again when it was in the background meanwhile', async () => {
+			const remove = jest.fn();
+			const listen = jest.mocked(AppState.addEventListener);
+			listen.mockReturnValueOnce({ remove } as unknown as ReturnType<typeof AppState.addEventListener>);
+			restore.mockReset().mockImplementationOnce(async () => {
+				AppState.currentState = 'background';
+				return losing('shop.example');
+			});
+			const { isDone } = await tap();
+			expect(isDone()).toBe(true);
+			expect(showResult).not.toHaveBeenCalled();
+
+			const [, onChange] = listen.mock.lastCall ?? [];
+			AppState.currentState = 'active';
+			onChange?.('active');
+			expect(jest.mocked(showResult).mock.calls).toEqual([[{ ...failed, title: 'Anna' }]]);
+			expect(remove).toHaveBeenCalled();
 		});
 
 		it.each([

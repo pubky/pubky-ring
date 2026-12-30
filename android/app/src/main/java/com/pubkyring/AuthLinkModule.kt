@@ -8,6 +8,13 @@ import com.facebook.react.bridge.ReactMethod
 class AuthLinkModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   override fun getName() = "PubkyAuthLink"
 
+  /**
+   * Whether React Native would put an alert on a consent sheet now: it opens it on the current activity.
+   * Answers at once, as JavaScript asks right before it shows one.
+   */
+  @ReactMethod(isBlockingSynchronousMethod = true)
+  fun isConsentSheetInFront(): Boolean = context.currentActivity is ConsentActivity
+
   @ReactMethod
   fun takePendingLink(promise: Promise) {
     context.runOnUiQueueThread { promise.resolve(MainActivity.takePendingLink()) }

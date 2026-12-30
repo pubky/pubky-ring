@@ -6,6 +6,7 @@ export const authLink = NativeModules.PubkyAuthLink as {
 	beginApproval(requestId: string): Promise<boolean>;
 	endApproval(requestId: string): void;
 	complete(requestId: string, openApp: boolean): void;
+	isConsentSheetInFront(): boolean;
 };
 
 export const onAppLink = (handleLink: (url: string) => Promise<void>): (() => void) => {

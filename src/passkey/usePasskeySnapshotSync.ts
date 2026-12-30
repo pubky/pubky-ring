@@ -28,8 +28,8 @@ const managedStorage = (): ReturnType<typeof createMMKV> =>
 /**
  * The store keys of the pubkys that Ring manages, as a JSON list, and `undefined` until they were read. Read anew
  * when the store changes, when Ring comes to the front or leaves it, and when a signer ID was saved, which needs no
- * change in the store. A pubky whose answer can't be read keeps its last one, also from before Ring was closed. Only the iOS consent sheet asks, so
- * nothing is read where there is none.
+ * change in the store. A pubky whose answer can't be read keeps its last one, also from before Ring was closed. Only
+ * the iOS consent sheet asks, so nothing is read where there is none.
  */
 const useManagedPubkys = (pubkys: Record<string, Pubky>): string | undefined => {
 	const isAsked = Platform.OS === 'ios' && isPasskeyProviderPlatformSupported();

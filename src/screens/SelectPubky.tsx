@@ -1,5 +1,5 @@
 import React, { memo, ReactElement, useCallback, useEffect, useMemo } from 'react';
-import { StyleSheet, View, TouchableOpacity, ScrollView } from 'react-native';
+import { StyleSheet, View, TouchableOpacity, ScrollView, useWindowDimensions } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { showToast } from '../utils/toast';
@@ -49,7 +49,6 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 	const navigation = useNavigation<SelectPubkyNavigation>();
 	const { deepLink, source } = route.params;
 	const dispatch = useDispatch();
-	const pubkys = useSelector(getAuthorizablePubkys);
 
 	const clearDeepLink = useCallback((): void => {
 		dispatch(setDeepLink(''));
@@ -67,10 +66,6 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 		clearDeepLink();
 		hideSheet('auth');
 	}, [clearDeepLink]);
-
-	const pubkyArray: { key: string; value: Pubky }[] = useMemo(() => {
-		return Object.entries(pubkys).map(([key, value]) => ({ key, value }));
-	}, [pubkys]);
 
 	const onPubkyPress = useCallback(
 		async (pubky: string) => {
@@ -112,6 +107,30 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 		[deepLink, dispatch, navigation, source, t],
 	);
 
+	return (
+		<SheetScreen id="auth" title={t('pubky.selectPubky')}>
+			<SelectPubkyContent onPubkyPress={onPubkyPress} onCancel={closeSheet} />
+		</SheetScreen>
+	);
+};
+
+export const SelectPubkyContent = ({
+	compact = false,
+	onPubkyPress,
+	onCancel,
+}: {
+	compact?: boolean;
+	onPubkyPress: (pubky: string) => void;
+	onCancel: () => void;
+}): ReactElement => {
+	const { t } = useTranslation();
+	const pubkys = useSelector(getAuthorizablePubkys);
+	const { height, fontScale } = useWindowDimensions();
+	const scrollAll = compact && (height < 520 || fontScale > 1.3);
+	const pubkyArray: PubkyItem[] = useMemo(() => {
+		return Object.entries(pubkys).map(([key, value]) => ({ key, value }));
+	}, [pubkys]);
+
 	const message = useMemo(() => {
 		return pubkyArray.length > 0 ? t('pubky.selectPubkyMessage') : t('pubky.noPubkysAvailable');
 	}, [pubkyArray.length, t]);
@@ -124,13 +143,21 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 	);
 
 	const keyExtractor = useCallback((item: PubkyItem): string => item.key, []);
+	const intro = <TextBaseM style={styles.intro}>{message}</TextBaseM>;
+	const cancel = (
+		<View style={styles.buttonContainer}>
+			<Button size="large" text={t('common.cancel')} onPress={onCancel} />
+		</View>
+	);
 
 	return (
-		<SheetScreen id="auth" title={t('pubky.selectPubky')}>
-			<TextBaseM>{message}</TextBaseM>
+		<>
+			{!scrollAll && intro}
 			<View style={styles.listContainer}>
 				<FlashList<PubkyItem>
 					data={pubkyArray}
+					ListHeaderComponent={scrollAll ? intro : null}
+					ListFooterComponent={scrollAll ? cancel : null}
 					renderItem={renderItem}
 					renderScrollComponent={ScrollView}
 					keyExtractor={keyExtractor}
@@ -138,17 +165,17 @@ const SelectPubky = ({ route }: NativeStackScreenProps<AuthStackParamList, 'Sele
 				/>
 			</View>
 
-			<View style={styles.buttonContainer}>
-				<Button size="large" text={t('common.cancel')} onPress={closeSheet} />
-			</View>
-		</SheetScreen>
+			{!scrollAll && cancel}
+		</>
 	);
 };
 
 const styles = StyleSheet.create({
+	intro: {
+		marginBottom: 24,
+	},
 	listContainer: {
 		flex: 1,
-		marginTop: 24,
 	},
 	card: {
 		marginBottom: 12,

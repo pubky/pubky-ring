@@ -66,6 +66,7 @@ const Permission = memo(
 );
 
 interface AuthRequestContentProps {
+	compact?: boolean;
 	view: AuthRequestView;
 	pubky: string;
 	name?: string;
@@ -97,6 +98,7 @@ interface AuthRequestContentProps {
 
 /** The Authorize sheet body shared by deep-link and passkey sign-in. */
 const AuthRequestContent = ({
+	compact = false,
 	view,
 	pubky,
 	name,
@@ -150,11 +152,11 @@ const AuthRequestContent = ({
 		sheetDrag?.scrollOffset.set(0);
 	}, [sheetDrag, view]);
 
-	const { fontScale } = useWindowDimensions();
+	const { fontScale, height } = useWindowDimensions();
 	const showEncryptionToggle = view === 'details' && hasEncryption && !encryptionFixed;
 	const parentKeySharing = showEncryptionToggle && isParentGrant;
 	// At larger text sizes keep only the switch pinned so the review has room to scroll.
-	const scrollActions = parentKeySharing && fontScale > 1;
+	const scrollActions = (parentKeySharing && fontScale > 1) || (compact && height < 520);
 	const encryptionToggle = showEncryptionToggle && (
 		<View style={styles.permissionRow}>
 			<Lock size={16} />
@@ -194,8 +196,9 @@ const AuthRequestContent = ({
 		((view === 'details' && !parentKeySharing) || warnsInBasicView) && styles.detailsContent,
 	];
 	const bodyProps = { testID: `${testIDPrefix}DetailsScrollView`, onAccessibilityEscape: onEscape };
-	// In a draggable sheet the basic view does not scroll unless it warns, so a drag anywhere on it
-	// closes the sheet; the details scroll alongside the drag, which only moves the sheet from the top.
+	// In a draggable sheet the basic view does not scroll unless it warns, so a drag anywhere on it closes
+	// the sheet. In a compact one long summaries scroll, too. What scrolls does so alongside the drag, which
+	// only moves the sheet from the top.
 	const renderBody = (children: ReactNode): ReactElement =>
 		!sheetDrag ? (
 			<ScrollView
@@ -206,7 +209,7 @@ const AuthRequestContent = ({
 			>
 				{children}
 			</ScrollView>
-		) : view === 'details' || warnsInBasicView ? (
+		) : view === 'details' || compact || warnsInBasicView ? (
 			// With the warning the basic view may not fit either.
 			<GestureScrollView
 				key={view}
@@ -274,7 +277,7 @@ const AuthRequestContent = ({
 
 	return (
 		<>
-			{scrollActions && <View style={styles.keySharingHeader}>{encryptionToggle}</View>}
+			{scrollActions && parentKeySharing && <View style={styles.keySharingHeader}>{encryptionToggle}</View>}
 			{renderBody(
 				<>
 					{!isAuthorized && notice}
@@ -379,7 +382,7 @@ const AuthRequestContent = ({
 						<>
 							<AuthSummary capabilities={approvedCapabilities} authorized={false} />
 							<View style={styles.hero}>
-								<View style={styles.shieldContainer}>
+								<View style={compact ? StyleSheet.absoluteFill : styles.shieldContainer}>
 									<Image
 										source={require('../images/shield.png')}
 										style={styles.shield}

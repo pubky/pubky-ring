@@ -22,6 +22,7 @@ import {
 	tellEnded,
 	toastTime,
 	untoldReconnects,
+	whenFree,
 	type AppsToLose,
 	type ManageRequest,
 } from './dispatch.ts';
@@ -85,7 +86,6 @@ const sendKept = async (pubky: string, secretKey: string, dispatch: Dispatch): P
 // Whether the question or the notice below is open, or the question about Bitkit. One at a time: on Android another
 // alert takes the place of the one before, which the user may not have read yet.
 let hasAlert = false;
-export const isAlertOpen = (): boolean => hasAlert;
 /** Note that one of them opens. Returns what to call when it is closed: only the first time counts. */
 export const holdAlert = (onClose?: () => void): (() => void) => {
 	hasAlert = true;
@@ -98,7 +98,7 @@ export const holdAlert = (onClose?: () => void): (() => void) => {
 	};
 };
 /** Whether an alert can come now: never over a request another app sent meanwhile, nor unseen. */
-const isFree = (): boolean =>
+export const isFree = (): boolean =>
 	!hasAlert && AppState.currentState === 'active' && !getDeepLink(getStore()) && !isConsentSheetInFront();
 
 /**
@@ -174,6 +174,46 @@ const carryOut = async (
 	return managed.value;
 };
 
+// The failures that wait for Ring, the newest of each pubky, and what listens for it while there are any.
+const heldFailures = new Map<string, Error>();
+let heldListener: { remove: () => void } | undefined;
+
+/** Whether a toast would come unseen, or on a consent sheet, which is where Android draws it then. */
+const isAway = (): boolean => AppState.currentState !== 'active' || isConsentSheetInFront();
+
+const showError = (title: string, reason: Error): void =>
+	showResult({ type: 'error', title, description: reason.message, ...toastTime(reason) });
+
+/** Say the failure held for `pubky` once no other message is on the screen. Held on if Ring isn't in front then. */
+const sayHeld = (pubky: string): void =>
+	whenFree(() => {
+		const reason = heldFailures.get(pubky);
+		if (!reason || isAway()) return;
+		heldFailures.delete(pubky);
+		const data = getAllPubkysFromStore()[pubky];
+		// Deleted meanwhile.
+		if (data) showError(getPubkyDisplayName(data), reason);
+	});
+
+/**
+ * Show why managing `pubky` failed. On a consent sheet it would read as a failure of the sheet's request, so it
+ * waits for Ring then, as it does while Ring isn't in front. The title names the pubky after such a wait, and
+ * beside another app's request that is open in Ring.
+ */
+const showFailure = (pubky: string, reason: Error): void => {
+	if (!isAway()) {
+		const data = getDeepLink(getStore()) ? getAllPubkysFromStore()[pubky] : undefined;
+		return showError(data ? getPubkyDisplayName(data) : i18n.t('common.error'), reason);
+	}
+	heldFailures.set(pubky, reason);
+	heldListener ??= AppState.addEventListener('change', () => {
+		if (!isAway()) [...heldFailures.keys()].forEach(sayHeld);
+		if (heldFailures.size) return;
+		heldListener?.remove();
+		heldListener = undefined;
+	});
+};
+
 /** The app that `pubky` was made in, while Ring only uses it from there. */
 const sourceAppOf = (pubky: string): string | undefined => getAllPubkysFromStore()[pubky]?.sourceApp;
 
@@ -193,6 +233,8 @@ export const manageInRing = async (
 ): Promise<void> => {
 	if (managing.has(pubky)) return;
 	managing.add(pubky);
+	// What an earlier try came to no longer counts.
+	heldFailures.delete(pubky);
 	// The question whether Ring should manage it instead of Bitkit is settled then. A lost account has nothing to do with it.
 	if (request === 'takeOver' && !sourceAppOf(pubky)) setPubkyDataInStore(pubky, { manageInRingAsked: true });
 	dispatch(addProcessing({ pubky }));
@@ -215,12 +257,7 @@ export const manageInRing = async (
 	} catch (error) {
 		if (error instanceof DeviceAuthError && error.code === 'cancelled') return;
 		const reason = error instanceof Error ? error : new Error(i18n.t('manageInRing.failed'));
-		showResult({
-			type: 'error',
-			title: i18n.t('common.error'),
-			description: reason.message,
-			...toastTime(reason),
-		});
+		showFailure(pubky, reason);
 	} finally {
 		managing.delete(pubky);
 		dispatch(removeProcessing({ pubky }));

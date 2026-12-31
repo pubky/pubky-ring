@@ -1,6 +1,6 @@
 import type { EffectCallback } from 'react';
 import { act, renderHook } from '@testing-library/react-native';
-import { Alert, AppState, type AppStateStatus } from 'react-native';
+import { Alert, AppState } from 'react-native';
 import { get } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
 import { createInstance } from 'i18next';
@@ -88,6 +88,8 @@ jest.mock('../src/utils/dispatch', () => ({
 	restoreDispatch: jest.fn(),
 	resumeDispatch: jest.fn(),
 	resumeDispatchIfDue: jest.fn(),
+	// Its own tests and those of the consent sheets cover the waiting.
+	whenFree: (show: () => void) => show(),
 	settledRevocations: jest.fn(() => []),
 	showResult: jest.fn(),
 	signerNow: jest.fn(),
@@ -141,6 +143,8 @@ const record = (signerId: string): string => {
 
 beforeEach(() => {
 	jest.clearAllMocks();
+	// The user is in Ring when they tap.
+	AppState.currentState = 'active';
 	mockPubkys = { 'pk:abc': {} };
 	shared.mockResolvedValue([BITKIT]);
 	read.mockResolvedValue(ok(record(BITKIT)));
@@ -508,15 +512,12 @@ describe('manageInRing', () => {
 			expect(restore).toHaveBeenCalledTimes(2);
 		});
 
-		it.each<[string, () => void]>([
-			['an app sent a request', () => (mockDeepLink = 'pubkyauth://')],
-			['that request is open, or another sheet', () => (mockSheetOpen = true)],
-			...(['inactive', 'background'] as AppStateStatus[]).map((state): [string, () => void] => [
-				`Ring is ${state}`,
-				() => (AppState.currentState = state),
-			]),
-			['the pubky was deleted', () => (mockPubkys = {})],
-		])('asks nothing when %s meanwhile, and says what it says of any failure', async (_, given) => {
+		it.each<[string, () => void, string?]>([
+			// Titled with the pubky's name, so that it doesn't read as the request's own failure.
+			['an app sent a request', () => (mockDeepLink = 'pubkyauth://'), 'Anna'],
+			['that request is open, or another sheet', () => (mockSheetOpen = true), undefined],
+			['the pubky was deleted', () => (mockPubkys = {}), undefined],
+		])('asks nothing when %s meanwhile, and says what it says of any failure', async (_, given, title) => {
 			restore.mockReset().mockImplementationOnce(async () => {
 				given();
 				return losing('shop.example');
@@ -524,9 +525,31 @@ describe('manageInRing', () => {
 			const { isDone } = await tap();
 			expect(alert).not.toHaveBeenCalled();
 			expect(restore).toHaveBeenCalledTimes(1);
-			expect(jest.mocked(showResult).mock.calls).toEqual([[failed]]);
+			expect(jest.mocked(showResult).mock.calls).toEqual([[{ ...failed, ...(title && { title }) }]]);
 			expect(isDone()).toBe(true);
 		});
+
+		it.each(['inactive', 'background'] as const)(
+			'says why only once Ring is active again when it was %s meanwhile',
+			async away => {
+				const remove = jest.fn();
+				const listen = jest.mocked(AppState.addEventListener);
+				listen.mockReturnValueOnce({ remove } as unknown as ReturnType<typeof AppState.addEventListener>);
+				restore.mockReset().mockImplementationOnce(async () => {
+					AppState.currentState = away;
+					return losing('shop.example');
+				});
+				const { isDone } = await tap();
+				expect(isDone()).toBe(true);
+				expect(showResult).not.toHaveBeenCalled();
+
+				const [, onChange] = listen.mock.lastCall ?? [];
+				AppState.currentState = 'active';
+				onChange?.('active');
+				expect(jest.mocked(showResult).mock.calls).toEqual([[{ ...failed, title: 'Anna' }]]);
+				expect(remove).toHaveBeenCalled();
+			},
+		);
 
 		it.each([
 			['native fails', () => restore.mockResolvedValueOnce(err(new Error('manageInRing.failed')))],

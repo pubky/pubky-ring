@@ -23,6 +23,7 @@ describe('clockError', () => {
 			new Error(`Failed to sign in: Request failed: ${legacy401Prefix}${popClockBody}`),
 			new Error(`Failed to sign in: Authentication error: Request failed: ${legacy401Prefix}${popClockBody}`),
 			new Error(`Failed to import session: Request failed: ${legacy401Prefix}${popClockBody}`),
+			new Error(`Failed to revalidate session: Request failed: ${legacy401Prefix}${popClockBody}`),
 		])('replaces homeserver PoP timestamp skew errors with the clock guidance (%p)', error => {
 			const result = withClockText(err(error));
 			expect(result.isErr()).toBe(true);

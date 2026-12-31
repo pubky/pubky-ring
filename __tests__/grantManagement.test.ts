@@ -470,25 +470,27 @@ describe('grant management', () => {
 		},
 	);
 
-	it('preserves the stored session and surfaces the clock error when revalidateSession fails with PoP timestamp skew', async () => {
-		mockListGrants.mockResolvedValueOnce(err('Failed to list grants'));
-		mockRevalidateSession.mockResolvedValueOnce(
-			err(
-				'Failed to import session: Request failed: Server responded with an error: 401 Unauthorized - Invalid PoP proof: PoP timestamp out of range',
-			),
-		);
-		const dispatch = jest.fn();
+	it.each([
+		'Failed to import session: Request failed: Server responded with an error: 401 Unauthorized - Invalid PoP proof: PoP timestamp out of range',
+		'Failed to revalidate session: Request failed: Server responded with an error: 401 Unauthorized - Invalid PoP proof: PoP timestamp out of range',
+	])(
+		'preserves the stored session and surfaces the clock error when revalidateSession fails with PoP timestamp skew (%s)',
+		async message => {
+			mockListGrants.mockResolvedValueOnce(err('Failed to list grants'));
+			mockRevalidateSession.mockResolvedValueOnce(err(message));
+			const dispatch = jest.fn();
 
-		const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
 
-		expect(result.isErr()).toBe(true);
-		if (result.isErr()) {
-			expect(result.error.message).toBe('auth.dispatchPending.clock');
-		}
-		expect(resetSessionSecretMock).not.toHaveBeenCalled();
-		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
-		expect(mockSignIn).not.toHaveBeenCalled();
-	});
+			expect(result.isErr()).toBe(true);
+			if (result.isErr()) {
+				expect(result.error.message).toBe('auth.dispatchPending.clock');
+			}
+			expect(resetSessionSecretMock).not.toHaveBeenCalled();
+			expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+			expect(mockSignIn).not.toHaveBeenCalled();
+		},
+	);
 
 	it.each([
 		'Failed to import session: Request failed: HTTP transport error: error sending request for url (https://hs/auth/grant/session): operation timed out',

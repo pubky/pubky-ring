@@ -13,7 +13,7 @@ const POP_TIMESTAMP_OUT_OF_RANGE_RE = /^Invalid PoP proof: PoP timestamp out of 
  * The SDK puts before it what failed. Anchored, so that no other answer that quotes it matches.
  */
 const CLOCK_OFF_RESPONSE_RE =
-	/^(?:(?:Failed to sign in|Failed to import session|Request failed|Authentication error):\s*)*Server responded with an error:\s*401 Unauthorized - Invalid PoP proof: PoP timestamp out of range\b/;
+	/^(?:(?:Failed to sign in|Failed to import session|Failed to revalidate session|Request failed|Authentication error):\s*)*Server responded with an error:\s*401 Unauthorized - Invalid PoP proof: PoP timestamp out of range\b/;
 
 type TypedPubkyErrorLike = Error & {
 	kind?: PubkyErrorKind;

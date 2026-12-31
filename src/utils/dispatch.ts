@@ -21,6 +21,7 @@ import {
 	type DispatchEnrollmentReview,
 	type DispatchResumed,
 } from '@synonymdev/react-native-pubky';
+import { isConsentSheetInFront } from './consentSheet.ts';
 import { LONG_TOAST_MS, SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { readDispatchRecord, toZ32AppId } from './dispatchRecord.ts';
@@ -1132,14 +1133,15 @@ export const holdWhileLeaving = (): void => {
 
 /**
  * Call `show` once no message is on the screen. Not while Ring is in the background, where an approval leaves it
- * when it opens the app: nobody would see it, and what wasn't shown is said again when Ring is opened.
+ * when it opens the app: nobody would see it, and what wasn't shown is said again when Ring is opened. Nor while a
+ * consent sheet is in front: Ring counts as `active` then, too, and Android would draw the message on the sheet.
  */
 export const whenFree = (show: () => void): void => {
 	// The user may be leaving Ring, iOS asks something in front of it, or Ring has only just started.
 	const state = AppState.currentState;
 	if (state !== 'active' && state !== 'background' && !leaving) holdWhileLeaving();
 	if (holders) held.push(() => whenFree(show));
-	else if (state === 'active') show();
+	else if (state === 'active' && !isConsentSheetInFront()) show();
 };
 
 /** Show the result of what the user did, at once. What the runs say comes after it. */
@@ -1505,6 +1507,8 @@ const isAnyUntold = (pubky: string): boolean => {
 		getPubkyDataFromStore(pubky) ?? {};
 	// An approval that ended for that reason counts, too.
 	if (Object.values(dispatchEnded ?? {}).some(isOutdatedReason)) return true;
+	// A run found so before, and it couldn't be shown then.
+	if (dispatchOutdatedTold === false) return true;
 	if (dispatchKeptAt === undefined || dispatchOutdatedTold) return false;
 	return isWithin(HOUR_MS, dispatchKeptAt) || !!dispatchRevoking?.length;
 };
@@ -1524,6 +1528,8 @@ const tellOutdated = (pubky: string): void =>
 const noteOutdated = (pubky: string): void => {
 	// While Ring isn't updated, no other run has to come before an approval that is open.
 	noteTried(pubky);
+	// Else its hour could be over before the user can see it.
+	if (isAnyUntold(pubky)) setPubkyDataInStore(pubky, { dispatchOutdatedTold: false });
 	tellOutdated(pubky);
 };
 
@@ -1554,6 +1560,9 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<boole
 	const resumed = await signing(run, pubky, secretKey, value);
 	// First, as it is also why the approvals ended then.
 	if (resumed.isErr() && isRingOutdated(resumed.error)) noteOutdated(pubky);
+	// Ring was updated before the user could see that it had to be.
+	else if (resumed.isOk() && getPubkyDataFromStore(pubky)?.dispatchOutdatedTold === false)
+		setPubkyDataInStore(pubky, { dispatchOutdatedTold: undefined });
 	// Only now is it noted who manages the pubky, which the texts are about.
 	tellEnded(pubky);
 	// A lost account stays lost until the user acts, and no run has to find that out again at once.

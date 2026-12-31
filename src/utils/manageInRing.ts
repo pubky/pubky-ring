@@ -197,12 +197,12 @@ const sayHeld = (pubky: string): void =>
 
 /**
  * Show why managing `pubky` failed. On a consent sheet it would read as a failure of the sheet's request, so it
- * waits for Ring then, as it does while Ring isn't in front. The title names the pubky after such a wait, and
- * beside another app's request that is open in Ring.
+ * waits for Ring then, as it does while Ring isn't in front. The title names the pubky, as another app's request
+ * can be open in Ring, too, or come up meanwhile.
  */
 const showFailure = (pubky: string, reason: Error): void => {
 	if (!isAway()) {
-		const data = getDeepLink(getStore()) ? getAllPubkysFromStore()[pubky] : undefined;
+		const data = getAllPubkysFromStore()[pubky];
 		return showError(data ? getPubkyDisplayName(data) : i18n.t('common.error'), reason);
 	}
 	heldFailures.set(pubky, reason);

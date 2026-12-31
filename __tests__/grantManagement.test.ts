@@ -1,5 +1,7 @@
 import { err, ok, type Result } from '@synonymdev/result';
 import * as ReactNativePubky from '@synonymdev/react-native-pubky';
+import { PubkyError } from '@synonymdev/react-native-pubky';
+import { getGrantError } from '../src/utils/grantError.ts';
 import { getSessionSecret, resetSessionSecret, setSessionSecret } from '../src/utils/keychain.ts';
 import { getPubkyDataFromStore } from '../src/utils/store-helpers.ts';
 import { listAuthorizedGrants, revokeAuthorizedGrant } from '../src/utils/pubky.ts';
@@ -102,6 +104,9 @@ const mockGetHomeserver = jest.mocked(ReactNativePubky.getHomeserver);
 describe('grant management', () => {
 	beforeEach(() => {
 		jest.clearAllMocks();
+		mockListGrants.mockReset();
+		mockRevalidateSession.mockReset();
+		mockSignIn.mockReset();
 		mockGetHomeserver.mockResolvedValue(ok(PRODUCTION_HOMESERVER));
 		getPubkyDataFromStoreMock.mockReturnValue({
 			signedUp: true,
@@ -113,6 +118,7 @@ describe('grant management', () => {
 		setSessionSecretMock.mockResolvedValue(ok('replacement-grant-secret'));
 		mockRevalidateSession.mockResolvedValue(ok({ grant_id: 'current-ring-grant' }));
 		mockRevokeGrant.mockResolvedValue(ok('Grant revoked'));
+		mockSignIn.mockResolvedValue(err('unexpected sign-in'));
 		mockIsSignerBusy.mockReturnValue(false);
 	});
 
@@ -336,6 +342,508 @@ describe('grant management', () => {
 			pubky: 'user-pubky',
 			sessionId: 'new-root-session',
 			sessionSecret: 'replacement-grant-secret',
+		});
+	});
+
+	it('preserves the stored session and surfaces the clock error when listGrants returns a typed 401 PoP skew error', async () => {
+		mockListGrants.mockResolvedValueOnce(
+			err(
+				new PubkyError('Invalid PoP proof: PoP timestamp out of range', {
+					kind: 'server',
+					status: 401,
+					operation: 'listGrants',
+				}),
+			),
+		);
+		const dispatch = jest.fn();
+
+		const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+		expect(result.isErr()).toBe(true);
+		if (result.isErr()) {
+			expect(result.error.message).toBe('auth.dispatchPending.clock');
+			expect(getGrantError(result.error, 'Failed to load', 'grants.paykitUnavailable')).toBe(
+				'auth.dispatchPending.clock',
+			);
+		}
+		expect(mockRevalidateSession).not.toHaveBeenCalled();
+		expect(resetSessionSecretMock).not.toHaveBeenCalled();
+		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+		expect(mockSignIn).not.toHaveBeenCalled();
+	});
+
+	it('surfaces the clock error when listGrants returns a typed 401 PoP skew error after a fresh sign-in', async () => {
+		getPubkyDataFromStoreMock.mockReturnValue({
+			signedUp: true,
+			homeserver: PRODUCTION_HOMESERVER,
+			sessions: [],
+		} as unknown as ReturnType<typeof getPubkyDataFromStore>);
+		mockSignIn.mockResolvedValueOnce(
+			ok({
+				grant_id: 'new-ring-grant',
+				grant_secret: 'new-secret',
+				homeserver: PRODUCTION_HOMESERVER,
+				capabilities: ['/:rw'],
+			}),
+		);
+		mockListGrants.mockResolvedValueOnce(
+			err(
+				new PubkyError('Invalid PoP proof: PoP timestamp out of range', {
+					kind: 'server',
+					status: 401,
+					operation: 'listGrants',
+				}),
+			),
+		);
+
+		const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch: jest.fn() });
+
+		expect(result.isErr()).toBe(true);
+		if (result.isErr()) {
+			expect(result.error.message).toBe('auth.dispatchPending.clock');
+			expect(getGrantError(result.error, 'Failed to load', 'grants.paykitUnavailable')).toBe(
+				'auth.dispatchPending.clock',
+			);
+		}
+	});
+
+	it.each([
+		[
+			'transport timeout',
+			new PubkyError('operation timed out', { kind: 'transport', transportKind: 'timeout' }),
+		],
+		[
+			'transport connection failure',
+			new PubkyError('connection refused', { kind: 'transport', transportKind: 'connection' }),
+		],
+		['HTTP 500', new PubkyError('Internal Server Error', { kind: 'server', status: 500 })],
+		['HTTP 502', new PubkyError('Bad Gateway', { kind: 'server', status: 502 })],
+		['HTTP 503', new PubkyError('Service Unavailable', { kind: 'server', status: 503 })],
+		['HTTP 504', new PubkyError('Gateway Timeout', { kind: 'server', status: 504 })],
+		['HTTP 429', new PubkyError('Too Many Requests', { kind: 'server', status: 429 })],
+		['HTTP 408', new PubkyError('Request Timeout', { kind: 'server', status: 408 })],
+		[
+			'retryable Pkarr error',
+			new PubkyError('Failed to resolve the DHT record', { kind: 'pkarr', retryable: true }),
+		],
+		[
+			'transport credential refresh failure',
+			new PubkyError('Grant credential refresh failed', { kind: 'credentialRefresh' }),
+		],
+		[
+			'HTTP 408 credential refresh failure',
+			new PubkyError('Grant credential refresh failed with status 408', {
+				kind: 'credentialRefresh',
+				status: 408,
+			}),
+		],
+		[
+			'HTTP 429 credential refresh failure',
+			new PubkyError('Grant credential refresh failed with status 429', {
+				kind: 'credentialRefresh',
+				status: 429,
+			}),
+		],
+		[
+			'HTTP 503 credential refresh failure',
+			new PubkyError('Grant credential refresh failed with status 503', {
+				kind: 'credentialRefresh',
+				status: 503,
+			}),
+		],
+	])(
+		'preserves the stored session without revalidating on typed transient listGrants failure (%s)',
+		async (_, error) => {
+			mockListGrants.mockResolvedValueOnce(err(error));
+			const dispatch = jest.fn();
+
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+			expect(result.isErr()).toBe(true);
+			if (result.isErr()) {
+				expect(result.error).toBe(error);
+			}
+			expect(mockRevalidateSession).not.toHaveBeenCalled();
+			expect(resetSessionSecretMock).not.toHaveBeenCalled();
+			expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+			expect(mockSignIn).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		'Failed to import session: Request failed: Server responded with an error: 401 Unauthorized - Invalid PoP proof: PoP timestamp out of range',
+		'Failed to revalidate session: Request failed: Server responded with an error: 401 Unauthorized - Invalid PoP proof: PoP timestamp out of range',
+	])(
+		'preserves the stored session and surfaces the clock error when revalidateSession fails with PoP timestamp skew (%s)',
+		async message => {
+			mockListGrants.mockResolvedValueOnce(err('Failed to list grants'));
+			mockRevalidateSession.mockResolvedValueOnce(err(message));
+			const dispatch = jest.fn();
+
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+			expect(result.isErr()).toBe(true);
+			if (result.isErr()) {
+				expect(result.error.message).toBe('auth.dispatchPending.clock');
+			}
+			expect(resetSessionSecretMock).not.toHaveBeenCalled();
+			expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+			expect(mockSignIn).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		'Failed to import session: Request failed: HTTP transport error: error sending request for url (https://hs/auth/grant/session): operation timed out',
+		'Failed to import session: Request failed: HTTP transport error: error sending request for url (https://hs/auth/grant/session): connection refused',
+		'Failed to import session: Request failed: Server responded with an error: 500 Internal Server Error - internal',
+		'Failed to import session: Request failed: Server responded with an error: 502 Bad Gateway - bad gateway',
+		'Failed to import session: Request failed: Server responded with an error: 503 Service Unavailable - unavailable',
+		'Failed to import session: Request failed: Server responded with an error: 504 Gateway Timeout - timeout',
+		'Failed to import session: Request failed: Server responded with an error: 429 Too Many Requests - slow down',
+		'Failed to import session: Request failed: Server responded with an error: 408 Request Timeout - timeout',
+		'Failed to import session: Request failed: JSON decode error: expected value at line 1 column 1',
+		'Failed to import session: Request failed: grant session response exceeds the 65536-byte limit',
+		'Failed to import session: Pkarr operation failed: Failed to resolve the DHT record: timeout',
+		'Failed to import session: Credential refresh failed: Grant credential refresh request failed',
+		'Failed to import session: Credential refresh failed: Grant credential refresh failed (status: None)',
+		'Failed to import session: Credential refresh failed: Grant credential refresh response exceeds the 65536-byte limit',
+		'Failed to import session: Credential refresh failed: Grant credential refresh response exceeds the 512-byte limit',
+		'Failed to import session: Credential refresh failed: Grant credential refresh failed (status: Some(503))',
+		'Failed to import session: Credential refresh failed: Server responded with an error: 503 Service Unavailable',
+		'Failed to import session: Credential refresh failed: error sending request for url (https://hs:443/auth/grant/session): connection refused',
+		'Failed to import session: Credential refresh failed: retry-after: 420 seconds',
+		'Failed to revalidate session: Credential refresh failed: Grant credential refresh request failed',
+		'Failed to revalidate session: Request failed: Server responded with an error: 503 Service Unavailable - Session is no longer valid',
+		'Failed to revalidate session: temporary failure',
+		'Failed to import session: Client build failed: Failed to build the HTTP client',
+	])(
+		'preserves the stored session when revalidateSession reports a transient import failure (%s)',
+		async message => {
+			mockListGrants.mockResolvedValueOnce(err('Failed to list grants'));
+			mockRevalidateSession.mockResolvedValueOnce(err(message));
+			const dispatch = jest.fn();
+
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+			expect(result.isErr()).toBe(true);
+			expect(mockRevalidateSession).toHaveBeenCalledWith('root-grant-secret');
+			expect(resetSessionSecretMock).not.toHaveBeenCalled();
+			expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+			expect(mockSignIn).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		'Session is no longer valid (expired or invalidated)',
+		'Failed to import session: Invalid session secret',
+		'Failed to import session: Request failed: Server responded with an error: 401 Unauthorized - Grant has been revoked',
+		'Failed to import session: Request failed: Server responded with an error: 401 Unauthorized - Invalid PoP proof: PoP grant ID mismatch',
+		'Failed to import session: Request failed: Server responded with an error: 403 Forbidden - Account disabled',
+		'Failed to import session: Request failed: Server responded with an error: 404 Not Found - Grant not found',
+		'Failed to import session: Request failed: Invalid request/URI: invalid stored grant credential homeserver public key',
+		'Failed to import session: Authentication error: General authentication error: stored grant credential has expired',
+		'Failed to import session: Credential refresh failed: Grant credential refresh failed (status: Some(401))',
+		'Failed to import session: Credential refresh failed: Server responded with an error: 403 Forbidden - Account disabled',
+		'Failed to revalidate session: Credential refresh failed: Grant credential refresh failed (status: Some(403))',
+		'Credential refresh failed: Grant credential refresh failed with status 401',
+		'Grant credential refresh failed (status: Some(403))',
+	])(
+		'discards and replaces the stored session when revalidateSession confirms it is invalid (%s)',
+		async message => {
+			mockListGrants
+				.mockResolvedValueOnce(err(new PubkyError('Grant has been revoked', { kind: 'server', status: 401 })))
+				.mockResolvedValueOnce(
+					ok([
+						thirdPartyGrant,
+						{ ...thirdPartyGrant, grant_id: 'replacement-ring-grant', client_id: 'app.pubkyring' },
+					]),
+				);
+			mockRevalidateSession.mockResolvedValueOnce(err(message));
+			mockSignIn.mockResolvedValueOnce(
+				ok({
+					grant_secret: 'replacement-grant-secret',
+					grant_id: 'replacement-ring-grant',
+					capabilities: ['/:rw'],
+				}),
+			);
+			const dispatch = jest.fn();
+
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+			expect(result.isOk()).toBe(true);
+			if (result.isOk()) {
+				expect(result.value).toEqual({
+					grants: [thirdPartyGrant],
+					sessionId: 'new-root-session',
+				});
+			}
+			expect(mockRevalidateSession).toHaveBeenCalledWith('root-grant-secret');
+			expect(resetSessionSecretMock).toHaveBeenCalledWith({
+				pubky: 'user-pubky',
+				sessionId: 'root-session',
+			});
+			expect(dispatch).toHaveBeenCalledWith({
+				type: 'pubky/removeSession',
+				payload: { pubky: 'user-pubky', sessionId: 'root-session' },
+			});
+			expect(mockSignIn).toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		['HTTP 401', 401],
+		['HTTP 403', 403],
+		['HTTP 404', 404],
+	])(
+		'discards and replaces the stored session when revalidateSession returns a typed credentialRefresh %s error',
+		async (_, status) => {
+			mockListGrants
+				.mockResolvedValueOnce(
+					err(new PubkyError('Grant credential refresh failed', { kind: 'credentialRefresh', status })),
+				)
+				.mockResolvedValueOnce(
+					ok([
+						thirdPartyGrant,
+						{ ...thirdPartyGrant, grant_id: 'replacement-ring-grant', client_id: 'app.pubkyring' },
+					]),
+				);
+			mockRevalidateSession.mockResolvedValueOnce(
+				err(new PubkyError('Grant credential refresh failed', { kind: 'credentialRefresh', status })),
+			);
+			mockSignIn.mockResolvedValueOnce(
+				ok({
+					grant_secret: 'replacement-grant-secret',
+					grant_id: 'replacement-ring-grant',
+					capabilities: ['/:rw'],
+				}),
+			);
+			const dispatch = jest.fn();
+
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+			expect(result.isOk()).toBe(true);
+			if (result.isOk()) {
+				expect(result.value).toEqual({
+					grants: [thirdPartyGrant],
+					sessionId: 'new-root-session',
+				});
+			}
+			expect(mockRevalidateSession).toHaveBeenCalledWith('root-grant-secret');
+			expect(resetSessionSecretMock).toHaveBeenCalledWith({
+				pubky: 'user-pubky',
+				sessionId: 'root-session',
+			});
+			expect(dispatch).toHaveBeenCalledWith({
+				type: 'pubky/removeSession',
+				payload: { pubky: 'user-pubky', sessionId: 'root-session' },
+			});
+			expect(mockSignIn).toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		['no status', undefined],
+		['HTTP 200', 200],
+		['HTTP 408', 408],
+		['HTTP 429', 429],
+		['HTTP 503', 503],
+	])(
+		'preserves the stored session when revalidateSession returns a non-invalid typed credentialRefresh error (%s)',
+		async (_, status) => {
+			mockListGrants.mockResolvedValueOnce(err('Failed to list grants'));
+			mockRevalidateSession.mockResolvedValueOnce(
+				err(new PubkyError('Grant credential refresh failed', { kind: 'credentialRefresh', status })),
+			);
+			const dispatch = jest.fn();
+
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+			expect(result.isErr()).toBe(true);
+			expect(mockRevalidateSession).toHaveBeenCalledWith('root-grant-secret');
+			expect(resetSessionSecretMock).not.toHaveBeenCalled();
+			expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+			expect(mockSignIn).not.toHaveBeenCalled();
+		},
+	);
+
+	it('discards and replaces the stored session when listGrants returns credentialRefresh 403 and revalidateSession omits the status', async () => {
+		mockListGrants
+			.mockResolvedValueOnce(
+				err(
+					new PubkyError('Grant credential refresh failed with status 403', {
+						kind: 'credentialRefresh',
+						status: 403,
+					}),
+				),
+			)
+			.mockResolvedValueOnce(
+				ok([
+					thirdPartyGrant,
+					{ ...thirdPartyGrant, grant_id: 'replacement-ring-grant', client_id: 'app.pubkyring' },
+				]),
+			);
+		mockRevalidateSession.mockResolvedValueOnce(
+			err('Failed to revalidate session: Credential refresh failed: Grant credential refresh request failed'),
+		);
+		mockSignIn.mockResolvedValueOnce(
+			ok({
+				grant_secret: 'replacement-grant-secret',
+				grant_id: 'replacement-ring-grant',
+				capabilities: ['/:rw'],
+			}),
+		);
+		const dispatch = jest.fn();
+
+		const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+		expect(result.isOk()).toBe(true);
+		if (result.isOk()) {
+			expect(result.value).toEqual({
+				grants: [thirdPartyGrant],
+				sessionId: 'new-root-session',
+			});
+		}
+		expect(mockRevalidateSession).toHaveBeenCalledWith('root-grant-secret');
+		expect(resetSessionSecretMock).toHaveBeenCalledWith({
+			pubky: 'user-pubky',
+			sessionId: 'root-session',
+		});
+		expect(dispatch).toHaveBeenCalledWith({
+			type: 'pubky/removeSession',
+			payload: { pubky: 'user-pubky', sessionId: 'root-session' },
+		});
+		expect(mockSignIn).toHaveBeenCalled();
+	});
+
+	it('preserves the stored session when listGrants returns credentialRefresh 403 but revalidateSession fails with transport timeout', async () => {
+		mockListGrants.mockResolvedValueOnce(
+			err(
+				new PubkyError('Grant credential refresh failed with status 403', {
+					kind: 'credentialRefresh',
+					status: 403,
+				}),
+			),
+		);
+		mockRevalidateSession.mockResolvedValueOnce(
+			err('Failed to import session: Request failed: HTTP transport error: timed out'),
+		);
+		const dispatch = jest.fn();
+
+		const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+		expect(result.isErr()).toBe(true);
+		expect(mockRevalidateSession).toHaveBeenCalledWith('root-grant-secret');
+		expect(resetSessionSecretMock).not.toHaveBeenCalled();
+		expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+		expect(mockSignIn).not.toHaveBeenCalled();
+	});
+
+	describe('multiple stored sessions on the same homeserver', () => {
+		const secondRootSession = {
+			...rootSession,
+			id: 'second-root-session',
+			grant_id: 'second-ring-grant',
+			created_at: 2,
+		};
+
+		beforeEach(() => {
+			getPubkyDataFromStoreMock.mockReturnValue({
+				signedUp: true,
+				homeserver: PRODUCTION_HOMESERVER,
+				sessions: [rootSession, secondRootSession],
+			} as ReturnType<typeof getPubkyDataFromStore>);
+			getSessionSecretMock.mockImplementation(async ({ sessionId }) =>
+				ok(sessionId === rootSession.id ? 'root-grant-secret' : 'second-grant-secret'),
+			);
+		});
+
+		it.each([
+			[
+				'transport timeout',
+				new PubkyError('operation timed out', { kind: 'transport', transportKind: 'timeout' }),
+			],
+			['HTTP 503', new PubkyError('Service Unavailable', { kind: 'server', status: 503 })],
+			[
+				'statusless credentialRefresh',
+				new PubkyError('Grant credential refresh failed', { kind: 'credentialRefresh' }),
+			],
+		])(
+			'tries the next stored session when the first hits a transient listGrants error (%s)',
+			async (_, error) => {
+				mockListGrants
+					.mockResolvedValueOnce(err(error))
+					.mockResolvedValueOnce(
+						ok([
+							thirdPartyGrant,
+							{ ...thirdPartyGrant, grant_id: 'current-ring-grant', client_id: 'app.pubkyring' },
+							{ ...thirdPartyGrant, grant_id: 'second-ring-grant', client_id: 'app.pubkyring' },
+						]),
+					);
+				const dispatch = jest.fn();
+
+				const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+				expect(result.isOk()).toBe(true);
+				if (result.isOk()) {
+					expect(result.value).toEqual({
+						grants: [thirdPartyGrant],
+						sessionId: 'second-root-session',
+					});
+				}
+				expect(mockListGrants.mock.calls).toEqual([['root-grant-secret'], ['second-grant-secret']]);
+				expect(mockRevalidateSession).not.toHaveBeenCalled();
+				expect(resetSessionSecretMock).not.toHaveBeenCalled();
+				expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+				expect(mockSignIn).not.toHaveBeenCalled();
+			},
+		);
+
+		it('returns the transient error without discarding either session when all stored sessions hit transient errors', async () => {
+			const firstError = new PubkyError('operation timed out', {
+				kind: 'transport',
+				transportKind: 'timeout',
+			});
+			const secondError = new PubkyError('Service Unavailable', { kind: 'server', status: 503 });
+			mockListGrants.mockResolvedValueOnce(err(firstError)).mockResolvedValueOnce(err(secondError));
+			const dispatch = jest.fn();
+
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+			expect(result.isErr()).toBe(true);
+			if (result.isErr()) {
+				expect(result.error).toBe(secondError);
+			}
+			expect(mockListGrants.mock.calls).toEqual([['root-grant-secret'], ['second-grant-secret']]);
+			expect(mockRevalidateSession).not.toHaveBeenCalled();
+			expect(resetSessionSecretMock).not.toHaveBeenCalled();
+			expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+			expect(mockSignIn).not.toHaveBeenCalled();
+		});
+
+		it('returns the clock error immediately without trying a second stored session', async () => {
+			mockListGrants.mockResolvedValueOnce(
+				err(
+					new PubkyError('Invalid PoP proof: PoP timestamp out of range', {
+						kind: 'server',
+						status: 401,
+						operation: 'listGrants',
+					}),
+				),
+			);
+			const dispatch = jest.fn();
+
+			const result = await listAuthorizedGrants({ pubky: 'user-pubky', dispatch });
+
+			expect(result.isErr()).toBe(true);
+			if (result.isErr()) {
+				expect(result.error.message).toBe('auth.dispatchPending.clock');
+			}
+			expect(getSessionSecretMock).toHaveBeenCalledTimes(1);
+			expect(mockListGrants.mock.calls).toEqual([['root-grant-secret']]);
+			expect(mockRevalidateSession).not.toHaveBeenCalled();
+			expect(resetSessionSecretMock).not.toHaveBeenCalled();
+			expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'pubky/removeSession' }));
+			expect(mockSignIn).not.toHaveBeenCalled();
 		});
 	});
 

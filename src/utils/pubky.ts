@@ -1,6 +1,6 @@
 import { normalizeHomeserver } from './homeservers';
 import { HomeserverChangedError } from './homeserverChangedError';
-import { withClockText } from './clockError';
+import { ClockOffError, isClockOffError, withClockText } from './clockError';
 import { NoAccountError, isNoAccountResponse } from './noAccountError';
 import { resolveHomeserver } from './resolveHomeserver';
 import { AppState, Platform } from 'react-native';
@@ -26,6 +26,7 @@ import {
 	authWithCapabilities,
 	generateMnemonicPhraseAndKeypair,
 	mnemonicPhraseToKeypair,
+	type PubkyErrorKind,
 	type SessionInfo,
 } from '@synonymdev/react-native-pubky';
 import * as ReactNativePubky from '@synonymdev/react-native-pubky';
@@ -126,11 +127,9 @@ const grantManagementUnavailable = (method: keyof GrantManagementBindings): stri
 	return i18n.t('pubkyErrors.unexpectedError');
 };
 
-const listGrants = (sessionSecret: string): Promise<Result<GrantInfo[]>> => {
-	if (!grantManagementBindings.listGrants) {
-		return Promise.resolve(err(grantManagementUnavailable('listGrants')));
-	}
-	return grantManagementBindings.listGrants(sessionSecret);
+const listGrants = async (sessionSecret: string): Promise<Result<GrantInfo[]>> => {
+	if (!grantManagementBindings.listGrants) return err(grantManagementUnavailable('listGrants'));
+	return withClockText(await grantManagementBindings.listGrants(sessionSecret));
 };
 
 const revokeGrant = async (sessionSecret: string, grantId: string): Promise<Result<string>> => {
@@ -1272,8 +1271,133 @@ export const signInToOtherHomeserver = async ({
 	});
 };
 
-const isInvalidStoredSessionError = (message: string): boolean =>
-	message.includes('Session is no longer valid') || message.includes('Failed to import session');
+type TypedPubkyErrorLike = Error & {
+	kind?: PubkyErrorKind;
+	status?: number;
+};
+
+const isTransientHttpStatus = (status: number): boolean => status === 408 || status === 429 || status >= 500;
+
+const isDefinitiveClientHttpStatus = (status: number): boolean =>
+	status >= 400 && status < 500 && !isTransientHttpStatus(status);
+
+const isTransientPubkyError = (error: Error): boolean => {
+	const { kind, status } = error as TypedPubkyErrorLike;
+	if (kind === 'transport' || kind === 'pkarr') return true;
+	if (kind === 'server') return typeof status === 'number' && isTransientHttpStatus(status);
+	if (kind === 'credentialRefresh') return status === undefined || isTransientHttpStatus(status);
+	return false;
+};
+
+const isDefinitiveCredentialRefreshError = (error: Error): boolean => {
+	const { kind, status } = error as TypedPubkyErrorLike;
+	return kind === 'credentialRefresh' && typeof status === 'number' && isDefinitiveClientHttpStatus(status);
+};
+
+const IMPORT_SESSION_PREFIX = 'Failed to import session:';
+const REVALIDATE_SESSION_PREFIX = 'Failed to revalidate session:';
+const INVALID_SESSION_SENTINEL = 'Session is no longer valid';
+const INVALID_SESSION_FULL_SENTINEL = 'Session is no longer valid (expired or invalidated)';
+const REQUEST_FAILED_PREFIX = 'Request failed:';
+const SERVER_ERROR_PREFIX = 'Server responded with an error:';
+const AUTH_ERROR_PREFIX = 'Authentication error:';
+const CREDENTIAL_REFRESH_PREFIX = 'Credential refresh failed:';
+const GRANT_CREDENTIAL_REFRESH_PREFIX = 'Grant credential refresh failed';
+const SERVER_ERROR_STATUS_RE = /^Server responded with an error:\s*(\d{3})\b/;
+const CREDENTIAL_REFRESH_STATUS_RE =
+	/(?:^Server responded with an error:\s*|\bstatus(?:\s*:\s*|\s+)(?:Some\()?|\bHTTP\s+|^)(\d{3})(?!-byte\b)\b/i;
+const TRANSIENT_IMPORT_DETAIL_RE =
+	/\b(?:timed?\s*out|timeout|network|offline|connection|unreachable|econnrefused|enotfound|dns|socket|tls|ssl)\b/i;
+
+const isDefinitiveInvalidServerResponse = (detail: string): boolean => {
+	const match = SERVER_ERROR_STATUS_RE.exec(detail);
+	if (!match) return false;
+	return isDefinitiveClientHttpStatus(Number(match[1]));
+};
+
+const isDefinitiveInvalidCredentialRefresh = (detail: string): boolean => {
+	const match = CREDENTIAL_REFRESH_STATUS_RE.exec(detail);
+	if (!match) return false;
+	return isDefinitiveClientHttpStatus(Number(match[1]));
+};
+
+const stripSessionPrefix = (message: string): string => {
+	if (message.startsWith(IMPORT_SESSION_PREFIX)) {
+		return message.slice(IMPORT_SESSION_PREFIX.length).trim();
+	}
+	if (message.startsWith(REVALIDATE_SESSION_PREFIX)) {
+		return message.slice(REVALIDATE_SESSION_PREFIX.length).trim();
+	}
+	return message;
+};
+
+const isStatuslessCredentialRefreshFailure = (error: Error): boolean => {
+	const { kind } = error as TypedPubkyErrorLike;
+	if (kind !== undefined && kind !== 'unknown') return false;
+	const detail = stripSessionPrefix(error.message.trim());
+	const refreshDetail = detail.startsWith(CREDENTIAL_REFRESH_PREFIX)
+		? detail.slice(CREDENTIAL_REFRESH_PREFIX.length).trim()
+		: detail;
+	return refreshDetail === 'Grant credential refresh request failed';
+};
+
+const classifyKnownSessionErrorDetail = (detail: string): boolean | undefined => {
+	if (!detail) return false;
+	if (detail.startsWith(REQUEST_FAILED_PREFIX)) {
+		const requestDetail = detail.slice(REQUEST_FAILED_PREFIX.length).trim();
+		if (requestDetail.startsWith('Invalid request/URI:')) return true;
+		return isDefinitiveInvalidServerResponse(requestDetail);
+	}
+	if (detail.startsWith(SERVER_ERROR_PREFIX)) {
+		return isDefinitiveInvalidServerResponse(detail);
+	}
+	if (detail.startsWith(CREDENTIAL_REFRESH_PREFIX)) {
+		return isDefinitiveInvalidCredentialRefresh(detail.slice(CREDENTIAL_REFRESH_PREFIX.length).trim());
+	}
+	if (detail.startsWith(GRANT_CREDENTIAL_REFRESH_PREFIX)) {
+		return isDefinitiveInvalidCredentialRefresh(detail);
+	}
+	if (
+		detail.startsWith('HTTP transport error:') ||
+		detail.startsWith('Pkarr operation failed:') ||
+		detail.startsWith('Client build failed:') ||
+		detail.startsWith('Failed to parse URL:')
+	) {
+		return false;
+	}
+	if (detail.startsWith(AUTH_ERROR_PREFIX)) {
+		const authDetail = detail.slice(AUTH_ERROR_PREFIX.length).trim();
+		return classifyKnownSessionErrorDetail(authDetail) ?? true;
+	}
+	return undefined;
+};
+
+const isInvalidStoredSessionError = (error: Error): boolean => {
+	if (isClockOffError(error) || isTransientPubkyError(error)) return false;
+	const { kind, status } = error as TypedPubkyErrorLike;
+	if (kind === 'server' || kind === 'credentialRefresh') {
+		return typeof status === 'number' && isDefinitiveClientHttpStatus(status);
+	}
+	if (kind === 'validation' || kind === 'authentication') return true;
+	if (kind !== undefined && kind !== 'unknown') return false;
+	const message = error.message.trim();
+	if (message === INVALID_SESSION_SENTINEL || message === INVALID_SESSION_FULL_SENTINEL) return true;
+	if (message.startsWith(IMPORT_SESSION_PREFIX)) {
+		const detail = message.slice(IMPORT_SESSION_PREFIX.length).trim();
+		return classifyKnownSessionErrorDetail(detail) ?? !TRANSIENT_IMPORT_DETAIL_RE.test(detail);
+	}
+	if (message.startsWith(REVALIDATE_SESSION_PREFIX)) {
+		const detail = message.slice(REVALIDATE_SESSION_PREFIX.length).trim();
+		return classifyKnownSessionErrorDetail(detail) ?? false;
+	}
+	if (message.startsWith(CREDENTIAL_REFRESH_PREFIX)) {
+		return isDefinitiveInvalidCredentialRefresh(message.slice(CREDENTIAL_REFRESH_PREFIX.length).trim());
+	}
+	if (message.startsWith(GRANT_CREDENTIAL_REFRESH_PREFIX)) {
+		return isDefinitiveInvalidCredentialRefresh(message);
+	}
+	return false;
+};
 
 const discardStoredSession = async ({
 	pubky,
@@ -1320,10 +1444,27 @@ const listGrantsWithStoredSession = async (
 			});
 		}
 
-		const revalidateResult = await ReactNativePubky.revalidateSession(sessionSecretRes.value);
-		if (revalidateResult.isErr() && isInvalidStoredSessionError(revalidateResult.error.message)) {
-			await discardStoredSession({ pubky, sessionId: session.id, dispatch });
+		if (isClockOffError(grantsRes.error)) {
+			return err(grantsRes.error);
+		}
+		if (isTransientPubkyError(grantsRes.error)) {
+			transientError = grantsRes.error;
 			continue;
+		}
+
+		const revalidateResult = await ReactNativePubky.revalidateSession(sessionSecretRes.value);
+		if (revalidateResult.isErr()) {
+			if (isClockOffError(revalidateResult.error)) {
+				return err(new ClockOffError());
+			}
+			if (
+				isInvalidStoredSessionError(revalidateResult.error) ||
+				(isDefinitiveCredentialRefreshError(grantsRes.error) &&
+					isStatuslessCredentialRefreshFailure(revalidateResult.error))
+			) {
+				await discardStoredSession({ pubky, sessionId: session.id, dispatch });
+				continue;
+			}
 		}
 
 		transientError = grantsRes.error;

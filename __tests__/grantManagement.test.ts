@@ -511,6 +511,7 @@ describe('grant management', () => {
 		'Failed to import session: Credential refresh failed: error sending request for url (https://hs:443/auth/grant/session): connection refused',
 		'Failed to import session: Credential refresh failed: retry-after: 420 seconds',
 		'Failed to revalidate session: Credential refresh failed: Grant credential refresh request failed',
+		'Failed to revalidate session: Request failed: Server responded with an error: 503 Service Unavailable - Session is no longer valid',
 		'Failed to revalidate session: temporary failure',
 		'Failed to import session: Client build failed: Failed to build the HTTP client',
 	])(

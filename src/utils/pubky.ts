@@ -1296,6 +1296,8 @@ const isDefinitiveCredentialRefreshError = (error: Error): boolean => {
 
 const IMPORT_SESSION_PREFIX = 'Failed to import session:';
 const REVALIDATE_SESSION_PREFIX = 'Failed to revalidate session:';
+const INVALID_SESSION_SENTINEL = 'Session is no longer valid';
+const INVALID_SESSION_FULL_SENTINEL = 'Session is no longer valid (expired or invalidated)';
 const REQUEST_FAILED_PREFIX = 'Request failed:';
 const SERVER_ERROR_PREFIX = 'Server responded with an error:';
 const AUTH_ERROR_PREFIX = 'Authentication error:';
@@ -1379,7 +1381,7 @@ const isInvalidStoredSessionError = (error: Error): boolean => {
 	if (kind === 'validation' || kind === 'authentication') return true;
 	if (kind !== undefined && kind !== 'unknown') return false;
 	const message = error.message.trim();
-	if (message.includes('Session is no longer valid')) return true;
+	if (message === INVALID_SESSION_SENTINEL || message === INVALID_SESSION_FULL_SENTINEL) return true;
 	if (message.startsWith(IMPORT_SESSION_PREFIX)) {
 		const detail = message.slice(IMPORT_SESSION_PREFIX.length).trim();
 		return classifyKnownSessionErrorDetail(detail) ?? !TRANSIENT_IMPORT_DETAIL_RE.test(detail);

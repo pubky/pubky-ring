@@ -515,7 +515,7 @@ describe('manageInRing', () => {
 		it.each<[string, () => void, string?]>([
 			// Titled with the pubky's name, so that it doesn't read as the request's own failure.
 			['an app sent a request', () => (mockDeepLink = 'pubkyauth://'), 'Anna'],
-			['that request is open, or another sheet', () => (mockSheetOpen = true), undefined],
+			['that request is open, or another sheet', () => (mockSheetOpen = true), 'Anna'],
 			['the pubky was deleted', () => (mockPubkys = {}), undefined],
 		])('asks nothing when %s meanwhile, and says what it says of any failure', async (_, given, title) => {
 			restore.mockReset().mockImplementationOnce(async () => {

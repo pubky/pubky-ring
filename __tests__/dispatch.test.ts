@@ -17,6 +17,7 @@ import {
 	type DispatchResumedApproval,
 } from '@synonymdev/react-native-pubky';
 import { err, ok, type Result } from '@synonymdev/result';
+import { isConsentSheetInFront } from '../src/utils/consentSheet';
 import { readKeychainEntry, setKeychainValue } from '../src/utils/keychain';
 import {
 	allowRevokedApp,
@@ -94,6 +95,7 @@ jest.mock('@synonymdev/react-native-pubky', () => ({
 	get: jest.fn(),
 	isDispatchEnrollmentUrl: jest.fn(),
 }));
+jest.mock('../src/utils/consentSheet', () => ({ isConsentSheetInFront: jest.fn(() => false) }));
 jest.mock('../src/utils/keychain', () => ({
 	readKeychainEntry: jest.fn(),
 	setKeychainValue: jest.fn(),
@@ -2837,6 +2839,7 @@ describe('the periodic run', () => {
 		const offline = 'dispatch-pending/retry: offline';
 		const taken = 'dispatch-refused/label-taken: shop.example';
 		const takenText = 'auth.dispatchRefused.label-taken {"app":"shop.example"}';
+		const outdated = ran('dispatch-refused/update-required: x', dropped());
 
 		it.each<[string | null, string | null, string, object, DispatchNotice | undefined]>([
 			// Its hour was over.
@@ -3018,17 +3021,24 @@ describe('the periodic run', () => {
 			expect(showToast).toHaveBeenCalledTimes(2);
 		});
 
-		it.each([
-			['why an approval ended', ran(null, dropped(taken)), takenText],
-			['that Ring needs an update', ran('dispatch-refused/update-required: x', dropped()), 'auth.dispatchOutdated'],
-		])('only once the user can see it, as an approval opens its app: %s', async (_, answer, text) => {
+		it.each<[string, string, AppStateStatus, boolean, Result<DispatchResumed>, string]>([
+			// As an approval opens its app.
+			['why an approval ended', 'another app', 'background', false, ran(null, dropped(taken)), takenText],
+			['that Ring needs an update', 'another app', 'background', false, outdated, 'auth.dispatchOutdated'],
+			// Android: Ring counts as active behind it, and the toast would come on the sheet.
+			['why an approval ended', 'a sign-in sheet', 'active', true, ran(null, dropped(taken)), takenText],
+			['that Ring needs an update', 'a sign-in sheet', 'active', true, outdated, 'auth.dispatchOutdated'],
+		])('only once the user can see it: %s, with %s in front', async (...row) => {
+			const [, , state, isSheet, answer, text] = row;
 			resume.mockResolvedValueOnce(answer).mockResolvedValue(ran(answer.isOk() ? answer.value.due : null));
 			const { currentState } = AppState;
-			AppState.currentState = 'background';
+			AppState.currentState = state;
+			jest.mocked(isConsentSheetInFront).mockReturnValue(isSheet);
 			await resumeDispatch('pk:due', 'secret');
 			jest.runAllTimers();
 			const before = shownTexts();
 			AppState.currentState = 'active';
+			jest.mocked(isConsentSheetInFront).mockReturnValue(false);
 			await resumeDispatch('pk:due', 'secret');
 			jest.runAllTimers();
 			AppState.currentState = currentState;
@@ -3135,7 +3145,6 @@ describe('the periodic run', () => {
 			expect(shownTexts()).toEqual([takenText, 'auth.dispatchNotReady']);
 		});
 
-		const outdated = ran('dispatch-refused/update-required: x', dropped());
 		it.each<[string, AppStateStatus[], Result<DispatchResumed>, string]>([
 			['the user left it', ['inactive', 'background'], ran(null, dropped(taken)), takenText],
 			['the user left it and came back', ['inactive', 'background', 'active'], ran(null, dropped(taken)), takenText],

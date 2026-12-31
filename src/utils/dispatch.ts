@@ -21,6 +21,7 @@ import {
 	type DispatchEnrollmentReview,
 	type DispatchResumed,
 } from '@synonymdev/react-native-pubky';
+import { isConsentSheetInFront } from './consentSheet.ts';
 import { LONG_TOAST_MS, SIGNER_CLIENT_ID } from './constants.ts';
 import { readKeychainEntry, setKeychainValue } from './keychain.ts';
 import { readDispatchRecord, toZ32AppId } from './dispatchRecord.ts';
@@ -1132,14 +1133,15 @@ export const holdWhileLeaving = (): void => {
 
 /**
  * Call `show` once no message is on the screen. Not while Ring is in the background, where an approval leaves it
- * when it opens the app: nobody would see it, and what wasn't shown is said again when Ring is opened.
+ * when it opens the app: nobody would see it, and what wasn't shown is said again when Ring is opened. Nor while a
+ * consent sheet is in front: Ring counts as `active` then, too, and Android would draw the message on the sheet.
  */
 export const whenFree = (show: () => void): void => {
 	// The user may be leaving Ring, iOS asks something in front of it, or Ring has only just started.
 	const state = AppState.currentState;
 	if (state !== 'active' && state !== 'background' && !leaving) holdWhileLeaving();
 	if (holders) held.push(() => whenFree(show));
-	else if (state === 'active') show();
+	else if (state === 'active' && !isConsentSheetInFront()) show();
 };
 
 /** Show the result of what the user did, at once. What the runs say comes after it. */

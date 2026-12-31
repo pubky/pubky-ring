@@ -1278,6 +1278,9 @@ type TypedPubkyErrorLike = Error & {
 
 const isTransientHttpStatus = (status: number): boolean => status === 408 || status === 429 || status >= 500;
 
+const isDefinitiveClientHttpStatus = (status: number): boolean =>
+	status >= 400 && status < 500 && !isTransientHttpStatus(status);
+
 const isTransientPubkyError = (error: Error): boolean => {
 	const { kind, status } = error as TypedPubkyErrorLike;
 	if (kind === 'transport' || kind === 'pkarr') return true;
@@ -1286,22 +1289,57 @@ const isTransientPubkyError = (error: Error): boolean => {
 	return false;
 };
 
+const isDefinitiveCredentialRefreshError = (error: Error): boolean => {
+	const { kind, status } = error as TypedPubkyErrorLike;
+	return kind === 'credentialRefresh' && typeof status === 'number' && isDefinitiveClientHttpStatus(status);
+};
+
 const IMPORT_SESSION_PREFIX = 'Failed to import session:';
+const REVALIDATE_SESSION_PREFIX = 'Failed to revalidate session:';
 const REQUEST_FAILED_PREFIX = 'Request failed:';
 const SERVER_ERROR_PREFIX = 'Server responded with an error:';
 const AUTH_ERROR_PREFIX = 'Authentication error:';
+const CREDENTIAL_REFRESH_PREFIX = 'Credential refresh failed:';
+const GRANT_CREDENTIAL_REFRESH_PREFIX = 'Grant credential refresh failed';
 const SERVER_ERROR_STATUS_RE = /^Server responded with an error:\s*(\d{3})\b/;
+const CREDENTIAL_REFRESH_STATUS_RE =
+	/(?:^Server responded with an error:\s*|\bstatus(?:\s*:\s*|\s+)(?:Some\()?|\bHTTP\s+|^)(\d{3})(?!-byte\b)\b/i;
 const TRANSIENT_IMPORT_DETAIL_RE =
 	/\b(?:timed?\s*out|timeout|network|offline|connection|unreachable|econnrefused|enotfound|dns|socket|tls|ssl)\b/i;
 
 const isDefinitiveInvalidServerResponse = (detail: string): boolean => {
 	const match = SERVER_ERROR_STATUS_RE.exec(detail);
 	if (!match) return false;
-	const status = Number(match[1]);
-	return status >= 400 && status < 500 && !isTransientHttpStatus(status);
+	return isDefinitiveClientHttpStatus(Number(match[1]));
 };
 
-const isInvalidImportedSessionDetail = (detail: string): boolean => {
+const isDefinitiveInvalidCredentialRefresh = (detail: string): boolean => {
+	const match = CREDENTIAL_REFRESH_STATUS_RE.exec(detail);
+	if (!match) return false;
+	return isDefinitiveClientHttpStatus(Number(match[1]));
+};
+
+const stripSessionPrefix = (message: string): string => {
+	if (message.startsWith(IMPORT_SESSION_PREFIX)) {
+		return message.slice(IMPORT_SESSION_PREFIX.length).trim();
+	}
+	if (message.startsWith(REVALIDATE_SESSION_PREFIX)) {
+		return message.slice(REVALIDATE_SESSION_PREFIX.length).trim();
+	}
+	return message;
+};
+
+const isStatuslessCredentialRefreshFailure = (error: Error): boolean => {
+	const { kind } = error as TypedPubkyErrorLike;
+	if (kind !== undefined && kind !== 'unknown') return false;
+	const detail = stripSessionPrefix(error.message.trim());
+	const refreshDetail = detail.startsWith(CREDENTIAL_REFRESH_PREFIX)
+		? detail.slice(CREDENTIAL_REFRESH_PREFIX.length).trim()
+		: detail;
+	return refreshDetail === 'Grant credential refresh request failed';
+};
+
+const classifyKnownSessionErrorDetail = (detail: string): boolean | undefined => {
 	if (!detail) return false;
 	if (detail.startsWith(REQUEST_FAILED_PREFIX)) {
 		const requestDetail = detail.slice(REQUEST_FAILED_PREFIX.length).trim();
@@ -1311,10 +1349,15 @@ const isInvalidImportedSessionDetail = (detail: string): boolean => {
 	if (detail.startsWith(SERVER_ERROR_PREFIX)) {
 		return isDefinitiveInvalidServerResponse(detail);
 	}
+	if (detail.startsWith(CREDENTIAL_REFRESH_PREFIX)) {
+		return isDefinitiveInvalidCredentialRefresh(detail.slice(CREDENTIAL_REFRESH_PREFIX.length).trim());
+	}
+	if (detail.startsWith(GRANT_CREDENTIAL_REFRESH_PREFIX)) {
+		return isDefinitiveInvalidCredentialRefresh(detail);
+	}
 	if (
 		detail.startsWith('HTTP transport error:') ||
 		detail.startsWith('Pkarr operation failed:') ||
-		detail.startsWith('Credential refresh failed:') ||
 		detail.startsWith('Client build failed:') ||
 		detail.startsWith('Failed to parse URL:')
 	) {
@@ -1322,30 +1365,34 @@ const isInvalidImportedSessionDetail = (detail: string): boolean => {
 	}
 	if (detail.startsWith(AUTH_ERROR_PREFIX)) {
 		const authDetail = detail.slice(AUTH_ERROR_PREFIX.length).trim();
-		if (
-			authDetail.startsWith(REQUEST_FAILED_PREFIX) ||
-			authDetail.startsWith(SERVER_ERROR_PREFIX) ||
-			authDetail.startsWith('HTTP transport error:')
-		) {
-			return isInvalidImportedSessionDetail(authDetail);
-		}
-		return true;
+		return classifyKnownSessionErrorDetail(authDetail) ?? true;
 	}
-	return !TRANSIENT_IMPORT_DETAIL_RE.test(detail);
+	return undefined;
 };
 
 const isInvalidStoredSessionError = (error: Error): boolean => {
 	if (isClockOffError(error) || isTransientPubkyError(error)) return false;
 	const { kind, status } = error as TypedPubkyErrorLike;
-	if (kind === 'server') {
-		return typeof status === 'number' && status >= 400 && status < 500 && !isTransientHttpStatus(status);
+	if (kind === 'server' || kind === 'credentialRefresh') {
+		return typeof status === 'number' && isDefinitiveClientHttpStatus(status);
 	}
 	if (kind === 'validation' || kind === 'authentication') return true;
 	if (kind !== undefined && kind !== 'unknown') return false;
 	const message = error.message.trim();
 	if (message.includes('Session is no longer valid')) return true;
 	if (message.startsWith(IMPORT_SESSION_PREFIX)) {
-		return isInvalidImportedSessionDetail(message.slice(IMPORT_SESSION_PREFIX.length).trim());
+		const detail = message.slice(IMPORT_SESSION_PREFIX.length).trim();
+		return classifyKnownSessionErrorDetail(detail) ?? !TRANSIENT_IMPORT_DETAIL_RE.test(detail);
+	}
+	if (message.startsWith(REVALIDATE_SESSION_PREFIX)) {
+		const detail = message.slice(REVALIDATE_SESSION_PREFIX.length).trim();
+		return classifyKnownSessionErrorDetail(detail) ?? false;
+	}
+	if (message.startsWith(CREDENTIAL_REFRESH_PREFIX)) {
+		return isDefinitiveInvalidCredentialRefresh(message.slice(CREDENTIAL_REFRESH_PREFIX.length).trim());
+	}
+	if (message.startsWith(GRANT_CREDENTIAL_REFRESH_PREFIX)) {
+		return isDefinitiveInvalidCredentialRefresh(message);
 	}
 	return false;
 };
@@ -1395,8 +1442,12 @@ const listGrantsWithStoredSession = async (
 			});
 		}
 
-		if (isClockOffError(grantsRes.error) || isTransientPubkyError(grantsRes.error)) {
+		if (isClockOffError(grantsRes.error)) {
 			return err(grantsRes.error);
+		}
+		if (isTransientPubkyError(grantsRes.error)) {
+			transientError = grantsRes.error;
+			continue;
 		}
 
 		const revalidateResult = await ReactNativePubky.revalidateSession(sessionSecretRes.value);
@@ -1404,7 +1455,11 @@ const listGrantsWithStoredSession = async (
 			if (isClockOffError(revalidateResult.error)) {
 				return err(new ClockOffError());
 			}
-			if (isInvalidStoredSessionError(revalidateResult.error)) {
+			if (
+				isInvalidStoredSessionError(revalidateResult.error) ||
+				(isDefinitiveCredentialRefreshError(grantsRes.error) &&
+					isStatuslessCredentialRefreshFailure(revalidateResult.error))
+			) {
 				await discardStoredSession({ pubky, sessionId: session.id, dispatch });
 				continue;
 			}

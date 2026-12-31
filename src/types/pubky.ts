@@ -58,7 +58,8 @@ export interface Pubky {
 	// Why approvals ended that were kept, by the App ID, until the user was told: native's code and the app it
 	// names, or nothing when the user only has to try again. Several apps can have the same client ID.
 	dispatchEnded?: { [appId: string]: string };
-	// The user was told that what is kept needs an update of Ring. Not of what is kept after that.
+	// The user was told that what is kept needs an update of Ring. Not of what is kept after that. `false` once a
+	// run found so, until the user was told or a run went through.
 	dispatchOutdatedTold?: boolean;
 	// No run of the signer went through since then, or found that none can. One that did may have left it open
 	// all the same.

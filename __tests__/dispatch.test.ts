@@ -3498,13 +3498,34 @@ describe('the periodic run', () => {
 			await runIfDue();
 			await runIfDue();
 			// Closed now, Ring says it after the next start.
-			expect(pubkyData?.dispatchOutdatedTold).toBeUndefined();
+			expect(pubkyData?.dispatchOutdatedTold).toBe(false);
 			expect(Object.values(pubkyData?.dispatchEnded ?? {})).toEqual(['dispatch-refused/update-required: ']);
 			release();
 			jest.runAllTimers();
 			expect(pubkyData?.dispatchOutdatedTold).toBe(true);
 			expect(pubkyData?.dispatchEnded).toEqual({});
 			expect(jest.mocked(showToast).mock.calls).toEqual([told]);
+		});
+
+		it.each([
+			['when the next run finds it, too', outdated, [told]],
+			['not once a run went through', ran(), []],
+		])('says it after its hour when a sign-in sheet was in front before, but %s', async (_, next, toasts) => {
+			approve.mockResolvedValueOnce(offline);
+			await approveNow();
+			jest.mocked(isConsentSheetInFront).mockReturnValue(true);
+			// It names no approval that ended.
+			resume.mockResolvedValue(outdated);
+			await runIfDue();
+			jest.mocked(isConsentSheetInFront).mockReturnValue(false);
+			resume.mockResolvedValueOnce(next);
+			for (let run = 0; run < 2; run += 1) {
+				now += 2 * HOUR;
+				await runIfDue();
+				jest.runAllTimers();
+			}
+			expect(resume).toHaveBeenCalledTimes(3);
+			expect(jest.mocked(showToast).mock.calls).toEqual(toasts);
 		});
 
 		it('says so, too, when already the restore before it is', async () => {

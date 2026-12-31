@@ -1507,6 +1507,8 @@ const isAnyUntold = (pubky: string): boolean => {
 		getPubkyDataFromStore(pubky) ?? {};
 	// An approval that ended for that reason counts, too.
 	if (Object.values(dispatchEnded ?? {}).some(isOutdatedReason)) return true;
+	// A run found so before, and it couldn't be shown then.
+	if (dispatchOutdatedTold === false) return true;
 	if (dispatchKeptAt === undefined || dispatchOutdatedTold) return false;
 	return isWithin(HOUR_MS, dispatchKeptAt) || !!dispatchRevoking?.length;
 };
@@ -1526,6 +1528,8 @@ const tellOutdated = (pubky: string): void =>
 const noteOutdated = (pubky: string): void => {
 	// While Ring isn't updated, no other run has to come before an approval that is open.
 	noteTried(pubky);
+	// Else its hour could be over before the user can see it.
+	if (isAnyUntold(pubky)) setPubkyDataInStore(pubky, { dispatchOutdatedTold: false });
 	tellOutdated(pubky);
 };
 
@@ -1556,6 +1560,9 @@ const runSigner = async (pubky: string, secretKey: string): Promise<Result<boole
 	const resumed = await signing(run, pubky, secretKey, value);
 	// First, as it is also why the approvals ended then.
 	if (resumed.isErr() && isRingOutdated(resumed.error)) noteOutdated(pubky);
+	// Ring was updated before the user could see that it had to be.
+	else if (resumed.isOk() && getPubkyDataFromStore(pubky)?.dispatchOutdatedTold === false)
+		setPubkyDataInStore(pubky, { dispatchOutdatedTold: undefined });
 	// Only now is it noted who manages the pubky, which the texts are about.
 	tellEnded(pubky);
 	// A lost account stays lost until the user acts, and no run has to find that out again at once.

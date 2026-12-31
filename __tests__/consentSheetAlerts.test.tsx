@@ -16,7 +16,6 @@ import type { ISetPubkyData } from '../src/types/pubky';
 let mockPubkys: Record<string, ISetPubkyData> = {};
 // Whether the activity in front, which React Native puts alerts on, is a consent sheet.
 let mockSheetInFront = false;
-let mockDeepLink = '';
 
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
 jest.mock('@react-navigation/native', () => ({
@@ -49,7 +48,7 @@ jest.mock('../src/sheets/sheetNavigation', () => ({ isSheetOpen: () => false }))
 jest.mock('../src/store/selectors/pubkySelectors', () => ({
 	getAllPubkys: () => mockPubkys,
 	getAuthorizablePubkys: () => mockPubkys,
-	getDeepLink: () => mockDeepLink,
+	getDeepLink: () => '',
 }));
 jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addProcessing: jest.fn(),
@@ -134,7 +133,6 @@ describe('alerts of Ring beside a consent sheet', () => {
 		listeners.clear();
 		mockPubkys = { 'pk:abc': { name: 'Anna' } };
 		mockSheetInFront = false;
-		mockDeepLink = '';
 		jest.useFakeTimers();
 		AppState.currentState = 'background';
 		jest.mocked(listBitkitSignerIds).mockResolvedValue([SIGNER]);
@@ -229,13 +227,6 @@ describe('alerts of Ring beside a consent sheet', () => {
 
 	it('shows why managing failed at once while Ring itself is in front', async () => {
 		AppState.currentState = 'active';
-		await fail('pk:abc', 'nope');
-		expect(said()).toEqual(['common.error: nope']);
-	});
-
-	it('names the pubky in it beside a request that is open in Ring', async () => {
-		AppState.currentState = 'active';
-		mockDeepLink = 'pubkyauth://';
 		await fail('pk:abc', 'nope');
 		expect(said()).toEqual(['Anna: nope']);
 	});

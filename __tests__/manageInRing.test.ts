@@ -368,11 +368,12 @@ describe('manageInRing', () => {
 	});
 
 	it('shows why it failed', async () => {
+		mockPubkys = { 'pk:abc': { name: 'Anna' } };
 		restore.mockResolvedValue(err(new Error('manageInRing.failed')));
 		await manageInRing('pk:abc', dispatch);
 		expect(showResult).toHaveBeenCalledWith({
 			type: 'error',
-			title: 'common.error',
+			title: 'Anna',
 			description: 'manageInRing.failed',
 			durationMs: 8000,
 		});
@@ -404,7 +405,7 @@ describe('manageInRing', () => {
 			alert.mock.lastCall?.[2]?.find(button => button.text === key)?.onPress?.();
 			await settle();
 		};
-		const failed = { type: 'error', title: 'common.error', description: 'manageInRing.failed', durationMs: 8000 };
+		const failed = { type: 'error', title: 'Anna', description: 'manageInRing.failed', durationMs: 8000 };
 
 		beforeEach(() => {
 			mockPubkys = { 'pk:abc': { name: 'Anna', dispatchNotice: request === 'start' ? 'lost' : 'other' } };
@@ -512,11 +513,11 @@ describe('manageInRing', () => {
 			expect(restore).toHaveBeenCalledTimes(2);
 		});
 
-		it.each<[string, () => void, string?]>([
-			// Titled with the pubky's name, so that it doesn't read as the request's own failure.
+		// Titled with the pubky's name, so that it doesn't read as the failure of an app's request.
+		it.each<[string, () => void, string]>([
 			['an app sent a request', () => (mockDeepLink = 'pubkyauth://'), 'Anna'],
 			['that request is open, or another sheet', () => (mockSheetOpen = true), 'Anna'],
-			['the pubky was deleted', () => (mockPubkys = {}), undefined],
+			['the pubky was deleted', () => (mockPubkys = {}), 'common.error'],
 		])('asks nothing when %s meanwhile, and says what it says of any failure', async (_, given, title) => {
 			restore.mockReset().mockImplementationOnce(async () => {
 				given();
@@ -525,7 +526,7 @@ describe('manageInRing', () => {
 			const { isDone } = await tap();
 			expect(alert).not.toHaveBeenCalled();
 			expect(restore).toHaveBeenCalledTimes(1);
-			expect(jest.mocked(showResult).mock.calls).toEqual([[{ ...failed, ...(title && { title }) }]]);
+			expect(jest.mocked(showResult).mock.calls).toEqual([[{ ...failed, title }]]);
 			expect(isDone()).toBe(true);
 		});
 
@@ -546,7 +547,7 @@ describe('manageInRing', () => {
 				const [, onChange] = listen.mock.lastCall ?? [];
 				AppState.currentState = 'active';
 				onChange?.('active');
-				expect(jest.mocked(showResult).mock.calls).toEqual([[{ ...failed, title: 'Anna' }]]);
+				expect(jest.mocked(showResult).mock.calls).toEqual([[failed]]);
 				expect(remove).toHaveBeenCalled();
 			},
 		);
@@ -727,7 +728,7 @@ describe('one alert at a time', () => {
 		await settle();
 	};
 	beforeEach(() => {
-		mockPubkys = { 'pk:tapped': { manageInRingAsked: true }, 'pk:bitkit': {}, 'pk:lost': { manageInRingAsked: true } };
+		mockPubkys = { 'pk:tapped': { name: 'Anna', manageInRingAsked: true }, 'pk:bitkit': {}, 'pk:lost': { manageInRingAsked: true } };
 		mockDeepLink = '';
 		mockSheetOpen = false;
 		AppState.currentState = 'active';
@@ -748,7 +749,7 @@ describe('one alert at a time', () => {
 		await ask(request);
 		expect(shown()).toEqual([open]);
 		expect(jest.mocked(showResult).mock.calls).toEqual([
-			[{ type: 'error', title: 'common.error', description: 'manageInRing.failed', durationMs: 8000 }],
+			[{ type: 'error', title: 'Anna', description: 'manageInRing.failed', durationMs: 8000 }],
 		]);
 		expect(restore.mock.calls.map(([, , , confirmed]) => confirmed)).toEqual([undefined]);
 

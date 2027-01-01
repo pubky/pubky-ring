@@ -715,6 +715,8 @@ it('leaves an app of a revoked suite the access that it has of its own', async (
 	);
 	expect(revokedIds()).toEqual(['parent']);
 	expect(left(store)).toEqual(['direct', 'child-own']);
+	// An app that keeps Paykit by a grant of its own doesn't make this less than revoked.
+	expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'grants.revoked' }));
 });
 
 it.each([
@@ -981,7 +983,9 @@ describe('while every app counts as enrolled, as one has no known client ID', ()
 		expect(screen.getByTestId('RevokeGrantPaykitUnknown')).toHaveTextContent('grants.revokePaykitUnknown');
 		await act(async () => fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton')));
 		expect(jest.mocked(revokeDispatchEnrollments).mock.calls[0][0].clientIds).toEqual([]);
-		expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'success' }));
+		expect(showToast).toHaveBeenCalledWith(
+			expect.objectContaining({ title: 'grants.notFullyRevoked', description: 'grants.revokePaykitUnknown' }),
+		);
 	});
 });
 
@@ -1511,4 +1515,179 @@ describe('closed while a revocation runs', () => {
 		expect(revokeAuthorizedGrant).toHaveBeenLastCalledWith(expect.objectContaining({ grantId: 'sibling' }));
 		await finish(ok('revoked'));
 	});
+});
+
+describe('an app with a second client ID, which writes the same record', () => {
+	const record = `/pub/pubky-dispatch/v1/apps/${'b'.repeat(26)}.json`;
+	const older = { ...direct, grant_id: 'old-grant', client_id: 'old.example', capabilities: `${record}:rw` };
+	const newer = { ...older, grant_id: 'new-grant', client_id: 'new.example', issued_at: 2 };
+	const rows = [older, newer];
+	let enrolled: string[] = [];
+	const enrollmentReads = async (_pubky: string, ids: string[]) =>
+		ok(ids.filter(id => enrolled.includes(id)));
+	// Native disconnects the app under both IDs, unless a test says otherwise.
+	const nativeLeaves = (...after: string[]): void => {
+		jest.mocked(revokeDispatchEnrollments).mockImplementation(async () => {
+			enrolled = after;
+			return ok('done');
+		});
+	};
+	const toldTitle = () =>
+		jest.mocked(showToast).mock.calls.map(([toast]) => [toast.title, toast.description]);
+	const success = [['grants.revoked', 'grants.revokedDescription']];
+	const unsure = [['grants.notFullyRevoked', 'grants.revokePaykitUnknown']];
+	const passed = () => jest.mocked(revokeDispatchEnrollments).mock.calls.map(([{ clientIds }]) => clientIds);
+	const note = (testID: string) => screen.queryByTestId(testID)?.props.children as string | undefined;
+	const goes = (...apps: string[]) => `grants.revokePaykit ${JSON.stringify({ apps: apps.join(', ') })}`;
+
+	beforeEach(() => {
+		enrolled = [older.client_id, newer.client_id];
+		jest.mocked(paykitEnrolledApps).mockImplementation(enrollmentReads);
+		jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+		nativeLeaves();
+		serverLists(rows);
+	});
+
+	it.each([
+		{ tapped: newer, other: older },
+		{ tapped: older, other: newer },
+	])('says that revoking $tapped.client_id goes for both, and passes only it', async ({ tapped, other }) => {
+		await renderSheet(tapped, rows);
+		expect(note('RevokeGrantPaykit')).toBe(goes(tapped.client_id, other.client_id));
+		await press();
+		expect(passed()).toEqual([[tapped.client_id]]);
+		expect(revokedIds()).toEqual([tapped.grant_id]);
+		expect(toldTitle()).toEqual(success);
+	});
+
+	it('says that the enrolled one keeps Paykit when the one revoked is not enrolled', async () => {
+		enrolled = [older.client_id];
+		nativeLeaves(older.client_id);
+		await renderSheet(newer, rows);
+		expect(note('RevokeGrantPaykitShared')).toBe(
+			`grants.revokePaykitShared ${JSON.stringify({ apps: older.client_id })}`,
+		);
+		expect(note('RevokeGrantPaykit')).toBeUndefined();
+		expect(screen.queryByTestId('RevokeGrantEverywhere')).toBeNull();
+		await press();
+		expect(passed()).toEqual([[]]);
+		expect(revokedIds()).toEqual([newer.grant_id]);
+		// It is the same app at the Dispatch.
+		expect(toldTitle()).toEqual([
+			['grants.notFullyRevoked', `grants.revokePaykitShared ${JSON.stringify({ apps: older.client_id })}`],
+		]);
+	});
+
+	it('says that revoking a suite also goes for an app of it that stays and writes the same record', async () => {
+		const suite = { ...parent, capabilities: `${record}:rw` };
+		const app = { ...child, capabilities: `${record}:rw` };
+		const appRows = [suite, app, { ...own(app), capabilities: `${record}:rw` }];
+		enrolled = [suite.client_id, app.client_id];
+		serverLists(appRows);
+		await renderSheet(suite, appRows);
+		expect(note('RevokeGrantPaykit')).toBe(goes(suite.client_id, app.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+		await press();
+		expect(passed()).toEqual([[suite.client_id]]);
+		expect(toldTitle()).toEqual(success);
+	});
+
+	it.each<[string, () => void]>([
+		['is still enrolled', () => nativeLeaves(older.client_id)],
+		[
+			'cannot be read',
+			() =>
+				jest.mocked(revokeDispatchEnrollments).mockImplementation(async () => {
+					jest.mocked(paykitEnrolledApps).mockResolvedValue(err('keychain locked'));
+					return ok('done');
+				}),
+		],
+	])('is no success when the other one %s afterwards', async (_, after) => {
+		after();
+		await renderSheet(newer, rows);
+		await press();
+		expect(toldTitle()).toEqual(unsure);
+	});
+
+	it.each([
+		{ unread: newer.client_id, sent: [] },
+		{ unread: older.client_id, sent: [newer.client_id] },
+	])('is no success when $unread cannot be read', async ({ unread, sent }) => {
+		jest
+			.mocked(paykitEnrolledApps)
+			.mockImplementation(async (pubky, ids) =>
+				ids.includes(unread) ? err('keychain locked') : enrollmentReads(pubky, ids),
+			);
+		await renderSheet(newer, rows);
+		expect(screen.getByTestId('RevokeGrantPaykitUnknown')).toBeTruthy();
+		expect(screen.queryByTestId('RevokeGrantEverywhere')).toBeNull();
+		await press();
+		expect(passed()).toEqual([sent]);
+		expect(toldTitle()).toEqual(unsure);
+	});
+
+	it.each([
+		['writes the record but is not enrolled', older],
+		['only reads the record', { ...older, capabilities: `${record}:r` }],
+	])('changes nothing when the other one %s', async (_, other) => {
+		enrolled = other === older ? [newer.client_id] : enrolled;
+		nativeLeaves(...(other === older ? [] : [older.client_id]));
+		serverLists([other, newer]);
+		await renderSheet(newer, [other, newer]);
+		expect(note('RevokeGrantPaykit')).toBe(goes(newer.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+		expect(screen.getByTestId('RevokeGrantEverywhere')).toBeTruthy();
+		await press();
+		expect(passed()).toEqual([[newer.client_id]]);
+		expect(toldTitle()).toEqual(success);
+	});
+
+	it.each([
+		{ change: 'starts to go too', shown: [newer.client_id], now: [older.client_id, newer.client_id] },
+		{ change: 'now keeps Paykit', shown: [older.client_id, newer.client_id], now: [older.client_id] },
+	])('asks again when the other one $change since the sheet opened', async ({ shown, now }) => {
+		enrolled = shown;
+		await renderSheet(newer, rows);
+		enrolled = now;
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
+		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
+	});
+});
+
+it.each<[string, () => void]>([
+	[
+		'read',
+		() =>
+			jest
+				.mocked(paykitEnrolledApps)
+				.mockImplementation(async (_pubky, ids) => (ids.includes('chat') ? err('keychain locked') : ok([]))),
+	],
+	[
+		'named',
+		() => {
+			jest.mocked(paykitEnrolledApps).mockImplementation(async (_pubky, ids) => ok(ids));
+			jest.mocked(knownDispatchApps).mockImplementation(async ids => ids.filter(id => id !== 'chat'));
+		},
+	],
+])('is no success when an app that may keep Paykit cannot be %s', async (_, unknown) => {
+	unknown();
+	serverLists([...grants, own(child)]);
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValue(ok('revoked'));
+	await renderSheet(parent, [...grants, own(child)]);
+	await press();
+	expect(showToast).toHaveBeenCalledWith(
+		expect.objectContaining({ title: 'grants.notFullyRevoked', description: 'grants.revokePaykitUnknown' }),
+	);
+});
+
+it('is no success when Paykit cannot be checked, though nothing else is left to tell', async () => {
+	jest.mocked(paykitEnrolledApps).mockResolvedValue(err('keychain locked'));
+	jest.mocked(revokeAuthorizedGrant).mockResolvedValueOnce(ok('revoked'));
+	await renderSheet(direct);
+	await press();
+	expect(showToast).toHaveBeenCalledWith(
+		expect.objectContaining({ title: 'grants.notFullyRevoked', description: 'grants.revokePaykitUnknown' }),
+	);
 });

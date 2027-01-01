@@ -34,6 +34,9 @@ export const sortGrantsForDisplay = (grants: GrantInfo[]): GrantInfo[] =>
 // The path of an app's own record at its Dispatch, which names the app.
 const APP_RECORD = /(?:^|,)\/pub\/pubky-dispatch\/v1\/apps\/(\w+)\.json:/;
 
+const writesRecord = (grant: GrantInfo, appId: string): boolean =>
+	grant.capabilities.split(',').includes(`/pub/pubky-dispatch/v1/apps/${appId}.json:rw`);
+
 /**
  * The client ID of the app with the App ID `appId` at its Dispatch, in z-base-32. Clients choose the paths
  * they ask for, so it is the first one that was granted to write the app's record. When that grant has
@@ -41,7 +44,7 @@ const APP_RECORD = /(?:^|,)\/pub\/pubky-dispatch\/v1\/apps\/(\w+)\.json:/;
  */
 export const dispatchAppOwner = (grants: GrantInfo[], appId: string): string | undefined =>
 	grants
-		.filter(grant => grant.capabilities.split(',').includes(`/pub/pubky-dispatch/v1/apps/${appId}.json:rw`))
+		.filter(grant => writesRecord(grant, appId))
 		.sort((a, b) => a.issued_at - b.issued_at)[0]?.client_id;
 
 /** The App IDs of the apps that the `grants` tell the client ID of, by `dispatchAppOwner`. */
@@ -49,6 +52,16 @@ export const grantedDispatchApps = (grants: GrantInfo[]): string[] =>
 	grants
 		.flatMap(grant => grant.capabilities.split(','))
 		.flatMap(capability => APP_RECORD.exec(capability)?.[1] ?? []);
+
+/**
+ * The client IDs of the `grants` that write the record of an app that one of `own` writes, too. One app can have
+ * had another client ID. Apps choose their paths, so it can also be another app.
+ */
+export const sharingRecord = (grants: GrantInfo[], own: GrantInfo[]): string[] => {
+	const appIds = grantedDispatchApps(own).filter(appId => own.some(grant => writesRecord(grant, appId)));
+	const sharing = grants.filter(grant => appIds.some(appId => writesRecord(grant, appId)));
+	return [...new Set(sharing.map(grant => grant.client_id))];
+};
 
 export const isDirect = (grant: GrantInfo): boolean => (grant.kind ?? 'direct') === 'direct';
 

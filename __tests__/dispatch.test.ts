@@ -2172,7 +2172,7 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 			['native names an app only by its App ID', () => enrolled.mockResolvedValue(ok(true))],
 			['native cannot tell', () => enrolled.mockResolvedValue(err('busy'))],
 			['the user approves it meanwhile', () => list.mockImplementation(async () => {
-				await allowRevokedApp('pk', 'shop.example');
+				(await allowRevokedApp('pk', 'shop.example'))(false);
 				return ok({ grants: [access('given')], sessionId: 'session' });
 			})],
 		])('which stays when %s', async (_, change) => {
@@ -2260,19 +2260,29 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 			expect(pubkyData?.dispatchRevokedApps).toEqual(left);
 		});
 
-		it.each(['request', 'origin'])(
-			'which a refused approval (%s) leaves alone after another sign-in of the app',
-			async refusal => {
-				await revokeShop();
-				await run(ran('dispatch-pending/retry: offline'));
-				approve.mockImplementationOnce(async () => {
-					await allowRevokedApp('pk', 'shop.example');
-					return err(new Error(`dispatch-refused/${refusal}: x`));
-				});
-				await approveShop();
+		it.each<[string, boolean, 'before' | 'after', boolean]>([
+			['failed before it signed, before the refusal', true, 'before', true],
+			['failed before it signed, after the refusal', true, 'after', true],
+			['may have given the app something before the refusal', false, 'before', false],
+			['may have given the app something after the refusal', false, 'after', false],
+		])('with another sign-in of the app that %s', async (_, isGivenNothing, when, isBack) => {
+			await revokeShop();
+			await run(ran('dispatch-pending/retry: offline'));
+			let endOther = (): void => undefined;
+			approve.mockImplementationOnce(async () => {
+				const end = await allowRevokedApp('pk', 'shop.example');
+				endOther = () => end(isGivenNothing);
+				if (when === 'before') endOther();
+				return err(new Error('dispatch-refused/request: x'));
+			});
+			await approveShop();
+			if (when === 'after') {
+				// Not while the other one still runs.
 				expect(pubkyData?.dispatchRevokedApps).toEqual([]);
-			},
-		);
+				endOther();
+			}
+			expect(pubkyData?.dispatchRevokedApps).toEqual(isBack ? noted('own') : []);
+		});
 
 		it.each([
 			['that the user never revoked', async () => {}],

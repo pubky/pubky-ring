@@ -1754,6 +1754,23 @@ describe('an app with a second client ID, which writes the same record', () => {
 		expect(toldTitle()).toEqual(success);
 	});
 
+	it('remembers that two apps of a suite are one once the grant that showed it is gone', async () => {
+		const group = { ...parent, capabilities: '/pub/:rw' };
+		const first = { ...child, capabilities: '/pub/data/:rw' };
+		const second = { ...sibling, client_id: 'photos', capabilities: '/pub/data/:rw' };
+		const firstOwn = { ...own(first), capabilities: `${record}:rw` };
+		const secondOwn = { ...own(second), capabilities: `${record}:rw` };
+		const suiteRows = [group, first, second, firstOwn, secondOwn];
+		enrolled = [first.client_id, second.client_id];
+		serverLists(suiteRows);
+		await renderSheet(group, suiteRows);
+		// Now the first one goes with the suite, and with it the Paykit access of the second.
+		serverLists([group, first, second, secondOwn]);
+		await press();
+		expect(note('RevokeGrantPaykit')).toBe(goes(first.client_id, second.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+	});
+
 	it('remembers a link first seen at confirmation', async () => {
 		enrolled = [older.client_id];
 		nativeLeaves(older.client_id);

@@ -39,17 +39,28 @@ import {
 	noteOutdatedTold,
 	signedDispatchApps,
 } from '../utils/dispatch.ts';
-import { endingGrants, isDirect, isPaykitOnly, type EndingGrants } from '../utils/grantOrder.ts';
+import {
+	endingGrants,
+	isDirect,
+	isPaykitOnly,
+	sharingRecord,
+	type EndingGrants,
+} from '../utils/grantOrder.ts';
 
 /**
  * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that keep Paykit
- * because another grant uses their ID, each with those of them it names. Undefined when Ring can't tell.
+ * because another grant uses their ID, each with those of them it names. Undefined when Ring can't tell. A client
+ * ID linked to one going, by the record both write, is among the first when both are enrolled, and in `linked` too.
+ * Without that one it is among those that keep Paykit, and in `keeping` too.
  */
 type PaykitCheck = {
 	enrolled?: string[];
 	named?: string[];
 	shared?: string[];
 	sharedNamed?: string[];
+	linked?: string[];
+	keeping?: string[];
+	isLinkUnread?: boolean;
 };
 
 /** The apps in `ids` enrolled in Paykit on this device, or undefined when Ring can't tell. */
@@ -65,19 +76,48 @@ const readPaykit = async (
 	going: string[],
 	staying: string[],
 	grants: GrantInfo[],
+	{ own, children }: EndingGrants,
 ): Promise<PaykitCheck> => {
-	const [enrolled, shared] = await Promise.all([readEnrolled(pubky, going), readEnrolled(pubky, staying)]);
+	const ending = [...own, ...children];
+	const linkedTo = (id: string): string[] => {
+		const itsOwn = ending.filter(item => item.client_id === id);
+		return sharingRecord(grants, itsOwn).filter(other => !going.includes(other));
+	};
+	const links = going.map(id => ({ id, others: linkedTo(id) }));
+	const [goingEnrolled, stayingEnrolled, others] = await Promise.all([
+		readEnrolled(pubky, going),
+		readEnrolled(pubky, staying),
+		readEnrolled(pubky, [...new Set(links.flatMap(link => link.others))]),
+	]);
+	// Whether a linked one goes or stays depends on whether the one going is enrolled.
+	const found = goingEnrolled ? (others ?? []) : [];
+	const linked = found.filter(other =>
+		links.some(link => link.others.includes(other) && goingEnrolled?.includes(link.id)),
+	);
+	const enrolled = goingEnrolled && [...goingEnrolled, ...linked];
+	const shared =
+		stayingEnrolled && [...new Set([...stayingEnrolled, ...found])].filter(id => !linked.includes(id));
 	const known = async (ids: string[] | undefined): Promise<string[] | undefined> =>
 		ids?.length ? knownDispatchApps(ids, pubky, grants).catch(() => []) : ids;
-	return { enrolled, named: await known(enrolled), shared, sharedNamed: await known(shared) };
+	return {
+		enrolled,
+		named: await known(enrolled),
+		shared,
+		sharedNamed: await known(shared),
+		linked,
+		keeping: found.filter(other => !linked.includes(other)),
+		isLinkUnread: !others,
+	};
 };
 
 /**
  * Whether Ring can tell which of the apps have Paykit, those that keep it too. It can't when it couldn't
  * read that, nor while it finds one enrolled that it can't name.
  */
-const isSure = ({ enrolled, named, shared, sharedNamed }: PaykitCheck): boolean =>
-	!!enrolled?.every(id => named?.includes(id)) && !!shared?.every(id => sharedNamed?.includes(id));
+const isSure = ({ enrolled, named, shared, sharedNamed, isLinkUnread }: PaykitCheck): boolean =>
+	!isLinkUnread &&
+	!!enrolled?.every(id => named?.includes(id)) &&
+	!!shared?.every(id => sharedNamed?.includes(id));
 
 /** Whether an app going was found enrolled that Ring can't name. Confirming may take its Paykit access. */
 const mayGoUnnamed = ({ enrolled, named }: PaykitCheck): boolean =>
@@ -89,12 +129,13 @@ const hasOther = (ids: string[] = [], than: string[] = []): boolean => ids.some(
  * Whether what Ring reads now differs from what the sheet said, so that the user confirms again: another
  * app keeps Paykit, or no longer does, Ring can no longer tell for one, one loses it that it couldn't tell
  * for, or confirming may now take the access of one that it still can't name, or no longer does. An app going
- * that enrolled since then, while Ring could tell, goes with the others. For a grant with nothing but
- * Paykit the sheet never says that Ring can't tell, as only its Paykit access can go.
+ * that enrolled since then, while Ring could tell, goes with the others, but not a linked one, which the sheet
+ * doesn't list. For a grant with nothing but Paykit the sheet never says that Ring can't tell, as only its Paykit access can go.
  */
 const saysOtherwise = (now: PaykitCheck, shown: PaykitCheck, isOnlyPaykit: boolean): boolean => {
 	if (hasOther(now.sharedNamed, shown.sharedNamed)) return true;
 	if (shown.shared?.some(id => now.enrolled?.includes(id))) return true;
+	if (hasOther(now.linked, shown.linked)) return true;
 	if (!isSure(shown) && hasOther(now.named, shown.named)) return true;
 	if (isSure(now) || isOnlyPaykit) return false;
 	return (
@@ -105,8 +146,11 @@ const saysOtherwise = (now: PaykitCheck, shown: PaykitCheck, isOnlyPaykit: boole
 	);
 };
 
-/** What the user hears of the Paykit access: also that Ring can't tell whether some of it is left. */
-type PaykitOutcome = PaykitRevocation | 'unknown';
+/**
+ * What the user hears of the Paykit access: also that Ring can't tell whether some of it is left, or that an
+ * app keeps it which is linked to one revoked.
+ */
+type PaykitOutcome = PaykitRevocation | 'unknown' | 'keeping';
 
 // The apps whose revocation is under way. It goes on when its sheet closes, so opening that again starts
 // no second. Nor does another row of the app, as the first takes that, too.
@@ -183,13 +227,13 @@ const RevokeGrantSheet = ({
 	const paykit = checked?.key === checkKey ? checked : undefined;
 	useEffect(() => {
 		let active = true;
-		readPaykit(pubky, clientIds, sharedIds, entry.grants).then(found => {
+		readPaykit(pubky, clientIds, sharedIds, entry.grants, ending).then(found => {
 			if (active) setChecked({ key: checkKey, ...found });
 		});
 		return () => {
 			active = false;
 		};
-	}, [checkKey, clientIds, entry.grants, pubky, sharedIds]);
+	}, [checkKey, clientIds, ending, entry.grants, pubky, sharedIds]);
 	const isUnsure = !!paykit && !isSure(paykit) && !isPaykitOnly(grant);
 	// Said only once Ring knows that none of it can stay. Confirming doesn't wait for that. A run can find out
 	// meanwhile that another one manages the pubky.
@@ -210,7 +254,13 @@ const RevokeGrantSheet = ({
 	}, [notice, pubky]);
 	// A suite that stays can let its app in again.
 	const endsEverywhere =
-		canRevoke && ending.own.every(isDirect) && !notice && isAllKnown && !!paykit && isSure(paykit);
+		canRevoke &&
+		ending.own.every(isDirect) &&
+		!notice &&
+		isAllKnown &&
+		!!paykit &&
+		isSure(paykit) &&
+		!paykit.shared?.length;
 	const unavailableMessage = entry.status === 'loading' ? 'grants.loading' : 'grants.listChanged';
 
 	const closeSheet = useCallback((): void => {
@@ -219,7 +269,7 @@ const RevokeGrantSheet = ({
 
 	const revoke = useCallback(async (): Promise<void> => {
 		if (!canRevoke) return;
-		const running = [...clientIds, ...sharedIds].map(id => appKey(pubky, id));
+		const running = [...clientIds, ...sharedIds, ...(paykit?.linked ?? [])].map(id => appKey(pubky, id));
 		if (running.some(app => revoking.has(app))) {
 			setFailure(t('grants.revokeInProgress'));
 			return;
@@ -239,6 +289,7 @@ const RevokeGrantSheet = ({
 		const removeRevoked = (): void =>
 			revoked.forEach(grantId => dispatch(removeAuthorizedGrant({ pubky, grantId })));
 		let paykitState: PaykitOutcome = 'later';
+		let keeping: string[] = [];
 		setIsRevoking(true);
 		setFailure('');
 		try {
@@ -265,16 +316,18 @@ const RevokeGrantSheet = ({
 			// sheet checked goes with them. The user first sees an app that stays, and whether Ring can
 			// check the ones going, if that changed: when it can't, the sheet says that their Paykit stays.
 			const [going, staying] = endingApps(listed, found);
-			const foundPaykit = await readPaykit(pubky, going, staying, listed);
-			const { enrolled } = foundPaykit;
+			const foundPaykit = await readPaykit(pubky, going, staying, listed, found);
 			if (saysOtherwise(foundPaykit, paykit, isPaykitOnly(grant))) {
 				setChecked({ ...paykit, ...foundPaykit });
 				throw new Error(t(closed.current ? 'grants.listChanged' : 'grants.revokePaykitChanged'));
 			}
+			// Native is asked to revoke only the apps going, not those linked to them.
+			const isGoing = (id: string): boolean => going.includes(id);
+			const enrolled = foundPaykit.enrolled?.filter(isGoing);
 			// Paykit is all the sheet showed of this app: without it that would stay.
 			if (!enrolled && isPaykitOnly(grant)) throw new Error(t('grants.revokeTryAgain'));
 			// Native lists them only until they are revoked.
-			const signing = signedDispatchApps(foundPaykit.named ?? [], pubky, listed);
+			const signing = signedDispatchApps(foundPaykit.named?.filter(isGoing) ?? [], pubky, listed);
 			const signed = await signing.catch((): string[] => []);
 			if (!isCurrent()) throw new Error(t('grants.listChanged'));
 			// A row with nothing but Paykit is of an app that an approval was signed for.
@@ -318,6 +371,16 @@ const RevokeGrantSheet = ({
 				paykitState = (await leftAtDispatch(gone, pubky, listed, known, isAnyDropped)) ?? 'done';
 				goingKeys.forEach(app => dropped.delete(app));
 			}
+			if (paykitState === 'done') {
+				const { shared, sharedNamed, linked, isLinkUnread } = foundPaykit;
+				const linkedLeft = await readEnrolled(pubky, linked ?? []);
+				// Nor did the user hear of one that keeps Paykit if Ring couldn't read or name it.
+				const isKeptTold = shared?.every(id => sharedNamed?.includes(id));
+				keeping = foundPaykit.keeping ?? [];
+				if (!enrolled || !isKeptTold || isLinkUnread || !linkedLeft || linkedLeft.length)
+					paykitState = 'unknown';
+				else if (keeping.length) paykitState = 'keeping';
+			}
 			// Revoked, whatever a refresh meanwhile lists. Another session has its own list.
 			if (!isSameSession()) throw new Error(t('grants.listChanged'));
 		} catch (error) {
@@ -358,6 +421,12 @@ const RevokeGrantSheet = ({
 				type: 'error',
 				title: t('grants.notFullyRevoked'),
 				description: t('grants.revokePaykitUnknown'),
+				durationMs: LONG_TOAST_MS,
+			},
+			keeping: {
+				type: 'error',
+				title: t('grants.notFullyRevoked'),
+				description: t('grants.revokePaykitShared', { apps: keeping.map(escapeGrantText).join(', ') }),
 				durationMs: LONG_TOAST_MS,
 			},
 			clock: {

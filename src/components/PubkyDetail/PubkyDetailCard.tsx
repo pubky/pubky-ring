@@ -14,8 +14,9 @@ import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../../types';
 import { canPubkyAuthorize, isProcessing } from '../../store/selectors/pubkySelectors.ts';
 
-// Another app or phone manages a pubky of Ring, or the Dispatch lost its account: one call sets both right.
-const MANAGE_NOTICES: (DispatchNotice | undefined)[] = ['other', 'takeover-failed', 'lost'];
+// Another app or phone manages a pubky of Ring, the Dispatch lost its account, or the signer can't go on: one
+// call sets each right.
+const MANAGE_NOTICES: (DispatchNotice | undefined)[] = ['other', 'takeover-failed', 'lost', 'restore'];
 
 interface PubkyDetailCardProps {
 	pubky: string;
@@ -58,10 +59,12 @@ export const PubkyDetailCard = memo(
 		const canManage = isExternal || MANAGE_NOTICES.includes(pubkyData.dispatchNotice);
 		// This Ring may manage the pubky already, so the button says something else.
 		const isLost = !isExternal && pubkyData.dispatchNotice === 'lost';
+		const isRefused = !isExternal && pubkyData.dispatchNotice === 'restore';
+		const isSetUpAgain = isLost || isRefused;
 		const handleManagePress = useCallback(() => {
 			// Only the button that says so takes the pubky over from another app or phone.
-			manageInRing(pubky, dispatch, isLost ? 'start' : 'takeOver').then();
-		}, [dispatch, isLost, pubky]);
+			manageInRing(pubky, dispatch, isSetUpAgain ? 'start' : 'takeOver').then();
+		}, [dispatch, isSetUpAgain, pubky]);
 
 		const buttonIcon = canAuthorize ? <Scan /> : undefined;
 		const buttonText = canAuthorize ? t('auth.authorize') : t('pubky.setup');
@@ -110,11 +113,15 @@ export const PubkyDetailCard = memo(
 						onPress={onDelete}
 					/>
 				</View>
-				{canManage && isLost && <TextSmM style={styles.lostText}>{t('manageInRing.lost')}</TextSmM>}
+				{canManage && isSetUpAgain && (
+					<TextSmM style={styles.lostText}>
+						{t(isLost ? 'manageInRing.lost' : 'auth.dispatchRefused.restore')}
+					</TextSmM>
+				)}
 				{canManage && (
 					<Button
 						style={styles.manageButton}
-						text={t(isLost ? 'manageInRing.setUpAgain' : 'manageInRing.action')}
+						text={t(isSetUpAgain ? 'manageInRing.setUpAgain' : 'manageInRing.action')}
 						variant="dark"
 						loading={processing}
 						testID="PubkyDetailManageInRingButton"

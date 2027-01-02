@@ -131,7 +131,8 @@
 			"other-signer": "Otra app u otro teléfono gestiona este pubky. Para aprobar aquí, abre el pubky en Ring y toca «Gestionar este pubky en Ring».",
 			"label-taken": "Ya hay otra app conectada con este nombre: {{app}}. Desconéctala en Aplicaciones autorizadas y vuelve a iniciar sesión desde el servicio.",
 			"label-taken-unknown": "Ya hay otra app conectada con este nombre. Desconéctala en Aplicaciones autorizadas y vuelve a iniciar sesión desde el servicio.",
-			"account-lost": "El servidor que usan las apps de este pubky perdió datos. Abre el pubky, toca «Configurar de nuevo» y vuelve a intentarlo."
+			"account-lost": "El servidor que usan las apps de este pubky perdió datos. Abre el pubky, toca «Configurar de nuevo» y vuelve a intentarlo.",
+			"restore": "Ring no puede restaurar las conexiones de este pubky con sus apps. Puedes configurarlo de nuevo, pero tendrás que volver a conectar tus apps."
 		},
 		"dispatchReturnFailed": "Ring no pudo abrir la app que hizo la solicitud. Ábrela para comprobar tu inicio de sesión.",
 		"dispatchCancelFailed": "Ring no pudo abrir la app que hizo la solicitud. Ábrela para cancelar el inicio de sesión pendiente.",
@@ -547,8 +548,8 @@
 		"lost": "El servidor que usan las apps de este pubky perdió datos. Configúralo de nuevo para seguir usándolas.",
 		"setUpAgain": "Configurar de nuevo",
 		"failed": "Ring no pudo terminar esto ahora. Inténtalo de nuevo.",
-		"losesApps_one": "Ring no encontró la forma de mantener conectada esta app: {{apps}}. Si continúas, tendrás que conectarla de nuevo. ¿Gestionar este pubky en Ring de todos modos?",
-		"losesApps_other": "Ring no encontró la forma de mantener conectadas estas apps: {{apps}}. Si continúas, tendrás que conectarlas de nuevo. ¿Gestionar este pubky en Ring de todos modos?",
+		"losesApps_one": "Ring no encontró la forma de mantener conectada esta app: {{apps}}. Si continúas, tendrás que conectarla de nuevo. Si eliges «Ahora no», tus apps siguen conectadas y Ring conserva su propia copia de este pubky. ¿Gestionar este pubky en Ring de todos modos?",
+		"losesApps_other": "Ring no encontró la forma de mantener conectadas estas apps: {{apps}}. Si continúas, tendrás que conectarlas de nuevo. Si eliges «Ahora no», tus apps siguen conectadas y Ring conserva su propia copia de este pubky. ¿Gestionar este pubky en Ring de todos modos?",
 		"reconnectTitle": "Vuelve a conectar tus apps",
 		"reconnect_one": "Ring no pudo mantener conectada esta app: {{apps}}. Tendrás que conectarla de nuevo.",
 		"reconnect_other": "Ring no pudo mantener conectadas estas apps: {{apps}}. Tendrás que conectarlas de nuevo."

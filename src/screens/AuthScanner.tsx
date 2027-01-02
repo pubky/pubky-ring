@@ -73,7 +73,7 @@ const AuthScanner = ({
 			}
 
 			if (parsed.action === InputAction.Auth && parsed.data.action === InputAction.Auth) {
-				if (canSkipAuthReview(parsed.data.params.kind)) {
+				if (canSkipAuthReview(parsed.data.params.kind, parsed.data.rawUrl)) {
 					hideSheet(SHEET_ID);
 					const result = await routeInput(parsed, { dispatch, pubky });
 

@@ -1,5 +1,13 @@
-import { groupGrantsByParent, sortGrantsForDisplay } from '../src/utils/grantOrder.ts';
+import {
+	endingGrants,
+	groupGrantsByParent,
+	paykitOnlyGrant,
+	sameAppGrants,
+	sortGrantsForDisplay,
+} from '../src/utils/grantOrder.ts';
+import { getAuthorizedAppCount } from '../src/store/selectors/authorizedGrantsSelectors.ts';
 import type { GrantInfo } from '../src/types/pubky.ts';
+import type { RootState } from '../src/types';
 
 const grant = (grant_id: string, client_id: string, issued_at: number): GrantInfo => ({
 	grant_id,
@@ -68,4 +76,83 @@ it('groups by parent ID even when two suites and a direct app share a client ID'
 		['legacy', []],
 		['orphan', []],
 	]);
+});
+
+describe('an app that connects again', () => {
+	const app = (id: string, issued_at: number, client_id = 'shop.example', more = ''): GrantInfo => ({
+		...grant(id, client_id, issued_at),
+		capabilities: `/pub/pubky-dispatch/v1/apps/k3f9mq7x2bta8hncw1ygzdjr6e.json:rw${more}`,
+	});
+	const rows = (grants: GrantInfo[]): string[] =>
+		groupGrantsByParent(sortGrantsForDisplay(grants)).map(({ grant: shown }) => shown.grant_id);
+	const appCount = (grants: GrantInfo[]): number =>
+		getAuthorizedAppCount(
+			{ authorizedGrants: { byPubky: { user: { grants, count: grants.length } } } } as unknown as RootState,
+			'user',
+		);
+
+	it('is one row, its newest grant, and counts once', () => {
+		const grants = [app('old', 1), app('new', 3), app('older', 0), grant('other', 'to.other', 2)];
+
+		expect(rows(grants)).toEqual(['new', 'other']);
+		expect(appCount(grants)).toBe(2);
+		expect(ids(sameAppGrants(grants, grants[0]))).toEqual(['old', 'new', 'older']);
+	});
+
+	it.each([
+		['more rights', app('hidden', 1, 'shop.example', ',/pub/:rw')],
+		['another client ID', app('hidden', 1, 'to.other')],
+		['another app', { ...app('hidden', 1), capabilities: '/pub/pubky-dispatch/v1/apps/ybndrfg8.json:rw' }],
+	])('never stands for a grant with %s', (_, hidden) => {
+		const grants = [app('shown', 2), hidden];
+
+		expect(rows(grants).sort()).toEqual(['hidden', 'shown']);
+		expect(appCount(grants)).toBe(2);
+	});
+
+	it('leaves grants that name no app as they are', () => {
+		const grants = [grant('a', 'to.other', 1), grant('b', 'to.other', 2)];
+
+		expect(rows(grants)).toEqual(['b', 'a']);
+		expect(ids(sameAppGrants(grants, grants[0]))).toEqual(['a']);
+	});
+});
+
+describe('what ends when the user revokes a grant', () => {
+	const data = { ...grant('data', 'bitkit.to', 1), capabilities: '/pub/:rw,/priv/:rw' };
+	const approved = { ...grant('approved', 'bitkit.to', 2), kind: 'direct' as const };
+	const suite = { ...grant('suite', 'bitkit.to', 3), kind: 'parent' as const };
+	const child = (id: string, client_id: string, parent_id: string): GrantInfo => ({
+		...{ ...grant(id, client_id, 4), kind: 'child', parent_id },
+	});
+	const others = [
+		grant('longer', 'bitkit.to.example', 1),
+		grant('shorter', 'bitkit.t', 1),
+		grant('staging', 'staging.bitkit.to', 1),
+		grant('capitals', 'Bitkit.to', 1),
+		child('lent', 'shop.example', 'other-suite'),
+		grant('shop', 'shop.example', 1),
+	];
+	const ending = (grants: GrantInfo[], shown: GrantInfo): string[][] => {
+		const { own, children } = endingGrants(grants, shown);
+		return [ids(own), ids(children)];
+	};
+
+	it('is all that its app has, the shown one last, and nothing of an app with a similar client ID', () => {
+		const fromSuite = child('from-suite', 'bitkit.to', 'other-suite');
+		const unused = paykitOnlyGrant('bitkit.to');
+		const all = [data, ...others, approved, fromSuite, unused];
+		expect(ending(all, data)).toEqual([['approved', 'from-suite', 'paykit:bitkit.to', 'data'], []]);
+		expect(ending(all, fromSuite)).toEqual([['data', 'approved', 'paykit:bitkit.to', 'from-suite'], []]);
+	});
+
+	it('takes the apps of its suite along, but not what they have of their own', () => {
+		const all = [data, suite, child('a', 'shop.example', 'suite'), child('b', 'bitkit.to', 'suite'), ...others];
+		expect(ending(all, suite)).toEqual([['data', 'b', 'suite'], ['a']]);
+		expect(ending(all, data)).toEqual([['suite', 'b', 'data'], ['a']]);
+	});
+
+	it('is the shown one also when the list lost it', () => {
+		expect(ending(others, data)).toEqual([['data'], []]);
+	});
 });

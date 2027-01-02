@@ -191,6 +191,13 @@ export const openHomeserverSettings = (): void => {
 	});
 };
 
+/** Whether a sheet is open over the screens. */
+export const isSheetOpen = (): boolean => {
+	if (!navigationRef.isReady()) return false;
+	const { routes } = navigationRef.getRootState();
+	return sheetRouteNameSet.has(routes[routes.length - 1]?.name);
+};
+
 /** Closes whichever sheet is currently on top of the root stack, if any. */
 export const hideActiveSheet = (): void => {
 	if (!navigationRef.isReady()) {

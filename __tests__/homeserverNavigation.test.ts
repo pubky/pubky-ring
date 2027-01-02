@@ -1,4 +1,4 @@
-import { navigationRef, openHomeserverSettings } from '../src/sheets/sheetNavigation';
+import { isSheetOpen, navigationRef, openHomeserverSettings } from '../src/sheets/sheetNavigation';
 
 jest.mock('@react-navigation/native', () => ({
 	createNavigationContainerRef: () => ({ isReady: jest.fn(), getRootState: jest.fn(), dispatch: jest.fn() }),
@@ -12,6 +12,17 @@ const dispatch = navigationRef.dispatch as jest.Mock;
 beforeEach(() => {
 	jest.clearAllMocks();
 	ready.mockReturnValue(true);
+});
+
+it.each([
+	[['Home', 'AuthSheet'], true],
+	[['Home', 'PubkyDetail'], false],
+	[[], false],
+])('tells whether a sheet is open over the screens (%s)', (names, isOpen) => {
+	getState.mockReturnValue({ key: 'root', index: 1, routes: names.map(name => ({ key: name, name })) });
+	expect(isSheetOpen()).toBe(isOpen);
+	ready.mockReturnValue(false);
+	expect(isSheetOpen()).toBe(false);
 });
 
 it('removes the modal sheet and opens Homeservers in the normal Settings hierarchy', () => {

@@ -22,6 +22,8 @@ import type { ConfirmAuthPayload } from '../../sheets/types.ts';
 import { syncAuthorizedGrantsAfterAuth } from '../authorizedGrants.ts';
 import { publishPasskeyReadyHint } from '../../passkey/readyHint.ts';
 import { beginAuthReview } from '../authReview';
+import { isDispatchEnrollmentUrl, isReservedClientId, showResult } from '../dispatch.ts';
+import { needsManagementWarning } from '../managementWarning.ts';
 
 export type AuthActionData = {
 	action: InputAction.Auth;
@@ -29,9 +31,10 @@ export type AuthActionData = {
 	rawUrl: string;
 };
 
-// A parent grant lets its holder authorize other apps, so it always needs explicit review.
-export const canSkipAuthReview = (kind: AuthParams['kind']): boolean =>
-	kind !== 'parent_grant' && getAutoAuthFromStore();
+// A parent grant lets its holder authorize other apps, and a Dispatch enrollment hands an app
+// payment permissions, so both always need explicit review.
+export const canSkipAuthReview = (kind: AuthParams['kind'], authUrl: string): boolean =>
+	kind !== 'parent_grant' && !isDispatchEnrollmentUrl(authUrl) && getAutoAuthFromStore();
 
 const isAuthKind = (kind: PubkyDeepLinkDetails['kind']): kind is NonNullable<AuthParams['kind']> => {
 	return (
@@ -69,7 +72,10 @@ export const createConfirmAuthPayload = async ({
 	}
 
 	// A pending delivery can finish during parsing or the homeserver support check.
-	if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
+	const inProgress = isDispatchEnrollmentUrl(data.rawUrl)
+		? 'auth.dispatchApprovalInProgress'
+		: 'auth.parentApprovalInProgress';
+	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 	const authResult = await parseDeepLink(data.rawUrl);
 
 	if (authResult.isErr()) {
@@ -81,13 +87,19 @@ export const createConfirmAuthPayload = async ({
 	if (!isAuthDetails(authDetails)) {
 		return err(i18n.t('errors.failedToParseAuth'));
 	}
+	if (authDetails.client_id && isReservedClientId(authDetails.client_id)) {
+		return err(i18n.t('auth.dispatchRefused.any'));
+	}
+	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 	if (authDetails.kind === 'parent_grant') {
-		if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
 		const support = await grantDelegationSupport(toZ32Pubky(pubky));
 		if (support.isErr() || support.value === 'unknown') return err(i18n.t('auth.delegationUnknown'));
 		if (support.value !== 'supported') return err(i18n.t('auth.delegationUnsupported'));
 		if (isParentGrantPending(data.rawUrl)) return err(i18n.t('auth.parentApprovalInProgress'));
 	}
+	// Last, as who manages the pubky can change while the server is asked.
+	const managementWarning = await needsManagementWarning(pubky, data.rawUrl, authDetails);
+	if (isParentGrantPending(data.rawUrl)) return err(i18n.t(inProgress));
 
 	return ok({
 		pubky,
@@ -98,6 +110,7 @@ export const createConfirmAuthPayload = async ({
 		},
 		xCallback: data.params.xCallback,
 		...(isDeeplink ? { isDeeplink: true } : {}),
+		...(managementWarning ? { managementWarning: true } : {}),
 	});
 };
 
@@ -136,7 +149,7 @@ export const handleAuthAction = async (
 
 	const { xCallback } = data.params;
 
-	if (canSkipAuthReview(confirmAuthPayload.value.authDetails.kind)) {
+	if (canSkipAuthReview(confirmAuthPayload.value.authDetails.kind, data.rawUrl)) {
 		// Auto-auth flow - no confirmation modal
 		return handleAutoAuth({
 			pubky,
@@ -191,7 +204,7 @@ const handleAutoAuth = async ({
 			currentCount: getAuthorizedGrantCountFromStore(pubky),
 			isGrantAuth,
 		}).then();
-		showToast({
+		showResult({
 			type: 'success',
 			title: i18n.t('common.success'),
 			description: i18n.t('auth.authorized', { pubky }),
@@ -199,7 +212,7 @@ const handleAutoAuth = async ({
 		await openXSuccess(xCallback);
 	} else {
 		const errorMessage = getErrorMessage(res.error, i18n.t('errors.authorizationFailed'));
-		showToast({
+		showResult({
 			type: 'error',
 			title: i18n.t('common.error'),
 			description: errorMessage,
@@ -219,6 +232,7 @@ const showAuthConfirmation = async ({
 	authDetails,
 	xCallback,
 	isDeeplink,
+	managementWarning,
 }: ConfirmAuthPayload): Promise<Result<string>> => {
 	try {
 		showSheet('auth', {
@@ -229,6 +243,7 @@ const showAuthConfirmation = async ({
 				authDetails,
 				xCallback,
 				...(isDeeplink ? { isDeeplink: true } : {}),
+				...(managementWarning ? { managementWarning: true } : {}),
 			},
 		});
 

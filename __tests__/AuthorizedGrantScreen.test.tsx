@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react-native';
 import AuthorizedGrantScreen from '../src/screens/AuthorizedGrantScreen';
+import { paykitOnlyGrant } from '../src/utils/grantOrder';
 
 const mockRouteParams = {
 	pubky: 'user-pubky',
@@ -117,5 +118,16 @@ describe('AuthorizedGrantScreen', () => {
 		expect(screen.getByText(path)).toBeTruthy();
 		expect(screen.getByText(label)).toBeTruthy();
 		expect(screen.queryByText('Encrypt and decrypt files in this folder')).toBeNull();
+	});
+
+	it('shows no dates or permissions for an app that never signed in', () => {
+		mockRouteParams.grant = paykitOnlyGrant('shop.example');
+		render(<AuthorizedGrantScreen />);
+
+		// All of it, also at the largest text size.
+		expect(screen.getByText('grants.paykitOnly').props.numberOfLines).toBeUndefined();
+		expect(screen.queryByText('activeSession.authorizedOn')).toBeNull();
+		expect(screen.queryByText('activeSession.grantedPermissions')).toBeNull();
+		expect(screen.queryByText('grants.neverExpires')).toBeNull();
 	});
 });

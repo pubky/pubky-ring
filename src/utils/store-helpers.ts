@@ -1,4 +1,5 @@
-import { store } from '../store';
+import type { Dispatch } from 'redux';
+import { persistor, store } from '../store';
 import { getAutoAuth } from '../store/selectors/settingsSelectors';
 import { RootState } from '../types';
 import {
@@ -9,10 +10,20 @@ import {
 	getPubkyKeyBySignupToken,
 	canManagePubkyGrants,
 } from '../store/selectors/pubkySelectors.ts';
-import { EBackupPreference, Pubky, TPubkys } from '../types/pubky.ts';
-import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
+import { setPubkyData } from '../store/slices/pubkysSlice.ts';
+import { EBackupPreference, ISetPubkyData, Pubky, SessionToClear, TPubkys } from '../types/pubky.ts';
+import { getAuthorizedGrantCount, getAuthorizedGrantsEntry } from '../store/selectors/authorizedGrantsSelectors.ts';
+import type { AuthorizedGrantsEntry } from '../store/slices/authorizedGrantsSlice.ts';
 
 export const getStore = (): RootState => store.getState();
+
+/** For a call that needs it where there is no component. */
+export const getDispatch = (): Dispatch => store.dispatch;
+
+/** Saves now what was changed last. Otherwise that takes a moment, in which the app can be closed. */
+export const flushStore = async (): Promise<void> => {
+	await persistor.flush();
+};
 
 export const getAutoAuthFromStore = (): boolean => {
 	return getAutoAuth(getStore()) ?? false;
@@ -20,6 +31,10 @@ export const getAutoAuthFromStore = (): boolean => {
 
 export const getAuthorizedGrantCountFromStore = (pubky: string): number => {
 	return getAuthorizedGrantCount(getStore(), pubky);
+};
+
+export const getAuthorizedGrantsEntryFromStore = (pubky: string): AuthorizedGrantsEntry => {
+	return getAuthorizedGrantsEntry(getStore(), pubky);
 };
 
 export const canManagePubkyGrantsFromStore = (pubky: string): boolean => {
@@ -33,6 +48,14 @@ export const getAllPubkysFromStore = (): TPubkys => {
 
 export const getPubkyDataFromStore = (pubky: string): Pubky => {
 	return getPubky(getStore(), pubky);
+};
+
+export const getSessionsToClearFromStore = (): SessionToClear[] => {
+	return getStore().pubky.sessionsToClear;
+};
+
+export const setPubkyDataInStore = (pubky: string, data: ISetPubkyData): void => {
+	store.dispatch(setPubkyData({ pubky, data }));
 };
 
 export const getIsPubkySignedUpFromStore = (pubky: string): boolean => {

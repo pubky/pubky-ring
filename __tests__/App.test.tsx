@@ -1,6 +1,6 @@
-import { DeviceEventEmitter, Linking, Platform } from 'react-native';
+import { AppState, DeviceEventEmitter, Linking, Platform, type AppStateStatus } from 'react-native';
 import React, { ReactNode } from 'react';
-import { act, render, renderAsync, screen } from '@testing-library/react-native';
+import { act, render, renderAsync, screen, waitFor } from '@testing-library/react-native';
 import { authLink } from '../src/authLink/native';
 
 jest.mock('../src/authLink/native', () => {
@@ -26,6 +26,7 @@ const mockState = {
 };
 
 const mockDispatch = jest.fn();
+
 jest.mock('react-redux', () => ({
 	__esModule: true,
 	useDispatch: () => mockDispatch,
@@ -56,7 +57,15 @@ jest.mock('../src/utils/helpers.ts', () => ({
 
 jest.mock('../src/utils/pubky.ts', () => ({
 	__esModule: true,
+	clearDeletedSessions: jest.fn(),
 	publishAllOwnedPubkys: jest.fn(),
+}));
+
+jest.mock('../src/utils/manageInRing.ts', () => ({
+	__esModule: true,
+	finishManageInRing: jest.fn(),
+	resumeAllDispatch: jest.fn(),
+	resumeSkippedDispatch: jest.fn(),
 }));
 
 jest.mock('../src/utils/keychain.ts', () => ({
@@ -121,6 +130,9 @@ jest.mock('react-i18next', () => ({
 }));
 
 import App from '../App';
+import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
+import { parseInput } from '../src/utils/inputParser';
+import { finishManageInRing, resumeAllDispatch, resumeSkippedDispatch } from '../src/utils/manageInRing';
 
 test('renders correctly', async () => {
 	render(<App />);
@@ -128,10 +140,146 @@ test('renders correctly', async () => {
 	expect(screen.getByTestId('RootNavigator')).toBeTruthy();
 });
 
+describe('a link that opens the app', () => {
+	const link = 'pubkyauth://signin_grant?cid=example.app';
+	const newer = 'pubkyauth://signin_grant?cid=other.example';
+	const hear = (url: string): void => {
+		jest.mocked(Linking.addEventListener).mock.lastCall![1]({ url });
+	};
+	const handled = (): string[] =>
+		mockDispatch.mock.calls
+			.filter(([action]) => action.type === 'pubky/setDeepLink')
+			.map(([action]) => JSON.parse(action.payload).rawInput);
+	let read = (_url: string | null): void => undefined;
+	/** Holds the next parse until the returned call. */
+	const holdParse = (): (() => void) => {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		jest.mocked(parseInput).mockImplementationOnce(input => promise.then(() => parseInput(input, 'deeplink')));
+		return resolve;
+	};
+
+	beforeEach(() => {
+		mockDispatch.mockClear();
+		jest.mocked(Linking.getInitialURL).mockReturnValueOnce(
+			new Promise(resolve => {
+				read = resolve;
+			}),
+		);
+		render(<App />);
+	});
+
+	it('is handled when it is read at the start', async () => {
+		await act(async () => read(link));
+		expect(handled()).toEqual([link]);
+	});
+
+	it('is handled once when it is heard, too', async () => {
+		hear(link);
+		await act(async () => read(link));
+		expect(handled()).toEqual([link]);
+	});
+
+	it('gives way to a newer one heard before it was read', async () => {
+		hear(newer);
+		await act(async () => read(link));
+		expect(handled()).toEqual([newer]);
+	});
+
+	it('gives way to a newer one while it is parsed', async () => {
+		const parsed = holdParse();
+		await act(async () => read(link));
+		await act(async () => hear(newer));
+		await act(async () => parsed());
+		expect(handled()).toEqual([newer]);
+	});
+
+	it('is handled once when it comes again, after another one, while it is parsed', async () => {
+		const parsed = holdParse();
+		await act(async () => hear(link));
+		await act(async () => hear(newer));
+		await act(async () => hear(link));
+		await act(async () => parsed());
+		expect(handled()).toEqual([newer, link]);
+	});
+
+	it.each(['pubkyring://', 'pubkyring:', 'pubkyring:/', 'pubkyring:///', 'PubkyRing://'])(
+		'only opens the app when it is %s, also while another one is parsed',
+		async bare => {
+			await act(async () => hear(bare));
+			await act(async () => read(bare));
+			expect(handled()).toEqual([]);
+
+			const parsed = holdParse();
+			await act(async () => hear(link));
+			await act(async () => hear(bare));
+			await act(async () => parsed());
+			expect(handled()).toEqual([link]);
+		},
+	);
+
+	it.each(['pubkyring://unknown', 'pubkyring://?a=b', 'pubkyring:////', 'pubkyauth://'])(
+		'is handled when it is %s',
+		async other => {
+			await act(async () => hear(other));
+			expect(handled()).toEqual([other]);
+		},
+	);
+
+	it('is dropped when the app goes away while it is read or parsed', async () => {
+		const parsed = holdParse();
+		await act(async () => hear(link));
+		screen.unmount();
+		await act(async () => parsed());
+		await act(async () => read(newer));
+		expect(handled()).toEqual([]);
+	});
+});
+
+test('goes on at the start with a take-over that was stopped', async () => {
+	jest.mocked(finishManageInRing).mockClear();
+	render(<App />);
+
+	await waitFor(() => expect(jest.mocked(finishManageInRing).mock.calls).toEqual([[mockDispatch]]));
+});
+
+test('makes up for a run left out while offline once the connection is back', () => {
+	render(<App />);
+	const report = jest.mocked(NetInfo.addEventListener).mock.lastCall![0];
+	report({ isConnected: false } as NetInfoState);
+	expect(resumeSkippedDispatch).not.toHaveBeenCalled();
+	report({ isConnected: true } as NetInfoState);
+	expect(jest.mocked(resumeSkippedDispatch).mock.calls).toEqual([[mockDispatch]]);
+});
+
+test("runs the signers' periodic work at the start and at each return, a stopped take-over only at the start", async () => {
+	const listeners = new Set<(state: AppStateStatus) => void>();
+	const addListener = jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+		listeners.add(listener);
+		return { remove: () => listeners.delete(listener) };
+	});
+	const change = (...states: AppStateStatus[]): void =>
+		states.forEach(state => listeners.forEach(listener => listener(state)));
+	jest.mocked(finishManageInRing).mockClear();
+	jest.mocked(resumeAllDispatch).mockClear();
+	render(<App />);
+	await waitFor(() => expect(resumeAllDispatch).toHaveBeenCalledTimes(1));
+
+	// A system prompt over Ring, as for Face ID, is no return.
+	change('inactive', 'active');
+	expect(resumeAllDispatch).toHaveBeenCalledTimes(1);
+	change('inactive', 'background', 'active', 'active');
+	expect(resumeAllDispatch).toHaveBeenCalledTimes(2);
+	change('background', 'active');
+	expect(jest.mocked(resumeAllDispatch).mock.calls).toEqual([[mockDispatch], [mockDispatch], [mockDispatch]]);
+	expect(finishManageInRing).toHaveBeenCalledTimes(1);
+	addListener.mockRestore();
+});
+
 describe('Android full-app link handoff', () => {
 	beforeEach(() => {
 		jest.replaceProperty(Platform, 'OS', 'android');
 		jest.clearAllMocks();
+		jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
 		jest.spyOn(Linking, 'getInitialURL');
 	});
 
@@ -158,5 +306,36 @@ describe('Android full-app link handoff', () => {
 			type: 'pubky/setDeepLink',
 			payload: JSON.stringify({ rawInput: url }),
 		});
+	});
+
+	it('goes by the newest link, and leaves out one that only opens the app', async () => {
+		const links = ['pubkyring://invite/ABCD-1234-ABCD', 'pubkyring://invite/EFGH-5678-EFGH', 'pubkyring://'];
+		const parsed = Promise.withResolvers<void>();
+		jest.mocked(parseInput).mockImplementationOnce(input => parsed.promise.then(() => parseInput(input, 'deeplink')));
+		jest.mocked(authLink.takePendingLink).mockImplementation(async () => links.shift() ?? null);
+		await renderAsync(<App />);
+		for (let link = 0; link < 2; link += 1) {
+			await act(async () => {
+				DeviceEventEmitter.emit('PubkyAppLinkReady');
+			});
+		}
+		await act(async () => parsed.resolve());
+		expect(mockDispatch.mock.calls).toEqual([
+			[{ type: 'pubky/setDeepLink', payload: JSON.stringify({ rawInput: 'pubkyring://invite/EFGH-5678-EFGH' }) }],
+		]);
+	});
+
+	it('goes by the newest link also when Android recreates the app while an older one is parsed', async () => {
+		const links = ['pubkyring://invite/ABCD-1234-ABCD', 'pubkyring://invite/EFGH-5678-EFGH'];
+		const parsed = Promise.withResolvers<void>();
+		jest.mocked(parseInput).mockImplementationOnce(input => parsed.promise.then(() => parseInput(input, 'deeplink')));
+		jest.mocked(authLink.takePendingLink).mockImplementation(async () => links.shift() ?? null);
+		await renderAsync(<App />);
+		await screen.unmountAsync();
+		await renderAsync(<App />);
+		await act(async () => parsed.resolve());
+		expect(mockDispatch.mock.calls).toEqual([
+			[{ type: 'pubky/setDeepLink', payload: JSON.stringify({ rawInput: 'pubkyring://invite/EFGH-5678-EFGH' }) }],
+		]);
 	});
 });

@@ -69,7 +69,7 @@ const SwipeToConfirm = ({
 			if (!committed.get()) panX.set(clamp(event.translationX, 0, maxPanX));
 		},
 		onDeactivate: event => {
-			if (!event.canceled && !committed.get() && maxPanX > 0 && panX.get() >= maxPanX * 0.8) {
+			if (!event.canceled && !committed.get() && maxPanX > 0 && event.translationX >= maxPanX * 0.8) {
 				committed.set(true);
 				panX.set(withSpring(maxPanX));
 				scheduleOnRN(confirm);

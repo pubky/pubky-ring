@@ -1,5 +1,6 @@
 import { GrantInfo } from '../types/pubky';
 import type { TFunction } from 'i18next';
+import { isPaykitOnly } from './grantOrder.ts';
 
 /** Keep controls visible in display text and distinguish their escapes from literal backslashes. */
 export const escapeGrantText = (value: string): string =>
@@ -70,6 +71,7 @@ export const getGrantCapabilities = (grant: GrantInfo): string[] =>
 		.filter(Boolean);
 
 export const getGrantSubtitle = (t: TFunction, grant: GrantInfo): string => {
+	if (isPaykitOnly(grant)) return t('grants.paykitOnly');
 	const capabilities = getGrantCapabilities(grant);
 
 	if (capabilities.length === 0) {

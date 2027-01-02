@@ -21,7 +21,8 @@ import { useReplacementRelease } from '../hooks/useReplacementRelease.ts';
 import { showSheet } from '../sheets/sheetNavigation.tsx';
 import ExternalPubkyBox from '../components/ExternalPubkyBox.tsx';
 import { useExternalPubkys } from '../hooks/useExternalPubkys.ts';
-import { getAuthorizedGrantCount } from '../store/selectors/authorizedGrantsSelectors.ts';
+import { useManageInRingQuestion } from '../hooks/useManageInRingQuestion.ts';
+import { getAuthorizedAppCount } from '../store/selectors/authorizedGrantsSelectors.ts';
 import { refreshAuthorizedGrants } from '../utils/authorizedGrants.ts';
 import { useRefreshOnFocusAndForeground } from '../hooks/useRefreshOnFocusAndForeground.ts';
 
@@ -45,7 +46,7 @@ const PubkyItem = memo(
 		loading?: boolean;
 	}) => {
 		const storedAuthorizedAppsCount = useSelector((state: RootState) =>
-			getAuthorizedGrantCount(state, item.key),
+			getAuthorizedAppCount(state, item.key),
 		);
 		const authorizedAppsCount = canManagePubkyGrants(item.value) ? storedAuthorizedAppsCount : 0;
 
@@ -88,6 +89,7 @@ const HomeScreen = (): ReactElement => {
 	const pubkysProcessing = useSelector((state: RootState) => state.pubky.processing, shallowEqual);
 	const { replacementRelease } = useReplacementRelease();
 	const externalPubkys = useExternalPubkys();
+	useManageInRingQuestion();
 
 	const refreshGrants = useCallback(() => {
 		pubkyArray.forEach(({ key: pubky, value }) => {
@@ -122,7 +124,7 @@ const HomeScreen = (): ReactElement => {
 					drag={drag}
 					isActive={isActive}
 					index={index}
-					loading={pubkysProcessing[item.key]}
+					loading={!!pubkysProcessing[item.key]}
 				/>
 			);
 		},

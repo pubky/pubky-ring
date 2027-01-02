@@ -1,17 +1,27 @@
 import type { Result } from '@synonymdev/result';
 import type { Dispatch } from 'redux';
+import i18n from '../i18n';
 import {
 	incrementAuthorizedGrantCount,
 	loadAuthorizedGrantsFailed,
 	loadAuthorizedGrantsStarted,
 	loadAuthorizedGrantsSucceeded,
+	removeAuthorizedGrant,
 } from '../store/slices/authorizedGrantsSlice.ts';
-import { listAuthorizedGrants } from './pubky.ts';
+import { waitForSheetToClose } from '../sheets/sheetNavigation.tsx';
+import { listAuthorizedGrants, revokeAuthorizedGrant } from './pubky.ts';
 import type { AuthorizedGrants } from './pubky.ts';
-import { canManagePubkyGrantsFromStore } from './store-helpers.ts';
-import { sortGrantsForDisplay } from './grantOrder.ts';
+import type { RevokedApp } from '../types/pubky.ts';
+import { canManagePubkyGrantsFromStore, getAuthorizedGrantsEntryFromStore } from './store-helpers.ts';
+import { enrolledDispatchApps, forgetRevokedApp, settledRevocations } from './dispatch.ts';
+import { getGrantError } from './grantError.ts';
+import { isPaykitOnly, paykitOnlyGrant, sortGrantsForDisplay } from './grantOrder.ts';
+import { enqueue, type PubkyQueue } from './pubkyQueue.ts';
 
 let nextRequestId = 0;
+// What reads the apps on this device and puts them in the list, one at a time: an older read never ends
+// up there after a newer one.
+const updates: PubkyQueue = new Map();
 type InFlightRequest = {
 	promise: Promise<Result<AuthorizedGrants>>;
 	token: symbol;
@@ -60,6 +70,36 @@ const listAuthorizedGrantsOnce = ({
 	return request;
 };
 
+/** Whether `apps` has `app` as it was noted then: the user can have approved and revoked it anew since. */
+const hasRevokedApp = (apps: RevokedApp[], { clientId, grantIds }: RevokedApp): boolean =>
+	apps.some(app => app.clientId === clientId && app.grantIds.join() === grantIds.join());
+
+/**
+ * Revoke what revoked apps gave themselves before the Dispatch took that, and return the `grants` without it.
+ * Only what Ring noted before then: the user can have given them anything else since. The list was asked for
+ * after the Dispatch took it for the apps `settled`. For the others it can miss one of these grants.
+ */
+const endRevokedApps = async (
+	pubky: string,
+	{ grants, sessionId }: AuthorizedGrants,
+	settled: RevokedApp[],
+): Promise<AuthorizedGrants['grants']> => {
+	const ended: string[] = [];
+	for (const app of settledRevocations(pubky)) {
+		const isGone = (grantId: string): boolean =>
+			hasRevokedApp(settled, app) && !grants.some(grant => grant.grant_id === grantId);
+		const left = app.grantIds.filter(grantId => !isGone(grantId));
+		// The user can approve the app anew meanwhile.
+		const isCurrent = (): boolean => hasRevokedApp(settledRevocations(pubky), app);
+		for (const grantId of left) {
+			const revoked = await revokeAuthorizedGrant({ pubky, sessionId, grantId, isCurrent }).catch(() => undefined);
+			if (revoked?.isOk()) ended.push(grantId);
+		}
+		if (isCurrent() && left.every(grantId => ended.includes(grantId))) forgetRevokedApp(pubky, app.clientId);
+	}
+	return grants.filter(grant => !ended.includes(grant.grant_id));
+};
+
 export const refreshAuthorizedGrants = async ({
 	pubky,
 	dispatch,
@@ -75,30 +115,74 @@ export const refreshAuthorizedGrants = async ({
 	const requestId = nextRequestId;
 	dispatch(loadAuthorizedGrantsStarted({ pubky, requestId }));
 
+	// Without a new request, the list can be from before that.
+	const settled = forceReload ? settledRevocations(pubky) : [];
 	const result = await listAuthorizedGrantsOnce({ pubky, dispatch, forceReload });
 	if (result.isErr()) {
-		dispatch(
-			loadAuthorizedGrantsFailed({
-				pubky,
-				requestId,
-				error: result.error.message,
-			}),
-		);
+		await enqueue(updates, pubky, async () => {
+			// Read on this device: they have Paykit access whether or not the Homeserver answers.
+			const { apps } = await enrolledDispatchApps(pubky);
+			dispatch(
+				loadAuthorizedGrantsFailed({
+					pubky,
+					requestId,
+					error: getGrantError(
+						result.error,
+						'Failed to load the authorized apps',
+						i18n.t('grants.paykitUnavailable'),
+					),
+					enrolled: apps,
+				}),
+			);
+		});
 		return result;
 	}
 	if (minimumCount !== undefined && result.value.grants.length < minimumCount) {
 		return result;
 	}
+	await enqueue(updates, pubky, async () => {
+		const { apps, isComplete } = await enrolledDispatchApps(pubky);
+		const listed = await endRevokedApps(pubky, result.value, settled);
+		const paykitOnly = apps
+			.filter(clientId => !listed.some(grant => grant.client_id === clientId))
+			.map(paykitOnlyGrant);
 
-	dispatch(
-		loadAuthorizedGrantsSucceeded({
-			pubky,
-			requestId,
-			grants: sortGrantsForDisplay(result.value.grants),
-			sessionId: result.value.sessionId,
-		}),
-	);
+		dispatch(
+			loadAuthorizedGrantsSucceeded({
+				pubky,
+				requestId,
+				grants: sortGrantsForDisplay([...listed, ...paykitOnly]),
+				sessionId: result.value.sessionId,
+				...(isComplete ? {} : { error: i18n.t('grants.paykitUnavailable') }),
+			}),
+		);
+	});
 	return result;
+};
+
+/**
+ * Show in a list that was loaded what a signer run changed. An app that left goes without a request, so
+ * that none can fail and take the list away. A list that loads just now reads the apps itself, and one
+ * that failed shows the apps it read then. One that says that apps may be missing is loaded again, too.
+ */
+export const showChangedApps = async (pubky: string, dispatch: Dispatch): Promise<void> => {
+	// The user reviews an app in it.
+	await waitForSheetToClose('revoke-grant');
+	const isReloadDue = await enqueue(updates, pubky, async () => {
+		const { apps, isComplete } = await enrolledDispatchApps(pubky);
+		const { grants, status, error } = getAuthorizedGrantsEntryFromStore(pubky);
+		if (status === 'loading') return false;
+		// Also in a list that nobody opened yet.
+		if (settledRevocations(pubky).length && canManagePubkyGrantsFromStore(pubky)) return true;
+		if (!isComplete || status === 'idle') return false;
+		if (status === 'error' || error || apps.some(app => !grants.some(grant => grant.client_id === app))) return true;
+		for (const grant of grants) {
+			if (!isPaykitOnly(grant) || apps.includes(grant.client_id)) continue;
+			dispatch(removeAuthorizedGrant({ pubky, grantId: grant.grant_id }));
+		}
+		return false;
+	});
+	if (isReloadDue) await refreshAuthorizedGrants({ pubky, dispatch, forceReload: true });
 };
 
 export const refreshAuthorizedGrantsAfterAuthorization = async ({

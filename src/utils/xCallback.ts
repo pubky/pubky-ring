@@ -1,14 +1,19 @@
 import { Linking } from 'react-native';
+import { holdWhileLeaving } from './dispatch.ts';
 import type { XCallbackParams } from './inputParser';
 
 /**
  * Safely opens a URL via Linking, catching errors from unregistered schemes.
+ * False when it couldn't be opened. What the runs say waits until Ring has left.
  */
-const safeOpenURL = async (url: string): Promise<void> => {
+const safeOpenURL = async (url: string): Promise<boolean> => {
+	holdWhileLeaving();
 	try {
 		await Linking.openURL(url);
+		return true;
 	} catch {
 		console.warn('Failed to open x-callback URL');
+		return false;
 	}
 };
 
@@ -22,36 +27,24 @@ const appendParams = (baseUrl: string, params: Record<string, string>): string =
 };
 
 /**
- * Opens the x-success URL if provided.
+ * Opens the x-success URL if provided. False when it couldn't be opened.
  */
-export const openXSuccess = async (xCallback?: XCallbackParams): Promise<void> => {
-	if (xCallback?.xSuccess) {
-		await safeOpenURL(xCallback.xSuccess);
-	}
-};
+export const openXSuccess = async (xCallback?: XCallbackParams): Promise<boolean> =>
+	xCallback?.xSuccess ? safeOpenURL(xCallback.xSuccess) : true;
 
 /**
- * Opens the x-error URL with errorCode and errorMessage appended as query params.
+ * Opens the x-error URL with errorCode and errorMessage appended as query params. False when it
+ * couldn't be opened.
  */
 export const openXError = async (
 	xCallback: XCallbackParams | undefined,
 	errorCode: string,
 	errorMessage: string,
-): Promise<void> => {
-	if (xCallback?.xError) {
-		const url = appendParams(xCallback.xError, {
-			errorCode,
-			errorMessage,
-		});
-		await safeOpenURL(url);
-	}
-};
+): Promise<boolean> =>
+	xCallback?.xError ? safeOpenURL(appendParams(xCallback.xError, { errorCode, errorMessage })) : true;
 
 /**
- * Opens the x-cancel URL if provided.
+ * Opens the x-cancel URL if provided. False when it couldn't be opened.
  */
-export const openXCancel = async (xCallback?: XCallbackParams): Promise<void> => {
-	if (xCallback?.xCancel) {
-		await safeOpenURL(xCallback.xCancel);
-	}
-};
+export const openXCancel = async (xCallback?: XCallbackParams): Promise<boolean> =>
+	xCallback?.xCancel ? safeOpenURL(xCallback.xCancel) : true;

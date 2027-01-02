@@ -97,7 +97,10 @@ const MigrateQRCode = (): ReactElement => {
 				assertNotAborted(signal);
 				const identity = getPubkyDataFromStore(pubky);
 				if (!identity || identity.sourceApp) continue;
-				const result = await getPubkySecretKey(pubky);
+				// A pubky backed up as a file goes by its key alone. Any other is left out, and counted as
+				// such, while its phrase can't be read: nothing would tell that the phrase is missing.
+				const includeMnemonic = getBackupPreference(pubky) !== EBackupPreference.encryptedFile;
+				const result = await getPubkySecretKey(pubky, { includeMnemonic });
 				assertNotAborted(signal);
 				const currentIdentity = getPubkyDataFromStore(pubky);
 				if (!currentIdentity || currentIdentity.sourceApp) continue;
@@ -106,11 +109,7 @@ const MigrateQRCode = (): ReactElement => {
 					continue;
 				}
 				const keyData: IKeychainData = result.value;
-				values.push(
-					getBackupPreference(pubky) === EBackupPreference.encryptedFile
-						? keyData.secretKey
-						: keyData.mnemonic || keyData.secretKey,
-				);
+				values.push(keyData.mnemonic || keyData.secretKey);
 			}
 			assertNotAborted(signal);
 			if (values.length === 0) throw new Error(t('backup.couldNotRetrieveSecretKey'));

@@ -11,6 +11,7 @@ export const TERMS_OF_USE = 'https://synonym.to/pubky-ring-privacy-policy';
 
 // Timing constants for consistent animations and delays
 export const NAVIGATION_ANIMATION_DURATION = 200; // Duration for screen transition animations
+export const LONG_TOAST_MS = 8000; // A toast with a text of four or five lines: twice as long as any other
 
 export const BACKUP_PASSWORD_CHAR_MIN = 6; // Minimum characters for file backup password
 
@@ -18,3 +19,6 @@ export const BACKUP_PASSWORD_CHAR_MIN = 6; // Minimum characters for file backup
 export const SHARED_PUBKY_SERVICE = 'pubky.shared.v1';
 export const RING_SOURCE_APP = 'app.pubkyring';
 export const BITKIT_SOURCE_APPS = ['to.bitkit', 'to.bitkit.tnet', 'to.bitkit.dev'];
+
+// The client ID the Dispatch signer signs in with. Authorized Apps leaves its sign-ins out.
+export const SIGNER_CLIENT_ID = 'pubky.ring.dispatch-signer';

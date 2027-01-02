@@ -250,6 +250,7 @@ const PasskeyConsent = (props: PasskeyRequestProps): ReactElement => {
 					encryptionApproved={encryptionApproved}
 					onEncryptionApprovedChange={setEncryptionApproved}
 					relay={state.request.payload.authDetails.relay}
+					managementWarning={state.request.payload.managementWarning}
 					authorizing={authorizing}
 					testIDPrefix="PasskeyConsent"
 					detailsHeader={verifiedSiteCard}

@@ -36,6 +36,8 @@ enum PasskeyPolicy {
     let clientPublicKey: String?
     let hasSecret: Bool
     let expectedSigner: String?
+    /// An app's request for Paykit access, which only Ring itself can review.
+    let dispatchRequest: String?
   }
 
   struct Validated {
@@ -244,7 +246,8 @@ enum PasskeyPolicy {
     return Link(
       route: String(route), capabilities: params["caps"], clientId: params["cid"], relay: params["relay"],
       approvalFormat: params["af"], ephemeralPublicKey: params["epk"], clientPublicKey: params["cpk"],
-      hasSecret: params["secret"] != nil, expectedSigner: params["spk"])
+      hasSecret: params["secret"] != nil, expectedSigner: params["spk"],
+      dispatchRequest: params["x-pubky-dispatch-request"])
   }
 
   static func verifyParsedDeepLink(
@@ -287,7 +290,8 @@ enum PasskeyPolicy {
       return .failure(.malformed)
     }
     guard link.route == "signin_grant", link.capabilities != nil, link.approvalFormat == "v1",
-      link.ephemeralPublicKey?.isEmpty == false, link.clientPublicKey?.isEmpty == false, !link.hasSecret
+      link.ephemeralPublicKey?.isEmpty == false, link.clientPublicKey?.isEmpty == false, !link.hasSecret,
+      link.dispatchRequest == nil
     else { return .failure(.unsupportedLink) }
     guard let relay = link.relay, isAllowedRelayURL(relay) else { return .failure(.insecureRelay) }
     guard let clientId = link.clientId, isHostAllowed(clientId, rpId: rpId, policy: policy) else {

@@ -13,6 +13,7 @@ import { DirectSignupParams, InputAction, SignupParams } from '../inputParser';
 import { RoutedActionContext } from '../inputRouter';
 import { savePubky, signUpToHomeserver } from '../pubky';
 import { checkNetworkConnection } from '../helpers';
+import { isReservedClientId } from '../dispatch';
 import { getErrorMessage } from '../errorHandler';
 import { openXError } from '../xCallback';
 import { addProcessing, removeProcessing } from '../../store/slices/pubkysSlice';
@@ -151,8 +152,12 @@ const handleSignup = async (
 		pubky = generatedPubky;
 	}
 
+	let isProcessing = true;
+	const endProcessing = (): void => {
+		if (isProcessing) dispatch(removeProcessing({ pubky }));
+		isProcessing = false;
+	};
 	try {
-		// Set processing state
 		dispatch(addProcessing({ pubky }));
 
 		// Step 2: Save the pubky to keychain and Redux (new keys only)
@@ -184,7 +189,7 @@ const handleSignup = async (
 		});
 
 		if (signupRes.isErr()) {
-			dispatch(removeProcessing({ pubky }));
+			endProcessing();
 			// Check if user has existing signed-up pubkys - if so, forward to auth
 			const signedUpPubkys = getSignedUpPubkysFromStore();
 			const signedUpKeys = Object.keys(signedUpPubkys);
@@ -209,7 +214,7 @@ const handleSignup = async (
 			title: i18n.t('signup.signupSuccessful'),
 			description: i18n.t('signup.newPubkyCreated'),
 		});
-		dispatch(removeProcessing({ pubky }));
+		endProcessing();
 
 		hideSheet('add-pubky');
 
@@ -231,10 +236,7 @@ const handleSignup = async (
 		await openXError(xCallback, 'SIGNUP_ERROR', errorMessage);
 		return err(errorMessage);
 	} finally {
-		// Clear processing state
-		if (pubky) {
-			dispatch(removeProcessing({ pubky }));
-		}
+		endProcessing();
 	}
 };
 
@@ -242,6 +244,14 @@ export const handleSignupAction = async (
 	data: SignupActionData,
 	context: RoutedActionContext,
 ): Promise<Result<string>> => {
+	const { clientId, xCallback } = data.params;
+	// The sign-in would refuse it only after the sign-up, with the invite code used up.
+	if (clientId && isReservedClientId(clientId)) {
+		const message = i18n.t('auth.dispatchRefused.any');
+		showToast({ type: 'error', title: i18n.t('common.error'), description: message });
+		await openXError(xCallback, 'SIGNUP_FAILED', message);
+		return err(message);
+	}
 	return handleSignup(data, context, createSignupAuthData(data.params));
 };
 

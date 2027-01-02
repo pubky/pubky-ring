@@ -256,6 +256,7 @@ describe('parsePubkyAuthLink', () => {
 				clientPublicKey: vector.parse.clientPublicKey ?? undefined,
 				hasSecret: vector.parse.hasSecret,
 				expectedSigner: vector.parse.expectedSigner ?? undefined,
+				dispatchRequest: vector.parse.dispatchRequest,
 			});
 		}
 
@@ -294,6 +295,16 @@ describe('buildPasskeySnapshot', () => {
 				{ pubky: 'bbbb', storeKey: 'pk:bbbb', name: 'Bob' },
 			],
 		});
+	});
+
+	it('marks only the pubkys that Ring manages', () => {
+		const { identities } = buildPasskeySnapshot({
+			pubkys: { 'pk:aaaa': { name: '' } as never, 'pk:bbbb': { name: '' } as never },
+			autoAuth: false,
+			requireDeviceAuth: false,
+			managedHere: ['pk:bbbb'],
+		});
+		expect(identities.map(identity => identity.managedHere)).toEqual([undefined, true]);
 	});
 
 	it('carries the names and details preference the iOS consent sheet shows', () => {

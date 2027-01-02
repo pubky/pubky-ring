@@ -3,6 +3,7 @@ import { handleDirectSignupAction, handleSignupAction } from '../src/utils/actio
 import { handleAuthAction } from '../src/utils/actions/authAction';
 import { hideSheet } from '../src/sheets/sheetNavigation';
 import { savePubky, signUpToHomeserver } from '../src/utils/pubky';
+import { openXError } from '../src/utils/xCallback';
 import { getSignedUpPubkysFromStore } from '../src/utils/store-helpers';
 import { EBackupPreference } from '../src/types/pubky';
 import { generateMnemonicPhraseAndKeypair } from '@synonymdev/react-native-pubky';
@@ -75,6 +76,11 @@ jest.mock('../src/utils/actions/authAction', () => ({
 	}),
 }));
 
+jest.mock('../src/utils/dispatch', () => ({
+	__esModule: true,
+	isReservedClientId: (clientId: string) => clientId === 'reserved',
+}));
+
 jest.mock('../src/sheets/sheetNavigation', () => ({
 	__esModule: true,
 	hideSheet: jest.fn(),
@@ -91,6 +97,12 @@ const getSignedUpPubkysFromStoreMock = getSignedUpPubkysFromStore as jest.Mocked
 	typeof getSignedUpPubkysFromStore
 >;
 const homeserverPubkey = '8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty';
+
+/** Ending it twice would end that of another action on the same pubky. */
+const expectProcessingEndedOnce = (dispatch: jest.Mock): void => {
+	const types = dispatch.mock.calls.map(([action]) => action.type);
+	expect(types.filter(type => type === 'pubky/removeProcessing')).toHaveLength(1);
+};
 
 describe('handleSignupAction', () => {
 	beforeEach(() => {
@@ -209,6 +221,7 @@ describe('handleSignupAction', () => {
 			},
 			{ dispatch, setAddPubkyScreen, pubky: 'pubky-created', isDeeplink: false },
 		);
+		expectProcessingEndedOnce(dispatch);
 	});
 
 	it('preserves signed approval fields when signup transitions to signin', async () => {
@@ -251,6 +264,29 @@ describe('handleSignupAction', () => {
 		);
 	});
 
+	it('signs up for no app whose sign-in it would refuse for its client ID', async () => {
+		const result = await handleSignupAction(
+			{
+				action: InputAction.Signup,
+				params: {
+					homeserver: homeserverPubkey,
+					inviteCode: 'ABCD-1234-WXYZ',
+					relay: 'https://httprelay.pubky.app/inbox',
+					caps: ['/pub/example.app/:rw'],
+					kind: 'signup_grant',
+					clientId: 'reserved',
+					xCallback: { xError: 'app://error' },
+				},
+			},
+			{ dispatch: jest.fn(), setAddPubkyScreen: jest.fn() },
+		);
+
+		expect(result.isErr() && result.error.message).toBe('auth.dispatchRefused.any');
+		expect(generateMnemonicPhraseAndKeypairMock).not.toHaveBeenCalled();
+		expect(signUpToHomeserverMock).not.toHaveBeenCalled();
+		expect(openXError).toHaveBeenCalledWith({ xError: 'app://error' }, 'SIGNUP_FAILED', 'auth.dispatchRefused.any');
+	});
+
 	it('keeps the signup error visible for direct signup failures even when existing pubkys are present', async () => {
 		const { err } = require('@synonymdev/result');
 		const dispatch = jest.fn();
@@ -283,5 +319,6 @@ describe('handleSignupAction', () => {
 		expect(result.isErr()).toBe(true);
 		expect(hideSheetMock).not.toHaveBeenCalled();
 		expect(handleAuthActionMock).not.toHaveBeenCalled();
+		expectProcessingEndedOnce(dispatch);
 	});
 });

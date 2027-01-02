@@ -1,7 +1,8 @@
 import { ok, err } from '@synonymdev/result';
 import { grantDelegationSupport, parseDeepLink } from '@synonymdev/react-native-pubky';
-import { createConfirmAuthPayload, handleAuthAction } from '../src/utils/actions/authAction';
+import { canSkipAuthReview, createConfirmAuthPayload, handleAuthAction } from '../src/utils/actions/authAction';
 import { beginAuthReview } from '../src/utils/authReview';
+import { isManagedHere, showResult } from '../src/utils/dispatch';
 import { getAutoAuth } from '../src/store/selectors/settingsSelectors';
 import { initialState as settings } from '../src/store/shapes/settings';
 import { initialState as pubky } from '../src/store/shapes/pubky';
@@ -16,6 +17,12 @@ import type { RootState } from '../src/types';
 
 // React Native's export condition selects Immer's untransformed ESM build in Jest.
 jest.mock('immer', () => jest.requireActual('../node_modules/immer/dist/cjs/index.js'));
+
+jest.mock('../src/utils/dispatch.ts', () => ({
+	...jest.requireActual('../src/utils/dispatch.ts'),
+	showResult: jest.fn(),
+	isManagedHere: jest.fn(async () => true),
+}));
 
 jest.mock('../src/utils/authorizedGrants.ts', () => ({
 	refreshAuthorizedGrants: jest.fn(),
@@ -162,6 +169,89 @@ describe('createConfirmAuthPayload', () => {
 		jest.clearAllMocks();
 	});
 
+	it.each([
+		['/priv/', true],
+		['/priv/example.app/', undefined],
+	])('carries the warning of a request for %s to the sheet', async (path, warns) => {
+		const rawUrl = 'pubkyauth://signin_grant?secret=auth-secret';
+		parseDeepLinkMock.mockResolvedValueOnce(
+			ok({
+				scheme: 'pubkyauth',
+				kind: 'signin_grant',
+				url: rawUrl,
+				relay: 'wss://relay.example.com',
+				secret: 'auth-secret',
+				client_id: 'example.app',
+				client_public_key: 'client-pubky',
+				capabilities: [{ path, permission: 'rw' }],
+			}),
+		);
+		const data = {
+			action: InputAction.Auth as const,
+			params: { relay: 'wss://relay.example.com', secret: 'auth-secret', caps: [`${path}:rw`] },
+			rawUrl,
+		};
+
+		await handleAuthAction(data, { pubky: 'selected-pubky', dispatch: jest.fn() });
+
+		expect(isManagedHere).toHaveBeenCalledTimes(warns ? 1 : 0);
+		const [, sheet] = jest.mocked(showSheet).mock.calls[0];
+		expect((sheet as { params: { managementWarning?: boolean } }).params.managementWarning).toBe(warns);
+	});
+
+	describe('of a parent grant', () => {
+		const rawUrl = 'pubkyauth://parent_grant?request=reviewed';
+		const data = {
+			action: InputAction.Auth as const,
+			params: { relay: 'https://relay.example/inbox', caps: ['/pub/:rw'] },
+			rawUrl,
+		};
+		const pending = jest.mocked(isParentGrantPending);
+		beforeEach(() => {
+			parseDeepLinkMock.mockResolvedValueOnce(
+				ok({
+					scheme: 'pubkyauth',
+					kind: 'parent_grant',
+					url: rawUrl,
+					client_id: 'accounts.example',
+					client_public_key: 'holder-public-key',
+					ephemeral_public_key: 'approval-recipient',
+					relay: 'https://relay.example/inbox',
+					capabilities: [{ path: '/pub/', permission: 'rw' }],
+				}),
+			);
+			jest.mocked(grantDelegationSupport).mockResolvedValue(ok('supported'));
+		});
+		afterEach(() => {
+			pending.mockReset().mockReturnValue(false);
+			jest.mocked(grantDelegationSupport).mockReset();
+			jest.mocked(isManagedHere).mockReset().mockResolvedValue(true);
+		});
+
+		it('goes by who manages the pubky once the homeserver was asked', async () => {
+			jest.mocked(isManagedHere).mockResolvedValue(false);
+			jest.mocked(grantDelegationSupport).mockImplementationOnce(async () => {
+				jest.mocked(isManagedHere).mockResolvedValue(true);
+				return ok('supported');
+			});
+
+			const payload = await createConfirmAuthPayload({ data, pubky: 'selected-pubky' });
+
+			expect(payload.isOk() && payload.value.managementWarning).toBe(true);
+		});
+
+		it('is refused when a delivery starts while Ring looks up who manages the pubky', async () => {
+			jest.mocked(isManagedHere).mockImplementationOnce(async () => {
+				pending.mockReturnValue(true);
+				return true;
+			});
+
+			const payload = await createConfirmAuthPayload({ data, pubky: 'selected-pubky' });
+
+			expect(payload.isErr() && payload.error.message).toBe('auth.parentApprovalInProgress');
+		});
+	});
+
 	it('parses grant auth URLs with the Pubky deeplink parser', async () => {
 		const xCallback = { xSuccess: 'bitkit://auth/success' };
 		parseDeepLinkMock.mockResolvedValueOnce(
@@ -208,6 +298,41 @@ describe('createConfirmAuthPayload', () => {
 			expect(result.value.xCallback).toBe(xCallback);
 		}
 	});
+
+	it.each([
+		['pubky.ring.dispatch-signer', ''],
+		['pubky.ring.dispatch-signer', '&x-pubky-dispatch-request=e30'],
+		['dispatch-app:ybndrfg8ejkmcpqxot1uwisza3', ''],
+	])(
+		'refuses an app that Authorized Apps would take for something else (%s%s)',
+		async (clientId, request) => {
+			const relay = 'https://relay.example.com/inbox';
+			const rawUrl = `pubkyauth://signin_grant?cid=${clientId}&caps=/:rw&secret=auth-secret&relay=${relay}${request}`;
+			parseDeepLinkMock.mockResolvedValueOnce(
+				ok({
+					scheme: 'pubkyauth',
+					kind: 'signin_grant',
+					url: rawUrl,
+					relay,
+					secret: 'auth-secret',
+					client_id: clientId,
+					client_public_key: 'client-pubky',
+					capabilities: [{ path: '/', permission: 'rw' }],
+				}),
+			);
+
+			const result = await createConfirmAuthPayload({
+				pubky: 'pubky-selected',
+				data: {
+					action: InputAction.Auth,
+					params: { relay, secret: 'auth-secret', kind: 'signin_grant', caps: ['/:rw'] },
+					rawUrl,
+				},
+			});
+
+			expect(result.isErr() && result.error.message).toBe('auth.dispatchRefused.any');
+		},
+	);
 
 	it('accepts signed grant auth URLs without a legacy relay secret', async () => {
 		const rawUrl =
@@ -343,6 +468,15 @@ describe('expected signer (spk)', () => {
 		expect(parseDeepLinkMock).not.toHaveBeenCalled();
 	});
 
+	it('says a Paykit approval for the same link is already running', async () => {
+		const dispatchUrl = `${rawUrl}&x-pubky-dispatch-request=e30`;
+		jest.mocked(isParentGrantPending).mockReturnValueOnce(true);
+		const result = await createConfirmAuthPayload({ data: { ...data, rawUrl: dispatchUrl }, pubky: USER });
+
+		expect(!result.isOk() && result.error.message).toBe('auth.dispatchApprovalInProgress');
+		expect(parseDeepLinkMock).not.toHaveBeenCalled();
+	});
+
 	it('refuses when the URL to be signed names a different pubky than was checked', async () => {
 		for (const [expectedSigner, url] of [
 			[undefined, rawUrl],
@@ -398,6 +532,18 @@ describe('expected signer (spk)', () => {
 			authUrl: rawUrl,
 			isDeeplink: true,
 		});
+	});
+
+	it.each([
+		['success', ok('success')],
+		['error', err<string>('offline')],
+	])('has the messages of the signer wait for the result of Auto Auth: %s', async (type, result) => {
+		jest.mocked(getAutoAuthFromStore).mockReturnValue(true);
+		jest.mocked(performAuth).mockResolvedValueOnce(result);
+		jest.mocked(syncAuthorizedGrantsAfterAuth).mockResolvedValueOnce(undefined);
+		jest.mocked(publishPasskeyReadyHint).mockResolvedValueOnce(false);
+		await handleAuthAction(data, { pubky: USER, dispatch: jest.fn() });
+		expect(jest.mocked(showResult).mock.calls).toEqual([[expect.objectContaining({ type })]]);
 	});
 
 	it('never signs with another pubky, even with Auto Auth on', async () => {
@@ -524,4 +670,15 @@ describe('parent-grant review', () => {
 			expect(performAuth).not.toHaveBeenCalled();
 		},
 	);
+});
+
+describe('canSkipAuthReview', () => {
+	it('always reviews a Paykit enrollment, even with Auto Auth on', () => {
+		jest.mocked(getAutoAuthFromStore).mockReturnValue(true);
+		const plain = 'pubkyauth://signin_grant?caps=/pub/app/:rw';
+		expect(canSkipAuthReview('signin_grant', plain)).toBe(true);
+		expect(canSkipAuthReview('signin_grant', `${plain}&x-pubky-dispatch-request=e30`)).toBe(false);
+		expect(canSkipAuthReview('signin_grant', `pubkyring://signin_grant?x-pubky-dispatch-request=e30`)).toBe(false);
+		expect(canSkipAuthReview('parent_grant', plain)).toBe(false);
+	});
 });

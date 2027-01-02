@@ -8,6 +8,7 @@ export const defaultHomeserver: Homeserver = {
 
 export const initialState: PubkyState = {
 	pubkys: {},
+	sessionsToClear: [],
 	preferredHomeserver: defaultHomeserver.publicKey,
 	homeservers: {
 		[defaultHomeserver.publicKey]: defaultHomeserver,

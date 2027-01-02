@@ -93,7 +93,8 @@ for vector in linkVectors {
       ephemeralPublicKey: expected["ephemeralPublicKey"] as? String,
       clientPublicKey: expected["clientPublicKey"] as? String,
       hasSecret: expected["hasSecret"] as! Bool,
-      expectedSigner: expected["expectedSigner"] as? String)
+      expectedSigner: expected["expectedSigner"] as? String,
+      dispatchRequest: expected["dispatchRequest"] as? String)
     check("link parse \(name)", parsed == expectedLink)
   }
   let actualValidation = rejection(PasskeyPolicy.validate(envelopeBytes: makeEnvelope(url: url), rpId: vectorRpId, now: exp - 60, hasSeenNonce: { _ in false }))
@@ -116,13 +117,13 @@ let canonicalRelayLink = PasskeyPolicy.Link(
   route: validLink.route, capabilities: validLink.capabilities, clientId: validLink.clientId,
   relay: "HTTPS://HTTPRELAY.STAGING.PUBKY.APP:443/inbox", approvalFormat: validLink.approvalFormat,
   ephemeralPublicKey: validLink.ephemeralPublicKey, clientPublicKey: validLink.clientPublicKey,
-  hasSecret: false, expectedSigner: nil)
+  hasSecret: false, expectedSigner: nil, dispatchRequest: nil)
 check("verifyParsedDeepLink canonicalises relay scheme/host/:443", PasskeyPolicy.verifyParsedDeepLink(json: matchingRustJson, expected: canonicalRelayLink, rpId: rpId) != nil)
 let hostlessRelayLink = PasskeyPolicy.Link(
   route: validLink.route, capabilities: validLink.capabilities, clientId: validLink.clientId,
   relay: "https://:443", approvalFormat: validLink.approvalFormat,
   ephemeralPublicKey: validLink.ephemeralPublicKey, clientPublicKey: validLink.clientPublicKey,
-  hasSecret: false, expectedSigner: nil)
+  hasSecret: false, expectedSigner: nil, dispatchRequest: nil)
 let hostlessRelayJson = matchingRustJson.replacingOccurrences(of: "https://httprelay.staging.pubky.app/inbox", with: "https://:443")
 check("verifyParsedDeepLink rejects host-less https://:443 even if both sides match (H049/H044)", PasskeyPolicy.verifyParsedDeepLink(json: hostlessRelayJson, expected: hostlessRelayLink, rpId: rpId) == nil)
 check("canonicaliseRelay rejects host-less https://:443", PasskeyPolicy.canonicaliseRelay("https://:443") == nil)
@@ -597,6 +598,52 @@ check("encryption detected", AuthCapability.hasEncryption(caps))
 check("declining encryption", AuthCapability.serialise(AuthCapability.approved(caps, encryptionApproved: false)) == "/priv/chat/:rw,/pub/pubky.app/:rw")
 check("approving encryption", AuthCapability.serialise(AuthCapability.approved(caps, encryptionApproved: true)) == "/priv/chat/:rwe,/priv/keys/:e,/pub/pubky.app/:rw")
 
+check("snapshot identity reads with and without managedHere", [
+  (#"{"pubky":"a","storeKey":"a","name":""}"#, nil), (#"{"pubky":"a","storeKey":"a","name":"","managedHere":true}"#, true),
+].allSatisfy { (json: String, expected: Bool?) in
+  (try? JSONDecoder().decode(PasskeySnapshot.Identity.self, from: Data(json.utf8))).map { $0.managedHere == expected } == true
+})
+func writesFiles(_ path: String, _ permission: String) -> Bool {
+  AuthCapability.writesManagementFiles([AuthCapability(path: path, permission: permission)])
+}
+// The lists are shared with __tests__/authCapabilities.test.ts.
+struct ManagementPaths: Decodable {
+  struct Capability: Decodable {
+    let path: String
+    let permission: String
+  }
+  struct Request: Decodable {
+    let name: String
+    let capabilities: [Capability]
+    let warns: Bool
+  }
+  let covered: [String]
+  let notCovered: [String]
+  let writing: [String]
+  let notWriting: [String]
+  let requests: [Request]
+}
+let managementPaths = try! JSONDecoder().decode(
+  ManagementPaths.self,
+  from: Data(
+    contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent()
+      .appendingPathComponent("management-paths.json")))
+check(
+  "management path lists are not empty",
+  ![managementPaths.covered, managementPaths.notCovered, managementPaths.writing, managementPaths.notWriting].contains { $0.isEmpty }
+    && !managementPaths.requests.isEmpty)
+for path in managementPaths.covered {
+  check("management files written by \(path)", managementPaths.writing.allSatisfy { writesFiles(path, $0) })
+  check("management files not written by \(path) without write access", !managementPaths.notWriting.contains { writesFiles(path, $0) })
+}
+for path in managementPaths.notCovered {
+  check("management files not written by \(path)", !managementPaths.writing.contains { writesFiles(path, $0) })
+}
+for request in managementPaths.requests {
+  let capabilities = request.capabilities.map { AuthCapability(path: $0.path, permission: $0.permission) }
+  check("management files, \(request.name)", AuthCapability.writesManagementFiles(capabilities) == request.warns)
+}
+
 check("truncatePubky z32", RingFormat.truncatePubky("abcdefghijklmnop") == "abcde...lmnop")
 check("truncatePubky pk: prefix", RingFormat.truncatePubky("pk:abcdefghijklmnop") == "ab...lmnop")
 check("truncatePubky short", RingFormat.truncatePubky("pk:abc") == "abc")
@@ -847,8 +894,8 @@ PasskeyShared.removeRegisteredRpId("legacy-a.example", forPubky: testPubky, now:
 check("removeRegisteredRpId removes target from legacy array and keeps sibling", !PasskeyShared.isRegisteredRpId("legacy-a.example", pubky: testPubky, now: prefT0, defaults: prefDefaults) && PasskeyShared.isRegisteredRpId("legacy-b.example", pubky: testPubky, now: prefT0, defaults: prefDefaults))
 
 // Credential userName helper matches PubkyPasskey.m syncIdentities fallback
-let namedIdentity = PasskeySnapshot.Identity(pubky: testPubky, storeKey: testPubky, name: "Alice", displayName: "Alice", sourceApp: nil)
-let unnamedIdentity = PasskeySnapshot.Identity(pubky: testPubky, storeKey: testPubky, name: "", displayName: nil, sourceApp: nil)
+let namedIdentity = PasskeySnapshot.Identity(pubky: testPubky, storeKey: testPubky, name: "Alice", displayName: "Alice", sourceApp: nil, managedHere: nil)
+let unnamedIdentity = PasskeySnapshot.Identity(pubky: testPubky, storeKey: testPubky, name: "", displayName: nil, sourceApp: nil, managedHere: nil)
 check("credentialUserName prefers identity name and falls back to shortPubky", PasskeyShared.credentialUserName(for: namedIdentity) == "Alice" && PasskeyShared.credentialUserName(for: unnamedIdentity) == PasskeyShared.shortPubky(testPubky))
 
 prefDefaults.removePersistentDomain(forName: prefSuiteName)

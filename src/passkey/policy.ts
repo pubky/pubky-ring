@@ -85,6 +85,8 @@ export interface PubkyAuthLinkFields {
 	clientPublicKey?: string;
 	hasSecret: boolean;
 	expectedSigner?: string;
+	/** An app's request for Paykit access, which only Ring itself can review. */
+	dispatchRequest?: string;
 }
 
 const STRICT_PERCENT_RE = /^(?:[^%]|%[0-9A-Fa-f]{2})*$/;
@@ -217,6 +219,7 @@ export const parsePubkyAuthLink = (url: string): PubkyAuthLinkFields | null => {
 		clientPublicKey: params.get('cpk'),
 		hasSecret: params.has('secret'),
 		expectedSigner: params.get('spk'),
+		dispatchRequest: params.get('x-pubky-dispatch-request'),
 	};
 };
 
@@ -280,7 +283,8 @@ export const validatePasskeyRequest = ({
 		link.approvalFormat !== 'v1' ||
 		!link.ephemeralPublicKey ||
 		!link.clientPublicKey ||
-		link.hasSecret
+		link.hasSecret ||
+		link.dispatchRequest !== undefined
 	) {
 		return { ok: false, reason: 'unsupported_link' };
 	}

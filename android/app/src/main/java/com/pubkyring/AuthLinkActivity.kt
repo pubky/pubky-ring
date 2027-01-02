@@ -39,6 +39,8 @@ class AuthLinkActivity : ConsentActivity() {
     super.onNewIntent(Intent())
     if (isFinishing) return
     val next = linkFrom(intent) ?: return
+    // It asks for nothing, so the open request stays.
+    if (BARE_LINK.matches(next.toString())) return
     if (approving) {
       // Keep the current result attached to its sheet. Repeated taps need no second approval.
       if (next != link) queued = next
@@ -106,6 +108,9 @@ class AuthLinkActivity : ConsentActivity() {
   }
 
   companion object {
+    /** A link that only opens Ring: `pubkyring://` with nothing behind it. */
+    private val BARE_LINK = Regex("pubkyring:/{0,3}")
+
     // Only one singleTask sheet. A late result must never close or forward a newer link.
     private var active = WeakReference<AuthLinkActivity>(null)
 

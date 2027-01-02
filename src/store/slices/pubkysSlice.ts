@@ -1,6 +1,13 @@
 import { homeserverUseCount, normalizeHomeserver } from '../../utils/homeservers';
-import { createSlice, PayloadAction } from '@reduxjs/toolkit';
-import { EBackupPreference, Homeserver, ISetPubkyData, Pubky, PubkySession } from '../../types/pubky';
+import { createSlice, original, PayloadAction } from '@reduxjs/toolkit';
+import {
+	EBackupPreference,
+	Homeserver,
+	ISetPubkyData,
+	Pubky,
+	PubkySession,
+	SessionToClear,
+} from '../../types/pubky';
 import { initialState, defaultHomeserver, defaultPubkyState } from '../shapes/pubky';
 
 const pubkysSlice = createSlice({
@@ -110,11 +117,13 @@ const pubkysSlice = createSlice({
 		},
 		addProcessing: (state, action: PayloadAction<{ pubky: string }>) => {
 			const { pubky } = action.payload;
-			state.processing[pubky] = true;
+			state.processing[pubky] = (state.processing[pubky] ?? 0) + 1;
 		},
 		removeProcessing: (state, action: PayloadAction<{ pubky: string }>) => {
 			const { pubky } = action.payload;
-			delete state.processing[pubky];
+			const left = (state.processing[pubky] ?? 0) - 1;
+			if (left > 0) state.processing[pubky] = left;
+			else delete state.processing[pubky];
 		},
 		addSession: (state, action: PayloadAction<{ pubky: string; session: PubkySession }>) => {
 			const { pubky, session } = action.payload;
@@ -137,7 +146,22 @@ const pubkysSlice = createSlice({
 			}
 		},
 		removePubky: (state, action: PayloadAction<string>) => {
-			delete state.pubkys[action.payload];
+			const pubky = action.payload;
+			// Noted before the keychain is asked, so what it can't clear now is tried again later.
+			for (const { id } of state.pubkys[pubky]?.sessions ?? []) {
+				state.sessionsToClear.push({ pubky, sessionId: id });
+			}
+			// It can also hold sessions that the pubky didn't list.
+			state.sessionsToClear.push({ pubky });
+			delete state.pubkys[pubky];
+		},
+		addSessionToClear: (state, action: PayloadAction<SessionToClear>) => {
+			state.sessionsToClear.push(action.payload);
+		},
+		removeSessionToClear: (state, action: PayloadAction<SessionToClear>) => {
+			// This very note, not an equal one: a pubky that was deleted again meanwhile is noted again.
+			const index = original(state.sessionsToClear)?.indexOf(action.payload) ?? -1;
+			if (index !== -1) state.sessionsToClear.splice(index, 1);
 		},
 		reorderPubkys: (state, action: PayloadAction<{ [key: string]: Pubky }>) => {
 			state.pubkys = action.payload;
@@ -163,6 +187,8 @@ export const {
 	addSession,
 	removeSession,
 	removePubky,
+	addSessionToClear,
+	removeSessionToClear,
 	reorderPubkys,
 	resetPubkys,
 	addProcessing,

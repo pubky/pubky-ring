@@ -15,7 +15,8 @@ import { checkNetworkConnection } from './src/utils/helpers.ts';
 import { setDeepLink } from './src/store/slices/pubkysSlice.ts';
 import { onAppLink } from './src/authLink/native';
 import { parseInput } from './src/utils/inputParser.ts';
-import { publishAllOwnedPubkys } from './src/utils/pubky.ts';
+import { finishManageInRing, resumeAllDispatch, resumeSkippedDispatch } from './src/utils/manageInRing.ts';
+import { clearDeletedSessions, publishAllOwnedPubkys } from './src/utils/pubky.ts';
 import {
 	getKeychainWipeEpoch,
 	isKeychainWipeActiveOrCompleted,
@@ -25,6 +26,12 @@ import { getAllPubkysFromStore } from './src/utils/store-helpers.ts';
 import { usePasskeySnapshotSync } from './src/passkey/usePasskeySnapshotSync.ts';
 import { showToast } from './src/utils/toast.ts';
 import './src/theme/toast';
+
+/** A link that only opens Ring: `pubkyring://` with nothing behind it. */
+const BARE_LINK = /^pubkyring:\/{0,3}$/i;
+
+/** Outlives a mount: Android can recreate the app while a link is still read or parsed. */
+const androidLinks = { newest: 0 };
 
 function App(): React.JSX.Element {
 	const colorScheme = useColorScheme();
@@ -38,18 +45,26 @@ function App(): React.JSX.Element {
 
 	// Handle deep linking
 	useEffect(() => {
+		// How many links came so far: only the newest one counts.
+		const links = Platform.OS === 'android' ? androidLinks : { newest: 0 };
+
+		// Handle the deep link using the unified input parser
 		const handleDeepLink = async (url: string): Promise<void> => {
+			if (BARE_LINK.test(url)) return;
+			const turn = ++links.newest;
 			const parsedInput = await parseInput(url, 'deeplink');
-			dispatch(setDeepLink(JSON.stringify(parsedInput)));
+			if (turn === links.newest) dispatch(setDeepLink(JSON.stringify(parsedInput)));
 		};
 
-		// On Android, Linking.getInitialURL() can still see the outgoing consent activity.
+		// On Android, Linking.getInitialURL() can still see the outgoing consent activity. A link is given out
+		// only once there, so one that is still read or parsed counts also after an unmount.
 		if (Platform.OS === 'android') return onAppLink(handleDeepLink);
 
 		const getInitialURL = async (): Promise<void> => {
 			try {
 				const url = await Linking.getInitialURL();
-				if (url) {
+				// One that the listener got meanwhile is newer.
+				if (url && !links.newest) {
 					handleDeepLink(url);
 				}
 			} catch (err) {
@@ -65,8 +80,9 @@ function App(): React.JSX.Element {
 		// Check for initial URL on mount
 		getInitialURL();
 
-		// Cleanup subscription
+		// Cleanup subscription, and drop a link that is still read or parsed
 		return (): void => {
+			links.newest++;
 			subscription.remove();
 		};
 	}, [dispatch]);
@@ -76,6 +92,7 @@ function App(): React.JSX.Element {
 	useEffect(() => {
 		let cancelled = false;
 		let pendingRetry = false;
+		let wasInBackground = false;
 
 		const runKeychainStartup = async (): Promise<void> => {
 			const startEpoch = typeof getKeychainWipeEpoch === 'function' ? getKeychainWipeEpoch() : 0;
@@ -88,21 +105,31 @@ function App(): React.JSX.Element {
 			}
 			pendingRetry = summary.deferred > 0;
 			await publishAllOwnedPubkys(getAllPubkysFromStore());
+			await finishManageInRing(dispatch);
+			await resumeAllDispatch(dispatch);
 		};
 
+		clearDeletedSessions(dispatch);
 		runKeychainStartup();
 
 		const subscription = AppState.addEventListener('change', nextState => {
-			if (nextState === 'active' && pendingRetry) {
+			if (nextState === 'background') wasInBackground = true;
+			if (nextState !== 'active') return;
+			clearDeletedSessions(dispatch);
+			if (pendingRetry) {
 				runKeychainStartup();
+			} else if (wasInBackground) {
+				// Not after `inactive` alone: on iOS a Face ID prompt causes that too.
+				resumeAllDispatch(dispatch);
 			}
+			wasInBackground = false;
 		});
 
 		return (): void => {
 			cancelled = true;
 			subscription.remove();
 		};
-	}, []);
+	}, [dispatch]);
 
 	useEffect(() => {
 		// Defer network check to avoid blocking initial render
@@ -117,6 +144,7 @@ function App(): React.JSX.Element {
 
 		const unsubscribe = NetInfo.addEventListener(state => {
 			const isConnected = state?.isConnected ?? false;
+			if (isConnected) resumeSkippedDispatch(dispatch);
 			if (isOnlineRef.current !== isConnected) {
 				dispatch(updateIsOnline({ isOnline: isConnected }));
 				if (isConnected) {

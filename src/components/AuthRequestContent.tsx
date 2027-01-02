@@ -74,6 +74,10 @@ interface AuthRequestContentProps {
 	capabilities: AuthCapability[];
 	encryptionApproved: boolean;
 	onEncryptionApprovedChange: (approved: boolean) => void;
+	/** Hides the encryption switch: the request is granted as asked or not at all. */
+	encryptionFixed?: boolean;
+	/** Warn that the request asks to write the files this Ring manages the pubky with. */
+	managementWarning?: boolean;
 	isParentGrant?: boolean;
 	approvalError?: string;
 	relay?: string;
@@ -85,6 +89,8 @@ interface AuthRequestContentProps {
 	detailsHeader?: ReactNode;
 	onShowDetails: () => void;
 	onConfirm: () => Promise<void>;
+	/** What a swipe confirms: when it changes, a swipe that began before no longer counts. */
+	confirmKey?: string;
 	/** Closes the success view. */
 	onDone?: () => void;
 	onEscape?: () => void;
@@ -99,6 +105,8 @@ const AuthRequestContent = ({
 	capabilities,
 	encryptionApproved,
 	onEncryptionApprovedChange,
+	encryptionFixed = false,
+	managementWarning = false,
 	isParentGrant,
 	approvalError,
 	relay,
@@ -108,6 +116,7 @@ const AuthRequestContent = ({
 	detailsHeader,
 	onShowDetails,
 	onConfirm,
+	confirmKey,
 	onDone,
 	onEscape,
 }: AuthRequestContentProps): ReactElement => {
@@ -120,7 +129,10 @@ const AuthRequestContent = ({
 		[capabilities, encryptionApproved],
 	);
 	const identityOnly = !capabilities.some(capability => capability.permission.length > 0);
-	const trustWarning = hasEncryption && !isParentGrant ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
+	// A request granted as asked or not at all (a Paykit enrollment) is refused when it asks for
+	// encrypted data: no encrypted-data card or warning for it.
+	const showsEncryption = hasEncryption && !isParentGrant && !encryptionFixed;
+	const trustWarning = showsEncryption ? 'auth.encryptionTrustWarning' : 'auth.trustWarning';
 	const sheetDrag = useContext(SheetDragContext);
 	const checkOpacity = useSharedValue(0);
 	const checkScale = useSharedValue(0.5);
@@ -141,7 +153,7 @@ const AuthRequestContent = ({
 	}, [sheetDrag, view]);
 
 	const { fontScale, height } = useWindowDimensions();
-	const showEncryptionToggle = view === 'details' && hasEncryption;
+	const showEncryptionToggle = view === 'details' && hasEncryption && !encryptionFixed;
 	const parentKeySharing = showEncryptionToggle && isParentGrant;
 	// At larger text sizes keep only the switch pinned so the review has room to scroll.
 	const scrollActions = (parentKeySharing && fontScale > 1) || (compact && height < 520);
@@ -177,24 +189,33 @@ const AuthRequestContent = ({
 		</View>
 	);
 
+	// With the warning the basic view may scroll, and then needs the gap above the footer as the details do.
+	const warnsInBasicView = view === 'basic' && managementWarning;
+	const contentStyle = [
+		styles.scrollContent,
+		((view === 'details' && !parentKeySharing) || warnsInBasicView) && styles.detailsContent,
+	];
 	const bodyProps = { testID: `${testIDPrefix}DetailsScrollView`, onAccessibilityEscape: onEscape };
-	// Let long summaries scroll in compact sheets. A downward drag at the top dismisses the card.
+	// In a draggable sheet the basic view does not scroll unless it warns, so a drag anywhere on it closes
+	// the sheet. In a compact one long summaries scroll, too. What scrolls does so alongside the drag, which
+	// only moves the sheet from the top.
 	const renderBody = (children: ReactNode): ReactElement =>
 		!sheetDrag ? (
 			<ScrollView
 				key={view}
 				{...bodyProps}
 				style={styles.scroll}
-				contentContainerStyle={styles.scrollContent}
+				contentContainerStyle={contentStyle}
 			>
 				{children}
 			</ScrollView>
-		) : view === 'details' || compact ? (
+		) : view === 'details' || compact || warnsInBasicView ? (
+			// With the warning the basic view may not fit either.
 			<GestureScrollView
 				key={view}
 				{...bodyProps}
 				style={styles.scroll}
-				contentContainerStyle={styles.scrollContent}
+				contentContainerStyle={contentStyle}
 				simultaneousWith={sheetDrag.gesture}
 				overScrollMode="never"
 				bounces={false}
@@ -210,7 +231,13 @@ const AuthRequestContent = ({
 		);
 
 	const footer = (
-		<View style={[styles.footer, parentKeySharing && styles.keySharingFooter]}>
+		<View
+			style={[
+				styles.footer,
+				(view === 'details' || warnsInBasicView) && styles.detailsFooter,
+				parentKeySharing && styles.keySharingFooter,
+			]}
+		>
 			{parentKeySharing && !scrollActions && encryptionToggle}
 			{!isAuthorized &&
 				(view === 'details' ? (
@@ -237,6 +264,7 @@ const AuthRequestContent = ({
 				/>
 			) : (
 				<SwipeToConfirm
+					key={confirmKey}
 					disabled={Boolean(approvalError)}
 					text={t(authorizing ? 'auth.authorizing' : 'auth.swipeToAuthorize')}
 					loading={authorizing}
@@ -253,6 +281,16 @@ const AuthRequestContent = ({
 			{renderBody(
 				<>
 					{!isAuthorized && notice}
+					{!isAuthorized && managementWarning && (
+						<TextSmM
+							style={styles.managementWarning}
+							accessibilityRole="alert"
+							accessibilityLiveRegion="polite"
+							testID={`${testIDPrefix}ManagementFilesWarning`}
+						>
+							{t('auth.managementFilesWarning')}
+						</TextSmM>
+					)}
 					{isAuthorized ? (
 						<>
 							<AuthSummary capabilities={approvedCapabilities} authorized />
@@ -317,7 +355,7 @@ const AuthRequestContent = ({
 										</>
 									)}
 								</PermissionCard>
-								{hasEncryption && !isParentGrant && (
+								{showsEncryption && (
 									<PermissionCard>
 										<TextXsM style={styles.sectionTitle}>{t('auth.encryptedData')}</TextXsM>
 										{encryptionToggle}
@@ -336,7 +374,8 @@ const AuthRequestContent = ({
 								)}
 							</View>
 							<View style={styles.spacer} />
-							<TextSmM>{t(identityOnly ? 'auth.identityVerificationWarning' : trustWarning)}</TextSmM>
+							{/* A Paykit enrollment grants Paykit access even with no Homeserver data: no "no access" warning. */}
+							<TextSmM>{t(identityOnly && !encryptionFixed ? 'auth.identityVerificationWarning' : trustWarning)}</TextSmM>
 							{approvalError && <TextSmM accessibilityRole="alert">{approvalError}</TextSmM>}
 						</>
 					) : (
@@ -379,8 +418,9 @@ const styles = StyleSheet.create({
 	cards: { gap: 24 },
 	parentCards: { gap: 16 },
 	keySharingNotice: { gap: 8 },
+	managementWarning: { marginBottom: 16 },
 	keySharingHeader: { paddingBottom: 16 },
-	keySharingFooter: { gap: 16, paddingTop: 16 },
+	keySharingFooter: { gap: 16 },
 	permissionHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
 	permissionList: { gap: 8 },
 	permissions: { flexDirection: 'row', gap: 12 },
@@ -392,6 +432,10 @@ const styles = StyleSheet.create({
 	shield: { width: '100%', height: '100%' },
 	shieldIdentity: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
 	footer: { gap: 24, paddingBottom: 12 },
+	// What scrolls above the footer: without this gap it runs right into the pubky or the button.
+	detailsFooter: { paddingTop: 16 },
+	// With the gap above the footer, the end of the list is 24 from the pubky.
+	detailsContent: { paddingBottom: 8 },
 });
 
 export default memo(AuthRequestContent);

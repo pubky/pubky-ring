@@ -26,6 +26,7 @@ import {
 	updateShowOnboarding,
 } from '../store/slices/settingsSlice.ts';
 import { wipeKeychain } from '../utils/keychain.ts';
+import { wipeDispatchStore, wipeStage } from '../utils/dispatch.ts';
 import { resetPubkys } from '../store/slices/pubkysSlice.ts';
 import { useTranslation } from 'react-i18next';
 import { showSheet } from '../sheets/sheetNavigation.tsx';
@@ -96,17 +97,35 @@ const SettingsScreen = ({ navigation }: Props): ReactElement => {
 			{
 				text: t('common.yes'),
 				onPress: async (): Promise<void> => {
-					const wipeRes = await wipeKeychain();
+					// The Paykit signer's records go with the keychain, whose key opens them: both or
+					// neither, so a failed wipe can be tried again.
+					const wipeRes = await wipeDispatchStore(wipeKeychain, () =>
+						showToast({
+							type: 'info',
+							title: t('settings.wipePubkyRing'),
+							description: t('settings.wipeWaiting'),
+						}),
+					);
+					const failedAt = wipeRes.isErr() ? wipeStage(wipeRes.error) : undefined;
+					// Once the keys are gone, no pubky stays listed, even with records left to delete.
+					if (wipeRes.isOk() || failedAt === 'cleanup') {
+						dispatch(resetSettings());
+						dispatch(resetPubkys());
+					}
 					if (wipeRes.isErr()) {
 						showToast({
 							type: 'error',
 							title: t('common.error'),
-							description: t('keychain.failedToResetValue'),
+							description: t(
+								failedAt === 'records'
+									? 'settings.wipePaykitFailed'
+									: failedAt === 'cleanup'
+										? 'pubkyErrors.unexpectedError'
+										: 'keychain.failedToResetValue',
+							),
 						});
 						return;
 					}
-					dispatch(resetSettings());
-					dispatch(resetPubkys());
 					navigation.reset({
 						index: 0,
 						routes: [{ name: 'Onboarding' }],

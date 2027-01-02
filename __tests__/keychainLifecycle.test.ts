@@ -46,6 +46,7 @@ jest.mock('../src/utils/sharedPubky', () => ({
 jest.mock('../src/utils/store-helpers', () => ({
 	__esModule: true,
 	getPubkyDataFromStore: jest.fn(() => undefined),
+	getSessionsToClearFromStore: jest.fn(() => []),
 }));
 
 jest.mock('../src/utils/helpers.ts', () => ({
@@ -266,8 +267,8 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 	it('S1c (H060): wipeKeychain overlapping an in-flight savePubkySecrets leaves an empty store', async () => {
 		const { store, gateAt } = createPausableKeychain();
 
-		// op#1 sets secret, op#2 verifies secret, op#3 sets mnemonic (pause here).
-		const saveGate = gateAt(3);
+		// op#1 to op#3 look at what is stored, op#4 and op#5 save the secret, op#6 sets the mnemonic (pause here).
+		const saveGate = gateAt(6);
 		const savePromise = savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: MNEMONIC });
 		try {
 			await saveGate.reached;
@@ -315,19 +316,20 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 		}
 	});
 
-	it('S2 (H061): secret-only savePubkySecrets overlapping migration never resurrects cleared mnemonic', async () => {
+	it('S2 (H061): secret-only savePubkySecrets overlapping migration keeps the mnemonic', async () => {
 		const { store, gateAt } = createPausableKeychain();
 		store.set(LEGACY_STORE_KEY, LEGACY);
 
-		// op#1 save sets secret, op#2 save verifies secret, op#3 save clears mnemonic (pause here).
+		// op#1 to op#3 look at what is stored (pause here).
+		// op#4 to op#8 save the secret, move the mnemonic and delete the legacy record.
 		const saveGate = gateAt(3);
 		const savePromise = savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: '' });
-		const migrationGate = gateAt(5);
+		const migrationGate = gateAt(9);
 		let migrationPromise: Promise<unknown> | undefined;
 		try {
 			await saveGate.reached;
 
-			// Pause op#5 (before fix: migration reads pubky-secret after reading legacy; after fix: migration reads legacy after save finishes).
+			// Pause op#9: the migration reads the legacy record only after the save finished.
 			migrationPromise = migratePubkyKeychainEntry(PUBKY);
 			await flush();
 
@@ -339,7 +341,7 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 			>;
 
 			expect(saveRes.isOk()).toBe(true);
-			expect(store.has(MNEMONIC_STORE_KEY)).toBe(false);
+			expect(store.get(MNEMONIC_STORE_KEY)).toBe(MNEMONIC);
 			expect(store.get(SECRET_STORE_KEY)).toBe(SECRET);
 			expect(store.has(LEGACY_STORE_KEY)).toBe(false);
 			expect(migrationRes.status).toBe('already_migrated');
@@ -383,8 +385,8 @@ describe('keychain lifecycle races (H060, H061) and passkey state pruning (H063)
 
 	it('S3 (H060/H061): resetPubkyKeychainData serialises after in-flight save and leaves store empty', async () => {
 		const { store, gateAt } = createPausableKeychain();
-		// op#1 sets secret, op#2 verifies secret, op#3 sets mnemonic (pause here).
-		const saveGate = gateAt(3);
+		// op#1 to op#3 look at what is stored, op#4 and op#5 save the secret, op#6 sets the mnemonic (pause here).
+		const saveGate = gateAt(6);
 		const savePromise = savePubkySecrets({ pubky: PUBKY, secretKey: SECRET, mnemonic: MNEMONIC });
 		try {
 			await saveGate.reached;

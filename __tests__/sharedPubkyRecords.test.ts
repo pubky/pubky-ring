@@ -44,6 +44,7 @@ jest.mock('../src/store/slices/pubkysSlice', () => ({
 	addProcessing: jest.fn(payload => ({ type: 'pubky/addProcessing', payload })),
 	addPubky: jest.fn(payload => ({ type: 'pubky/addPubky', payload })),
 	addSession: jest.fn(payload => ({ type: 'pubky/addSession', payload })),
+	addSessionToClear: jest.fn(payload => ({ type: 'pubky/addSessionToClear', payload })),
 	removeProcessing: jest.fn(payload => ({ type: 'pubky/removeProcessing', payload })),
 	removePubky: jest.fn(payload => ({ type: 'pubky/removePubky', payload })),
 	removeSession: jest.fn(payload => ({ type: 'pubky/removeSession', payload })),
@@ -59,6 +60,7 @@ jest.mock('../src/utils/helpers.ts', () => ({
 
 jest.mock('../src/utils/store-helpers', () => ({
 	__esModule: true,
+	getSessionsToClearFromStore: jest.fn(() => []),
 	getPubkyDataFromStore: jest.fn(),
 	getAllPubkysFromStore: jest.fn(() => ({})),
 }));
@@ -154,7 +156,7 @@ describe('deletePubky', () => {
 		expect(resetGenericPasswordMock).not.toHaveBeenCalled();
 	});
 
-	it('only removes the reference to an adopted pubky', async () => {
+	it('removes the reference to an adopted pubky, and a copy of its key that was left here', async () => {
 		(getPubkyDataFromStore as jest.Mock).mockReturnValue({ sourceApp: 'to.bitkit' });
 		const dispatch = jest.fn();
 
@@ -162,8 +164,15 @@ describe('deletePubky', () => {
 		await new Promise(setImmediate);
 
 		expect(dispatch).toHaveBeenCalledWith({ type: 'pubky/removePubky', payload: EXTERNAL_PUBKY });
-		expect(resetGenericPasswordMock).not.toHaveBeenCalled();
+		expect(resetGenericPasswordMock).toHaveBeenCalledWith({
+			service: `pubky-secret:${EXTERNAL_PUBKY}`,
+			accessGroup: 'app.pubkyring.passkey',
+		});
+		// What the other app shares is its own.
 		expect(unpublishOwnedPubky).not.toHaveBeenCalled();
+		expect(resetGenericPasswordMock).not.toHaveBeenCalledWith(
+			expect.objectContaining({ service: SHARED_PUBKY_SERVICE }),
+		);
 	});
 });
 
@@ -172,6 +181,27 @@ describe('pruneMissingExternalPubkys', () => {
 		[PUBKY]: defaultPubkyState,
 		[EXTERNAL_PUBKY]: { ...defaultPubkyState, sourceApp: 'to.bitkit' },
 	};
+	beforeEach(() => {
+		(getPubkyDataFromStore as jest.Mock).mockImplementation((pubky: string) => pubkys[pubky]);
+	});
+
+	it.each<[string, TPubkys]>([
+		['became Ring\'s own', { [EXTERNAL_PUBKY]: defaultPubkyState }],
+		['was removed', {}],
+		['is used from another app', { [EXTERNAL_PUBKY]: { ...defaultPubkyState, sourceApp: 'to.bitkit.dev' } }],
+	])('leaves a pubky alone that %s while Ring looked', async (_, now) => {
+		(listExternalPubkys as jest.Mock).mockImplementation(async () => {
+			(getPubkyDataFromStore as jest.Mock).mockImplementation((pubky: string) => now[pubky]);
+			return ok([]);
+		});
+		const dispatch = jest.fn();
+
+		await pruneMissingExternalPubkys(pubkys, dispatch);
+
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(resetGenericPasswordMock).not.toHaveBeenCalled();
+		expect(showToast).not.toHaveBeenCalled();
+	});
 
 	it('removes adopted pubkys the owning app no longer publishes', async () => {
 		(listExternalPubkys as jest.Mock).mockResolvedValue(ok([]));

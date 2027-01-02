@@ -14,6 +14,7 @@ import { parseDeepLink, PubkyDeepLinkDetails } from '@synonymdev/react-native-pu
 import { mnemonicPhraseToKeypair, getPublicKeyFromSecretKey } from '@synonymdev/react-native-pubky';
 import { EBackupPreference } from '../types/pubky';
 import { parseRequestExpectedSigner } from './expectedSigner';
+import { encodedQueryValues, readQueryValue } from './requestQuery';
 
 // Input source types
 export type InputSource = 'deeplink' | 'scan' | 'clipboard';
@@ -192,49 +193,21 @@ const isValidInviteCode = (code: string): boolean => {
  * they originally supplied, so the URL must round-trip byte-for-byte after a
  * single decode.
  *
- * Supports legacy `callback` parameter as fallback for `x-success`.
+ * Supports legacy `callback` parameter as fallback for `x-success`. A callback
+ * without a value counts as missing.
  */
 export const extractXCallbackParams = (encodedQueryString: string): XCallbackParams | undefined => {
-	const getRawValue = (key: string): string | undefined => {
-		// Match `key=...` at start, or `?key=...`, or `&key=...`, capturing up to
-		// the next `&` or end of string. Keys are fixed identifiers (letters and
-		// dashes); safe to interpolate without escape.
-		const re = new RegExp(`(?:^|[?&])${key}=([^&]*)`);
-		const m = encodedQueryString.match(re);
-		return m ? m[1] : undefined;
-	};
+	const read = (name: string): string | undefined => readQueryValue(encodedQueryString, name) || undefined;
+	const xSuccess = read('x-success') ?? read('callback');
+	const xError = read('x-error');
+	const xCancel = read('x-cancel');
+	const xSource = read('x-source');
 
-	const safeDecode = (s: string): string => {
-		try {
-			return decodeURIComponent(s);
-		} catch {
-			return s;
-		}
-	};
-
-	const xSuccessRaw = getRawValue('x-success');
-	const xErrorRaw = getRawValue('x-error');
-	const xCancelRaw = getRawValue('x-cancel');
-	const xSourceRaw = getRawValue('x-source');
-	const callbackRaw = getRawValue('callback');
-
-	const successRaw = xSuccessRaw ?? callbackRaw;
-
-	if (
-		successRaw === undefined &&
-		xErrorRaw === undefined &&
-		xCancelRaw === undefined &&
-		xSourceRaw === undefined
-	) {
+	if (xSuccess === undefined && xError === undefined && xCancel === undefined && xSource === undefined) {
 		return undefined;
 	}
 
-	return {
-		xSuccess: successRaw !== undefined ? safeDecode(successRaw) : undefined,
-		xError: xErrorRaw !== undefined ? safeDecode(xErrorRaw) : undefined,
-		xCancel: xCancelRaw !== undefined ? safeDecode(xCancelRaw) : undefined,
-		xSource: xSourceRaw !== undefined ? safeDecode(xSourceRaw) : undefined,
-	};
+	return { xSuccess, xError, xCancel, xSource };
 };
 
 const xCallbackFromDeepLink = (details: PubkyDeepLinkDetails): XCallbackParams | undefined => {
@@ -275,6 +248,18 @@ export const hasAuthRelayTransport = (
 };
 
 const parentGrantPrefix = /^(?:(?:pubkyring:\/\/)?pubkyauth|pubkyring):\/\/parent_grant\/?\?/i;
+const signinGrantPrefix = /^(?:(?:pubkyring:\/\/)?pubkyauth|pubkyring):\/\/signin_grant\/?\?/i;
+
+/**
+ * Whether `link` is one whose values are left to the SDK as its app encoded them: decoded in place, one
+ * could end the link early or add a parameter to it. That goes for a parent's request, and for a sign-in
+ * that asks for Paykit access, too.
+ */
+const isLeftEncoded = (link: string): boolean => {
+	if (parentGrantPrefix.test(link)) return true;
+	if (!signinGrantPrefix.test(link)) return false;
+	return encodedQueryValues(link.replace(signinGrantPrefix, ''), 'x-pubky-dispatch-request').length > 0;
+};
 
 const normalizePubkyDeepLinkInput = (input: string): string => {
 	if (parentGrantPrefix.test(input)) return input.replace(parentGrantPrefix, 'pubkyauth://parent_grant?');
@@ -462,8 +447,7 @@ export const parseInput = async (rawInput: string, source: InputSource): Promise
 	// Try to decode URL encoding - may need multiple passes for double-encoded URLs
 	let decoded = processedInput;
 	for (let i = 0; i < 3; i++) {
-		// Once the envelope is open, leave encoded holder, scope and relay values to the SDK.
-		if (parentGrantPrefix.test(decoded)) break;
+		if (isLeftEncoded(decoded)) break;
 		try {
 			const newDecoded = decodeURIComponent(decoded);
 			if (newDecoded === decoded) break; // No more encoding to decode

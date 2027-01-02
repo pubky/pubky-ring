@@ -2298,6 +2298,27 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 			expect(resume).toHaveBeenCalledTimes(1);
 		});
 
+		it('which a run ahead of another approval through Dispatch still sends first', async () => {
+			await revokeShop();
+			const apps = Promise.withResolvers<Awaited<ReturnType<typeof listAuthorizedGrants>>>();
+			list.mockReturnValueOnce(apps.promise);
+			let isSent = false;
+			resume.mockImplementationOnce(async () => {
+				isSent = true;
+				return ran();
+			});
+			approve.mockImplementation(async () =>
+				isSent ? ok(undefined) : err(new Error('dispatch-refused/request: revoking')),
+			);
+			const resumed = resumeDispatch('pk', 'secret');
+			await new Promise(setImmediate);
+			const approved = approveShop();
+			await new Promise(setImmediate);
+			apps.resolve(ok({ grants: [access('own')], sessionId: 'session' }));
+			await resumed;
+			expect((await approved).isOk()).toBe(true);
+		});
+
 		it.each<[string, DispatchNotice | undefined]>([
 			['still manages it', undefined],
 			['no longer does', 'retry'],

@@ -1771,6 +1771,20 @@ describe('an app with a second client ID, which writes the same record', () => {
 		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
 	});
 
+	it('links two apps that write the same record at different times', async () => {
+		const group = { ...parent, capabilities: '/pub/:rw' };
+		const other = { ...child, capabilities: '/pub/data/:rw' };
+		const groupOwn = { ...own(group), capabilities: `${record}:rw` };
+		const otherOwn = { ...own(other), capabilities: `${record}:rw` };
+		enrolled = [group.client_id, other.client_id];
+		serverLists([group, other, groupOwn]);
+		await renderSheet(group, [group, other, groupOwn]);
+		serverLists([group, other, otherOwn]);
+		await press();
+		expect(note('RevokeGrantPaykit')).toBe(goes(group.client_id, other.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+	});
+
 	it('remembers a link first seen at confirmation', async () => {
 		enrolled = [older.client_id];
 		nativeLeaves(older.client_id);

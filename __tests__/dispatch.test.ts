@@ -2284,6 +2284,32 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 			expect(pubkyData?.dispatchRevokedApps).toEqual(isBack ? noted('own') : []);
 		});
 
+		it('which no run sends while an approval of the app runs, and the next one soon after', async () => {
+			await revokeShop();
+			await resumeDispatch('pk', 'secret');
+			pubkyData = { ...pubkyData, dispatchKeptAt: undefined };
+			const end = await allowRevokedApp('pk', 'shop.example');
+			resume.mockClear();
+			await resumeDispatch('pk', 'secret');
+			expect(resume).not.toHaveBeenCalled();
+			end(true);
+			// Although a run went through within the hour.
+			await resumeDispatchIfDue('pk', async () => ok('secret'));
+			expect(resume).toHaveBeenCalledTimes(1);
+		});
+
+		it.each<[string, DispatchNotice | undefined]>([
+			['still manages it', undefined],
+			['no longer does', 'retry'],
+		])('which is not noted again after another signer took over and %s', async (_, later) => {
+			await revokeShop();
+			const end = await allowRevokedApp('pk', 'shop.example');
+			noteStopped('pk', 'other');
+			if (later) pubkyData = { ...pubkyData, dispatchNotice: later };
+			end(true);
+			expect(pubkyData?.dispatchRevokedApps ?? []).toEqual([]);
+		});
+
 		it.each([
 			['that the user never revoked', async () => {}],
 			['whose revocation was taken at once', async () => {

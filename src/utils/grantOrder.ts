@@ -54,13 +54,14 @@ export const grantedDispatchApps = (grants: GrantInfo[]): string[] =>
 		.flatMap(capability => APP_RECORD.exec(capability)?.[1] ?? []);
 
 /**
- * The client IDs of the `grants` that write the record of an app that one of `own` writes, too. One app can have
- * had another client ID. Apps choose their paths, so it can also be another app.
+ * Add to `writers` which client IDs the `grants` let write the record of each app, by its App ID. One app can
+ * have had another client ID. Apps choose their paths, so it can also be another app.
  */
-export const sharingRecord = (grants: GrantInfo[], own: GrantInfo[]): string[] => {
-	const appIds = grantedDispatchApps(own).filter(appId => own.some(grant => writesRecord(grant, appId)));
-	const sharing = grants.filter(grant => appIds.some(appId => writesRecord(grant, appId)));
-	return [...new Set(sharing.map(grant => grant.client_id))];
+export const addRecordWriters = (writers: Map<string, Set<string>>, grants: GrantInfo[]): void => {
+	for (const appId of grantedDispatchApps(grants)) {
+		const ids = grants.filter(grant => writesRecord(grant, appId)).map(grant => grant.client_id);
+		if (ids.length) writers.set(appId, new Set([...(writers.get(appId) ?? []), ...ids]));
+	}
 };
 
 export const isDirect = (grant: GrantInfo): boolean => (grant.kind ?? 'direct') === 'direct';

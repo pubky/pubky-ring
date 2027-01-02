@@ -43,7 +43,7 @@ import {
 	endingGrants,
 	isDirect,
 	isPaykitOnly,
-	sharingRecord,
+	addRecordWriters,
 	type EndingGrants,
 } from '../utils/grantOrder.ts';
 
@@ -72,27 +72,21 @@ const readEnrolled = async (pubky: string, ids: string[]): Promise<string[] | un
 				.then(res => (res.isOk() ? res.value : undefined))
 				.catch(() => undefined);
 
-/** By client ID, those that write the record of its app, too. */
-type Links = Map<string, Set<string>>;
-
-/** Add what the `grants` show of every ID. None is forgotten: the grant that showed it can go. */
-const addLinks = (links: Links, grants: GrantInfo[]) => {
-	for (const id of new Set(grants.map(grant => grant.client_id))) {
-		const itsOwn = grants.filter(grant => grant.client_id === id);
-		links.set(id, new Set([...(links.get(id) ?? []), ...sharingRecord(grants, itsOwn)]));
-	}
-};
+/** By the App ID of a record, the client IDs seen to write it. None is forgotten: the grant can go. */
+type Writers = Map<string, Set<string>>;
 
 const readPaykit = async (
 	pubky: string,
 	going: string[],
 	staying: string[],
 	grants: GrantInfo[],
-	links: Links,
+	writers: Writers,
 ): Promise<PaykitCheck> => {
 	// Those linked to one of the `ids` that don't go anyway, so that no ID is both going and staying.
-	const linkedTo = (ids: string[]): string[] =>
-		[...new Set(ids.flatMap(id => [...(links.get(id) ?? [])]))].filter(other => !going.includes(other));
+	const linkedTo = (ids: string[]): string[] => {
+		const theirs = [...writers.values()].filter(of => ids.some(id => of.has(id)));
+		return [...new Set(theirs.flatMap(of => [...of]))].filter(other => !going.includes(other));
+	};
 	const [goingEnrolled, stayingEnrolled, others] = await Promise.all([
 		readEnrolled(pubky, going),
 		readEnrolled(pubky, staying),
@@ -238,12 +232,12 @@ const RevokeGrantSheet = ({
 	// Unknown until checked for these apps: confirming waits, so the warning is never skipped.
 	const checkKey = `${pubky}\n${clientIds.join('\n')}\n\n${sharedIds.join('\n')}`;
 	const [checked, setChecked] = useState<PaykitCheck & { key: string }>();
-	const links = useRef<Links>(new Map());
+	const writers = useRef<Writers>(new Map());
 	const paykit = checked?.key === checkKey ? checked : undefined;
 	useEffect(() => {
 		let active = true;
-		addLinks(links.current, entry.grants);
-		readPaykit(pubky, clientIds, sharedIds, entry.grants, links.current).then(found => {
+		addRecordWriters(writers.current, entry.grants);
+		readPaykit(pubky, clientIds, sharedIds, entry.grants, writers.current).then(found => {
 			if (active) setChecked({ key: checkKey, ...found });
 		});
 		return () => {
@@ -332,8 +326,8 @@ const RevokeGrantSheet = ({
 			// sheet checked goes with them. The user first sees an app that stays, and whether Ring can
 			// check the ones going, if that changed: when it can't, the sheet says that their Paykit stays.
 			const [going, staying] = endingApps(listed, found);
-			addLinks(links.current, listed);
-			const foundPaykit = await readPaykit(pubky, going, staying, listed, links.current);
+			addRecordWriters(writers.current, listed);
+			const foundPaykit = await readPaykit(pubky, going, staying, listed, writers.current);
 			if (saysOtherwise(foundPaykit, paykit, isPaykitOnly(grant))) {
 				setChecked({ ...paykit, ...foundPaykit });
 				throw new Error(t(closed.current ? 'grants.listChanged' : 'grants.revokePaykitChanged'));

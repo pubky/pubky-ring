@@ -313,6 +313,7 @@ const RevokeGrantSheet = ({
 				const server = await listAuthorizedGrants({ pubky, dispatch });
 				if (server.isErr()) throw failed(server.error, 'Failed to load the authorized apps');
 				const { grants } = server.value;
+				addRecordWriters(writers.current, grants);
 				const now = endingGrants(grants, grant);
 				// Nor may other apps lose their access with a suite that the sheet didn't show.
 				if (server.value.sessionId === sessionId && !endsMore(now, ending) && !(isLastRound && now.own.some(isLeft)))
@@ -326,7 +327,6 @@ const RevokeGrantSheet = ({
 			// sheet checked goes with them. The user first sees an app that stays, and whether Ring can
 			// check the ones going, if that changed: when it can't, the sheet says that their Paykit stays.
 			const [going, staying] = endingApps(listed, found);
-			addRecordWriters(writers.current, listed);
 			const foundPaykit = await readPaykit(pubky, going, staying, listed, writers.current);
 			if (saysOtherwise(foundPaykit, paykit, isPaykitOnly(grant))) {
 				setChecked({ ...paykit, ...foundPaykit });

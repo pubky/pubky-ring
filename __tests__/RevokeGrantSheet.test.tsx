@@ -1785,6 +1785,20 @@ describe('an app with a second client ID, which writes the same record', () => {
 		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
 	});
 
+	it('remembers a link seen in a list that it rejects', async () => {
+		enrolled = [older.client_id];
+		nativeLeaves(older.client_id);
+		await renderSheet(data, [data, older]);
+		serverLists([data, older]);
+		jest
+			.mocked(listAuthorizedGrants)
+			.mockResolvedValueOnce(ok({ grants: [data, newer, older], sessionId: 'another' }));
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.listChanged');
+		await press();
+		expect(note('RevokeGrantPaykitShared')).toBe(shared(older.client_id));
+	});
+
 	it('remembers a link first seen at confirmation', async () => {
 		enrolled = [older.client_id];
 		nativeLeaves(older.client_id);

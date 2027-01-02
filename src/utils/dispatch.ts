@@ -262,10 +262,8 @@ const holdTurn = <T>(pubky: string, call: Promise<T>): Promise<T> => {
 // When the last run ended that went through, or found the account lost, for each pubky.
 const resumedAt = new Map<string, number>();
 
-/** The approvals of an app that run now, with what was noted of it before them. */
-type Approvals = { noted?: RevokedApp; running: number; isAnyGiven: boolean; unqueued: number };
-// By `revocationKey`.
-const runningApprovals = new Map<string, Approvals>();
+/** The approvals of an app that run now, by `revocationKey`, with what was noted of it before them. */
+const runningApprovals = new Map<string, { noted?: RevokedApp; running: number; isAnyGiven: boolean }>();
 
 const requireStore = async (pubky: string): Promise<Result<Store>> => {
 	const store = await getStore(pubky);
@@ -857,7 +855,7 @@ export const approveDispatchEnrollment = async (
 	store: DispatchStore,
 	review: DispatchEnrollmentReview,
 ): Promise<Result<string>> => {
-	const endApproval = await allowRevokedApp(pubky, review.clientId, true);
+	const endApproval = await allowRevokedApp(pubky, review.clientId);
 	// Native refuses an app whose revocation is still open before it signs. After any other failure, the app
 	// may still have got something.
 	let isGivenNothing = false;
@@ -981,19 +979,15 @@ export const forgetRevokedApp = (pubky: string, clientId: string): void => {
  * The user lets the app `clientId` in again: what it gets from now on stays. Saved before anything is signed,
  * as Ring can be closed right after that. Call what it returns once the approval ends. When the last one of the
  * app ends and none may have given it anything, its revocation, if still open, goes on to remove what was noted.
- * One that `isQueued` takes its turn with the signer, after a run that was there first.
  */
 export const allowRevokedApp = async (
 	pubky: string,
 	clientId: string,
-	isQueued = false,
 ): Promise<(isGivenNothing: boolean) => void> => {
 	const key = revocationKey(pubky, clientId);
-	const approval = runningApprovals.get(key) ?? { running: 0, isAnyGiven: false, unqueued: 0 };
+	const approval = runningApprovals.get(key) ?? { running: 0, isAnyGiven: false };
 	runningApprovals.set(key, approval);
 	approval.running += 1;
-	const unqueued = isQueued ? 0 : 1;
-	approval.unqueued += unqueued;
 	const app = revokedApp(pubky, clientId);
 	if (app) {
 		approval.noted ??= app;
@@ -1003,16 +997,12 @@ export const allowRevokedApp = async (
 	return isGivenNothing => {
 		approval.isAnyGiven ||= !isGivenNothing;
 		approval.running -= 1;
-		approval.unqueued -= unqueued;
 		if (approval.running) return;
 		runningApprovals.delete(key);
 		const { noted, isAnyGiven } = approval;
 		const isOpen = getPubkyDataFromStore(pubky)?.dispatchRevoking?.includes(clientId);
-		if (!isOpen) return;
-		// A run that came while this went on sent nothing.
-		resumedAt.delete(pubky);
 		// One revoked again meanwhile is noted as it is now.
-		if (noted && !isAnyGiven && !revokedApp(pubky, clientId)) noteRevokedApp(pubky, noted);
+		if (noted && !isAnyGiven && isOpen && !revokedApp(pubky, clientId)) noteRevokedApp(pubky, noted);
 	};
 };
 
@@ -1267,9 +1257,6 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	const noted = getPubkyDataFromStore(pubky)?.dispatchRevoking ?? [];
 	const revoking = noted.filter(id => !recording.has(revocationKey(pubky, id)));
 	await noteOwnGrants(pubky, revoking, { dir, key });
-	// Native sends all kept revocations at once. One of an app in a plain sign-in waits, as what it gave itself
-	// is noted again only if the sign-in gives it nothing. A Dispatch approval needs it sent before its turn.
-	if (noted.some(id => runningApprovals.get(revocationKey(pubky, id))?.unqueued)) return ok(false);
 	const resumed = await dispatchResume(secretKey, dir, key);
 	if (resumed.isErr()) return err(resumed.error);
 	const { approvals, due } = resumed.value;

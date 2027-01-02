@@ -848,6 +848,8 @@ export const approveDispatchEnrollment = async (
 	review: DispatchEnrollmentReview,
 ): Promise<Result<string>> => {
 	const isOpen = getPubkyDataFromStore(pubky)?.dispatchRevoking?.includes(review.clientId);
+	const key = revocationKey(pubky, review.clientId);
+	const turn = (letIn.get(key) ?? 0) + 1;
 	const revoked = await allowRevokedApp(pubky, review.clientId);
 	// While another one does by native's answer, no app is noted.
 	const wasElsewhere = isManagedElsewhere(pubky);
@@ -865,7 +867,9 @@ export const approveDispatchEnrollment = async (
 		// may still have got something.
 		const isAnswered = !wasElsewhere && isManagedElsewhere(pubky);
 		const isRefused = OUTDATED_REVIEW.includes(`dispatch-refused/${refusalIn(res.error)}`);
-		if (revoked && isOpen && isRefused && !isAnswered) noteRevokedApp(pubky, revoked);
+		// A sign-in of the app started meanwhile may have given it what must stay.
+		const isLastLetIn = letIn.get(key) === turn;
+		if (revoked && isOpen && isRefused && isLastLetIn && !isAnswered) noteRevokedApp(pubky, revoked);
 		// Kept, but its runs wait until this Ring manages the pubky.
 		if (dispatchPending(res.error) === 'retry' && isManagedElsewhere(pubky))
 			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));
@@ -967,11 +971,16 @@ export const forgetRevokedApp = (pubky: string, clientId: string): void => {
 	setPubkyDataInStore(pubky, { dispatchRevokedApps: dispatchRevokedApps?.filter(app => app.clientId !== clientId) });
 };
 
+/** How often the user let each app in again since Ring started, by `revocationKey`. */
+const letIn = new Map<string, number>();
+
 /**
  * The user lets the app `clientId` in again: what it gets from now on stays. Saved before anything is signed,
  * as Ring can be closed right after that. Returns what was noted of it.
  */
 export const allowRevokedApp = async (pubky: string, clientId: string): Promise<RevokedApp | undefined> => {
+	const key = revocationKey(pubky, clientId);
+	letIn.set(key, (letIn.get(key) ?? 0) + 1);
 	const app = revokedApp(pubky, clientId);
 	if (!app) return undefined;
 	forgetRevokedApp(pubky, clientId);

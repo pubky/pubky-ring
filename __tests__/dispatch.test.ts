@@ -2260,6 +2260,20 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 			expect(pubkyData?.dispatchRevokedApps).toEqual(left);
 		});
 
+		it.each(['request', 'origin'])(
+			'which a refused approval (%s) leaves alone after another sign-in of the app',
+			async refusal => {
+				await revokeShop();
+				await run(ran('dispatch-pending/retry: offline'));
+				approve.mockImplementationOnce(async () => {
+					await allowRevokedApp('pk', 'shop.example');
+					return err(new Error(`dispatch-refused/${refusal}: x`));
+				});
+				await approveShop();
+				expect(pubkyData?.dispatchRevokedApps).toEqual([]);
+			},
+		);
+
 		it.each([
 			['that the user never revoked', async () => {}],
 			['whose revocation was taken at once', async () => {

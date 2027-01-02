@@ -80,6 +80,17 @@ describe('PubkyDetailCard', () => {
 		expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch', 'start');
 	});
 
+	it('says that the connections cannot be restored, and offers to set the pubky up again', async () => {
+		jest.mocked(manageInRing).mockClear();
+		await renderCard({ dispatchNotice: 'restore' });
+		expect(screen.getByText('auth.dispatchRefused.restore').props.numberOfLines).toBeUndefined();
+		expect(screen.queryByText('manageInRing.lost')).toBeNull();
+		expect(screen.queryByText('manageInRing.action')).toBeNull();
+		expect(manageInRing).not.toHaveBeenCalled();
+		fireEvent.press(screen.getByText('manageInRing.setUpAgain'));
+		expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch', 'start');
+	});
+
 	it('has no such button for a pubky Ring manages', async () => {
 		await renderCard({});
 		expect(screen.queryByTestId(BUTTON)).toBeNull();
@@ -92,9 +103,11 @@ describe('PubkyDetailCard', () => {
 		{ dispatchNotice: 'other' },
 		// Bitkit manages it, whatever is noted.
 		{ dispatchNotice: 'lost' },
+		{ dispatchNotice: 'restore' },
 	])('offers to manage a pubky made in Bitkit in Ring, also with %j', async data => {
 		await renderCard({ ...data, sourceApp: 'to.bitkit' });
 		expect(screen.queryByText('manageInRing.lost')).toBeNull();
+		expect(screen.queryByText('auth.dispatchRefused.restore')).toBeNull();
 		expect(screen.queryByText('manageInRing.setUpAgain')).toBeNull();
 		fireEvent.press(screen.getByText('manageInRing.action'));
 		expect(manageInRing).toHaveBeenCalledWith('pk:abc', 'dispatch', 'takeOver');

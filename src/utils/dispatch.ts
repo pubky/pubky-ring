@@ -66,7 +66,12 @@ export const isSignedElsewhere = (error: Error): boolean => OTHER_SIGNER.include
 /** Whether a call failed because the Dispatch lost the pubky's account for good. */
 const isAccountLost = (error: Error): boolean => refusalIn(error) === 'account-lost';
 
-const LONG_REFUSALS = [...OTHER_SIGNER, 'label-taken', 'account-lost'].map(code => `dispatch-refused/${code}`);
+/** Whether the signer can't go on until the user has this device set up again. */
+const isRestoreRefused = (error: Error): boolean => refusalIn(error) === 'restore';
+
+const LONG_REFUSALS = [...OTHER_SIGNER, 'label-taken', 'account-lost', 'restore'].map(
+	code => `dispatch-refused/${code}`,
+);
 /** Whether `error` is a refusal with a long text: it names what the user has to tap in Ring first. */
 export const isLongRefusal = (error?: Error): error is DispatchError =>
 	error instanceof DispatchError && LONG_REFUSALS.includes(error.code);
@@ -122,7 +127,10 @@ const dispatchError = (error: Error): Error => {
 	if (refusal) {
 		const known = OTHER_SIGNER.includes(refusal)
 			? 'other-signer'
-			: refusal === 'other-pubky' || refusal === 'update-required' || refusal === 'account-lost'
+			: refusal === 'other-pubky' ||
+				  refusal === 'update-required' ||
+				  refusal === 'account-lost' ||
+				  refusal === 'restore'
 				? refusal
 				: 'any';
 		return new DispatchError(`dispatch-refused/${refusal}`, i18n.t(`auth.dispatchRefused.${known}`));
@@ -441,8 +449,31 @@ export const isManagedHere = async (pubky: string): Promise<boolean | undefined>
  * Why no call can sign for `pubky` until the user acts. A take-over that is still to be finished says more. What
  * only the pubky's record says is no answer (`isAnswer`).
  */
-export const noteStopped = (pubky: string, notice: 'other' | 'lost', isAnswer = true): void => {
+export const noteStopped = (pubky: string, notice: 'other' | 'lost' | 'restore', isAnswer = true): void => {
 	if (!isTakeOverOpen(pubky)) setNotice(pubky, notice, isAnswer);
+};
+
+/** Whether the signer couldn't go on for `pubky`, and nothing has shown since that it can. */
+const isRefusalNoted = (pubky: string): boolean => getPubkyDataFromStore(pubky)?.dispatchNotice === 'restore';
+
+/** A call that needs the signer went through: the refusal `restore` goes. A restore that is open stays so. */
+const noteSignerWorks = (pubky: string): void => {
+	const { dispatchNotice, dispatchNoticeUnchecked } = getPubkyDataFromStore(pubky) ?? {};
+	if (dispatchNotice === 'restore') setNotice(pubky, dispatchNoticeUnchecked ? 'retry' : undefined);
+};
+
+/**
+ * The refusal `restore`. Not over another one that manages the pubky, whose button takes it over, nor over a lost
+ * account, whose button does the same.
+ */
+const noteRestoreRefused = (pubky: string): void => {
+	const noted = getPubkyDataFromStore(pubky)?.dispatchNotice;
+	if (noted === 'other' || noted === 'lost' || noted === 'restore') return;
+	const isAsked = isToAskAgain(pubky);
+	noteStopped(pubky, 'restore');
+	// A restore that is still open is asked for again, as a Dispatch that fails for a moment answers this, too.
+	if (isAsked && getPubkyDataFromStore(pubky)?.dispatchNotice === 'restore')
+		setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
 };
 
 /** Run a call that signs for `pubky`, then keep the signer ID it may have made. */
@@ -460,6 +491,7 @@ const signing = <T>(
 		const result = await call();
 		if (result.isErr() && isSignedElsewhere(result.error)) noteStopped(pubky, 'other');
 		else if (result.isErr() && isAccountLost(result.error)) noteStopped(pubky, 'lost');
+		else if (result.isErr() && isRestoreRefused(result.error)) noteRestoreRefused(pubky);
 		await rememberInstallId(pubky, secretKey, store, result.isOk());
 		return result;
 	});
@@ -500,12 +532,15 @@ const restore = async (
 		// Another one does as far as Ring knows, and only an answer changes that: the button on the pubky's page
 		// stays, and so does what the user hears of a revocation. The next run asks again.
 		else if (noted === 'other') askAgain(pubky);
+		// The page offers to set the pubky up again until that worked, and the next run asks again all the same.
+		else if (noted === 'restore') setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: true });
 		// The page offers to start a lost account until that worked, or another one did.
 		else if (noted !== 'lost') setNotice(pubky, notice);
 	};
 	const failed = (error: Error, notice: DispatchNotice): Result<undefined> => {
-		// These two are answers.
-		if (!notices && (notice === 'other' || notice === 'lost')) setNotice(pubky, notice);
+		// These are answers.
+		if (!notices && notice === 'restore') noteRestoreRefused(pubky);
+		else if (!notices && (notice === 'other' || notice === 'lost')) setNotice(pubky, notice);
 		else noteOpen('failed', notice);
 		return err(error);
 	};
@@ -514,7 +549,8 @@ const restore = async (
 	const store = await requireStore(pubky);
 	const refused = refuseSigning(pubky);
 	if (refused) return err(refused);
-	if (store.isErr()) return failed(store.error, 'failed');
+	// Setting up that gets no further never called the signer: it leaves no restore open.
+	if (store.isErr()) return isStart ? err(store.error) : failed(store.error, 'failed');
 	const { dir, key } = store.value;
 	const isAgain = takeOver === 'again';
 	// Open while it waits: if the app is closed meanwhile, the next start goes on with it.
@@ -529,6 +565,7 @@ const restore = async (
 		else if (request && !isAgain) setPubkyDataInStore(pubky, { dispatchReconnectUntold: undefined });
 		// Noted and saved before it starts: the app may be closed meanwhile. Any later call finishes it then,
 		// but only asking again tells which apps have to connect again.
+		const wasOpen = isToAskAgain(pubky);
 		noteOpen('stopped', 'retry');
 		const saved = flushStore();
 		await (takeOver ? saved : saved.catch(() => undefined));
@@ -559,10 +596,21 @@ const restore = async (
 				return failed(new DispatchError('dispatch-refused/update-required', outdated), 'failed');
 			}
 			const another = isSignedElsewhere(restored.error);
+			// Setting up found out more: the account is lost.
+			if (isStart && isAccountLost(restored.error)) setNotice(pubky, 'lost');
+			if (isStart && isRestoreRefused(restored.error)) {
+				noteRestoreRefused(pubky);
+				// Nor does a refusal of the user's own tap leave anything open.
+				if (!wasOpen && isRefusalNoted(pubky)) {
+					setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: undefined });
+					return err(new Error(notReady));
+				}
+			}
 			// The other texts are about a request to approve, and the buttons have none.
 			if (pending || takeOver || (isStart && !another)) return failed(new Error(notReady), 'retry');
 			if (another && isUnsure) return failed(new Error(notReady), 'retry');
 			if (isAccountLost(restored.error)) return failed(dispatchError(restored.error), 'lost');
+			if (isRestoreRefused(restored.error)) return failed(dispatchError(restored.error), 'restore');
 			return failed(dispatchError(restored.error), another ? 'other' : 'failed');
 		}
 		const { state, reconnect } = restored.value;
@@ -573,8 +621,11 @@ const restore = async (
 			noteTried(pubky);
 			// Nor did a lost account start again: there is nothing to hear of that.
 			setPubkyDataInStore(pubky, { dispatchReconnectUntold: undefined });
-			// Nobody else manages a lost account: its button stays.
-			if (!isStart || getPubkyDataFromStore(pubky)?.dispatchNotice !== 'lost') setNotice(pubky, 'other');
+			// Nobody else manages a lost account, or the pubky the user sets up again: its button stays.
+			const noted = getPubkyDataFromStore(pubky)?.dispatchNotice;
+			if (!isStart || (noted !== 'lost' && noted !== 'restore')) setNotice(pubky, 'other');
+			// A no to the user's own tap leaves nothing open.
+			else if (noted === 'restore') setPubkyDataInStore(pubky, { dispatchNoticeUnchecked: undefined });
 			const { lost, survey } = restored.value;
 			// Only the user's own tap asks them, and only when it can name what they would lose.
 			if (!request || isAgain || !survey || !lost.length || lost.some(isUnnamedApp)) return err(notReady);
@@ -815,6 +866,8 @@ const noteKept = (pubky: string, error: Error): void => {
 const noteEnded = async (pubky: string, { approvals, due }: DispatchResumed): Promise<void> => {
 	const ended = approvals.filter(({ outcome }) => outcome === 'dropped');
 	if (!ended.length) return;
+	// Noted before the approvals are: their message names the button only while it is there.
+	if (ended.some(({ error }) => error && dispatchRefusal(error) === 'restore')) noteRestoreRefused(pubky);
 	const reasons = ended.map(({ appId, error }): [string, string] => {
 		// Without its own, the signer stopped for all of them. Otherwise the approval's hour was over.
 		const reason = error ?? due ?? '';
@@ -881,6 +934,7 @@ export const approveDispatchEnrollment = async (
 		// may have finished a restore, and only asking again tells which apps have to connect again.
 		const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
 		if (notice === 'other' || notice === 'lost') setNotice(pubky, 'retry');
+		noteSignerWorks(pubky);
 		return ok('success');
 	} finally {
 		endApproval(isGivenNothing);
@@ -1195,10 +1249,13 @@ const isOutdatedReason = (reason: string): boolean => dispatchRefusal(reason) ==
 const whyEnded = (pubky: string, reason: string): Error => {
 	const refusal = dispatchRefusal(reason) ?? '';
 	// These texts name a button on the pubky's page. Once that has gone, the user only has to try again.
+	const noted = getPubkyDataFromStore(pubky)?.dispatchNotice;
 	const isGone =
 		refusal === 'account-lost'
-			? getPubkyDataFromStore(pubky)?.dispatchNotice !== 'lost'
-			: OTHER_SIGNER.includes(refusal) && !isManagedElsewhere(pubky);
+			? noted !== 'lost'
+			: refusal === 'restore'
+				? noted !== 'restore' && noted !== 'lost'
+				: OTHER_SIGNER.includes(refusal) && !isManagedElsewhere(pubky);
 	return reason && !isGone ? dispatchError(new Error(reason)) : new Error(i18n.t('auth.dispatchNotReady'));
 };
 
@@ -1261,10 +1318,12 @@ const runKept = async (pubky: string, secretKey: string, { dir, key }: Store): P
 	if (resumed.isErr()) return err(resumed.error);
 	const { approvals, due } = resumed.value;
 	await noteEnded(pubky, resumed.value);
+	const completed = approvals.filter(({ outcome }) => outcome === 'completed');
 	noteConnected(
 		pubky,
-		approvals.filter(({ outcome }) => outcome === 'completed').map(({ clientId }) => clientId),
+		completed.map(({ clientId }) => clientId),
 	);
+	if (completed.length) noteSignerWorks(pubky);
 	const isThrough = !approvals.some(({ outcome }) => outcome === 'pending');
 	const why = due === null ? undefined : new Error(due);
 	// When the signer stopped for good, nothing that was kept is left to try either.
@@ -1348,6 +1407,7 @@ export const revokeDispatchApp = async (
 			// pubky neither can: the first run after a take-over does. Noted anew: a run that began before it
 			// was kept can have called it done.
 			noteRevoking(pubky, clientId, revoked.isErr());
+			if (revoked.isOk() && revoked.value) noteSignerWorks(pubky);
 			if (revoked.isOk() && revoked.value && isUnmanaged(pubky)) {
 				// This Ring revoked at the Dispatch, so it manages the pubky: a take-over that had failed got through.
 				// The next run finds out the rest.
@@ -1362,6 +1422,7 @@ export const revokeDispatchApp = async (
 				// The sheet says it, unless something else fails after this. A run does then.
 				setPubkyDataInStore(pubky, { dispatchKeptAt: Date.now(), dispatchOutdatedTold: undefined });
 			} else if (revoked.isErr()) noteKept(pubky, revoked.error);
+			if (revoked.isErr() && isRestoreRefused(revoked.error)) noteRestoreRefused(pubky);
 			// An earlier try that was kept stays so when this one fails. When another one manages the pubky, the app
 			// can have been approved there.
 			const isLate =

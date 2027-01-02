@@ -26,7 +26,7 @@ export interface GrantInfo extends Omit<NativeGrantInfo, 'kind'> {
  * approval, or when it is opened and a run is due, it finds out whether it manages the pubky, and which
  * apps have to connect again.
  */
-export type DispatchNotice = 'other' | 'takeover-failed' | 'lost' | 'retry' | 'clock' | 'failed';
+export type DispatchNotice = 'other' | 'takeover-failed' | 'lost' | 'restore' | 'retry' | 'clock' | 'failed';
 
 export type RevokedApp = { clientId: string; grantIds: string[] };
 

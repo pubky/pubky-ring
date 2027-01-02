@@ -566,22 +566,31 @@ describe('manageInRing', () => {
 		});
 	});
 
+	it('says that a pubky cannot be restored in the agreed words', () => {
+		expect(en.auth.dispatchRefused.restore).toBe(
+			'Ring can’t restore this pubky’s app connections. You can set it up again, but you’ll need to reconnect your apps.',
+		);
+		expect(es.auth.dispatchRefused.restore).toBe(
+			'Ring no puede restaurar las conexiones de este pubky con sus apps. Puedes configurarlo de nuevo, pero tendrás que volver a conectar tus apps.',
+		);
+	});
+
 	it('says what it found and what follows, and not that anything is disconnected yet', async () => {
 		const i18n = createInstance();
 		await i18n.init({ resources: { en: { translation: en }, es: { translation: es } }, interpolation: { escapeValue: false } });
 		const textOf = (lng: string, ...apps: string[]): string =>
 			i18n.t('manageInRing.losesApps', { lng, count: apps.length, apps: apps.join(', ') });
 		expect(textOf('en', 'a.example')).toBe(
-			'Ring couldn’t find a way to keep this app connected: a.example. If you continue, you’ll need to connect it again. Manage this pubky in Ring anyway?',
+			'Ring couldn’t find a way to keep this app connected: a.example. If you continue, you’ll need to connect it again. If you choose “Not now”, your apps stay connected, and Ring still keeps its own copy of this pubky. Manage this pubky in Ring anyway?',
 		);
 		expect(textOf('en', 'a.example', 'b.example')).toBe(
-			'Ring couldn’t find a way to keep these apps connected: a.example, b.example. If you continue, you’ll need to connect them again. Manage this pubky in Ring anyway?',
+			'Ring couldn’t find a way to keep these apps connected: a.example, b.example. If you continue, you’ll need to connect them again. If you choose “Not now”, your apps stay connected, and Ring still keeps its own copy of this pubky. Manage this pubky in Ring anyway?',
 		);
 		expect(textOf('es', 'a.example')).toBe(
-			'Ring no encontró la forma de mantener conectada esta app: a.example. Si continúas, tendrás que conectarla de nuevo. ¿Gestionar este pubky en Ring de todos modos?',
+			'Ring no encontró la forma de mantener conectada esta app: a.example. Si continúas, tendrás que conectarla de nuevo. Si eliges «Ahora no», tus apps siguen conectadas y Ring conserva su propia copia de este pubky. ¿Gestionar este pubky en Ring de todos modos?',
 		);
 		expect(textOf('es', 'a.example', 'b.example')).toBe(
-			'Ring no encontró la forma de mantener conectadas estas apps: a.example, b.example. Si continúas, tendrás que conectarlas de nuevo. ¿Gestionar este pubky en Ring de todos modos?',
+			'Ring no encontró la forma de mantener conectadas estas apps: a.example, b.example. Si continúas, tendrás que conectarlas de nuevo. Si eliges «Ahora no», tus apps siguen conectadas y Ring conserva su propia copia de este pubky. ¿Gestionar este pubky en Ring de todos modos?',
 		);
 	});
 });

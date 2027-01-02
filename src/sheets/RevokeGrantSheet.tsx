@@ -43,7 +43,7 @@ import {
 	endingGrants,
 	isDirect,
 	isPaykitOnly,
-	sharingRecord,
+	addRecordWriters,
 	type EndingGrants,
 } from '../utils/grantOrder.ts';
 
@@ -51,7 +51,8 @@ import {
  * What the sheet found about Paykit: the enrolled apps it revokes, and the enrolled ones that keep Paykit
  * because another grant uses their ID, each with those of them it names. Undefined when Ring can't tell. A client
  * ID linked to one going, by the record both write, is among the first when both are enrolled, and in `linked` too.
- * Without that one it is among those that keep Paykit, and in `keeping` too.
+ * Without that one it is among those that keep Paykit, and in `keeping` too. One that a check is missing for, or
+ * that the two disagree on, counts as going with an enrolled one, as that can take its Paykit access.
  */
 type PaykitCheck = {
 	enrolled?: string[];
@@ -71,29 +72,36 @@ const readEnrolled = async (pubky: string, ids: string[]): Promise<string[] | un
 				.then(res => (res.isOk() ? res.value : undefined))
 				.catch(() => undefined);
 
+/** By the App ID of a record, the client IDs seen to write it. None is forgotten: the grant can go. */
+type Writers = Map<string, Set<string>>;
+
 const readPaykit = async (
 	pubky: string,
 	going: string[],
 	staying: string[],
 	grants: GrantInfo[],
-	{ own, children }: EndingGrants,
+	writers: Writers,
 ): Promise<PaykitCheck> => {
-	const ending = [...own, ...children];
-	const linkedTo = (id: string): string[] => {
-		const itsOwn = ending.filter(item => item.client_id === id);
-		return sharingRecord(grants, itsOwn).filter(other => !going.includes(other));
+	// Those linked to one of the `ids` that don't go anyway, so that no ID is both going and staying.
+	const linkedTo = (ids: string[]): string[] => {
+		const theirs = [...writers.values()].filter(of => ids.some(id => of.has(id)));
+		return [...new Set(theirs.flatMap(of => [...of]))].filter(other => !going.includes(other));
 	};
-	const links = going.map(id => ({ id, others: linkedTo(id) }));
 	const [goingEnrolled, stayingEnrolled, others] = await Promise.all([
 		readEnrolled(pubky, going),
 		readEnrolled(pubky, staying),
-		readEnrolled(pubky, [...new Set(links.flatMap(link => link.others))]),
+		readEnrolled(pubky, linkedTo(going)),
 	]);
 	// Whether a linked one goes or stays depends on whether the one going is enrolled.
-	const found = goingEnrolled ? (others ?? []) : [];
-	const linked = found.filter(other =>
-		links.some(link => link.others.includes(other) && goingEnrolled?.includes(link.id)),
+	const ofEnrolled = linkedTo(going.filter(id => !goingEnrolled || goingEnrolled.includes(id)));
+	// One that may go with an enrolled one is never said to keep it, also when only one check finds it enrolled.
+	// Without the linked check, it is not said to lose what its own check found it doesn't have.
+	const isNone = (id: string): boolean =>
+		staying.includes(id) && !!stayingEnrolled && !stayingEnrolled.includes(id);
+	const linked = ofEnrolled.filter(other =>
+		others ? others.includes(other) || !!stayingEnrolled?.includes(other) : !isNone(other),
 	);
+	const found = goingEnrolled ? [...new Set([...(others ?? []), ...linked])] : [];
 	const enrolled = goingEnrolled && [...goingEnrolled, ...linked];
 	const shared =
 		stayingEnrolled && [...new Set([...stayingEnrolled, ...found])].filter(id => !linked.includes(id));
@@ -224,10 +232,12 @@ const RevokeGrantSheet = ({
 	// Unknown until checked for these apps: confirming waits, so the warning is never skipped.
 	const checkKey = `${pubky}\n${clientIds.join('\n')}\n\n${sharedIds.join('\n')}`;
 	const [checked, setChecked] = useState<PaykitCheck & { key: string }>();
+	const writers = useRef<Writers>(new Map());
 	const paykit = checked?.key === checkKey ? checked : undefined;
 	useEffect(() => {
 		let active = true;
-		readPaykit(pubky, clientIds, sharedIds, entry.grants, ending).then(found => {
+		addRecordWriters(writers.current, entry.grants);
+		readPaykit(pubky, clientIds, sharedIds, entry.grants, writers.current).then(found => {
 			if (active) setChecked({ key: checkKey, ...found });
 		});
 		return () => {
@@ -303,6 +313,7 @@ const RevokeGrantSheet = ({
 				const server = await listAuthorizedGrants({ pubky, dispatch });
 				if (server.isErr()) throw failed(server.error, 'Failed to load the authorized apps');
 				const { grants } = server.value;
+				addRecordWriters(writers.current, grants);
 				const now = endingGrants(grants, grant);
 				// Nor may other apps lose their access with a suite that the sheet didn't show.
 				if (server.value.sessionId === sessionId && !endsMore(now, ending) && !(isLastRound && now.own.some(isLeft)))
@@ -316,7 +327,7 @@ const RevokeGrantSheet = ({
 			// sheet checked goes with them. The user first sees an app that stays, and whether Ring can
 			// check the ones going, if that changed: when it can't, the sheet says that their Paykit stays.
 			const [going, staying] = endingApps(listed, found);
-			const foundPaykit = await readPaykit(pubky, going, staying, listed, found);
+			const foundPaykit = await readPaykit(pubky, going, staying, listed, writers.current);
 			if (saysOtherwise(foundPaykit, paykit, isPaykitOnly(grant))) {
 				setChecked({ ...paykit, ...foundPaykit });
 				throw new Error(t(closed.current ? 'grants.listChanged' : 'grants.revokePaykitChanged'));

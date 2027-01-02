@@ -1654,6 +1654,195 @@ describe('an app with a second client ID, which writes the same record', () => {
 		expect(revokeDispatchEnrollments).not.toHaveBeenCalled();
 		expect(revokeAuthorizedGrant).not.toHaveBeenCalled();
 	});
+
+	const shared = (apps: string) => `grants.revokePaykitShared ${JSON.stringify({ apps })}`;
+	// The tapped grant is not the one that writes the record, which can go while the sheet is open.
+	const data = { ...newer, grant_id: 'data-grant', capabilities: '/pub/data/:rw' };
+
+	it.each<[string, boolean]>([
+		['', false],
+		[' and the list is loaded again', true],
+	])('still links them once the grant that showed it is gone%s', async (_, isReloaded) => {
+		enrolled = [older.client_id];
+		nativeLeaves(older.client_id);
+		serverLists([data, newer, older]);
+		const store = await renderSheet(data, [data, newer, older]);
+		serverLists([data, older]);
+		if (isReloaded) {
+			await act(async () => {
+				store.dispatch(loadAuthorizedGrantsStarted({ pubky: 'user', requestId: 2 }));
+				store.dispatch(
+					loadAuthorizedGrantsSucceeded({
+						pubky: 'user',
+						sessionId: 'session',
+						requestId: 2,
+						grants: [data, older],
+					}),
+				);
+			});
+		}
+		expect(note('RevokeGrantPaykitShared')).toBe(shared(older.client_id));
+		await press();
+		expect(toldTitle()).toEqual([['grants.notFullyRevoked', shared(older.client_id)]]);
+	});
+
+	it('says that the other one goes, too, when it cannot be read', async () => {
+		jest
+			.mocked(paykitEnrolledApps)
+			.mockImplementation(async (pubky, ids) =>
+				ids.includes(older.client_id) ? err('keychain locked') : enrollmentReads(pubky, ids),
+			);
+		await renderSheet(newer, rows);
+		expect(note('RevokeGrantPaykit')).toBe(goes(newer.client_id, older.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+	});
+
+	it('does not say that an app of a suite keeps it when the suite cannot be read', async () => {
+		const suite = { ...parent, capabilities: `${record}:rw` };
+		const app = { ...child, capabilities: `${record}:rw` };
+		const appRows = [suite, app, { ...own(app), capabilities: `${record}:rw` }];
+		enrolled = [app.client_id];
+		serverLists(appRows);
+		jest
+			.mocked(paykitEnrolledApps)
+			.mockImplementation(async (pubky, ids) =>
+				ids.includes(suite.client_id) ? err('keychain locked') : enrollmentReads(pubky, ids),
+			);
+		await renderSheet(suite, appRows);
+		expect(screen.getByTestId('RevokeGrantPaykitUnknown')).toBeTruthy();
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+	});
+
+	it.each<[string, 'separate' | 'linked', boolean]>([
+		['the linked check fails', 'linked', true],
+		['only the separate check finds it enrolled', 'linked', false],
+	])('never says that an app of a suite keeps it when %s', async (_, odd, fails) => {
+		const suite = { ...parent, capabilities: `${record}:rw` };
+		const app = { ...child, capabilities: `${record}:rw` };
+		const appRows = [suite, app, { ...own(app), capabilities: `${record}:rw` }];
+		enrolled = [suite.client_id, app.client_id];
+		serverLists(appRows);
+		// The suite is read first, then the app as one that stays, then as one linked to the suite.
+		let reads = 0;
+		jest.mocked(paykitEnrolledApps).mockImplementation(async (pubky, ids) => {
+			if (!ids.includes(app.client_id)) return enrollmentReads(pubky, ids);
+			const isSeparate = reads++ % 2 === 0;
+			if (isSeparate !== (odd === 'separate')) return enrollmentReads(pubky, ids);
+			return fails ? err('keychain locked') : ok([]);
+		});
+		await renderSheet(suite, appRows);
+		expect(note('RevokeGrantPaykit')).toBe(goes(suite.client_id, app.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+	});
+
+	// A suite and its app write the same record. The app has a grant of its own, which can go.
+	const suite = { ...parent, capabilities: `${record}:rw` };
+	const app = { ...child, capabilities: `${record}:rw` };
+	const appRows = [suite, app, { ...own(app), capabilities: `${record}:rw` }];
+
+	it('asks once when the grant goes that kept an app of a suite while the sheet was open', async () => {
+		enrolled = [app.client_id];
+		serverLists(appRows);
+		await renderSheet(suite, appRows);
+		serverLists([suite, app]);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokePaykitChanged');
+		expect(note('RevokeGrantPaykit')).toBe(goes(app.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+		await press();
+		expect(passed()).toEqual([[app.client_id]]);
+		expect(toldTitle()).toEqual(success);
+	});
+
+	it('remembers that two apps of a suite are one once the grant that showed it is gone', async () => {
+		const group = { ...parent, capabilities: '/pub/:rw' };
+		const first = { ...child, capabilities: '/pub/data/:rw' };
+		const second = { ...sibling, client_id: 'photos', capabilities: '/pub/data/:rw' };
+		const firstOwn = { ...own(first), capabilities: `${record}:rw` };
+		const secondOwn = { ...own(second), capabilities: `${record}:rw` };
+		const suiteRows = [group, first, second, firstOwn, secondOwn];
+		enrolled = [first.client_id, second.client_id];
+		serverLists(suiteRows);
+		await renderSheet(group, suiteRows);
+		// Now the first one goes with the suite, and with it the Paykit access of the second.
+		serverLists([group, first, second, secondOwn]);
+		await press();
+		expect(note('RevokeGrantPaykit')).toBe(goes(first.client_id, second.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+	});
+
+	it('links two apps that write the same record at different times', async () => {
+		const group = { ...parent, capabilities: '/pub/:rw' };
+		const other = { ...child, capabilities: '/pub/data/:rw' };
+		const groupOwn = { ...own(group), capabilities: `${record}:rw` };
+		const otherOwn = { ...own(other), capabilities: `${record}:rw` };
+		enrolled = [group.client_id, other.client_id];
+		serverLists([group, other, groupOwn]);
+		await renderSheet(group, [group, other, groupOwn]);
+		serverLists([group, other, otherOwn]);
+		await press();
+		expect(note('RevokeGrantPaykit')).toBe(goes(group.client_id, other.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+	});
+
+	it('remembers a link seen in a list that it rejects', async () => {
+		enrolled = [older.client_id];
+		nativeLeaves(older.client_id);
+		await renderSheet(data, [data, older]);
+		serverLists([data, older]);
+		jest
+			.mocked(listAuthorizedGrants)
+			.mockResolvedValueOnce(ok({ grants: [data, newer, older], sessionId: 'another' }));
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.listChanged');
+		await press();
+		expect(note('RevokeGrantPaykitShared')).toBe(shared(older.client_id));
+	});
+
+	it('remembers a link first seen at confirmation', async () => {
+		enrolled = [older.client_id];
+		nativeLeaves(older.client_id);
+		serverLists([data, newer, older]);
+		await renderSheet(data, [data, older]);
+		await press();
+		expect(note('RevokeGrantPaykitShared')).toBe(shared(older.client_id));
+		serverLists([data, older]);
+		await press();
+		expect(toldTitle()).toEqual([['grants.notFullyRevoked', shared(older.client_id)]]);
+	});
+
+	it('does not say that an app loses what its own check found it does not have', async () => {
+		enrolled = [suite.client_id];
+		serverLists(appRows);
+		// As below, the app is read as one that stays, then as one linked to the suite.
+		let reads = 0;
+		jest
+			.mocked(paykitEnrolledApps)
+			.mockImplementation(async (pubky, ids) =>
+				ids.includes(app.client_id) && reads++ % 2 === 1
+					? err('keychain locked')
+					: enrollmentReads(pubky, ids),
+			);
+		await renderSheet(suite, appRows);
+		expect(note('RevokeGrantPaykit')).toBe(goes(suite.client_id));
+		expect(screen.queryByTestId('RevokeGrantPaykitShared')).toBeNull();
+	});
+
+	it('does not start while the other one is being revoked', async () => {
+		const answer = Promise.withResolvers<Awaited<ReturnType<typeof revokeDispatchEnrollments>>>();
+		jest.mocked(revokeDispatchEnrollments).mockReturnValueOnce(answer.promise);
+		await renderSheet(newer, rows);
+		// It is still running, so don't wait for the press.
+		await act(async () => {
+			fireEvent.press(screen.getByTestId('RevokeGrantConfirmButton'));
+		});
+		screen.unmount();
+		await renderSheet(older, rows);
+		await press();
+		expect(screen.getByRole('alert')).toHaveTextContent('grants.revokeInProgress');
+		expect(revokeDispatchEnrollments).toHaveBeenCalledTimes(1);
+		await act(async () => answer.resolve(ok('done')));
+	});
 });
 
 it.each<[string, () => void]>([

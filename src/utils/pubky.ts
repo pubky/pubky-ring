@@ -1914,6 +1914,9 @@ export const performAuth = async ({
 		assertNotAborted(request.signal);
 		if (linkPaused() || !getPubkyDataFromStore(pubky)) throw new DeviceAuthError('cancelled');
 	};
+	// A plain sign-in of an app that the user revoked gives it nothing until native is asked to sign it.
+	let endApproval: ((isGivenNothing: boolean) => void) | undefined;
+	let isSigned = false;
 	try {
 		if (oneShot) pendingParentGrants.add(authUrl);
 		checkActive();
@@ -1943,7 +1946,7 @@ export const performAuth = async ({
 		// An enrollment sees to it itself.
 		const [clientId] = encodedQueryValues(requestQueryOf(authUrl) ?? '', 'cid');
 		if (clientId && !dispatchEnrollment)
-			await allowRevokedApp(pubky, decodeQueryComponent(clientId) ?? clientId);
+			endApproval = await allowRevokedApp(pubky, decodeQueryComponent(clientId) ?? clientId);
 
 		if (isParentGrant && approvedCapabilities) {
 			const precheck = beforeSign?.();
@@ -1952,6 +1955,7 @@ export const performAuth = async ({
 			// Native signs and sends in one call. Only its result can settle this approval.
 			clearTimeout(timer);
 			onParentGrantSubmit?.();
+			isSigned = true;
 			const result = await authWithCapabilities(authUrl, secretKey, approvedCapabilities);
 			return result.isErr() ? err(result.error) : ok('success');
 		}
@@ -2017,6 +2021,7 @@ export const performAuth = async ({
 				try {
 					linkSubmitted = !!onLinkSubmit;
 					onLinkSubmit?.();
+					isSigned = true;
 					return await (approvedCapabilities === undefined
 						? auth(authUrl, secretKey)
 						: authWithCapabilities(authUrl, secretKey, approvedCapabilities));
@@ -2081,5 +2086,6 @@ export const performAuth = async ({
 		signal?.removeEventListener('abort', abort);
 		subscription.remove();
 		blurSubscription?.remove();
+		endApproval?.(!isSigned);
 	}
 };

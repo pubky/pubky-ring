@@ -11,6 +11,8 @@ export interface AuthorizedGrantsEntry {
 	count: number;
 	/** How many of `count` the homeserver doesn't list. */
 	paykitOnly?: number;
+	/** How many of `count` have no row of their own, kept for when the list isn't loaded. */
+	repeated?: number;
 	/** The client IDs of the apps approved for Paykit on this device, while the homeserver's list fails. */
 	enrolled?: string[];
 	sessionId?: string;

@@ -754,6 +754,9 @@ describe('ConfirmAuth v14 integration', () => {
 				'auth.dispatchScopes.paykit_pay',
 			]);
 			expect(screen.getAllByText('auth.permissions')).toHaveLength(1);
+			const app = within(screen.getByTestId('DispatchEnrollmentApp'));
+			expect(app.getByText('grants.appId')).toBeVisible();
+			expect(app.getByText('to.bitkit')).toBeVisible();
 			const server = within(screen.getByTestId('DispatchEnrollmentServer'));
 			expect(server.getByText('https://dispatch.example')).toBeVisible();
 			expect(server.getByText('auth.dispatchFirstEnrollment')).toBeVisible();
@@ -1953,13 +1956,30 @@ describe('ConfirmAuth v14 integration', () => {
 
 	it('lets an app that the user revoked in again before anything is signed', async () => {
 		renderRequest([]);
-		const saved = Promise.withResolvers<undefined>();
+		const saved = Promise.withResolvers<() => void>();
 		jest.mocked(allowRevokedApp).mockReturnValueOnce(saved.promise);
 		await approve();
 		expect(jest.mocked(allowRevokedApp).mock.calls).toEqual([[expect.any(String), 'example.app']]);
 		expect(auth).not.toHaveBeenCalled();
-		await act(async () => saved.resolve(undefined));
+		await act(async () => saved.resolve(() => undefined));
 		expect(auth).toHaveBeenCalledTimes(1);
+	});
+
+	it.each<[string, boolean]>([
+		['signs in', false],
+		['stops before it signs', true],
+	])('tells what a sign-in that %s may have given the app', async (_, isGivenNothing) => {
+		jest.mocked(auth).mockResolvedValue(ok('success') as never);
+		const endApproval = jest.fn();
+		jest.mocked(allowRevokedApp).mockResolvedValueOnce(endApproval);
+		const url = 'pubkyauth://signin_grant?caps=&relay=https%3A%2F%2Frelay.example.com&cid=app&cpk=c';
+		await performAuth({
+			pubky: 'pubky1',
+			authUrl: url,
+			dispatch: jest.fn(),
+			beforeSign: () => (isGivenNothing ? err('changed') : ok(undefined)) as never,
+		});
+		expect(endApproval.mock.calls).toEqual([[isGivenNothing]]);
 	});
 
 	it.each([

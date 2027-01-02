@@ -119,3 +119,14 @@ describe('a list that is loaded while a run changes it shows the apps read last'
 		expect(entry().grants.map(({ client_id }) => client_id).sort()).toEqual(['first', ...newer.apps]);
 	});
 });
+
+it('counts an app that connected twice as one also after a restart', () => {
+	const record = `/pub/pubky-dispatch/v1/apps/${'b'.repeat(26)}.json:rw`;
+	const grants = ['old', 'new'].map(id => ({ ...grant('shop.example'), grant_id: id, capabilities: record }));
+	const entry = { grants, count: 2, status: 'success' as const, hasLoaded: true };
+	const restart = (state: ReturnType<typeof persistAuthorizedGrantCounts>) =>
+		persistAuthorizedGrantCounts(structuredClone(state));
+	// Saved again when Ring closes without having loaded the list.
+	const saved = restart(restart({ byPubky: { [pubky]: entry } }));
+	expect(getAuthorizedAppCount({ authorizedGrants: saved } as unknown as RootState, pubky)).toBe(1);
+});

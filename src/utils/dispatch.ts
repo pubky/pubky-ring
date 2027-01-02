@@ -262,6 +262,9 @@ const holdTurn = <T>(pubky: string, call: Promise<T>): Promise<T> => {
 // When the last run ended that went through, or found the account lost, for each pubky.
 const resumedAt = new Map<string, number>();
 
+/** The approvals of an app that run now, by `revocationKey`, with what was noted of it before them. */
+const runningApprovals = new Map<string, { noted?: RevokedApp; running: number; isAnyGiven: boolean }>();
+
 const requireStore = async (pubky: string): Promise<Result<Store>> => {
 	const store = await getStore(pubky);
 	if (store.isErr()) return err(store.error);
@@ -321,6 +324,11 @@ const setNotice = (pubky: string, dispatchNotice: DispatchNotice | undefined, is
 	// Who has to connect again, and who may, is up to the one that manages the pubky now. Without an answer that
 	// can still be this Ring, and then the apps that the user revoked have to stay out.
 	const dispatchRevokedApps = isOther && isAnswer ? undefined : data?.dispatchRevokedApps;
+	// Nor may an approval that runs now note one again.
+	if (isOther && isAnswer) {
+		for (const [key, approval] of runningApprovals)
+			if (key.startsWith(revocationKey(pubky, ''))) approval.noted = undefined;
+	}
 	// With one, this Ring didn't start a lost account again either: the user has nothing to hear of that.
 	const dispatchReconnectUntold = isOther && isAnswer ? undefined : data?.dispatchReconnectUntold;
 	// While another one manages the pubky no run is due, but only a run names the approvals that ended with that,
@@ -847,35 +855,36 @@ export const approveDispatchEnrollment = async (
 	store: DispatchStore,
 	review: DispatchEnrollmentReview,
 ): Promise<Result<string>> => {
-	const isOpen = getPubkyDataFromStore(pubky)?.dispatchRevoking?.includes(review.clientId);
-	const revoked = await allowRevokedApp(pubky, review.clientId);
-	// While another one does by native's answer, no app is noted.
-	const wasElsewhere = isManagedElsewhere(pubky);
-	const res = await signing(
-		() => dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review),
-		pubky,
-		secretKey,
-		store,
-	);
-	// Its sheet says how this one went.
-	forgetEnded(pubky, appId => appId === review.appId);
-	if (res.isErr()) {
-		noteKept(pubky, res.error);
-		// Native refuses an app whose revocation is still open before it signs. After any other failure, the app
-		// may still have got something.
-		const isAnswered = !wasElsewhere && isManagedElsewhere(pubky);
-		if (revoked && isOpen && refusalIn(res.error) === 'request' && !isAnswered) noteRevokedApp(pubky, revoked);
-		// Kept, but its runs wait until this Ring manages the pubky.
-		if (dispatchPending(res.error) === 'retry' && isManagedElsewhere(pubky))
-			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));
-		return err(dispatchError(res.error));
+	const endApproval = await allowRevokedApp(pubky, review.clientId);
+	// Native refuses an app whose revocation is still open before it signs. After any other failure, the app
+	// may still have got something.
+	let isGivenNothing = false;
+	try {
+		const res = await signing(
+			() => dispatchApproveRequest(authUrl, secretKey, store.dir, store.key, review),
+			pubky,
+			secretKey,
+			store,
+		);
+		// Its sheet says how this one went.
+		forgetEnded(pubky, appId => appId === review.appId);
+		if (res.isErr()) {
+			noteKept(pubky, res.error);
+			isGivenNothing = OUTDATED_REVIEW.includes(`dispatch-refused/${refusalIn(res.error)}`);
+			// Kept, but its runs wait until this Ring manages the pubky.
+			if (dispatchPending(res.error) === 'retry' && isManagedElsewhere(pubky))
+				return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));
+			return err(dispatchError(res.error));
+		}
+		noteConnected(pubky, [review.clientId]);
+		// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
+		// may have finished a restore, and only asking again tells which apps have to connect again.
+		const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
+		if (notice === 'other' || notice === 'lost') setNotice(pubky, 'retry');
+		return ok('success');
+	} finally {
+		endApproval(isGivenNothing);
 	}
-	noteConnected(pubky, [review.clientId]);
-	// This Ring manages the pubky now. A notice stays until the run after this went through: the approval
-	// may have finished a restore, and only asking again tells which apps have to connect again.
-	const notice = getPubkyDataFromStore(pubky)?.dispatchNotice;
-	if (notice === 'other' || notice === 'lost') setNotice(pubky, 'retry');
-	return ok('success');
 };
 
 /** Whether an approval on this device enrolled the app `clientId` for `pubky`. */
@@ -968,14 +977,33 @@ export const forgetRevokedApp = (pubky: string, clientId: string): void => {
 
 /**
  * The user lets the app `clientId` in again: what it gets from now on stays. Saved before anything is signed,
- * as Ring can be closed right after that. Returns what was noted of it.
+ * as Ring can be closed right after that. Call what it returns once the approval ends. When the last one of the
+ * app ends and none may have given it anything, its revocation, if still open, goes on to remove what was noted.
  */
-export const allowRevokedApp = async (pubky: string, clientId: string): Promise<RevokedApp | undefined> => {
+export const allowRevokedApp = async (
+	pubky: string,
+	clientId: string,
+): Promise<(isGivenNothing: boolean) => void> => {
+	const key = revocationKey(pubky, clientId);
+	const approval = runningApprovals.get(key) ?? { running: 0, isAnyGiven: false };
+	runningApprovals.set(key, approval);
+	approval.running += 1;
 	const app = revokedApp(pubky, clientId);
-	if (!app) return undefined;
-	forgetRevokedApp(pubky, clientId);
-	await flushStore().catch(() => undefined);
-	return app;
+	if (app) {
+		approval.noted ??= app;
+		forgetRevokedApp(pubky, clientId);
+		await flushStore().catch(() => undefined);
+	}
+	return isGivenNothing => {
+		approval.isAnyGiven ||= !isGivenNothing;
+		approval.running -= 1;
+		if (approval.running) return;
+		runningApprovals.delete(key);
+		const { noted, isAnyGiven } = approval;
+		const isOpen = getPubkyDataFromStore(pubky)?.dispatchRevoking?.includes(clientId);
+		// One revoked again meanwhile is noted as it is now.
+		if (noted && !isAnyGiven && isOpen && !revokedApp(pubky, clientId)) noteRevokedApp(pubky, noted);
+	};
 };
 
 /** The apps the user revoked before the Dispatch took it, as it has by now, with what they gave themselves. */

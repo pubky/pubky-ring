@@ -20,6 +20,6 @@ export const getAuthorizedGrantCount = (state: RootState, pubky: string): number
 
 /** How many apps the user sees: one that connected again counts once. */
 export const getAuthorizedAppCount = (state: RootState, pubky: string): number => {
-	const { count, grants } = getAuthorizedGrantsEntry(state, pubky);
-	return (count ?? grants.length) - repeatedGrants(grants).length;
+	const { count, grants, repeated = 0 } = getAuthorizedGrantsEntry(state, pubky);
+	return (count ?? grants.length) - (grants.length ? repeatedGrants(grants).length : repeated);
 };

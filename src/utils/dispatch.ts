@@ -864,7 +864,8 @@ export const approveDispatchEnrollment = async (
 		// Native refuses an app whose revocation is still open before it signs. After any other failure, the app
 		// may still have got something.
 		const isAnswered = !wasElsewhere && isManagedElsewhere(pubky);
-		if (revoked && isOpen && refusalIn(res.error) === 'request' && !isAnswered) noteRevokedApp(pubky, revoked);
+		const isRefused = OUTDATED_REVIEW.includes(`dispatch-refused/${refusalIn(res.error)}`);
+		if (revoked && isOpen && isRefused && !isAnswered) noteRevokedApp(pubky, revoked);
 		// Kept, but its runs wait until this Ring manages the pubky.
 		if (dispatchPending(res.error) === 'retry' && isManagedElsewhere(pubky))
 			return err(new DispatchError('dispatch-pending/retry', i18n.t('auth.dispatchNotReady')));

@@ -2242,6 +2242,7 @@ describe('an app whose revocation the Dispatch has yet to take', () => {
 			['approves it anew, which fails in a way that can leave it something', err(new Error('closed')), []],
 			// Native does that while the revocation is open.
 			['could not approve it anew', err(new Error('dispatch-refused/request: revoking')), noted('own')],
+			['is refused for the Dispatch it named', err(new Error('dispatch-refused/origin: moved')), noted('own')],
 		])('unless the user %s', async (_, answer, left) => {
 			await revokeShop();
 			await run(ran('dispatch-pending/retry: offline'));

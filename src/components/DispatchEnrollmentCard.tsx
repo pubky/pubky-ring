@@ -7,6 +7,7 @@ import { escapeGrantText } from '../utils/sessionDisplay.ts';
 import { Check, Globe, Info } from '../icons/index.ts';
 import type { DispatchEnrollmentReview } from '../utils/dispatch.ts';
 import PermissionCard from './PermissionCard.tsx';
+import GrantClientId from './GrantClientId';
 import { authRequestStyles } from './AuthRequestContent.tsx';
 
 const SCOPE_LABELS = {
@@ -38,6 +39,10 @@ const DispatchEnrollmentCard = ({ review }: { review: DispatchEnrollmentReview }
 	const { t } = useTranslation();
 	return (
 		<>
+			<PermissionCard testID="DispatchEnrollmentApp">
+				<TextXsM style={authRequestStyles.sectionTitle}>{t('grants.appId')}</TextXsM>
+				<GrantClientId value={review.clientId} />
+			</PermissionCard>
 			<PermissionCard testID="DispatchEnrollmentScopes">
 				<TextSmM style={authRequestStyles.sectionTitle}>{t('auth.dispatchPermissions')}</TextSmM>
 				<View style={styles.list}>

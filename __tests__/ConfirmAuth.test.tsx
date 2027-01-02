@@ -754,6 +754,9 @@ describe('ConfirmAuth v14 integration', () => {
 				'auth.dispatchScopes.paykit_pay',
 			]);
 			expect(screen.getAllByText('auth.permissions')).toHaveLength(1);
+			const app = within(screen.getByTestId('DispatchEnrollmentApp'));
+			expect(app.getByText('grants.appId')).toBeVisible();
+			expect(app.getByText('to.bitkit')).toBeVisible();
 			const server = within(screen.getByTestId('DispatchEnrollmentServer'));
 			expect(server.getByText('https://dispatch.example')).toBeVisible();
 			expect(server.getByText('auth.dispatchFirstEnrollment')).toBeVisible();
